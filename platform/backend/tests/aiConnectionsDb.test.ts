@@ -288,6 +288,10 @@ test("AI connection tokens", async (t) => {
       "POST /api/compute/jobs/:id/release",
       // OWNER17:D1: the same computer follows a recipe run on its own Research service.
       "POST /api/compute/recipes/:id/heartbeat", "POST /api/compute/recipes/:id/result", "POST /api/compute/recipes/:id/release",
+      // R23 S6: reads only — a market's open/closed calendar (market:read), the account's own research limits and
+      // Stress analyses (research:read), and the Shariah gate's own answer (shariah:read, never Mode or approval).
+      "GET /api/market/v1/session/:canonicalId", "GET /api/optimizer/runs/limits", "GET /api/stress/runs",
+      "GET /api/stress/runs/:id", "GET /api/shariah/status",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {
@@ -323,7 +327,7 @@ test("AI connection tokens", async (t) => {
     const abilities = (await call(ada.cookie, "GET", "/api/auth/ai-connections/abilities")).json() as
       { extra: { scope: string; label: string; help: string; needs: string[] }[] };
     assert.deepEqual(abilities.extra.map((a) => a.scope),
-      ["drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run"]);
+      ["drawings:write", "layouts:write", "watchlists:write", "alerts:write", "research:read", "research:run", "shariah:read"]);
     assert.ok(abilities.extra.every((a) => a.label.length > 0 && a.help.length > 20));
     assert.deepEqual(abilities.extra.find((a) => a.scope === "research:run")!.needs, ["research:read"]);
     // A token cannot list, widen or mint anything.

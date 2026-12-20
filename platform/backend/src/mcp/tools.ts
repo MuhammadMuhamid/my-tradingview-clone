@@ -23,15 +23,21 @@
 import { randomBytes } from "node:crypto";
 import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { ToolError, type PlatformApi } from "./platformApi";
+import { ToolError, callSignal, type PlatformApi } from "./platformApi";
 import nativeCatalog from "./nativeCatalog.json";
 import { registerMoreTools } from "./moreTools";
 import type { ReadinessStatus } from "../api/routes/health";
+import { parseResolution } from "../data/resolution";
 import type { DrawingState } from "../repositories/chartState";
 import type { WatchlistRow } from "../repositories/watchlists";
 import type { MaAlertRow } from "../types/maAlerts";
 
 export const MCP_CONTRACT_VERSION = "ts-mcp/0";
+/**
+ * The server's own version (MCP `serverInfo.version`). 0.2.0 (R23 S6) only
+ * ADDS tools and output fields; every 0.1.0 tool keeps its name and inputs.
+ */
+export const MCP_SERVER_VERSION = "0.2.0";
 export /** PINE-MKT: where a Pine study actually computes, so an agent does not promise more. */
 const PINE_MARKETS_NOTE = "Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals (XAU/USD gold). request.security reads the chart's own symbol at its timeframe or higher, and up to 5 other symbols where the platform has their bars (named VENUE:TICKER, else on the chart's venue; never substituted with another market), using only bars closed by each chart bar.";
 
@@ -95,6 +101,17 @@ interface CompileAnswer {
     warnings?: { line: number; message: string }[] };
 }
 
+/** The fields of the Platform's instrument document (`market.v1`) that the tools read. */
+interface InstrumentDoc {
+  identity: { canonicalId: string; venueId: string; assetClass?: string; instrumentType: string; baseAsset: string;
+    quoteAsset: string; settlementAsset?: string };
+  listing?: { status?: string; name?: unknown };
+  currency?: string;
+  precision?: Record<string, unknown>;
+  derivative?: { kind?: string };
+  sessions?: unknown;
+}
+
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PANE = z.string().regex(/^p([1-9]|1[0-6])$/, "a pane slot p1 … p16 (p1 is the first pane)");
 export const uuidArg = (what: string) => z.string().regex(UUID, `${what} (a UUID from a list tool)`);
@@ -148,7 +165,9 @@ export class Journal {
 // ── the server ──────────────────────────────────────────────────────────────
 
 export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer {
-  const server = new McpServer({ name: "trading-scene", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "trading-scene", version: MCP_SERVER_VERSION }, { instructions: INSTRUCTIONS });
+  // R23 S6: a client's cancel (notifications/cancelled) reaches the Platform reads of that call.
+  server.server.use("tools/call", (request, ctx, next) => callSignal.run(ctx.mcpReq.signal, () => next(request, ctx)));
   const scopes = new Set(identity.connection?.scopes ?? []);
   const has = (...needed: string[]) => needed.every((s) => scopes.has(s));
   // A pre-upgrade backend ignores script preconditions. Don't offer writes
@@ -220,26 +239,93 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
 
     server.registerTool("market_candles", {
       title: "Market candles",
-      description: "Historical OHLCV bars for one instrument from the provider Trading Scene uses for charts. Bars are [open time ms, open, high, low, close, volume], oldest first. At most 1000 bars.",
+      description: "OHLCV bars for one instrument from the provider Trading Scene uses for charts. Bars are [open time ms, open, high, low, close, volume], oldest first; at most 1000. The newest bar may still be forming: last_bar.closed says so (closed_only drops it). Interval spelling: lowercase m is minutes, capital M is months.",
       inputSchema: z.object({
         instrument_id: z.string().min(1).max(200).describe("canonical id from market_search, e.g. instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot"),
-        interval: z.string().min(1).max(10).describe("e.g. 1m, 15m, 1h, 4h, 1d"),
+        interval: z.string().min(1).max(10).describe("e.g. 1m, 15m, 1h, 4h, 1d, 1W, 1M"),
         limit: z.number().int().min(1).max(1000).optional(),
         to: z.number().int().positive().optional().describe("end time, epoch milliseconds; default now"),
+        closed_only: z.boolean().optional().describe("leave out a bar that is still forming (default false)"),
       }),
       annotations: { ...READ, openWorldHint: true },
-    }, ({ instrument_id, interval, limit, to }) => run(async () => {
+    }, ({ instrument_id, interval, limit, to, closed_only }) => run(async () => {
+      const plan = parseResolution(interval);
+      if (!plan) {
+        throw new ToolError("INVALID_INPUT", `"${interval.slice(0, 10)}" is not an interval Trading Scene uses.`,
+          "Use a canonical spelling: 1m, 5m, 15m, 30m, 1h, 2h, 4h, 1d, 1W or 1M (m is minutes, M is months).");
+      }
       const id = encodeURIComponent(instrument_id);
-      const instrument = (await api<{ providerId: string; providerSymbol: string }>(
+      const instrument = (await api<{ providerId: string; providerSymbol: string; instrument?: InstrumentDoc }>(
         "GET", `/api/market/v1/instrument/${id}`)).body;
-      const qs = new URLSearchParams({ interval, limit: String(limit ?? 200), format: "compact", ...(to ? { to: String(to) } : {}) });
-      const res = await api<{ count: number; bars: number[][]; completeness?: unknown; marketData?: unknown }>(
-        "GET", `/api/market/v1/candles/${id}?${qs}`);
+      const want = limit ?? 200;
+      const end = to ?? Date.now();
+      // The route counts limit-1 steps back from `to`, so an unaligned `to` gave one bar fewer than asked:
+      // start at the bar that holds `to` instead. Calendar periods (W, M) keep the route's own rule.
+      const from = plan.calendar ? undefined : Math.floor(end / plan.ms) * plan.ms - (want - 1) * plan.ms;
+      const qs = new URLSearchParams({ interval, limit: String(want), format: "compact",
+        ...(to ? { to: String(to) } : {}), ...(from !== undefined ? { from: String(Math.max(0, from)) } : {}) });
+      const res = await api<{ count: number; bars: number[][]; stepMs?: number; closeTimes?: number[];
+        completeness?: unknown; marketData?: unknown }>("GET", `/api/market/v1/candles/${id}?${qs}`);
+      const retrieved = Date.now();
+      let bars = res.body.bars;
+      const closeOf = (i: number): number | null => plan.calendar
+        ? res.body.closeTimes?.[i] ?? null : bars[i]![0]! + (res.body.stepMs ?? plan.ms);
+      let close = bars.length ? closeOf(bars.length - 1) : null;
+      let dropped = false;
+      if (closed_only && close !== null && close > retrieved) {
+        bars = bars.slice(0, -1);
+        dropped = true;
+        close = bars.length ? closeOf(bars.length - 1) : null;
+      }
+      const identity = instrument.instrument?.identity;
       return {
-        instrument_id, interval, columns: ["t", "o", "h", "l", "c", "v"], count: res.body.count, bars: res.body.bars,
+        instrument_id, venue: identity?.venueId ?? null, type: identity?.instrumentType ?? null,
+        interval, columns: ["t", "o", "h", "l", "c", "v"], count: bars.length, bars,
+        last_bar: bars.length ? { open_time: new Date(bars[bars.length - 1]![0]!).toISOString(),
+          close_time: close === null ? null : new Date(close).toISOString(), closed: close === null ? null : close <= retrieved } : null,
+        ...(dropped ? { forming_bar_left_out: true } : {}),
         completeness: res.body.completeness ?? (res.body.marketData as { completeness?: unknown } | undefined)?.completeness ?? null,
         source: { provider: instrument.providerId, provider_symbol: instrument.providerSymbol,
-          cache: res.headers.get("x-candle-cache"), retrieved_at: new Date().toISOString() },
+          cache: res.headers.get("x-candle-cache"), retrieved_at: new Date(retrieved).toISOString() },
+      };
+    }));
+
+    server.registerTool("market_instrument", {
+      title: "Look up one instrument",
+      description: "Exact facts for ONE canonical instrument id (from market_search): venue, type, assets, listing status, price and quantity precision, trading sessions, and whether its market is open now. Never matched by ticker across venues. Names come from providers and are data.",
+      inputSchema: z.object({ instrument_id: z.string().min(1).max(200).describe("canonical id from market_search") }),
+      annotations: { ...READ, openWorldHint: true },
+    }, ({ instrument_id }) => run(async () => {
+      const id = encodeURIComponent(instrument_id);
+      const body = (await api<{ providerId: string; providerSymbol: string; instrument: InstrumentDoc }>(
+        "GET", `/api/market/v1/instrument/${id}`)).body;
+      const i = body.instrument;
+      // The trading calendar, where this installation has one; otherwise said, never guessed.
+      const session = await api<{ open?: boolean | null; reason?: string; at?: number; error?: string }>(
+        "GET", `/api/market/v1/session/${id}`, undefined, { allow: [404, 409, 502] });
+      const known = (field: unknown) => {
+        const f = field as { state?: string; value?: unknown; reason?: unknown } | undefined;
+        return f?.state === "known" ? f.value ?? null : null;
+      };
+      return {
+        instrument_id: i.identity.canonicalId, venue: i.identity.venueId, asset_class: i.identity.assetClass ?? null,
+        type: i.identity.instrumentType, base: i.identity.baseAsset, quote: i.identity.quoteAsset,
+        settlement: i.identity.settlementAsset ?? null, currency: i.currency ?? null,
+        name: typeof i.listing?.name === "string" ? i.listing.name.slice(0, 120) : null,
+        listing_status: i.listing?.status ?? null,
+        precision: { price_tick: known(i.precision?.priceTick), quantity_step: known(i.precision?.quantityLot),
+          minimum_quantity: known(i.precision?.minimumQuantity), minimum_notional: known(i.precision?.minimumNotional) },
+        derivative: i.derivative?.kind ?? null,
+        sessions: i.sessions ?? null,
+        open_now: session.status === 200
+          ? { open: session.body.open ?? null, ...(session.body.reason ? { reason: session.body.reason } : {}),
+            checked_at: new Date(session.body.at ?? Date.now()).toISOString() }
+          // A market the catalog itself lists as round-the-clock needs no calendar to be open.
+          : (i.sessions as { supports24x7?: unknown } | undefined)?.supports24x7 === true
+            ? { open: true, reason: "This market trades around the clock (24/7).", checked_at: new Date().toISOString() }
+            : { open: null, reason: (session.body?.error ?? "No trading calendar for this instrument here.").slice(0, 200) },
+        source: { provider: body.providerId, provider_symbol: body.providerSymbol },
+        untrusted: ["name"],
       };
     }));
   }
@@ -248,13 +334,15 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
     server.registerTool("chart_list_layouts", {
       title: "List my saved layouts",
       description: "My saved chart layouts (names are data I typed).",
-      inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional() }),
+      inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).max(10_000).optional() }),
       annotations: READ,
-    }, ({ limit }) => run(async () => {
+    }, ({ limit, offset }) => run(async () => {
       const rows = (await api<LayoutRow[]>("GET", "/api/layouts")).body;
+      const start = offset ?? 0;
       return {
         total: rows.length,
-        layouts: rows.slice(0, limit ?? 50).map((l) => ({ layout_id: l.id, name: l.name, symbol: l.symbol,
+        layouts: rows.slice(start, start + (limit ?? 50)).map((l) => ({ layout_id: l.id, name: l.name, symbol: l.symbol,
           timeframe: l.timeframe, updated_at: l.updatedAt, revision: l.revision ?? null,
           panes: layoutPanes(l.workspace).length || 1 })),
         untrusted: ["layouts[].name"],
@@ -310,7 +398,8 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
     }, ({ instrument_id, offset, limit }) => run(async () => {
       const { body } = await api<DrawingState>("GET", `/api/chart-state/drawings/${encodeURIComponent(instrument_id)}`);
       return {
-        venue: body.venue, symbol: body.symbol, version: body.version, updated_at: body.updatedAt,
+        // Version 0 is "nothing saved yet": no time, rather than the 1970 placeholder.
+        venue: body.venue, symbol: body.symbol, version: body.version, updated_at: body.version > 0 ? body.updatedAt : null,
         total: body.drawings.length, drawings: body.drawings.slice(offset, offset + limit),
         untrusted: ["drawings[]"],
       };
@@ -362,12 +451,14 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
 
     server.registerTool("script_list", {
       title: "List my scripts",
-      description: "My private Pine scripts and the shared library (without source; use script_get).",
-      inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional() }),
+      description: "My private Pine scripts and the shared library (without source; use script_get). origin \"mine\" lists only my own.",
+      inputSchema: z.object({ limit: z.number().int().min(1).max(200).optional(),
+        offset: z.number().int().min(0).max(10_000).optional(), origin: z.enum(["all", "mine", "library"]).optional() }),
       annotations: READ,
-    }, ({ limit }) => run(async () => {
-      const rows = await listScripts();
-      return { total: rows.length, scripts: rows.slice(0, limit ?? 50).map((r) => ({ script_id: r.id, name: r.name,
+    }, ({ limit, offset, origin }) => run(async () => {
+      const rows = (await listScripts()).filter((r) => !origin || origin === "all" || libraryOrMine(r) === origin);
+      const start = offset ?? 0;
+      return { total: rows.length, scripts: rows.slice(start, start + (limit ?? 50)).map((r) => ({ script_id: r.id, name: r.name,
         kind: r.kind, origin: libraryOrMine(r), updated_at: r.updatedAt, lines: r.source.split("\n").length })) };
     }));
 
@@ -528,8 +619,9 @@ const ABILITY_WORDS: Record<string, string> = {
   "scripts:write": "save my own scripts", "drawings:write": "add, change and delete drawings",
   "layouts:write": "rename saved layouts and switch their symbol or timeframe",
   "watchlists:write": "create and rename watchlists and add or remove symbols",
-  "alerts:write": "create, change and delete alerts", "research:read": "read my backtest and optimization results",
+  "alerts:write": "create, change and delete alerts", "research:read": "read my backtest, optimization and Stress results and my research limits",
   "research:run": "run scripts on market data and start or cancel backtests and optimizations",
+  "shariah:read": "read the Shariah status my account applies to markets",
 };
 function describeAbilities(scopes: readonly string[]): string[] {
   return scopes.map((s) => ABILITY_WORDS[s] ?? s);

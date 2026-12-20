@@ -195,3 +195,24 @@ test("R20-06: a Look-only base with a ticked write says it can change data, and 
   assert.ok(exact);
   assert.match(exact!.textContent ?? "", /market:read, workspace:read, scripts:read, drawings:write/);
 });
+
+test("R23 S6: the read-only Shariah ability changes nothing, is named on the connection, and the undo promise is exact", async () => {
+  me();
+  const ABILITIES = [
+    { scope: "research:read", label: "See my research results", help: "Read your backtest and optimization results.", needs: [] },
+    { scope: "shariah:read", label: "See Shariah status", help: "Read the Shariah status your account applies to a market, with its source.", needs: [] },
+  ];
+  const made = { ...CONNECTION, scopes: [...CONNECTION.scopes, "shariah:read"] };
+  server.routes.set("GET /api/auth/ai-connections/abilities", () => ({ extra: ABILITIES }));
+  server.routes.set("GET /api/auth/ai-connections", () => ({ connections: [made] }));
+  await open();
+  const summary = () => screen.getByTestId("ai-grant-summary").textContent ?? "";
+  fireEvent.click(screen.getByRole("checkbox", { name: /See Shariah status/ }));
+  await settle();
+  assert.equal(summary(), "This connection will only look: it cannot change anything.");
+  assert.match(document.body.textContent ?? "", /Look only \+ See Shariah status · read only · created/);
+  // Undo lives in the connected app's own session (change_undo, last 50), not in Trading Scene.
+  const edit = screen.getByLabelText(/Look and edit my charts/).closest("label")?.textContent ?? "";
+  assert.match(edit, /The connected app can undo its own changes while it keeps running \(its last 50\)\./);
+  assert.doesNotMatch(edit, /undone from the app/);
+});

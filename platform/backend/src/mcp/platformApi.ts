@@ -10,6 +10,8 @@
  * into an error message.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 export type ToolErrorCode =
   | "INVALID_INPUT" | "NOT_FOUND" | "PERMISSION_DENIED" | "UNSUPPORTED_CAPABILITY"
   | "STALE_REVISION" | "SERVICE_UNAVAILABLE" | "CONFLICT" | "QUOTA_EXCEEDED";
@@ -63,6 +65,18 @@ export function errorFor(status: number, body: unknown): ToolError {
 const TIMEOUT_MS = 20_000;
 
 /**
+ * R23 S6: the abort signal of the MCP request being served (`tools/call`),
+ * set by `buildMcpServer`. When the client cancels a call, a READ in flight
+ * (or a compile/run that saves nothing) is abandoned at once instead of
+ * running to its 20-second timeout. A write is never abandoned half-way: it
+ * always runs to the Platform's answer, so the undo journal and the Platform
+ * agree about what was saved.
+ */
+export const callSignal = new AsyncLocalStorage<AbortSignal>();
+/** POSTs that save nothing (compile, run a script on candles), so abandoning one is as safe as a read. */
+const SAVES_NOTHING = new Set(["/api/pine/compile", "/api/pine/run"]);
+
+/**
  * An API bound to one Platform URL and one token. `fetchImpl` is the test seam:
  * the protocol tests hand in a Fastify `inject`, so they run the real routes
  * and the real session gate without a socket.
@@ -72,16 +86,20 @@ export function platformApi(baseUrl: string, token: string,
   const base = baseUrl.replace(/\/+$/, "");
   return async <T>(method: ApiMethod, path: string, body?: unknown, options: { allow?: number[] } = {}) => {
     let res: Response;
+    const cancel = method === "GET" || SAVES_NOTHING.has(path) ? callSignal.getStore() : undefined;
     try {
       res = await fetchImpl(`${base}${path}`, {
         method,
         headers: { authorization: `Bearer ${token}`, accept: "application/json",
           ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: cancel ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), cancel]) : AbortSignal.timeout(TIMEOUT_MS),
         redirect: "error",
       });
     } catch (error) {
+      if (cancel?.aborted) {
+        throw new ToolError("SERVICE_UNAVAILABLE", "Cancelled before Trading Scene answered. Nothing was changed.", "Ask again if you still need it.");
+      }
       const timedOut = (error as Error).name === "TimeoutError";
       throw new ToolError("SERVICE_UNAVAILABLE", timedOut
         ? "Trading Scene did not answer within 20 seconds."

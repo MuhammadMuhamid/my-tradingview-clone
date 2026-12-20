@@ -31,7 +31,7 @@ const ACCESS: { id: Access; label: string; help: string }[] = [
   { id: "look", label: "Look only",
     help: "It can see market data, your charts and the studies on them, your drawings, watchlists and alert settings, and your scripts, and check scripts. On its own it cannot change anything; extra abilities you tick below are added on top." },
   { id: "edit", label: "Look and edit my charts",
-    help: "Also add or remove studies on your chart panes and save your own scripts. Each change can be undone from the app." },
+    help: "Also add or remove studies on your chart panes and save your own scripts. The connected app can undo its own changes while it keeps running (its last 50)." },
 ];
 
 const presetLabel = (scopes: string[]): string =>
