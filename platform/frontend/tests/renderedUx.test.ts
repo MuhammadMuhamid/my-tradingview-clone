@@ -193,7 +193,8 @@ test("a placeholder stops claiming that an answer is coming", () => {
   // asserts the two branches rather than one literal ternary.
   assert.match(scanner, /error \? "market identity unknown"/);
   assert.match(scanner, /!snapshot \? "market identity loading"/);
-  assert.match(scanner, /error \? "No snapshot loaded" : "Loading cached snapshot…"/);
+  // R22: a third branch — the service's first build after a restart — says so; a failure still says "No snapshot loaded".
+  assert.match(scanner, /error \? "No snapshot loaded" : warming \? "Preparing after a restart…" : "Loading cached snapshot…"/);
 
   /*
    * And the provenance claim itself.
