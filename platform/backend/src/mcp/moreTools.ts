@@ -25,7 +25,7 @@ import { INTERVALS, INTERVAL_MS } from "../types/market";
 import type { DrawingState } from "../repositories/chartState";
 import type { WatchlistRow } from "../repositories/watchlists";
 import type { MaAlertRow } from "../types/maAlerts";
-import { withoutSecretKeys } from "../research/secretKeys";
+import { SECRET_KEY, withoutSecretKeys } from "../research/secretKeys";
 
 interface Ctx {
   has: (...scopes: string[]) => boolean;
@@ -95,7 +95,9 @@ interface RunView {
 }
 const runSummary = (r: RunView) => ({
   run_id: r.id, status: r.status, symbol: r.symbol, timeframe: r.timeframe, start: r.startTime, end: r.endTime,
-  settings_tested: r.total, varied: r.varied, objective: r.objectiveText, error: r.error,
+  settings_tested: r.total,
+  // A varied setting named like a credential is left out, as in `settingsOf` (review LOW).
+  varied: Array.isArray(r.varied) ? (r.varied as { key?: unknown }[]).filter((v) => !SECRET_KEY.test(String(v?.key ?? ""))) : r.varied, objective: r.objectiveText, error: r.error,
   created_at: r.createdAt, finished_at: r.finishedAt,
 });
 

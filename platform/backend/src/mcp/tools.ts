@@ -259,17 +259,20 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
         "GET", `/api/market/v1/instrument/${id}`)).body;
       const want = limit ?? 200;
       const end = to ?? Date.now();
+      // A round-the-clock market's bars sit on the UTC grid and close at open + step. A market with
+      // sessions (stocks 09:30-anchored, FX 17:00 New York days) does neither, so neither is assumed (review MED).
+      const allDay = (instrument.instrument?.sessions as { supports24x7?: unknown } | undefined)?.supports24x7 === true;
       // The route counts limit-1 steps back from `to`, so an unaligned `to` gave one bar fewer than asked:
-      // start at the bar that holds `to` instead. Calendar periods (W, M) keep the route's own rule.
-      const from = plan.calendar ? undefined : Math.floor(end / plan.ms) * plan.ms - (want - 1) * plan.ms;
+      // start at the bar that holds `to` instead. Calendar periods (W, M) and session markets keep the route's own rule.
+      const from = plan.calendar || !allDay ? undefined : Math.floor(end / plan.ms) * plan.ms - (want - 1) * plan.ms;
       const qs = new URLSearchParams({ interval, limit: String(want), format: "compact",
         ...(to ? { to: String(to) } : {}), ...(from !== undefined ? { from: String(Math.max(0, from)) } : {}) });
       const res = await api<{ count: number; bars: number[][]; stepMs?: number; closeTimes?: number[];
         completeness?: unknown; marketData?: unknown }>("GET", `/api/market/v1/candles/${id}?${qs}`);
       const retrieved = Date.now();
       let bars = res.body.bars;
-      const closeOf = (i: number): number | null => plan.calendar
-        ? res.body.closeTimes?.[i] ?? null : bars[i]![0]! + (res.body.stepMs ?? plan.ms);
+      const closeOf = (i: number): number | null => plan.calendar ? res.body.closeTimes?.[i] ?? null
+        : allDay ? bars[i]![0]! + (res.body.stepMs ?? plan.ms) : null;
       let close = bars.length ? closeOf(bars.length - 1) : null;
       let dropped = false;
       if (closed_only && close !== null && close > retrieved) {
@@ -284,6 +287,7 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
         last_bar: bars.length ? { open_time: new Date(bars[bars.length - 1]![0]!).toISOString(),
           close_time: close === null ? null : new Date(close).toISOString(), closed: close === null ? null : close <= retrieved } : null,
         ...(dropped ? { forming_bar_left_out: true } : {}),
+        ...(bars.length && close === null ? { last_bar_note: "This market trades in sessions, so whether the newest bar is final is not derived here; closed_only cannot apply." } : {}),
         completeness: res.body.completeness ?? (res.body.marketData as { completeness?: unknown } | undefined)?.completeness ?? null,
         source: { provider: instrument.providerId, provider_symbol: instrument.providerSymbol,
           cache: res.headers.get("x-candle-cache"), retrieved_at: new Date(retrieved).toISOString() },

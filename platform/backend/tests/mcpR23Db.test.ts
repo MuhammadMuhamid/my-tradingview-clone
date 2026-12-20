@@ -72,7 +72,8 @@ test("market_candles asks for exactly `limit` bars and says whether the newest i
   const api: PlatformApi = async <T>(_m: string, path: string) => {
     asked.push(path);
     const body = path.startsWith("/api/market/v1/instrument/")
-      ? { providerId: "coinbase-spot", providerSymbol: "BTC-USD", instrument: { identity: { canonicalId: COINBASE, venueId: "COINBASE", instrumentType: "spot" } } }
+      ? { providerId: "coinbase-spot", providerSymbol: "BTC-USD", instrument: { identity: { canonicalId: COINBASE, venueId: "COINBASE", instrumentType: "spot" },
+        sessions: { kind: path.includes("AAPL") ? "exchange" : "continuous", supports24x7: !path.includes("AAPL") } } }
       : { count: 3, stepMs: H, bars: [[forming - 2 * H, 1, 2, 0.5, 1.5, 9], [forming - H, 1.5, 2, 1, 1.8, 9], [forming, 1.8, 1.9, 1.7, 1.85, 1]] };
     return { status: 200, body: body as T, headers: new Headers() };
   };
@@ -87,6 +88,13 @@ test("market_candles asks for exactly `limit` bars and says whether the newest i
   const closed = await client.callTool({ name: "market_candles", arguments: { instrument_id: COINBASE, interval: "1h", limit: 3, to: now, closed_only: true } }) as Result;
   const c = closed.structuredContent as { count: number; last_bar: { closed: boolean }; forming_bar_left_out: boolean };
   assert.deepEqual([c.count, c.last_bar.closed, c.forming_bar_left_out], [2, true, true]);
+  // A market with sessions (stocks, FX) is neither re-aligned nor guessed final (review MED): the route's own rule.
+  asked.length = 0;
+  const stock = await client.callTool({ name: "market_candles", arguments: { instrument_id: "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash", interval: "1d", limit: 3, closed_only: true } }) as Result;
+  assert.equal(new URLSearchParams(asked[1]!.split("?")[1]).get("from"), null);
+  const st = stock.structuredContent as { count: number; last_bar: { closed: unknown }; last_bar_note: string; forming_bar_left_out?: boolean };
+  assert.deepEqual([st.count, st.last_bar.closed, st.forming_bar_left_out], [3, null, undefined]);
+  assert.match(st.last_bar_note, /sessions/);
   // A non-canonical interval is refused with the spellings to use, before any Platform call.
   asked.length = 0;
   const bad = await client.callTool({ name: "market_candles", arguments: { instrument_id: COINBASE, interval: "60m" } }) as Result;
