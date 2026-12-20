@@ -127,6 +127,10 @@ export const INDICATOR_LIBRARY: LibraryScript[] = [
     name: "Consecutive Up/Down Strategy",
     source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"Consecutive Up/Down Strategy\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nbarsUp = input.int(3, \"Consecutive bars up\", minval = 1)\nbarsDown = input.int(3, \"Consecutive bars down\", minval = 1)\nvar int ups = 0\nvar int downs = 0\nups := close > close[1] ? ups + 1 : 0\ndowns := close < close[1] ? downs + 1 : 0\nif ups >= barsUp\n    strategy.entry(\"Up Long\", strategy.long)\nif downs >= barsDown\n    strategy.close(\"Up Long\")\nplot(ups, \"ups\")\nplot(downs, \"downs\")\n",
   },
+  {
+    name: "Parabolic SAR Strategy",
+    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"Parabolic SAR Strategy\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nstart = input.float(0.02, \"Start\", step = 0.01)\nincrement = input.float(0.02, \"Increment\", step = 0.01)\nmaximum = input.float(0.2, \"Maximum\", step = 0.01)\nsar = ta.sar(start, increment, maximum)\nif ta.crossover(close, sar)\n    strategy.entry(\"SAR Long\", strategy.long)\nif ta.crossunder(close, sar)\n    strategy.close(\"SAR Long\")\nplot(sar, \"sar\")\n",
+  },
   // TA-08: MIT scripts by mihakralj, with attribution (see libraryMihakralj.ts).
   ...MIHAKRALJ_LIBRARY.map(({ name, source }) => ({ name, source })),
 ];

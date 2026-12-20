@@ -1003,6 +1003,62 @@ def s25():
     return {"ups": ups, "downs": downs}, b
 
 
+
+def sar(start, inc, mx):
+    """ta.sar as the Pine v5 reference manual lists it (bar_index 1 seed)."""
+    out = [NA] * N
+    result, max_min, acc, below = NA, NA, NA, False
+    for i in range(N):
+        first = False
+        if i == 1:
+            if C[1] > C[0]:
+                below, max_min, result = True, H[1], L[0]
+            else:
+                below, max_min, result = False, L[1], H[0]
+            first = True
+            acc = start
+        if isna(result):
+            continue
+        result = result + acc * (max_min - result)
+        if below:
+            if result > L[i]:
+                first, below = True, False
+                result = max(H[i], max_min)
+                max_min, acc = L[i], start
+        elif result < H[i]:
+            first, below = True, True
+            result = min(L[i], max_min)
+            max_min, acc = H[i], start
+        if not first:
+            if below and H[i] > max_min:
+                max_min, acc = H[i], min(acc + inc, mx)
+            elif not below and L[i] < max_min:
+                max_min, acc = L[i], min(acc + inc, mx)
+        if below:
+            result = min(result, L[i - 1])
+            if i > 1:
+                result = min(result, L[i - 2])
+        else:
+            result = max(result, H[i - 1])
+            if i > 1:
+                result = max(result, H[i - 2])
+        out[i] = result
+    return out
+
+
+def s26():
+    s = sar(0.02, 0.02, 0.2)
+    b = _pct50()
+
+    def logic(i):
+        if crossover(C, s, i):
+            b.entry("SAR Long")
+        if crossunder(C, s, i):
+            b.close("SAR Long")
+    run_strategy(b, logic)
+    return {"sar": s}, b
+
+
 def indicators():
     out = {}
     out["i01_sma_ema"] = {"ema": ema(C, 9), "sma": sma(C, 21), "ema_hl2_50": ema(HL2, 50)}
@@ -1202,6 +1258,7 @@ def main():
         "s16_trail_price": s16, "s17_stoch_rsi": s17, "s18_stop_limit_entry": s18, "s19_mtf_trend_filter": s19,
         "s20_macd_cross": s20, "s21_channel_breakout": s21, "s22_keltner_breakout": s22,
         "s23_stochastic_slow": s23, "s24_momentum": s24, "s25_consecutive_up": s25,
+        "s26_parabolic_sar": s26,
     }
     for name, fn in strategies.items():
         plots, b = fn()
