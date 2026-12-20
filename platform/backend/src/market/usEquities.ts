@@ -160,10 +160,11 @@ export function needsSessionAnchoredBuckets(stepMs: number): boolean {
  * Fold regular-session source bars (e.g. 15m, which tile 09:30 exactly) into
  * open-anchored buckets (see `regularSessionBucket`). A source bar outside the
  * regular session is dropped, never folded in. `complete` is true only when
- * every source slot of the bucket is present.
+ * every source slot of the bucket is present AND the bucket has ended at
+ * `asOfMs` (R22-01: a whole bucket still forming is not finished).
  */
 export function foldRegularSessionBars(source: readonly Candle[], interval: Interval, stepMs: number, sourceStepMs: number,
-  days: readonly MarketCalendarDay[]): (Candle & { complete: boolean; sourceBarCount: number; expectedSourceBarCount: number })[] {
+  days: readonly MarketCalendarDay[], asOfMs: number = Date.now()): (Candle & { complete: boolean; sourceBarCount: number; expectedSourceBarCount: number })[] {
   const out: (Candle & { complete: boolean; sourceBarCount: number; expectedSourceBarCount: number })[] = [];
   let current: (typeof out)[number] | null = null;
   for (const bar of [...source].sort((a, b) => a.openTime - b.openTime)) {
@@ -183,7 +184,7 @@ export function foldRegularSessionBars(source: readonly Candle[], interval: Inte
     if (bar.tradeCount !== undefined) current.tradeCount = (current.tradeCount ?? 0) + bar.tradeCount;
     current.sourceBarCount += 1;
   }
-  for (const bar of out) bar.complete = bar.sourceBarCount === bar.expectedSourceBarCount;
+  for (const bar of out) bar.complete = asOfMs > bar.closeTime && bar.sourceBarCount === bar.expectedSourceBarCount;
   return out;
 }
 

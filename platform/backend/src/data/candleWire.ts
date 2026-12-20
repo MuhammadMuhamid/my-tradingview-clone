@@ -57,7 +57,11 @@ export interface CompactCandles {
   closeTimes?: number[];
   /** Calendar bars built from fewer daily bars than trading days: [openTime, present, expected]. */
   partialDays?: [number, number, number][];
-  /** Present only when the newest derived candle is genuinely still forming. */
+  /**
+   * Present only when the newest candle is not finished (`complete: false`):
+   * still forming at the read — native or derived (R22-01) — or, for a
+   * calendar period, short of its trading days.
+   */
   forming?: { openTime: number; sourceBarCount: number; expectedSourceBarCount: number };
 }
 

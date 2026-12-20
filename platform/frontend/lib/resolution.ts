@@ -396,7 +396,12 @@ export interface FoldableBar {
   quoteVolume?: number;
   tradeCount?: number;
   closeTime: number;
-  /** Derived-candle constituent provenance. Native bars are always complete. */
+  /**
+   * The bar is FINISHED: its close has passed at the fold's as-of AND it holds
+   * every source bar it spans. False for the bar still forming (native or
+   * derived, R22-01) and for a closed bucket short of source bars; the counts
+   * below say which. Readers that cut closed bars by time keep doing so.
+   */
   complete?: boolean;
   sourceBarCount?: number;
   expectedSourceBarCount?: number;
@@ -426,8 +431,10 @@ export interface FoldableBar {
  *
  * The newest bucket is normally incomplete, and is returned anyway — that is
  * the forming bar, and it is what a live chart draws. Its `closeTime` is the
- * grid's, so `now > closeTime` remains the single definition of "this bar has
- * closed" for a derived resolution and a native one alike.
+ * grid's, so `asOf > closeTime` remains the single definition of "this bar has
+ * closed" for a derived resolution and a native one alike — and `complete`
+ * (R22-01) applies exactly that test, so a forming bar is never flagged
+ * finished, not even a native one or a bucket whose source bars are all in.
  *
  * Source bars must be ascending by `openTime`, which every caller's source is:
  * the repository orders them and the live gate refuses out-of-order frames.
@@ -442,8 +449,9 @@ export function foldBars<T extends FoldableBar>(
     if (!options.calendar) throw new Error(`${plan.id} needs the market's calendar convention`);
     return foldCalendarBars(source, plan, options.calendar, options.asOfMs ?? Date.now(), options.tradingDays);
   }
+  const asOfMs = options.asOfMs ?? Date.now();
   if (plan.factor === 1) return source.map((bar) => ({
-    ...bar, interval: plan.id, complete: true,
+    ...bar, interval: plan.id, complete: asOfMs > bar.closeTime,
     sourceBarCount: 1, expectedSourceBarCount: 1,
   }));
   const out: FoldableBar[] = [];
@@ -497,10 +505,21 @@ export function foldBars<T extends FoldableBar>(
   for (const bar of out) {
     const count = bar.sourceBarCount ?? 0;
     const span = spans.get(bar.openTime)!;
-    bar.complete = count === plan.factor && span.first === bar.openTime &&
+    bar.complete = asOfMs > bar.closeTime && count === plan.factor && span.first === bar.openTime &&
       span.last === bar.openTime + (plan.factor - 1) * sourceStep;
   }
   return out;
+}
+
+/**
+ * A bar built from fewer source bars than it spans — a hole, not a bar still
+ * forming. Judged on the counts, never on `complete`, which is also false for
+ * a whole bar that has not closed yet at the fold's as-of (R22-01).
+ */
+export function shortOfSourceBars(
+  bar: { openTime: number; sourceBarCount?: number; expectedSourceBarCount?: number }
+): boolean {
+  return bar.expectedSourceBarCount !== undefined && (bar.sourceBarCount ?? 0) < bar.expectedSourceBarCount;
 }
 
 /**

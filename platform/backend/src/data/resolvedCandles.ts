@@ -112,7 +112,7 @@ export function resolveWindow(
   }
   // Every UTC day trades on a 24/7 market, so a finished week or month with
   // fewer daily bars than days is flagged (review F1).
-  const folded = foldBars(rows, plan, plan.calendar ? { calendar: UTC_CALENDAR, asOfMs, tradingDays: EVERY_DAY } : {});
+  const folded = foldBars(rows, plan, plan.calendar ? { calendar: UTC_CALENDAR, asOfMs, tradingDays: EVERY_DAY } : { asOfMs });
   /*
    * The oldest bucket is dropped when the source read began inside it.
    *
