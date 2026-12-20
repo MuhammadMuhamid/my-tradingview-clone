@@ -92,7 +92,8 @@ test("F-01 — THE ROW GRID GUTTERS EVERY COLUMN AND CLIPS EVERY VALUE", async (
    * the flexible one.
    */
   assert.equal(button.style.gridTemplateColumns,
-    "18px minmax(52px,1fr) minmax(0,84px) minmax(0,64px) minmax(0,60px)");
+    // R24 (owner): symbol mode never clips the ticker — its track floors at max-content.
+    "18px minmax(max-content,1fr) minmax(0,84px) minmax(0,64px) minmax(0,60px)");
   assert.equal(button.style.columnGap, "8px",
     "the gutter is the grid's, so no two cells can share an x-range at any width");
   assert.equal(button.className.includes("gap-x-"), false,

@@ -1343,7 +1343,9 @@ test("CONTRACT — the watchlist row grid gutters, clips, and gives the numbers 
   assert.doesNotMatch(WATCHLIST, /gap-x-1/,
     "the gutter is one `column-gap` on the grid, not a Tailwind gap class");
   for (const [name, value] of [
-    ["mark", "18px"], ["ticker", "minmax(52px,1fr)"],
+    // R24 (owner): a ticker is an identity — symbol mode floors its track at the
+    // ticker's own width (`BTCUSDT` never reads `BTCUSD`); the numbers yield.
+    ["mark", "18px"], ["ticker", "minmax(min-content,1fr)"], ["tickerSymbol", "minmax(max-content,1fr)"],
     ["last", "minmax(0,84px)"], ["change", "minmax(0,64px)"],
     ["changePct", "minmax(0,60px)"],
   ] as const) {

@@ -189,9 +189,22 @@ function sentenceCase(word: string): string {
  * value that still will not fit. Nothing overflows at any width, because the
  * gutter is a real `column-gap` and the cells clip.
  */
+/*
+ * ── R24: a ticker is an IDENTITY, so it never clips ────────────────────────
+ *
+ * F-01 let the ticker yield, copying a reference that cut `BTCUSDT` to
+ * `BTCUSD` — which is a different instrument, on a surface whose whole job is
+ * to say which instrument a price belongs to. In symbol mode the ticker track's
+ * floor is now the widest ticker's own width (`max-content`); the numeric
+ * tracks (`minmax(0, N)`) yield instead, and `fitDecimals` drops trailing
+ * decimals — a coarser number, never a different one. In name mode the long
+ * display name may still shorten, but with a visible ellipsis and the full
+ * name + ticker in the row's tooltip.
+ */
 const COLUMN_WIDTH = {
   mark: "18px",
-  ticker: "minmax(52px,1fr)",
+  ticker: "minmax(min-content,1fr)",
+  tickerSymbol: "minmax(max-content,1fr)",
   last: "minmax(0,84px)",
   change: "minmax(0,64px)",
   changePct: "minmax(0,60px)",
@@ -646,9 +659,9 @@ export function Watchlist({
 
   const gridTemplate = useMemo(() => [
     ...(prefs.mark ? [COLUMN_WIDTH.mark] : []),
-    COLUMN_WIDTH.ticker,
+    prefs.display === "name" ? COLUMN_WIDTH.ticker : COLUMN_WIDTH.tickerSymbol,
     ...columns.map((column) => COLUMN_WIDTH[column]),
-  ].join(" "), [prefs.mark, columns]);
+  ].join(" "), [prefs.mark, prefs.display, columns]);
 
   /** Where each cell sits, so the mark can be last in the DOM and first on screen. */
   const columnStart = (column: ValueColumn): number =>
@@ -1694,14 +1707,27 @@ export function Watchlist({
 
                       D-01: the default 300px panel leaves 122px for the
                       symbol region: an 18px mark, an 8px gap and 96px of
-                      ticker. Numeric columns own fixed, right-aligned widths
-                      and never ellipsise. If a user enables extra columns,
-                      only this ticker cell is allowed to hard-clip.
+                      ticker. R24: in symbol mode this track is never narrower
+                      than the ticker itself — the numeric columns shed
+                      decimals instead; only a display NAME may ellipsise.
                     */}
                     <span data-ticker
                       style={{ gridColumnStart: tickerStart, gridRowStart: 1 }}
                       className="flex min-w-0 items-center overflow-hidden whitespace-nowrap font-normal text-ink">
-                      <span>{label}</span>
+                      {/* R24: a ticker never shortens; a long name shows that it did. */}
+                      {prefs.display === "name" && label.includes(" / ") ? (
+                        /*
+                         * The quote side is identity too (USDT ≠ USD), so it is
+                         * kept whole as its short code; only the base NAME may
+                         * shorten, visibly, and never below a few letters.
+                         */
+                        <>
+                          <span className="min-w-[3.5em] truncate">{label.slice(0, label.indexOf(" / "))}</span>
+                          <span className="shrink-0 text-ink-muted">&nbsp;/&nbsp;{identity?.quote ?? label.slice(label.indexOf(" / ") + 3)}</span>
+                        </>
+                      ) : (
+                        <span className={prefs.display === "name" ? "min-w-0 truncate" : "shrink-0"}>{label}</span>
+                      )}
                       {/* accent-is-meaning: a non-spot row is a different instrument KIND,
                           and mistaking a perp for spot is the costly error this prevents. */}
                       {identity && identity.type !== "spot" && (
