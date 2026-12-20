@@ -154,3 +154,29 @@ test("R22: an unreachable screener keeps its public 503 sentence and carries onl
     (error: unknown) => error instanceof ScannerServiceError && error.status === 503
       && error.message === "Scanner service is unavailable" && error.reachFailure === "TypeError:UND_ERR_SOCKET");
 });
+
+test("R23 G1: a read or pure computation reset before any answer is sent once more on a fresh connection; a write never", async () => {
+  const reset = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+  const calls: string[] = [];
+  const flaky = (fails: number) => (async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push(`${init?.method} ${String(url)}`);
+    if (fails-- > 0) throw reset();
+    return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const base = { baseUrl: "http://scanner:8000" };
+  assert.deepEqual(await scannerRequest({ method: "POST", path: "/api/screener/rows", body: {} }, { ...base, fetchImpl: flaky(1) }), { ok: true });
+  assert.deepEqual(await scannerRequest({ method: "GET", path: "/api/screener" }, { ...base, fetchImpl: flaky(1) }), { ok: true });
+  assert.equal(calls.length, 4, "each was sent exactly twice");
+  calls.length = 0;
+  await assert.rejects(scannerRequest({ method: "POST", path: "/api/screener/rows", body: {} }, { ...base, fetchImpl: flaky(2) }),
+    (error: unknown) => error instanceof ScannerServiceError && error.status === 503 && error.reachFailure === "TypeError:ECONNRESET");
+  assert.equal(calls.length, 2, "only one retry");
+  calls.length = 0;
+  await assert.rejects(scannerRequest({ method: "PATCH", path: "/api/config", body: {} }, { ...base, fetchImpl: flaky(1) }),
+    (error: unknown) => error instanceof ScannerServiceError && error.status === 503);
+  assert.equal(calls.length, 1, "a write is never resent");
+  calls.length = 0;
+  const timeoutLike = (async () => { calls.push("x"); throw Object.assign(new Error("timeout"), { name: "TimeoutError" }); }) as unknown as typeof fetch;
+  await assert.rejects(scannerRequest({ method: "GET", path: "/api/screener" }, { ...base, fetchImpl: timeoutLike }));
+  assert.equal(calls.length, 1, "a timeout is never retried");
+});

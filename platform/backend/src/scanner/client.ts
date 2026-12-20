@@ -7,6 +7,15 @@ export class ScannerServiceError extends Error {
   constructor(message: string, readonly status: number, readonly reachFailure?: string) { super(message); }
 }
 
+/** Requests that change nothing at the screener service: safe to send again after a connection reset. */
+const PURE_POSTS = new Set(["/api/screener/rows", "/api/patterns/analyze", "/api/classical-patterns/analyze"]);
+const RESET_CODES = new Set(["ECONNRESET", "UND_ERR_SOCKET", "EPIPE", "UND_ERR_CLOSED"]);
+function retriableReset(error: unknown, input: { method: ScannerMethod; path: string }): boolean {
+  const code = (error as { cause?: { code?: unknown } } | null)?.cause?.code;
+  return typeof code === "string" && RESET_CODES.has(code)
+    && (input.method === "GET" || (input.method === "POST" && PURE_POSTS.has(input.path)));
+}
+
 /** R22: the transport failure's name and code (e.g. "TimeoutError", "TypeError:UND_ERR_SOCKET"). */
 function reachFailureOf(error: unknown): string {
   const e = error as { name?: unknown; cause?: { code?: unknown; name?: unknown } } | null;
@@ -57,13 +66,24 @@ export async function scannerRequest<T>(input: {
   if (input.body !== undefined) headers["content-type"] = "application/json";
   if (token) headers[SCANNER_TOKEN_HEADER] = token;
   let response: Response;
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? 15_000);
+  const send = () => fetchImpl(`${baseUrl}${input.path}`, {
+    method: input.method,
+    headers,
+    ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
+    signal: timeout,
+  });
   try {
-    response = await fetchImpl(`${baseUrl}${input.path}`, {
-      method: input.method,
-      headers,
-      ...(input.body === undefined ? {} : { body: JSON.stringify(input.body) }),
-      signal: AbortSignal.timeout(options.timeoutMs ?? 15_000),
-    });
+    try {
+      response = await send();
+    } catch (error) {
+      // R23 G1: the screener service closes an idle keep-alive connection after 5 s; a request sent on a
+      // pooled connection at that moment is reset before any answer (logged: ECONNRESET at ~4.9 s on the
+      // own-list scan). A READ (GET) or a pure computation (rows/pattern analysis) is sent once more on a
+      // fresh connection; a write is never resent, a timeout or any HTTP answer is never retried.
+      if (!retriableReset(error, input) || timeout.aborted) throw error;
+      response = await send();
+    }
   } catch (error) {
     throw new ScannerServiceError("Scanner service is unavailable", 503, reachFailureOf(error));
   }
