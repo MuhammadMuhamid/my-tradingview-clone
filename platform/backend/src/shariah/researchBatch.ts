@@ -52,6 +52,7 @@ import {
 } from "./catalog";
 import { upsertListingMapping, upsertMapping, type ShariahDbClient } from "./sync";
 import { venueRegistry } from "../market/venues";
+import { exportUnderlying } from "./underlyingIdentity";
 import { buildZip } from "./zip";
 import {
   REQUIRED_RESEARCH_FIELDS, REQUIRED_RESEARCH_FIELDS_V2, parseResearchFieldSelection, researchFieldOf, stripAdditionalFields,
@@ -292,6 +293,7 @@ function subjectReviewReason(members: readonly BatchFileAsset[], venueLabel: str
 /** One subject entry of a V2 file: the asset, researched once, and every exact listing it maps. */
 function subjectEntry(subject: ResearchSubject<BatchFileAsset>, venue: BatchVenue, listedBases: ReadonlySet<string>) {
   const members = subject.members;
+  const underlying = exportUnderlying(members[0]?.venueListing?.venueId ?? "BINANCE", subject.baseAsset);
   const stale = members.filter((m) => m.lifecycle === "STALE" && m.updatedAt);
   const staleSince = stale.length === 0 ? null
     : stale.map((m) => m.updatedAt!).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
@@ -309,6 +311,8 @@ function subjectEntry(subject: ResearchSubject<BatchFileAsset>, venue: BatchVenu
         ? `One exact listing on ${venue.label}.`
         : `${members.length} exact listings of ${subject.baseAsset} on ${venue.label}: the same venue asset, differing only in quote currency.`,
       checks: identityChecks(subject.baseAsset, listedBases),
+      // R21 item 4: only for an asset the curated mapping verifies across venues; absent otherwise (unchanged).
+      ...(underlying ? { underlying } : {}),
     },
     listings: members.map((m) => ({
       assetId: String(m.assetId),

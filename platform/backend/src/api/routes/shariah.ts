@@ -61,6 +61,7 @@ import { isManualControlChannelConfigured } from "../../manualTrading/client";
 import { refuseOlderThanRejections, researchSelectedSymbols } from "../../shariah/researchBatch";
 import { INSTALLATION_CONTROL_ONLY, userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
+import { adoptCrossVenueFindingsWithin, crossVenueOverview, parseCrossVenueItems } from "../../shariah/crossVenueAdoption";
 import {
   MAX_EXCHANGE_BYTES, ShariahExchangeError, adoptDecisionImport, buildDecisionExport,
   listExportableDecisions, parseAdoptRequest, previewDecisionImport,
@@ -450,12 +451,16 @@ export async function shariahRoutes(
     const userId = userIdOf(req);
     const asset = await shariah.getAssetById(assetId, userId);
     if (!asset) return reply.code(404).send({ error: "asset not found" });
-    const [evidence, publications] = await Promise.all([
+    const [evidence, publications, citedEvidence] = await Promise.all([
       shariah.listEvidence(assetId, userId),
       shariah.listPublications(assetId, userId),
+      shariah.listCitedEvidenceFromOtherAssets(assetId, userId),
     ]);
     return {
       asset, evidence,
+      // R21 item 4: the original research's evidence a reused (cross-venue) decision cites. Read-only;
+      // never offered for a new publication of this listing (publication requires this asset's own evidence).
+      citedEvidence,
       // OWNER17:ACCT-B: the account's own publications name it; a shared legacy row names no one.
       publications: publications.map((p) => (p.scope === "legacy" ? { ...p, publishedBy: LEGACY_ACTOR } : p)),
     };
@@ -570,6 +575,49 @@ export async function shariahRoutes(
     try {
       await client.query("BEGIN");
       const result = await adoptLegacyDecisionsWithin(client, { userId: userIdOf(req), adoptedBy: operator.identity, assetIds });
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  /**
+   * R21 item 4 (R20-Q4): research reuse across venues for underlying assets the
+   * curated mapping (`shariah/underlyingIdentity.ts`) verifies. GET shows this
+   * account's findings, every mapped spot listing with its status and reason,
+   * and the mapping's evidence; POST adopts the listings the account names,
+   * `{ items: [{ instrumentId, fromPublicationId }] }`, each re-checked under
+   * the registry locks and refused per listing with the reason. Same write
+   * permission as publishing; only this account's rows are read or written.
+   */
+  app.get("/api/shariah/cross-venue", async (req) => {
+    const client = await connect();
+    try {
+      return await crossVenueOverview(client, userIdOf(req));
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/shariah/cross-venue/adopt", async (req, reply) => {
+    const operator = await accountActorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
+    let items;
+    try {
+      items = parseCrossVenueItems(((req.body ?? {}) as { items?: unknown }).items);
+    } catch (error) {
+      if (error instanceof ShariahPublicationError) return reply.code(400).send({ error: error.message });
+      throw error;
+    }
+    const client = await connect();
+    try {
+      await client.query("BEGIN");
+      const result = await adoptCrossVenueFindingsWithin(client, { userId: userIdOf(req), adoptedBy: operator.identity, items });
       await client.query("COMMIT");
       return result;
     } catch (error) {

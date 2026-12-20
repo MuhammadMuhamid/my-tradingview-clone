@@ -324,6 +324,24 @@ export async function listEvidence(assetId: string, userId: string | null): Prom
   return rows.map(toEvidence);
 }
 
+/**
+ * R21 item 4: evidence of ANOTHER asset that this account's own publications
+ * of `assetId` cite — the original research a cross-venue reuse names. Only
+ * this account's publications and its own (or legacy) evidence rows.
+ */
+export async function listCitedEvidenceFromOtherAssets(assetId: string, userId: string | null): Promise<ShariahEvidenceRecord[]> {
+  const { rows } = await query<EvidenceRow>(
+    `SELECT DISTINCT e.* FROM shariah_publications p
+       JOIN shariah_publication_evidence pe ON pe.publication_id = p.publication_id
+       JOIN shariah_evidence e ON e.id = pe.evidence_id
+      WHERE p.asset_id = $1 AND p.owner_user_id = $2::uuid AND e.asset_id <> $1
+        AND (e.created_by_user IS NULL OR e.created_by_user = $2::uuid)
+      ORDER BY e.created_at`,
+    [assetId, userId]
+  );
+  return rows.map(toEvidence);
+}
+
 // ── SH-2: published-decision history ────────────────────────────────────────
 
 export interface ShariahPublicationRecord {
@@ -365,14 +383,20 @@ export interface ShariahPublicationRecord {
    * recorded beside this account's adoption, never a ruling.
    */
   importedFrom: Record<string, unknown> | null;
+  /**
+   * R21 item 4: for a cross-venue reuse, the identity mapping version and
+   * entry that verified the target listing as the same underlying asset as
+   * the original research (`adoptedFromPublicationId`), with both sources.
+   */
+  identityMapping: Record<string, unknown> | null;
 }
 
-export type PublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import";
+export type PublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import" | "cross_venue_adoption";
 
 /** Anything but the values the CHECK constraint admits reads as unknown. */
 function toPublicationSource(value: unknown): PublicationSource | null {
   return value === "manual" || value === "review_import" || value === "legacy_adoption" || value === "account_import"
-    ? value : null;
+    || value === "cross_venue_adoption" ? value : null;
 }
 
 export interface PublicationRow {
@@ -392,6 +416,7 @@ export interface PublicationRow {
   owner_user_id?: string | null;
   adopted_from_publication_id?: string | number | null;
   import_source?: Record<string, unknown> | null;
+  identity_mapping?: Record<string, unknown> | null;
 }
 
 /** Exported so the row mapping — `source` included — is provable without PostgreSQL. */
@@ -414,6 +439,7 @@ export function toPublication(row: PublicationRow): ShariahPublicationRecord {
     scope: row.owner_user_id ? "account" : "legacy",
     adoptedFromPublicationId: row.adopted_from_publication_id == null ? null : String(row.adopted_from_publication_id),
     importedFrom: row.import_source ?? null,
+    identityMapping: row.identity_mapping ?? null,
   };
 }
 
