@@ -14,6 +14,9 @@ import { useEffect, useRef, useState } from "react";
 import type { Candle } from "./types";
 import type { Resolution } from "./resolution";
 import { loadCandleWindow } from "./useCandleHistory";
+import { api } from "./api";
+import { resolutionMs } from "./resolution";
+import { isSessionMarketId } from "./instrument";
 import { CancellableRequest, LatestRequest, isAbortError } from "./requestGuard";
 import { causeText, failureReason } from "./errorCopy";
 
@@ -37,10 +40,36 @@ async function load(symbol: string, interval: Resolution, bars: number, signal: 
   const key = `${symbol}|${interval}|${bars}`;
   const hit = memo.get(key);
   if (hit && Date.now() - hit.at < MEMO_MS) return hit.bars;
-  const loaded = await loadCandleWindow({ symbol, interval, bars }, signal);
+  let loaded = await loadCandleWindow({ symbol, interval, bars }, signal);
+  loaded = await reachDepth(symbol, interval, bars, loaded, signal);
   memo.set(key, { at: Date.now(), bars: loaded });
   if (memo.size > 24) memo.delete(memo.keys().next().value!);
   return loaded;
+}
+
+/**
+ * R24: a session market's server answers a bar COUNT as a calendar window —
+ * 1,000 fifteen-minute slots of a U.S. stock are ten calendar days, about 180
+ * regular-session bars, so the ratings were withheld for "too few bars" on a
+ * listing with years of history. Page older ranges (at most three reads, each
+ * bounded by the bars still missing) until the window has the depth the
+ * method needs or the series runs out. Real bars only; nothing is filled.
+ */
+export async function reachDepth(symbol: string, interval: Resolution, bars: number,
+  loaded: Candle[], signal: AbortSignal): Promise<Candle[]> {
+  if (!isSessionMarketId(symbol) || loaded.length === 0 || loaded.length >= bars) return loaded;
+  const step = resolutionMs(interval);
+  let out = loaded;
+  for (let i = 0; i < 3 && out.length < bars; i++) {
+    const missing = bars - out.length;
+    const first = out[0]!.openTime;
+    // Sessions fill a fraction of calendar slots (≈ 1/5 for a regular U.S. equity day): ask wide, limit to what is missing.
+    const older = await api.candlesRange(symbol, interval, first - missing * step * 6, first - 1, missing, signal);
+    const fresh = older.filter((c) => c.openTime < first);
+    if (fresh.length === 0) break;
+    out = [...fresh.slice(-missing), ...out];
+  }
+  return out;
 }
 
 /** For tests: forget memoised windows. */

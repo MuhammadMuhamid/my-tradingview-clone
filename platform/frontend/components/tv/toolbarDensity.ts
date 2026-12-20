@@ -35,21 +35,21 @@ export interface ToolbarTier {
  * as Tailwind literals (a class built from a template would emit no CSS).
  */
 export const TOOLBAR_TIERS: Readonly<Record<OverflowControlId, ToolbarTier>> = {
-  compare: { row: "hidden sm:flex", menu: "flex sm:hidden" },
-  indicators: { row: "hidden min-[680px]:flex", menu: "flex min-[680px]:hidden" },
-  trade: { row: "hidden min-[810px]:flex", menu: "flex min-[810px]:hidden" },
-  chartSettings: { row: "hidden min-[850px]:flex", menu: "flex min-[850px]:hidden" },
-  snapshot: { row: "hidden min-[890px]:flex", menu: "flex min-[890px]:hidden" },
-  layout: { row: "hidden min-[930px]:flex", menu: "flex min-[930px]:hidden" },
-  savedLayouts: { row: "hidden min-[1050px]:flex", menu: "flex min-[1050px]:hidden" },
-  sync: { row: "hidden min-[1050px]:flex", menu: "flex min-[1050px]:hidden" },
-  alert: { row: "hidden min-[1110px]:flex", menu: "flex min-[1110px]:hidden" },
-  replay: { row: "hidden min-[1110px]:flex", menu: "flex min-[1110px]:hidden" },
-  templates: { row: "hidden min-[1170px]:flex", menu: "flex min-[1170px]:hidden" },
-  undo: { row: "hidden min-[1250px]:flex", menu: "flex min-[1250px]:hidden" },
-  redo: { row: "hidden min-[1250px]:flex", menu: "flex min-[1250px]:hidden" },
-  fullscreen: { row: "hidden min-[1290px]:flex", menu: "flex min-[1290px]:hidden" },
-  commandPalette: { row: "hidden min-[1330px]:flex", menu: "flex min-[1330px]:hidden" },
+  compare: { row: "hidden min-[670px]:flex", menu: "flex min-[670px]:hidden" },
+  indicators: { row: "hidden min-[730px]:flex", menu: "flex min-[730px]:hidden" },
+  trade: { row: "hidden min-[850px]:flex", menu: "flex min-[850px]:hidden" },
+  chartSettings: { row: "hidden min-[890px]:flex", menu: "flex min-[890px]:hidden" },
+  snapshot: { row: "hidden min-[930px]:flex", menu: "flex min-[930px]:hidden" },
+  layout: { row: "hidden min-[970px]:flex", menu: "flex min-[970px]:hidden" },
+  savedLayouts: { row: "hidden min-[1100px]:flex", menu: "flex min-[1100px]:hidden" },
+  sync: { row: "hidden min-[1100px]:flex", menu: "flex min-[1100px]:hidden" },
+  alert: { row: "hidden min-[1190px]:flex", menu: "flex min-[1190px]:hidden" },
+  replay: { row: "hidden min-[1190px]:flex", menu: "flex min-[1190px]:hidden" },
+  templates: { row: "hidden min-[1230px]:flex", menu: "flex min-[1230px]:hidden" },
+  undo: { row: "hidden min-[1310px]:flex", menu: "flex min-[1310px]:hidden" },
+  redo: { row: "hidden min-[1310px]:flex", menu: "flex min-[1310px]:hidden" },
+  fullscreen: { row: "hidden min-[1350px]:flex", menu: "flex min-[1350px]:hidden" },
+  commandPalette: { row: "hidden min-[1390px]:flex", menu: "flex min-[1390px]:hidden" },
 };
 
 /**
@@ -59,12 +59,12 @@ export const TOOLBAR_TIERS: Readonly<Record<OverflowControlId, ToolbarTier>> = {
  * nothing, so each one carries the tier of the later of the two to appear.
  */
 export const TOOLBAR_SEPARATOR_TIERS = {
-  /** compare │ interval │ style │ indicators — all on the row from `sm`. */
-  context: "hidden sm:inline-block",
+  /** compare │ interval │ style │ indicators — all on the row from 670 (R24: was `sm`, before the view switcher). */
+  context: "hidden min-[670px]:inline-block",
   /** indicators │ alert · replay. */
-  beforeAlert: "hidden min-[1110px]:inline-block",
+  beforeAlert: "hidden min-[1190px]:inline-block",
   /** … replay │ undo · redo. */
-  beforeUndo: "hidden min-[1250px]:inline-block",
+  beforeUndo: "hidden min-[1310px]:inline-block",
   /** layout · saved layout · sync │ quick search · settings · fullscreen · snapshot. */
-  beforeUtilities: "hidden min-[930px]:inline-block",
+  beforeUtilities: "hidden min-[970px]:inline-block",
 } as const;

@@ -96,6 +96,8 @@ import {
 import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
 import { TOOLBAR_SEPARATOR_TIERS, TOOLBAR_TIERS } from "@/components/tv/toolbarDensity";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
+import { InstrumentViewSwitcher } from "@/components/analysis/InstrumentViewSwitcher";
+import type { InstrumentViewId } from "@/lib/analysis/workspace";
 import type {
   TradingOverlayItem, TradingOverlayPreferences, TradingOverlayResponse,
 } from "@/lib/tradingOverlays";
@@ -168,6 +170,9 @@ export interface ChartToolbarProps {
   symbol: string;
   interval: Resolution;
   onOpenSearch: () => void;
+  /** R24 B: which view of the focused pane's instrument the chart area shows, and the switch. */
+  instrumentView?: InstrumentViewId;
+  onInstrumentView?: (next: InstrumentViewId) => void;
   /** Open the focused pane's comparison dialog. */
   onOpenCompare: () => void;
   onInterval: (interval: Resolution) => void;
@@ -1085,6 +1090,17 @@ export function ChartToolbar(props: ChartToolbarProps) {
         >
           <span className="min-w-0 truncate sm:overflow-visible sm:text-clip">{tickerLabel}</span>
         </button>
+
+        {/*
+          R24 B: the instrument view switcher, labelled with the view on
+          screen — always on the row, beside the instrument it is about.
+        */}
+        {props.onInstrumentView && (
+          <div {...ctl("view")} className="flex shrink-0 items-center">
+            <InstrumentViewSwitcher symbol={symbol} view={props.instrumentView ?? "chart"}
+              onView={props.onInstrumentView} className="flex" />
+          </div>
+        )}
 
         {!overflowed?.has("compare") && <CompareButton {...props} className={tier("compare", "row")} />}
 

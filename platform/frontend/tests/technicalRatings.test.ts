@@ -279,6 +279,20 @@ test("zero volume is not a price: VWMA is missing and the MA group is withheld",
   assert.equal(r.summary.category, null);
 });
 
+test("R24: zero-volume bars weigh nothing in VWMA (Pine ta.vwma); only an empty or invalid window is missing", () => {
+  // A thin listing: every other bar traded nothing. The public method still has a VWMA.
+  const bars = fixture(400).map((b, i) => ({ ...b, volume: i % 2 ? 0 : b.volume }));
+  const r = technicalRatings(bars);
+  const vw = r.constituents.find((c) => c.id === "vwma20")!;
+  const last = bars.slice(-20);
+  const expected = last.reduce((s, b) => s + b.close * b.volume, 0) / last.reduce((s, b) => s + b.volume, 0);
+  assert.ok(vw.value !== null && Math.abs(vw.value - expected) < 1e-9 * expected, "VWMA over the traded bars");
+  assert.notEqual(vw.vote, null);
+  // A negative (invalid) volume in the window is missing, not a weight.
+  const bad = bars.map((b, i) => (i === bars.length - 3 ? { ...b, volume: -1 } : b));
+  assert.equal(technicalRatings(bad).constituents.find((c) => c.id === "vwma20")!.vote, null);
+});
+
 test("no lookahead: a bar's ratings do not change when later bars are added or altered", () => {
   const bars = fixture(700);
   const k = 520;

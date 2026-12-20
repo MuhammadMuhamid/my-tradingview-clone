@@ -48,7 +48,7 @@
 import {
   adx as adxSeries, awesomeOscillator, bullBearPower, cci as cciSeries, ema, hma, ichimoku,
   macd as macdSeries, momentum, rsi as rsiSeries, sma, stochastic, stochasticRsi,
-  ultimateOscillator, vwma, williamsR,
+  ultimateOscillator, williamsR,
 } from "../ta/core";
 
 export const METHOD = {
@@ -103,11 +103,25 @@ export function rsiVote(rsi: number, prev: number): Vote | null {
   return 0;
 }
 
+/**
+ * %K versus %D: equal within floating-point noise is EQUAL (neither crossing).
+ *
+ * D is the short average of K; when K is unchanged across D's window the two
+ * are mathematically identical, but a running-sum average leaves them a few
+ * ulps apart and a strict `>` then casts a vote the rule does not give
+ * (R24 independent reference: 10 fixture bars). 1e-9 relative is far below
+ * any displayed precision.
+ */
+function kdOrder(k: number, d: number): -1 | 0 | 1 {
+  if (Math.abs(k - d) <= 1e-9 * Math.max(1, Math.abs(k), Math.abs(d))) return 0;
+  return k > d ? 1 : -1;
+}
+
 /** Stochastic: %K and %D < 20 with %K > %D → buy; both > 80 with %K < %D → sell. */
 export function stochVote(k: number, d: number): Vote | null {
   if (!ok(k, d)) return null;
-  if (k < 20 && d < 20 && k > d) return 1;
-  if (k > 80 && d > 80 && k < d) return -1;
+  if (k < 20 && d < 20 && kdOrder(k, d) === 1) return 1;
+  if (k > 80 && d > 80 && kdOrder(k, d) === -1) return -1;
   return 0;
 }
 
@@ -163,8 +177,8 @@ export function trendOf(close: number, ema50: number): Vote | null {
 /** Stochastic RSI: downtrend, K < 20, D < 20, K > D → buy; uptrend, K > 80, D > 80, K < D → sell. */
 export function stochRsiVote(k: number, d: number, trend: Vote | null): Vote | null {
   if (!ok(k, d) || trend === null) return null;
-  if (trend === -1 && k < 20 && d < 20 && k > d) return 1;
-  if (trend === 1 && k > 80 && d > 80 && k < d) return -1;
+  if (trend === -1 && k < 20 && d < 20 && kdOrder(k, d) === 1) return 1;
+  if (trend === 1 && k > 80 && d > 80 && kdOrder(k, d) === -1) return -1;
   return 0;
 }
 
@@ -296,18 +310,41 @@ function shiftForward(src: number[], k: number): number[] {
   return src.map((_, i) => (i - k >= 0 ? src[i - k]! : Number.NaN));
 }
 
+/** Plain-window VWMA: no running sums, so an all-zero window is exactly 0, never drift. */
+function windowVwma(close: readonly number[], volume: readonly number[], len: number): number[] {
+  const out = new Array<number>(close.length).fill(Number.NaN);
+  for (let i = len - 1; i < close.length; i++) {
+    let pv = 0, sv = 0, valid = true;
+    for (let k = i - len + 1; k <= i; k++) {
+      const v = volume[k]!, c = close[k]!;
+      if (!Number.isFinite(v) || !Number.isFinite(c)) { valid = false; break; }
+      pv += c * v; sv += v;
+    }
+    if (valid && sv > 0) out[i] = pv / sv;
+  }
+  return out;
+}
+
 export function ratingSeries(bars: readonly OhlcvBar[]): RatingSeries {
   const high = bars.map((b) => b.high);
   const low = bars.map((b) => b.low);
   const close = bars.map((b) => b.close);
-  // A zero or invalid volume is no volume: VWMA is then undefined, not a price.
-  const volume = bars.map((b) => (Number.isFinite(b.volume) && b.volume > 0 ? b.volume : Number.NaN));
+  /*
+   * VWMA(20) = Σ(close·volume) ÷ Σvolume over the window, as Pine's
+   * `ta.vwma`. A zero-volume bar (no trades) carries no weight; an INVALID
+   * volume (negative or not a number) makes the window undefined, and so does
+   * a window with no volume at all — then VWMA is missing, never a price.
+   * R24: this used to treat ANY zero-volume bar as missing, which withheld the
+   * whole rating on thinly traded listings (Coinbase SOL/USDT 15m) where the
+   * public method has a value.
+   */
+  const volume = bars.map((b) => (Number.isFinite(b.volume) && b.volume >= 0 ? b.volume : Number.NaN));
   const ma: Record<string, number[]> = {};
   for (const len of MA_LENGTHS) {
     ma[`ema${len}`] = ema(close, len);
     ma[`sma${len}`] = sma(close, len);
   }
-  ma.vwma20 = vwma(close, volume, 20);
+  ma.vwma20 = windowVwma(close, volume, 20);
   ma.hma9 = hma(close, 9);
   const ich = ichimoku(high, low, close, 9, 26, 52);
   const st = stochastic(high, low, close, 14, 3, 3);

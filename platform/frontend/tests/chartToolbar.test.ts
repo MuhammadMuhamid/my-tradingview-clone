@@ -100,7 +100,8 @@ test("the high-value chart controls are primary, not behind an overflow", () => 
    */
   assert.deepEqual(
     controlsInGroup("context").map((c) => c.id),
-    ["symbol", "compare", "timeframe", "chartType", "indicators", "alert", "replay", "undo", "redo"],
+    // R24 B: the instrument view switcher sits beside the symbol it is about.
+    ["symbol", "view", "compare", "timeframe", "chartType", "indicators", "alert", "replay", "undo", "redo"],
     "the chart-context group is what tells you what you are looking at, in the reference's order"
   );
   assert.deepEqual(
@@ -122,7 +123,7 @@ test("the toolbar's markers appear in the registry's order", () => {
   // and the inline controls as the ROW composes them.
   const row = source.slice(primaryRow, secondaryRow);
   const sequence = [
-    'ctl("symbol")', "<CompareButton", "<TimeframePicker", "<ChartTypeMenu",
+    'ctl("symbol")', 'ctl("view")', "<CompareButton", "<TimeframePicker", "<ChartTypeMenu",
     "<ContextActions", "<EditHistory", "<WorkspaceActions", 'ctl("more")', "<TradeButton",
   ];
   let at = -1;
@@ -353,7 +354,8 @@ test("every overflowable control is on the row OR in ⋯ — never both, never n
       `${id}: the two copies switch at the same breakpoint`);
   }
   // Every primary control that is not always on the row is overflowable.
-  const always: ToolbarControlId[] = ["symbol", "timeframe", "chartType", "more"];
+  // R24 B: the instrument view switcher is always on the row (its label hides below `sm`).
+  const always: ToolbarControlId[] = ["symbol", "view", "timeframe", "chartType", "more"];
   for (const control of primaryControls()) {
     assert.ok(always.includes(control.id) || ids.includes(control.id as OverflowControlId),
       `${control.id} can neither stay nor leave — it would simply be clipped`);
