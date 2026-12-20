@@ -2,9 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  Button, Card, CardHeader, Checkbox, Empty, Notice, PageHeader, PageShell, Select, StatusBadge, TextInput,
-} from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Empty, Notice, PageHeader, PageShell, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
 import { useAsk } from "@/components/AskDialog";
 import { describeAction, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import { ApiError } from "@/lib/api";
@@ -198,7 +196,7 @@ function BacktestsView() {
             <span className="mt-1 block text-xs text-ink-faint" title={error}>{shortReason(error)}</span>
           </div>
         ) : !loaded ? (
-          <div role="status" className="px-4 py-8 text-center text-sm text-ink-faint">Loading backtests…</div>
+          <Loading>Loading backtests…</Loading>
         ) : rows.length === 0 ? (
           <Empty>No backtests yet. Configure one above and hit “Run backtest”.</Empty>
         ) : shown.length === 0 ? (

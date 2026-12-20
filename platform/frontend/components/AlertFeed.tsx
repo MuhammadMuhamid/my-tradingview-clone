@@ -1,11 +1,12 @@
 "use client";
 import type { Alert } from "@/lib/types";
-import { StatusBadge } from "@/components/ui";
+import { Empty, StatusBadge } from "@/components/ui";
 import { fmtPrice, fmtAgo, fmtDateTime } from "@/lib/format";
 
 export function AlertFeed({ alerts }: { alerts: Alert[] }) {
   if (alerts.length === 0) {
-    return <div className="px-4 py-8 text-center text-sm text-ink-faint">No signals yet. An active automation records one here each time its strategy says buy or sell.</div>;
+    // R23 V2: the shared empty line, not a hand-rolled 100px centred block.
+    return <Empty>No signals yet. An active automation records one here each time its strategy says buy or sell.</Empty>;
   }
   return (
     <div className="overflow-x-auto">
