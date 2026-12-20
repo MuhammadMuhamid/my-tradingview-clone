@@ -364,7 +364,8 @@ function JournalView() {
           </div></Card>
           <Card><div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold text-ink">Per symbol</h2></div>
             <div className="divide-y divide-border">{data.summary.bySymbol.slice(0, 12).map((item) => <div key={`${item.symbol}-${item.source}-${item.environment}`} className="flex items-center justify-between gap-3 px-4 py-2 text-xs">
-              <span className="text-ink-muted">{item.symbol} · {SOURCE_LABEL[item.source]} · {ENVIRONMENT_LABEL[item.environment]}</span>
+              {/* R21: a manual paper row's symbol is its exact canonical id — shown as the ticker, the id on hover. */}
+              <span className="text-ink-muted" title={item.symbol}>{displayTicker(item.symbol)} · {SOURCE_LABEL[item.source]} · {ENVIRONMENT_LABEL[item.environment]}</span>
               <span className={`tabular ${item.summary.knownRealizedRows ? signClass(item.summary.knownRealizedPnl) : "text-ink-muted"}`}>
                 {item.summary.knownRealizedRows ? money(item.summary.knownRealizedPnl) : "Unknown"}
               </span>

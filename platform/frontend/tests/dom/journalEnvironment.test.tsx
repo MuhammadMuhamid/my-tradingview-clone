@@ -82,6 +82,8 @@ const RESPONSE: JournalResponse = {
     bySymbol: [
       { symbol: "ADAUSDT", source: "AUTOMATED", environment: "TESTNET", summary: slice(100, 1, 0) },
       { symbol: "BTCUSDT", source: "AUTOMATED", environment: "REAL", summary: slice(10, 1, 0) },
+      // R21: a manual paper order's symbol is its exact canonical id.
+      { symbol: "instrument:v1:COINBASE:spot:BTC:USD:USD:spot", source: "PAPER", environment: "PAPER", summary: slice(1, 1, 0) },
     ],
     byPeriod: [
       { bucket: "2026-11-04", source: "AUTOMATED", environment: "DRY_RUN", summary: slice(1000, 1, 0) },
@@ -107,6 +109,12 @@ function cardText(title: string): string {
   const card = assertPresent(heading.parentElement?.parentElement ?? null, `${title} card`);
   return card.textContent ?? "";
 }
+
+test("R21: the per-symbol summary names a canonical instrument by its ticker, never the raw id", async () => {
+  await openJournal();
+  assert.doesNotMatch(document.body.textContent ?? "", /instrument:v1:/);
+  assert.match(document.body.textContent ?? "", /BTCUSD · /);
+});
 
 test("every row carries its own environment badge", async () => {
   await openJournal();
