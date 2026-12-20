@@ -174,7 +174,7 @@ const PANEL_KEY = "tv.sidePanel.v1";
 /** The sentinel for a panel the user closed deliberately. */
 const PANEL_CLOSED = "none";
 const PANELS: readonly Exclude<ChartPanel, null>[] =
-  ["watchlist", "alerts", "objects", "indicators", "ma", "manual", "correlation"];
+  ["watchlist", "alerts", "objects", "indicators", "ma", "manual", "correlation", "technicals"];
 
 /**
  * What TradingView opens with, and therefore what this opens with before the

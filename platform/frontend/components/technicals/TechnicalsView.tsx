@@ -1,0 +1,313 @@
+"use client";
+/**
+ * The Technicals view (R23 C1): the public 26-input Technical Ratings method
+ * for one instrument and timeframe — three groups with counts, every input's
+ * value and vote — and the standard pivot table from the previous completed
+ * period. Self-contained (instrument + initial timeframe in, everything else
+ * loaded here), so the chart's side panel and a later instrument-analysis
+ * workspace render the same component over the same calculations.
+ *
+ * Read-only. Ratings describe technical conditions; they are not a
+ * probability, a recommendation to transact or Shariah clearance, and nothing
+ * here places, stages or arms anything.
+ */
+import { useMemo, useState, type ReactNode } from "react";
+import type { Resolution } from "@/lib/resolution";
+import { parseResolution } from "@/lib/resolution";
+import type { Candle } from "@/lib/types";
+import { useTechnicals, TECHNICALS_BARS } from "@/lib/useTechnicals";
+import {
+  METHOD, MIN_BARS, lastCompletedIndex, technicalRatings,
+  type GroupResult, type RatingCategory, type SummaryResult, type TechnicalRatings, type Vote,
+} from "@/lib/technicals/ratings";
+import {
+  PIVOT_PERIOD_LABEL, PIVOT_ROWS, autoPivotPeriod, previousCompletedPeriod, standardPivotTable,
+  type PivotPeriod,
+} from "@/lib/technicals/pivots";
+import { quotedDecimals } from "@/lib/native/shared";
+import { displaySymbol, volumeIsTickCount } from "@/lib/instrument";
+
+export const TECHNICALS_TIMEFRAMES: readonly { id: Resolution; label: string }[] = [
+  { id: "1m", label: "1m" }, { id: "5m", label: "5m" }, { id: "15m", label: "15m" },
+  { id: "30m", label: "30m" }, { id: "1h", label: "1h" }, { id: "2h", label: "2h" },
+  { id: "4h", label: "4h" }, { id: "1d", label: "1D" }, { id: "1W", label: "1W" }, { id: "1M", label: "1M" },
+];
+
+/** The chart's timeframe when the view offers it, otherwise daily. */
+export function initialTechnicalsTimeframe(chart: Resolution | string | null | undefined): Resolution {
+  return TECHNICALS_TIMEFRAMES.find((t) => t.id === chart)?.id ?? "1d";
+}
+
+const CATEGORY_CLASS: Record<RatingCategory, string> = {
+  "Strong Sell": "text-down font-semibold", Sell: "text-down",
+  Neutral: "text-ink-muted", Buy: "text-up", "Strong Buy": "text-up font-semibold",
+};
+
+const VOTE_LABEL: Record<string, string> = { "1": "Buy", "-1": "Sell", "0": "Neutral" };
+const VOTE_CLASS: Record<string, string> = { "1": "text-up", "-1": "text-down", "0": "text-ink-muted" };
+
+function formatUtc(ms: number | null): string {
+  if (ms === null) return "—";
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
+}
+
+function formatPeriod(ms: number, period: PivotPeriod): string {
+  const d = new Date(ms);
+  const month = d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  if (period === "1M") return `${month} ${d.getUTCFullYear()}`;
+  const day = `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}`;
+  return period === "1W" ? `week of ${day}` : day;
+}
+
+/** Pure: everything the view shows, from loaded bars. Exported for tests. */
+export function technicalsModel(
+  bars: readonly Candle[], pivotBars: readonly Candle[], interval: Resolution, nowMs: number, preview: boolean,
+) {
+  const completed = lastCompletedIndex(bars, nowMs);
+  const formingExists = bars.length > 0 && completed < bars.length - 1;
+  const index = preview && formingExists ? bars.length - 1 : completed;
+  const ratings = technicalRatings(bars, { index, confirmed: index === completed });
+  const ms = parseResolution(interval)?.ms ?? 86_400_000;
+  const period = autoPivotPeriod(ms);
+  const source = previousCompletedPeriod(pivotBars, nowMs);
+  const pivots = source ? standardPivotTable(source.prev, source.currentOpen) : null;
+  return {
+    ratings, formingExists, period, pivots,
+    pivotSource: source,
+    decimals: quotedDecimals(bars),
+  };
+}
+
+export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
+  symbol: string;
+  defaultTimeframe?: Resolution | string | null;
+  /** Clock override for tests. */
+  nowMs?: number;
+}): ReactNode {
+  const [timeframe, setTimeframe] = useState<Resolution>(initialTechnicalsTimeframe(defaultTimeframe));
+  const [preview, setPreview] = useState(false);
+  const ms = parseResolution(timeframe)?.ms ?? 86_400_000;
+  const period = autoPivotPeriod(ms);
+  const data = useTechnicals(symbol, timeframe, period);
+  const model = useMemo(
+    () => (data.status === "ready"
+      ? technicalsModel(data.bars, data.pivotBars, timeframe, nowMs ?? Date.now(), preview)
+      : null),
+    [data, timeframe, preview, nowMs]);
+  const tickVolume = volumeIsTickCount(symbol);
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-testid="technicals-view">
+      <div role="group" aria-label="Technicals timeframe" className="flex flex-wrap gap-1 border-b border-border px-2.5 py-2">
+        {TECHNICALS_TIMEFRAMES.map((t) => (
+          <button key={t.id} type="button" aria-pressed={t.id === timeframe}
+            onClick={() => setTimeframe(t.id)}
+            className={`min-h-[24px] rounded px-1.5 text-[11px] tabular-nums ${
+              t.id === timeframe ? "bg-surface-3 font-medium text-ink" : "text-ink-muted hover:bg-surface-2 hover:text-ink"}`}>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-auto px-2.5 py-2 text-[11px]">
+        {data.status === "loading" && <p className="text-ink-faint">Loading {displaySymbol(symbol)} {timeframe} bars…</p>}
+        {data.status === "error" && (
+          <p role="alert" className="text-down" title={data.errorDetail ?? undefined}>
+            Technicals unavailable: {data.error}
+          </p>
+        )}
+        {model && (
+          <>
+            <AsOf ratings={model.ratings} timeframe={timeframe} preview={preview}
+              formingExists={model.formingExists} onPreview={setPreview} />
+            {model.ratings.bars < MIN_BARS && (
+              <p className="mt-1 text-ink-faint">
+                Only {model.ratings.bars} {timeframe} bars exist for this instrument; the method needs at least {MIN_BARS}.
+              </p>
+            )}
+            <div className="mt-2 grid grid-cols-3 gap-1.5" data-testid="technicals-groups">
+              <GroupCard title="Oscillators" group={model.ratings.osc} />
+              <SummaryCard summary={model.ratings.summary} />
+              <GroupCard title="Moving averages" group={model.ratings.ma} />
+            </div>
+            <ConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2} />
+            <ConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals} />
+            {tickVolume && (
+              <p className="mt-1 text-ink-faint">VWMA here weights by tick volume (quote updates), not traded volume.</p>
+            )}
+            <PivotTable model={model} decimals={model.decimals} />
+            <MethodNotes />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AsOf({ ratings, timeframe, preview, formingExists, onPreview }: {
+  ratings: TechnicalRatings; timeframe: Resolution; preview: boolean; formingExists: boolean;
+  onPreview: (v: boolean) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-ink-muted" data-testid="technicals-asof">
+      <span>
+        {ratings.confirmed ? "Closed" : "Forming (preview)"} {timeframe} bar · {formatUtc(ratings.asOf)} · {ratings.bars} bars
+      </span>
+      {formingExists && (
+        <label className="flex items-center gap-1">
+          <input type="checkbox" checked={preview} onChange={(e) => onPreview(e.target.checked)} />
+          Forming bar
+        </label>
+      )}
+    </div>
+  );
+}
+
+function Meter({ score }: { score: number | null }) {
+  if (score === null) return <div className="mt-1 h-1 rounded bg-surface-3" aria-hidden />;
+  const left = `${((score + 1) / 2) * 100}%`;
+  return (
+    <div className="relative mt-1 h-1 rounded bg-gradient-to-r from-down/60 via-surface-3 to-up/60" aria-hidden>
+      <span className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 rounded bg-ink" style={{ left }} />
+    </div>
+  );
+}
+
+function Counts({ sell, neutral, buy, missing }: { sell: number; neutral: number; buy: number; missing: number }) {
+  return (
+    <dl className="mt-1 grid grid-cols-3 text-center text-[10px] tabular-nums">
+      <div><dt className="text-ink-faint">Sell</dt><dd className="text-ink">{sell}</dd></div>
+      <div><dt className="text-ink-faint">Neutral</dt><dd className="text-ink">{neutral}</dd></div>
+      <div><dt className="text-ink-faint">Buy</dt><dd className="text-ink">{buy}</dd></div>
+      {missing > 0 && <div className="col-span-3 text-ink-faint">{missing} without a value yet</div>}
+    </dl>
+  );
+}
+
+function GroupCard({ title, group }: { title: string; group: GroupResult }) {
+  return (
+    <section className="rounded border border-border bg-surface-2 p-1.5" aria-label={`${title} rating`}>
+      <h3 className="truncate text-[10px] text-ink-faint">{title}</h3>
+      <p className={`truncate text-[12px] ${group.category ? CATEGORY_CLASS[group.category] : "text-ink-faint"}`}>
+        {group.category ?? "Incomplete"}
+      </p>
+      <Meter score={group.score} />
+      <Counts {...group} />
+    </section>
+  );
+}
+
+function SummaryCard({ summary }: { summary: SummaryResult }) {
+  return (
+    <section className="rounded border border-border-strong bg-surface-2 p-1.5" aria-label="Summary rating">
+      <h3 className="text-[10px] text-ink-faint">Summary</h3>
+      <p className={`truncate text-[13px] ${summary.category ? CATEGORY_CLASS[summary.category] : "text-ink-faint"}`}
+        data-testid="technicals-summary">
+        {summary.category ?? "Withheld"}
+      </p>
+      <Meter score={summary.score} />
+      <Counts {...summary} />
+    </section>
+  );
+}
+
+function voteKey(v: Vote | null): string { return v === null ? "null" : String(v); }
+
+function ConstituentTable({ title, ratings, group, decimals }: {
+  title: string; ratings: TechnicalRatings; group: "ma" | "osc"; decimals: number;
+}) {
+  const rows = ratings.constituents.filter((c) => c.group === group);
+  return (
+    <table className="mt-3 w-full border-collapse text-[11px]">
+      <caption className="pb-1 text-left text-[10px] font-semibold uppercase tracking-wide text-ink-faint">{title}</caption>
+      <thead>
+        <tr className="text-[10px] text-ink-faint">
+          <th scope="col" className="text-left font-normal">Name</th>
+          <th scope="col" className="text-right font-normal">Value</th>
+          <th scope="col" className="w-14 text-right font-normal">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((c) => (
+          <tr key={c.id} className="border-t border-border">
+            <th scope="row" className="py-0.5 pr-1 text-left font-normal text-ink" title={c.rule}>{c.name}</th>
+            <td className="py-0.5 text-right tabular-nums text-ink-muted">
+              {c.value === null ? "—" : c.value.toFixed(decimals)}
+            </td>
+            <td className={`py-0.5 text-right ${c.vote === null ? "text-ink-faint" : VOTE_CLASS[voteKey(c.vote)]}`}
+              title={c.vote === null ? "Not enough bars or valid input yet — not counted as neutral" : undefined}>
+              {c.vote === null ? "—" : VOTE_LABEL[voteKey(c.vote)]}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function PivotTable({ model, decimals }: { model: ReturnType<typeof technicalsModel>; decimals: number }) {
+  const { pivots, pivotSource, period } = model;
+  return (
+    <section className="mt-3" aria-label="Pivot points">
+      <h3 className="text-[10px] font-semibold uppercase tracking-wide text-ink-faint">Pivots</h3>
+      {!pivots || !pivotSource ? (
+        <p className="text-ink-faint">No completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} period is available yet.</p>
+      ) : (
+        <>
+          <p className="text-[10px] text-ink-faint" data-testid="pivot-basis">
+            {PIVOT_PERIOD_LABEL[period]} pivots from the completed period {formatPeriod(pivotSource.prev.openTime, period)} (its
+            high, low and close){pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}. Not part of the rating.
+          </p>
+          <div className="overflow-x-auto">
+            <table className="mt-1 w-full min-w-[300px] border-collapse text-[10px] tabular-nums">
+              <thead>
+                <tr className="text-ink-faint">
+                  <th scope="col" className="text-left font-normal">Pivot</th>
+                  {pivots.map((c) => (
+                    <th key={c.method} scope="col" className="text-right font-normal" title={c.unavailable}>
+                      {c.method === "DeMark" ? "DM" : c.method === "Fibonacci" ? "Fib" : c.method}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {PIVOT_ROWS.map((row) => (
+                  <tr key={row} className="border-t border-border">
+                    <th scope="row" className="py-0.5 text-left font-normal text-ink">{row}</th>
+                    {pivots.map((c) => {
+                      const v = c.levels[row];
+                      return (
+                        <td key={c.method} className="py-0.5 text-right text-ink-muted">
+                          {v === undefined ? "—" : v.toFixed(decimals)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
+function MethodNotes() {
+  return (
+    <details className="mt-3 text-[10px] text-ink-muted">
+      <summary className="cursor-pointer text-ink-faint">Method {METHOD.label} v{METHOD.version}</summary>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+        <li>15 moving-average and 11 oscillator inputs each vote buy (+1), neutral (0) or sell (−1). Each group is the mean of its votes; the summary is the mean of the two groups.</li>
+        <li>Strong sell below −0.5, sell to −0.1, neutral −0.1 to +0.1, buy to +0.5, strong buy above.</li>
+        <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
+        <li>{METHOD.trendRule} (for Stochastic RSI and Bull Bear Power; the public rules do not define it). ADX follows the primary indicator article. Exact parity with any other platform is not claimed.</li>
+        <li>Computed from up to {TECHNICALS_BARS} bars; long averages are seeded from the first bars loaded.</li>
+        <li>{METHOD.disclaimer}</li>
+        <li>Public rules: <a className="underline" href={METHOD.primarySource} target="_blank" rel="noreferrer">Technical Ratings</a> (checked {METHOD.checked}).</li>
+      </ul>
+    </details>
+  );
+}
