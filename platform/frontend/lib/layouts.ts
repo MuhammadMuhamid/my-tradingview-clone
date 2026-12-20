@@ -65,7 +65,14 @@ export interface LayoutWorkspace {
   panes?: unknown;
   /** Applied built-in studies, per pane scope. */
   studies?: unknown;
-  /** Drawings, per symbol. */
+  /** R23 S4: applied Pine studies with their inputs and styles, per pane scope. */
+  pine?: unknown;
+  /** R23 S5: the layout's five sync choices (`lib/paneSync`). */
+  sync?: unknown;
+  /**
+   * Drawings, per symbol — written by TVP8 builds only and never applied:
+   * drawings belong to the instrument (see `lib/layoutWorkspace`).
+   */
   drawings?: unknown;
 }
 
@@ -162,10 +169,22 @@ export async function getLayout(id: string): Promise<Layout | null> {
   }
 }
 
-/** Create or update by case-insensitive name (server-side upsert). */
-export async function createLayout(name: string, state: WorkspaceState): Promise<Layout> {
+/**
+ * Create, or with the default `createOnly: false` update by case-insensitive
+ * name (the deep-link apply means "this coin's layout").
+ *
+ * R23 S4: "Make a copy…", "Create new layout…" and a first save pass
+ * `createOnly`, and a name the account already uses is refused (409) instead
+ * of silently replacing that layout.
+ */
+export async function createLayout(
+  name: string, state: WorkspaceState, opts: { createOnly?: boolean } = {},
+): Promise<Layout> {
   const layout = fromServer(
-    await api.upsertLayout(toServerBody(name.trim() || "Unnamed", state))
+    await api.upsertLayout({
+      ...toServerBody(name.trim() || "Unnamed", state),
+      ...(opts.createOnly ? { createOnly: true } : {}),
+    })
   );
   setCurrentLayoutId(layout.id);
   return layout;

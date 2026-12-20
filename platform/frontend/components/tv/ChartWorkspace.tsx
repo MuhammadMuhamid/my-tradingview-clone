@@ -45,11 +45,23 @@ import {
 import {
   workspacePreset, type ChartWorkspace as Workspace, type PaneState,
 } from "@/lib/workspace";
+import { displayTicker } from "@/lib/instrument";
 
 export interface ChartWorkspaceProps {
   workspace: Workspace;
   /** Renders one pane. The host supplies only its geometry and its state. */
   renderPane: (pane: PaneState, context: { maximized: boolean }) => ReactNode;
+  /**
+   * R23 S5: a phone. A 2×2 at 390 px is four 190 px charts whose legends,
+   * quote buttons and axes overlap until none is readable — so a compact
+   * screen shows ONE chart at a time, full size, with a strip to switch
+   * between the layout's charts. Nothing about the layout changes: the same
+   * panes, the same preset, saved and restored as they are; widen the window
+   * and the grid is back.
+   */
+  compact?: boolean;
+  /** Focus a pane — what a tab in the compact strip does. */
+  onActivate?: (paneId: string) => void;
 }
 
 /*
@@ -154,7 +166,7 @@ function PaneSeparator({
 /** The full-bleed cell a maximised pane occupies. */
 const SOLO_CELL: PaneCell = { col: 1, row: 1, colSpan: 1, rowSpan: 1 };
 
-export function ChartWorkspace({ workspace, renderPane }: ChartWorkspaceProps) {
+export function ChartWorkspace({ workspace, renderPane, compact = false, onActivate }: ChartWorkspaceProps) {
   const preset = workspacePreset(workspace);
   const [fractions, setFractions] = useState<GridFractions>(() => evenFractions(preset));
   // Read on the client only: `localStorage` does not exist while this renders
@@ -167,8 +179,12 @@ export function ChartWorkspace({ workspace, renderPane }: ChartWorkspaceProps) {
   const fractionsRef = useRef(fractions);
   fractionsRef.current = fractions;
   const maximized = workspace.maximizedPaneId === null
-    ? null
+    ? compact && workspace.panes.length > 1
+      ? workspace.panes.find((p) => p.id === workspace.activePaneId) ?? null
+      : null
     : workspace.panes.find((p) => p.id === workspace.maximizedPaneId) ?? null;
+  /** The phone strip: one tab per chart in the layout, when only one is shown. */
+  const strip = compact && workspace.panes.length > 1 && workspace.maximizedPaneId === null;
 
   /*
    * The panes actually on screen. One when maximised — but rendered through the
@@ -176,7 +192,7 @@ export function ChartWorkspace({ workspace, renderPane }: ChartWorkspaceProps) {
    */
   const shown = maximized ? [maximized] : workspace.panes;
 
-  return (
+  const grid = (
     <div
       /*
         ── TVP8 R1c-05: no frame around the stack, and a 4px gutter inside it ─
@@ -237,10 +253,35 @@ export function ChartWorkspace({ workspace, renderPane }: ChartWorkspaceProps) {
         const cell = maximized ? SOLO_CELL : (preset.cells[index] ?? SOLO_CELL);
         return (
           <div key={pane.id} style={cellGridStyle(cell)} className="flex min-h-0 min-w-0">
-            {renderPane(pane, { maximized: maximized !== null })}
+            {renderPane(pane, { maximized: maximized !== null && !strip })}
           </div>
         );
       })}
+    </div>
+  );
+  if (!strip) return grid;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div role="tablist" aria-label="Charts in this layout"
+        className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-bg px-1">
+        {workspace.panes.map((pane, index) => {
+          const selected = pane.id === workspace.activePaneId;
+          return (
+            <button
+              key={pane.id}
+              role="tab"
+              aria-selected={selected}
+              data-pane-tab={pane.id}
+              onClick={() => onActivate?.(pane.id)}
+              className={`h-6 shrink-0 rounded px-2 text-[12px] tabular ${
+                selected ? "bg-state-active text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"}`}
+            >
+              {index + 1} · {displayTicker(pane.symbol)} {pane.interval}
+            </button>
+          );
+        })}
+      </div>
+      {grid}
     </div>
   );
 }

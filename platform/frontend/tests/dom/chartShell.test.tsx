@@ -398,7 +398,7 @@ test("R1c-10 — the account cell carries no dot, and its menu opens at 53", asy
     "an ops readout is not part of the product menu");
 });
 
-test("R1c-11 / R8 — the layouts menu is 201px of 32px rows, anchored at its caret", async () => {
+test("R1c-11 / R8 — the layouts menu is a narrow column of 32px rows, anchored at its caret", async () => {
   const chart = await mountChart();
   const caret = chart.container.querySelector<HTMLElement>(
     'button[aria-label="Manage layouts"]');
@@ -410,7 +410,9 @@ test("R1c-11 / R8 — the layouts menu is 201px of 32px rows, anchored at its ca
   assert.ok(menu, "the layouts menu did not open");
   // Measured: [1106,40,201,523] — ours was 288 wide and `right-0`, so it hung
   // 264px to the LEFT of the control that opened it.
-  assert.match(menu.className, /w-\[201px\]/);
+  // R23 S4: 216, not the measured 201, so the working "Download chart data…"
+  // row is not cut to "Download chart dat…"; still anchored at the caret.
+  assert.match(menu.className, /w-\[216px\]/);
   assert.match(menu.className, /left-0 top-full/);
   assert.match(menu.className, /tvc-menu--compact/, "32px rows, not 40");
   // The caret owns the positioning context, so the menu cannot move when the

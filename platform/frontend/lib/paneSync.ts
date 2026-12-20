@@ -50,12 +50,21 @@ export const DEFAULT_SYNC: SyncOptions = {
   dateRange: false,
 };
 
+/*
+ * R23 S5: the two TIME switches are different questions, and the help says
+ * which. "Time" is navigation — scrolling one chart brings the others to the
+ * same moment at their right edge, and each keeps its own zoom, which is what
+ * a 1m chart beside a 1D chart needs. "Date range" is the span — every chart
+ * shows the same from–to dates, so zooming one zooms them all. Both go by
+ * timestamps, never by bar number: a chart with no bar at that moment shows
+ * none, and nothing is filled in.
+ */
 export const SYNC_LABELS: { id: keyof SyncOptions; label: string; help: string }[] = [
-  { id: "symbol", label: "Symbol", help: "Every pane shows the same instrument" },
-  { id: "interval", label: "Interval", help: "Every pane uses the same timeframe" },
-  { id: "crosshair", label: "Crosshair", help: "The crosshair position is mirrored" },
-  { id: "time", label: "Time", help: "Panes stay on the same moment, each keeping its own zoom" },
-  { id: "dateRange", label: "Date range", help: "Every pane shows the same visible span" },
+  { id: "symbol", label: "Symbol", help: "One chart's instrument change applies to all" },
+  { id: "interval", label: "Interval", help: "One chart's timeframe change applies to all" },
+  { id: "crosshair", label: "Crosshair", help: "Marks the same moment on every chart" },
+  { id: "time", label: "Time", help: "Scrolling moves all to the same moment; own zoom" },
+  { id: "dateRange", label: "Date range", help: "All show the same dates; zoom or range sets all" },
 ];
 
 const KEY = "tv.paneSync.v1";
@@ -130,6 +139,31 @@ export function followEdgeForPane(
   if (!sync.time || sync.dateRange || !signal || signal.paneId === paneId) return null;
   return signal.to;
 }
+
+/**
+ * R23 S5: the crosshair, delivered pane to pane WITHOUT re-rendering the page.
+ *
+ * Each mouse move used to set page state, so the whole workstation — every
+ * pane, the toolbar, the replay strip — rendered on every pixel of pointer
+ * movement, with one chart or four, and whether anything was mirroring or not
+ * (measured: 4–5 s of main-thread work in a 5 s sweep in development). Now a
+ * move is published here, each pane's chart subscribes and positions its own
+ * crosshair imperatively, and the page holds the time only while the Data
+ * window is open to read it.
+ */
+type CrosshairListener = (signal: CrosshairSignal | null) => void;
+const crosshairListeners = new Set<CrosshairListener>();
+export const crosshairBus = {
+  publish(signal: CrosshairSignal | null): void {
+    for (const listener of crosshairListeners) listener(signal);
+  },
+  subscribe(listener: CrosshairListener): () => void {
+    crosshairListeners.add(listener);
+    return () => { crosshairListeners.delete(listener); };
+  },
+  /** For tests: how many charts are listening. */
+  size: (): number => crosshairListeners.size,
+};
 
 /** Whether any pane needs to publish its crosshair at all. */
 export const crosshairSyncActive = (sync: SyncOptions): boolean => sync.crosshair;

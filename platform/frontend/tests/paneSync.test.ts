@@ -71,3 +71,23 @@ test("crosshair is on by default and every option has a label", () => {
   // Every declared option must be renderable, or the menu silently drops one.
   for (const o of SYNC_LABELS) assert.ok(o.label && o.help, `${o.id} needs a label and help`);
 });
+
+// ── R23 S5: the crosshair reaches other charts without a page render ───────
+
+test("R23 S5 — the crosshair bus hands each listener every move, by pane, and unsubscribes cleanly", async () => {
+  const { crosshairBus, crosshairForPane } = await import("../lib/paneSync");
+  const sync = { ...DEFAULT_SYNC, crosshair: true };
+  const seen: Record<string, (number | null)[]> = { p1: [], p2: [] };
+  const stops = (["p1", "p2"] as const).map((id) =>
+    crosshairBus.subscribe((signal) => seen[id]!.push(crosshairForPane(signal, id, sync))));
+  const before = crosshairBus.size();
+  crosshairBus.publish({ paneId: "p1", time: 1_700_000_000 });
+  crosshairBus.publish({ paneId: "p1", time: null });
+  // The source never receives its own move back — no echo, no loop.
+  assert.deepEqual(seen.p1, [null, null]);
+  assert.deepEqual(seen.p2, [1_700_000_000, null]);
+  // Off means off: a pane stays independent.
+  assert.equal(crosshairForPane({ paneId: "p1", time: 5 }, "p2", { ...sync, crosshair: false }), null);
+  stops.forEach((stop) => stop());
+  assert.equal(crosshairBus.size(), before - 2, "a chart that went away must not keep listening");
+});

@@ -32,6 +32,12 @@ interface LayoutBody {
    * a frontend view model here would mean two definitions of it.
    */
   workspace?: unknown;
+  /**
+   * R23 S4: create a new layout and refuse a taken name (409) instead of
+   * updating the layout that has it. "Make a copy…" and "Create new layout…"
+   * send it; the deployment sync and the legacy import keep the upsert.
+   */
+  createOnly?: boolean;
 }
 
 /** A malformed id is a missing layout (404), not an error inside Postgres (500). */
@@ -61,7 +67,7 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: `invalid timeframe: ${body.timeframe}` });
     }
     if (!body.strategyKey) return reply.code(400).send({ error: "strategyKey is required" });
-    const saved = await layouts.upsertLayoutByName(userIdOf(req), body.name, {
+    const state = {
       symbol: storedLayoutSymbol(body.symbol),
       timeframe: body.timeframe,
       bars: body.bars ?? 10000,
@@ -70,7 +76,16 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       properties: body.properties ?? layouts.defaultSyncedProperties(null),
       movingAverages: body.movingAverages,
       workspace: body.workspace,
-    });
+    };
+    if (body.createOnly === true) {
+      try {
+        return reply.code(201).send(await layouts.createLayout(userIdOf(req), body.name, state));
+      } catch (error) {
+        if (error instanceof layouts.LayoutNameTakenError) return reply.code(409).send({ code: "layout_name_taken", error: error.message });
+        throw error;
+      }
+    }
+    const saved = await layouts.upsertLayoutByName(userIdOf(req), body.name, state);
     return reply.code(201).send(saved);
   });
 
@@ -124,17 +139,26 @@ export async function layoutRoutes(app: FastifyInstance): Promise<void> {
       return reply.code(400).send({ error: "baseRevision must be the revision the layout was read at." });
     }
     const userId = userIdOf(req);
-    const updated = await layouts.updateLayout(userId, id, {
-      name: body.name,
-      symbol: body.symbol === undefined ? undefined : storedLayoutSymbol(body.symbol),
-      timeframe: body.timeframe,
-      bars: body.bars,
-      strategyKey: body.strategyKey,
-      params: body.params,
-      properties: body.properties,
-      movingAverages: body.movingAverages,
-      workspace: body.workspace,
-    }, { baseRevision });
+    let updated;
+    try {
+      updated = await layouts.updateLayout(userId, id, {
+        name: body.name,
+        symbol: body.symbol === undefined ? undefined : storedLayoutSymbol(body.symbol),
+        timeframe: body.timeframe,
+        bars: body.bars,
+        strategyKey: body.strategyKey,
+        params: body.params,
+        properties: body.properties,
+        movingAverages: body.movingAverages,
+        workspace: body.workspace,
+      }, { baseRevision });
+    } catch (error) {
+      // R23 S4: a rename onto a name the account already uses was a 500.
+      if ((error as { code?: string }).code === "23505") {
+        return reply.code(409).send({ code: "layout_name_taken", error: new layouts.LayoutNameTakenError(body.name ?? "").message });
+      }
+      throw error;
+    }
     if (updated === "stale") {
       return reply.code(409).send({ code: "stale_revision", error: "This layout changed elsewhere since it was read.",
         current: await layouts.getLayout(userId, id) });

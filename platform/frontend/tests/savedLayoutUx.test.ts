@@ -1,8 +1,9 @@
 /**
  * The saved-layout menu: what it says, and what it refuses to do quietly.
  *
- * The persistence authority is `lib/useSavedLayouts` and this wave did not
- * touch it — no new store, no cloud sync, no change to what a layout is. What
+ * The persistence authority is `lib/useSavedLayouts`. (R23 S4 changed it on
+ * purpose: arrangement edits are unsaved changes, copies cannot overwrite,
+ * and the save state is five honest states — `tests/dom/savedLayoutsR23`.) What
  * changed is the surface, and the two things worth pinning are both about
  * silence: the drift indicator was a bare "•" with no label, and opening a
  * different layout while the current one had unsaved changes discarded them
@@ -91,15 +92,19 @@ test("the state keeps a shape as well as a colour, at every width", () => {
    * fallback was `2xl:hidden`, i.e. the state had a shape at the widths where
    * it also had words and only a colour everywhere else.
    */
-  assert.match(trigger, /\{dirty && \(/, "drift must be a shape, not only a tooltip");
+  // R23 S4: the badge follows the hook's save state (unsaved, saving or
+  // failed), not bare `dirty`, so "Saving…" and "failed" are shapes too.
+  assert.match(trigger, /\{\(state === "unsaved" \|\| state === "saving" \|\| state === "failed"\) && \(/,
+    "drift must be a shape, not only a tooltip");
   assert.match(trigger, /rounded-full bg-current/);
-  assert.match(trigger, /autosaveError \? "text-warn" : ""/);
+  assert.match(trigger, /state === "failed" \? "text-warn" : ""/);
   assert.doesNotMatch(trigger, /2xl:(hidden|inline)/,
     "nothing about the save state is gated on a 1536px viewport any more");
 
   // Clicking the name writes the drift; the menu is no longer the only way to
   // save. With nothing to write the click does nothing but take focus.
-  assert.match(trigger, /onClick=\{\(\) => \{ if \(dirty && current\) onSaveNow\(\); \}\}/);
+  // R23 S4: and with no layout yet, clicking the name names and stores it.
+  assert.match(trigger, /onClick=\{\(\) => \{ if \(state !== "saved"\) onSaveNow\(\); \}\}/);
 });
 
 test("the caret is a control of its own, with its own name", () => {
@@ -144,9 +149,14 @@ test("save, make a copy, rename, create, autosave and the recent list are all re
   assert.match(source, /Autosave/);
   assert.match(source, /Create new layout…/);
   assert.match(source, /Recently used/);
-  // Save is disabled with no current layout, because there is nothing to
-  // overwrite — Make a copy… is the path that creates one.
-  assert.match(source, /<Item onClick=\{onSaveNow\} disabled=\{!current\} cap=\{saveCap\}>/);
+  // R23 S4 (contract changed on purpose): Save is ENABLED with no current
+  // layout — a first save asks for a name and creates one (create-only, so it
+  // can never overwrite another layout). Disabled, a new account's first
+  // reach for "Save layout" found a dead row.
+  assert.match(source, /<Item onClick=\{onSaveNow\} cap=\{saveCap\}>Save layout<\/Item>/);
+  // R23 S4: Download chart data… is a real export now, not tied to a layout.
+  assert.match(source, /<Item onClick=\{onDownload\}>Download chart data…<\/Item>/);
+  assert.doesNotMatch(readCode(MENU), /Share layout/, "no dead share toggle");
   assert.match(source, /<Item onClick=\{current \? onCopy : onCreate\} glyph=\{COPY_GLYPH\}>/);
 
   /*
@@ -154,7 +164,9 @@ test("save, make a copy, rename, create, autosave and the recent list are all re
    * left edge, 2px under the 38px bar, 32px rows. Ours was 288 wide with
    * `right-0`, so it hung 264px to the left of the control that opened it.
    */
-  assert.match(source, /w-\[201px\]/);
+  // R23 S4: 216 rather than the measured 201 so the now-working
+  // "Download chart data…" row is not cut to "Download chart dat…".
+  assert.match(source, /w-\[216px\]/);
   assert.match(source, /tvc-menu--compact absolute left-0 top-full z-40 mt-\[2px\]/);
 
   /*
@@ -265,7 +277,10 @@ test("this wave changed no saved-layout persistence and added no cloud sync", ()
   // revision the previous save returned, one save at a time
   // (tests/dom/revisionConflict.test.tsx).
   assert.match(hook, /layoutStore\.saveLayout\(currentLayoutId, workspaceState, base\)/);
-  assert.match(hook, /layoutStore\.createLayout\(name, workspaceState\)/);
+  // R23 S4: every create from the menu is create-only (a taken name is a 409,
+  // never an overwrite of the layout that has it).
+  assert.match(hook, /layoutStore\.createLayout\(name, workspaceState, \{ createOnly: true \}\)/);
+  assert.doesNotMatch(hook, /layoutStore\.createLayout\(name, workspaceState\)/);
   // The authority is still the same server-side store, and the pane
   // arrangement is still device-local — see the hook's own header.
   assert.match(hook, /the PANE ARRANGEMENT — how many charts and where — is device-local/);
@@ -325,7 +340,12 @@ test("restoring an arrangement degrades rather than throwing", () => {
   // And the writes go through each store's OWN writer, so the stored shape
   // stays that store's business.
   assert.match(helper, /saveStoredNative\(list as never, scope\)/);
-  assert.match(helper, /drawingStore\.set\(symbol, list as Drawing\[\], "layout"\)/);
+  assert.match(helper, /saveStoredPine\(list as never, scope\)/);
+  // R23 S4 (contract changed on purpose): drawings are NOT written back on
+  // open. They belong to the instrument and sync per account; writing a
+  // layout's old snapshot deleted drawings made since in any other layout on
+  // the same instrument, and synced the deletion to every device.
+  assert.doesNotMatch(readCode("lib/layoutWorkspace.ts"), /drawingStore/);
 
   /*
    * The page restores before it applies, and reloads only when the pane record
@@ -345,9 +365,13 @@ test("restoring an arrangement degrades rather than throwing", () => {
   const page = read("app/chart/page.tsx");
   assert.match(page,
     /const panesRestored = how === "open" && restoreLayoutWorkspace\(s\.workspace\);/);
-  assert.match(page, /if \(panesRestored\) window\.location\.reload\(\);/);
+  // R23 S4: and on the way to that reload nothing writes the old arrangement back.
+  assert.match(page, /if \(panesRestored\) \{\s*reloadingRef\.current = true;\s*setReloading\(true\);\s*window\.location\.reload\(\);\s*return;\s*\}/);
 
-  // Capture happens at SAVE time, not in a memo keyed on React state: the
-  // stores change without this component re-rendering.
-  assert.match(page, /get workspace\(\) \{ return captureLayoutWorkspace\(\); \}/);
+  // R23 S4 (contract changed on purpose): captured from the LIVE workspace
+  // whenever the workspace, a pane's studies or the sync choices change, so
+  // an arrangement edit is an unsaved change that autosave writes. Saving at
+  // save time only (a getter) is why arrangement edits never autosaved.
+  assert.match(page, /workspace: captureLayoutWorkspace\(\{ panes: workspace, sync \}\),/);
+  assert.match(page, /\[symbol, interval, bars, strategyKey, params, properties, maLines, workspace, sync, indicatorLists,\s*nativeVersions\]/);
 });

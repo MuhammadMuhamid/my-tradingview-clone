@@ -1,11 +1,10 @@
 "use client";
 import { useEdgeClamp } from "@/lib/useEdgeClamp";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { SYNC_LABELS, type SyncOptions } from "@/lib/paneSync";
 import { TOOL_BUTTON } from "@/components/tv/toolbarChrome";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
-import { PlusGlyph } from "@/components/ui";
 
 /**
  * Which properties the charts in this layout follow from one another.
@@ -28,8 +27,6 @@ import { PlusGlyph } from "@/components/ui";
  * would either do nothing or promise a per-pane isolation the store cannot
  * provide. The footnote says so rather than leaving a conspicuous gap.
  */
-const COMMON_SYNC: ReadonlyArray<keyof SyncOptions> = ["symbol", "crosshair"];
-
 export function SyncMenu({
   value, onChange, disabled = false,
 }: {
@@ -84,14 +81,11 @@ export function SyncMenu({
 
   const activeCount = SYNC_LABELS.filter((o) => value[o.id]).length;
   /*
-   * Symbol and crosshair are what a multi-chart layout is for day to day;
-   * interval, time and date-range sync are real but rare. The rare three sit
-   * under Advanced, opened automatically when one of them is already on so a
-   * switch that is doing something is never out of sight.
+   * R23 S5: all five, flat. Interval, Time and Date range sat behind an
+   * "Advanced" row, so the two time concepts — the ones that most need their
+   * definitions read — were the ones hidden. Five rows fit; a fold saved
+   * nothing but a click.
    */
-  const common = SYNC_LABELS.filter((o) => COMMON_SYNC.includes(o.id));
-  const advanced = SYNC_LABELS.filter((o) => !COMMON_SYNC.includes(o.id));
-  const [showAdvanced, setShowAdvanced] = useState(advanced.some((o) => value[o.id]));
 
   return (
     <div ref={boxRef} className="relative">
@@ -135,7 +129,7 @@ export function SyncMenu({
               Applies to every chart in this layout, not just the focused one.
             </p>
           </div>
-          {[...common, ...(showAdvanced ? advanced : [])].map((o) => {
+          {SYNC_LABELS.map((o) => {
             const on = value[o.id];
             return (
               <button
@@ -180,20 +174,10 @@ export function SyncMenu({
               </button>
             );
           })}
-          {!showAdvanced && (
-            <button
-              type="button"
-              onClick={() => setShowAdvanced(true)}
-              aria-expanded={false}
-              className="tvc-menu-row w-full gap-2 px-2.5 text-left text-[13px] text-ink-muted hover:text-ink"
-            >
-              <PlusGlyph />
-              Advanced — {advanced.map((o) => o.label.toLowerCase()).join(", ")}
-            </button>
-          )}
           <p className="border-t border-border px-3 py-2 text-[11px] leading-tight text-ink-faint">
+            Synced by time, never by bar number: a chart with no bar at that moment shows none.
             Drawings are stored per instrument, so every chart on the same symbol already shares
-            them — there is nothing to switch.
+            them — there is nothing to switch. Saved with the layout.
           </p>
         </div>
       )}

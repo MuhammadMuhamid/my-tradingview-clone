@@ -37,7 +37,10 @@ export type ShortcutAction =
   | "fullscreen" | "replay-toggle" | "bottom-panel"
   | "replay-step-back" | "replay-step-forward" | "replay-play-pause"
   | "reset-view" | "toggle-log" | "toggle-auto"
-  | "go-to-date" | "object-tree" | "watchlist-panel" | "alerts-panel";
+  | "go-to-date" | "object-tree" | "watchlist-panel" | "alerts-panel"
+  | "layout-save" | "layout-copy" | "layout-new" | "layout-rename" | "layout-open"
+  | "layout-download" | "layout-autosave"
+  | "sync-symbol" | "sync-interval" | "sync-crosshair" | "sync-time" | "sync-date-range";
 
 export interface KeyEventLike {
   key: string;
@@ -316,6 +319,24 @@ export const BINDINGS: readonly Binding[] = [
   { action: "object-tree", key: "", chordless: true, label: "Object tree and data window", group: "Workspace" },
   { action: "watchlist-panel", key: "", chordless: true, label: "Watchlist", group: "Workspace" },
   { action: "alerts-panel", key: "", chordless: true, label: "Alerts panel", group: "Workspace" },
+  /*
+   * R23 S4/S5: the saved-layout and sync rows, so the function search reaches
+   * them. Chordless: ⌘S is the saved-layout hook's own key (it works while
+   * typing too, so the browser never opens its Save Page sheet over a chart);
+   * the rest are menu rows the reference gives no chord either.
+   */
+  { action: "layout-save", key: "", chordless: true, label: "Save layout", group: "Workspace" },
+  { action: "layout-copy", key: "", chordless: true, label: "Make a copy of this layout…", group: "Workspace" },
+  { action: "layout-new", key: "", chordless: true, label: "Create new layout…", group: "Workspace" },
+  { action: "layout-rename", key: "", chordless: true, label: "Rename layout…", group: "Workspace" },
+  { action: "layout-open", key: "", chordless: true, label: "Open layout…", group: "Workspace" },
+  { action: "layout-download", key: "", chordless: true, label: "Download chart data…", group: "Workspace" },
+  { action: "layout-autosave", key: "", chordless: true, label: "Layout autosave on / off", group: "Workspace" },
+  { action: "sync-symbol", key: "", chordless: true, label: "Sync symbol across charts", group: "Workspace" },
+  { action: "sync-interval", key: "", chordless: true, label: "Sync interval across charts", group: "Workspace" },
+  { action: "sync-crosshair", key: "", chordless: true, label: "Sync crosshair across charts", group: "Workspace" },
+  { action: "sync-time", key: "", chordless: true, label: "Sync time across charts", group: "Workspace" },
+  { action: "sync-date-range", key: "", chordless: true, label: "Sync date range across charts", group: "Workspace" },
 
   { action: "replay-toggle", key: "b", alt: true, label: "Bar Replay", group: "Replay" },
   { action: "replay-step-back", key: "ArrowLeft", replayOnly: true, label: "Step back", group: "Replay" },
