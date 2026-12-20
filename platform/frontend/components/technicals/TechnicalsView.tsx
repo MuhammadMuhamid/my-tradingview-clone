@@ -174,9 +174,9 @@ function Meter({ score, category }: { score: number | null; category: RatingCate
 function Counts({ sell, neutral, buy, missing }: { sell: number; neutral: number; buy: number; missing: number }) {
   return (
     <dl className="mt-1 grid grid-cols-3 text-center text-[10px] tabular-nums">
-      <div><dt className="text-ink-faint">Sell</dt><dd className="text-ink">{sell}</dd></div>
-      <div><dt className="text-ink-faint">Neutral</dt><dd className="text-ink">{neutral}</dd></div>
-      <div><dt className="text-ink-faint">Buy</dt><dd className="text-ink">{buy}</dd></div>
+      <div className="min-w-0"><dt className="truncate text-[9px] text-ink-faint">Sell</dt><dd className="text-ink">{sell}</dd></div>
+      <div className="min-w-0"><dt className="truncate text-[9px] text-ink-faint" title="Neutral">Neutral</dt><dd className="text-ink">{neutral}</dd></div>
+      <div className="min-w-0"><dt className="truncate text-[9px] text-ink-faint">Buy</dt><dd className="text-ink">{buy}</dd></div>
       {missing > 0 && <div className="col-span-3 text-ink-faint">{missing} without a value yet</div>}
     </dl>
   );

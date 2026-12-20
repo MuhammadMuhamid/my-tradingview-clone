@@ -261,7 +261,10 @@ const periodicProfile: NativeStudyDef = {
     { kind: "number", key: "maxProfiles", title: "Periods profiled (newest)", defval: 10, min: 1, max: MAX_PERIOD_PROFILES, integer: true },
     ...LEFT_PROFILE_INPUTS,
   ],
-  plots: PROFILE_PLOTS,
+  // Off by default: as continuous lines they would join one period's POC to
+  // the next with a riser no profile drew. The profiles show their own POC
+  // and value area; the series stay in the legend and can be switched on.
+  plots: PROFILE_PLOTS.map((p) => ({ ...p, hiddenByDefault: true })),
   precision: null,
   warmup: () => 0,
   // Periods are calendar facts: a window starting mid-period would profile half of it.
