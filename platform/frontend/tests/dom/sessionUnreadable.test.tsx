@@ -27,7 +27,7 @@ import { AppRoute } from "./harness/routing";
 import ShariahPage from "@/app/shariah/page";
 import { Nav } from "@/components/Nav";
 import { SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
-import { PRODUCT_NAME, productMenuLinks, SYSTEM_LINKS } from "@/lib/navigation";
+import { PRODUCT_NAME, productMenuLinks } from "@/lib/navigation";
 import { loadSession, refreshSession, resetSessionForTests, roleOf } from "@/lib/session";
 import { CHART_SESSION_NOTICE, SessionCheckBanner } from "@/components/tv/SessionCheckBanner";
 import { api, ApiError } from "@/lib/api";
@@ -68,7 +68,8 @@ async function openProductMenu(): Promise<HTMLElement> {
  * whole list, whatever the session — nothing is hidden by role and nothing extra appears; what an
  * account cannot use is a control on a page (asserted on Shariah above), never a destination.
  */
-const EVERY_DESTINATION = [...productMenuLinks().map((x) => x.link.href), ...SYSTEM_LINKS.map((l) => l.href)].sort();
+// R23 V1: the account menu's destinations are the top-level list (section tabs live on their pages).
+const EVERY_DESTINATION = productMenuLinks().map((l) => l.href).sort();
 const menuHrefs = (menu: HTMLElement): string[] => within(menu).getAllByRole("menuitem")
   .map((item) => item.getAttribute("href"))
   // The account row (`/profile`) is the account itself, drawn once it is known — not a destination.

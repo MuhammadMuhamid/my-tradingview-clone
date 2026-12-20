@@ -10,6 +10,26 @@ function currentTheme(): ThemeName {
 }
 
 /**
+ * Switch the whole product to `next`: the root's `data-theme` and
+ * `color-scheme`, the stored choice, the browser chrome's `theme-color`, and
+ * the `trading-scene-theme` event every canvas and menu listens to.
+ *
+ * R23 S1: the ONE implementation. `ProductMenu`'s switch row and this button
+ * each carried a copy, both with the ground typed as a literal; the
+ * `theme-color` is now read from `--ts-bg` after the switch, so the browser
+ * chrome follows the token instead of a third copy of it.
+ */
+export function applyTheme(next: ThemeName): void {
+  const root = document.documentElement;
+  root.dataset.theme = next;
+  root.style.colorScheme = next;
+  try { localStorage.setItem(THEME_KEY, next); } catch { /* storage can be disabled */ }
+  const ground = getComputedStyle(root).getPropertyValue("--ts-bg").trim();
+  if (ground) document.querySelector('meta[name="theme-color"]')?.setAttribute("content", ground);
+  window.dispatchEvent(new CustomEvent("trading-scene-theme", { detail: next }));
+}
+
+/**
  * The theme control, wherever the shell keeps its other controls.
  *
  * It used to be `position: fixed` in the bottom-right corner of every page —
@@ -33,13 +53,7 @@ export function ThemeToggle({ className = "", role, withLabel = false }: {
   useEffect(() => setTheme(currentTheme()), []);
   const toggle = () => {
     const next: ThemeName = currentTheme() === "dark" ? "light" : "dark";
-    document.documentElement.dataset.theme = next;
-    document.documentElement.style.colorScheme = next;
-    try { localStorage.setItem(THEME_KEY, next); } catch { /* storage can be disabled */ }
-    document.querySelector('meta[name="theme-color"]')?.setAttribute(
-      "content", next === "dark" ? "#2e2e2e" : "#ebebeb"
-    );
-    window.dispatchEvent(new CustomEvent("trading-scene-theme", { detail: next }));
+    applyTheme(next);
     setTheme(next);
   };
   const next = theme === "dark" ? "Light" : "Dark";

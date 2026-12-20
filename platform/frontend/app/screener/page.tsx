@@ -558,7 +558,7 @@ export default function ScannerPage() {
   if (unavailable) {
     const unconfigured = /not configured/i.test(error);
     return (
-      <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-bg">
+      <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-surface">
         <header className="border-b border-border bg-surface px-3 py-2">
           <div className="flex items-center gap-2">
             <h1 className="text-lg font-semibold text-ink">Market Screener</h1>
@@ -607,7 +607,7 @@ export default function ScannerPage() {
 
   return (
     /* R22-04: on a phone the controls wrap tall, so the page scrolls and the table keeps a usable height (it scrolls sideways). */
-    <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-bg max-sm:overflow-y-auto">
+    <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-surface max-sm:overflow-y-auto">
       <header className="border-b border-border bg-surface px-3 py-2">
         {/*
           R22-04: the controls in the order they are used — WHAT is screened

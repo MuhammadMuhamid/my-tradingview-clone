@@ -16,7 +16,8 @@ import {
 } from "@/lib/drawings";
 import { DEFAULT_VP_RANGE_STYLE } from "@/lib/volumeProfileDrawing";
 import {
-  CHART_FONT, chartInkMuted, chartNegative, chartPositive, chartSurface, readableOn,
+  CHART_FONT, chartInkMuted, chartNegative, chartPositive, chartSurface, FIB_BAND_FILL_ALPHA, MEASURE_FILL_ALPHA,
+  readableOn,
 } from "@/lib/chartTheme";
 import { useAsk } from "@/components/AskDialog";
 import { ColourPalette, DashPicker, FontSizePicker, PopoverButton, WidthPicker } from "@/components/ui";
@@ -2525,7 +2526,7 @@ export function drawOne(
         if (i > 0) {
           const yPrev = a.y + (b.y - a.y) * FIB_LEVELS[i - 1]!;
           fillAlpha(() => ctx.fillRect(x1, Math.min(y, yPrev), x2 - x1, Math.abs(y - yPrev)),
-            i % 2 ? 0.07 : 0.03);
+            FIB_BAND_FILL_ALPHA[i % 2 ? 0 : 1]);
         }
         line({ x: x1, y }, { x: x2, y });
         ctx.fillStyle = color;
@@ -2559,7 +2560,7 @@ export function drawOne(
       const up = dp >= 0;
       const tone = up ? chartPositive() : chartNegative();
       ctx.strokeStyle = tone; ctx.fillStyle = tone;
-      fillAlpha(() => ctx.fillRect(x, y, rw, rh), 0.14);
+      fillAlpha(() => ctx.fillRect(x, y, rw, rh), MEASURE_FILL_ALPHA);
       ctx.strokeRect(x, y, rw, rh);
       if (d.tool !== "daterange") line({ x: a.x, y: a.y }, { x: a.x, y: b.y });
       const secs = Math.abs(d.points[1]!.time - d.points[0]!.time);

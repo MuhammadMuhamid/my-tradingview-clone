@@ -18,7 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fmtDate, fmtDateTime } from "../lib/format";
 import { TRADE_LABEL_LIMIT, tradeMarkerCount } from "../components/CandleChart";
-import { allNavLinks, productMenuLinks, SYSTEM_LINKS } from "../lib/navigation";
+import { allNavLinks, PRIMARY_LINKS, productMenuLinks, SECTION_TABS, sectionTabsFor, SYSTEM_LINKS } from "../lib/navigation";
 import type { Trade } from "../lib/types";
 
 const ROOT = path.join(__dirname, "..");
@@ -234,9 +234,10 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
    * string again fails rather than passes.
    */
   const ui = read("components/ui.tsx");
-  assert.match(ui, /width === "narrow" \? "max-w-\[1100px\]" : "max-w-\[1400px\]"/,
+  // R23 V1/D3: bounded but LEFT-aligned at the rail (no centring margin at 2048px), 1680 wide.
+  assert.match(ui, /width === "narrow" \? "max-w-\[1100px\]" : "max-w-\[1680px\]"/,
     "the shell's own width, which is what the constraint actually is");
-  assert.match(ui, /ts-app mx-auto w-full \$\{max\} space-y-5 px-4 py-5 sm:px-6/);
+  assert.match(ui, /ts-app w-full \$\{max\} space-y-5 px-4 py-5 sm:px-6/);
 
   // RES-01: both roots render through one `Shell`, which is `PageShell` when standalone (/optimizers)
   // and a plain stack inside Research → Results, where the page's own PageShell bounds it.
@@ -330,27 +331,39 @@ test("Research names where recipes and computers live, and hard-codes no Researc
 });
 
 test("the not-found page and the chart's product menu offer every destination the nav has", () => {
-  // The not-found page renders `allNavLinks()`. The chart workspace,
-  // which has no header bar at all after FC2-H3 and is also the manifest's
-  // start_url, reaches the same set through `productMenuLinks()` plus
-  // `SYSTEM_LINKS` — the split exists only so section tabs can be indented
-  // under their destination. What may never happen is a destination existing
-  // in one list and not the other, so that is asserted as set equality rather
-  // than by grepping for a call.
+  // The not-found page renders `allNavLinks()`. The chart workspace, which has
+  // no header bar at all after FC2-H3 and is also the manifest's start_url,
+  // reaches the product through its account menu.
+  //
+  // R23 V1 (owner): that menu offers the TOP-LEVEL destinations only — the
+  // R20-10 groups repeated every Trading and Research tab in a page-height
+  // popover. So what is asserted now is the reachability that grouping was
+  // protecting: the menu offers exactly the primary and system destinations,
+  // and every other destination (a section tab) is a tab of a destination the
+  // menu offers — on that page's header strip, or the Research page's own tabs.
   // OWNER17:LANE-D superseded "it filters that list by role, like the menu (UX-01, Fable U-03)": one
   // personal account type, so neither list is role-filtered (`linksFor` is gone) — no page is another tier's.
   assert.match(read("app/not-found.tsx"), /\{allNavLinks\(\)\.map\(/);
   const menu = read("components/tv/ProductMenu.tsx");
-  assert.match(menu, /productMenuLinks\(\)\.map/);
-  assert.match(menu, /\{SYSTEM_LINKS\.map\(/);
+  assert.match(menu, /productMenuLinks\(\)\.filter\(\(link\) => link\.href !== MANUAL_HREF\)\.map/);
+  assert.match(menu, /productMenuLinks\(\)\.filter\(\(link\) => link\.href === MANUAL_HREF\)\.map/);
   for (const file of ["app/not-found.tsx", "components/tv/ProductMenu.tsx", "components/Nav.tsx", "components/PageFrame.tsx"]) {
     assert.doesNotMatch(read(file), /linksFor|ADMIN_ONLY_HREFS|useIsAdmin/, `${file} filters destinations by role again`);
   }
-  assert.deepEqual(
-    [...productMenuLinks().map((e) => e.link.href), ...SYSTEM_LINKS.map((l) => l.href)].sort(),
-    allNavLinks().map((l) => l.href).sort(),
-    "the chart's only navigation must offer exactly what the header offers"
-  );
+  const menuHrefs = productMenuLinks().map((l) => l.href);
+  assert.deepEqual([...menuHrefs].sort(), [...PRIMARY_LINKS, ...SYSTEM_LINKS].map((l) => l.href).sort(),
+    "the account menu offers every top-level destination, once");
+  for (const link of allNavLinks()) {
+    if (menuHrefs.includes(link.href)) continue;
+    const parent = Object.entries(SECTION_TABS).find(([, tabs]) => tabs.some((t) => t.href === link.href))?.[0];
+    assert.ok(parent && menuHrefs.includes(parent),
+      `${link.href} is neither in the account menu nor a tab of a destination it offers`);
+  }
+  // …and each section's tabs are drawn where that section is opened.
+  assert.deepEqual(sectionTabsFor("/trading")?.map((t) => t.href), SECTION_TABS["/trading"]!.map((t) => t.href));
+  assert.deepEqual(sectionTabsFor("/stress")?.map((t) => t.href), SECTION_TABS["/research"]!.map((t) => t.href));
+  assert.match(read("components/research/ResearchTabs.tsx"), /optimize|results|computers/i,
+    "the Research page draws its own task tabs");
 
   const links = allNavLinks().map((l) => l.href);
   // UX-03: /optimizers left this list on purpose. It is an alias of Research →

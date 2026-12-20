@@ -584,16 +584,22 @@ test("RAIL — every cell names itself in the product's chrome, not the OS toolt
   const css = read("app/globals.css");
   const dark = css.slice(css.indexOf(":root {"), css.indexOf(':root[data-theme="light"]'));
   const light = css.slice(css.indexOf(':root[data-theme="light"]'));
-  assert.match(dark, /--ts-tooltip-bg: #3d3d3d;/);
-  assert.match(light, /--ts-tooltip-bg: #2e2e2e;/);
-
   /*
-   * R2c-08: the LIGHT rail's hairline is #ebebeb (sampled 235 on
-   * `tv-rail-trend-flyout-light` at y=358), not the #d1d1d1 (209) a mirror of
-   * the dark value's contrast produced.
+   * R23 S1: the values are Trading Scene's own cool neutrals now; the
+   * measured RELATIONSHIPS stay pinned. The pill is a dark ground in BOTH
+   * themes (its ink is white in both), and the LIGHT rail's hairline is a
+   * pale divider on white — R2c-08 sampled the reference at 235 — not the
+   * heavy rule (209) a mirror of the dark value's contrast produced.
    */
-  assert.match(light, /--ts-rail-separator: #ebebeb;/);
-  assert.doesNotMatch(light, /--ts-rail-separator: #d1d1d1;/);
+  const lum = (block: string, token: string): number => {
+    const m = new RegExp(`${token}: #([0-9a-f]{6});`).exec(block);
+    assert.ok(m, `${token} is declared as a six-digit colour`);
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16));
+    return (0.2126 * r! + 0.7152 * g! + 0.0722 * b!) / 255;
+  };
+  assert.ok(lum(dark, "--ts-tooltip-bg") < 0.3 && lum(light, "--ts-tooltip-bg") < 0.3,
+    "the tooltip pill is a dark ground under white ink in both themes");
+  assert.ok(lum(light, "--ts-rail-separator") > 0.85, "the light rail hairline is a pale divider");
 });
 
 test("RAIL — a flyout is clamped to the viewport and scrolls only when it cannot fit", () => {

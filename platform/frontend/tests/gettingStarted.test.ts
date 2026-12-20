@@ -23,7 +23,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { describeStreamState, MARKET_STREAM_ORIGINS, type StreamState } from "../lib/marketStream";
-import { allNavLinks, SYSTEM_LINKS } from "../lib/navigation";
+import { allNavLinks, productMenuLinks, SYSTEM_LINKS } from "../lib/navigation";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -65,7 +65,7 @@ test("the route exists, has an h1, and is a static server component", () => {
   const ui = read("components/ui.tsx")
     .replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
   assert.match(ui,
-    /export function PageHeader[\s\S]{0,700}?<h1 className="text-\[24px\] font-semibold leading-tight tracking-tight text-ink">\{title\}<\/h1>/,
+    /export function PageHeader[\s\S]{0,700}?<h1 className="text-\[20px\] font-semibold leading-tight tracking-tight text-ink">\{title\}<\/h1>/,
     "…and PageHeader is what turns that title into the heading");
   assert.match(page, /title: "Manual · Trading Scene"/, "the document title must carry the same name");
 
@@ -87,8 +87,11 @@ test("it is reachable from permanent navigation, and forces itself on nobody", (
   // menu IS the site navigation there, at every width. It renders the shared
   // system list, which is where the manual lives.
   // OWNER17:LANE-D: no role filter (`linksFor` is gone) — every account gets the whole list.
-  assert.match(read("components/tv/ProductMenu.tsx"), /\{SYSTEM_LINKS\.map\(/,
-    "the chart's product menu must render the shared system list");
+  // R23 V1: the menu renders the top-level list, whose last entry is the Manual,
+  // as its help row (`MANUAL_HREF`).
+  assert.match(read("components/tv/ProductMenu.tsx"), /productMenuLinks\(\)\.filter\(\(link\) => link\.href === MANUAL_HREF\)\.map\(/,
+    "the chart's product menu must render the Manual row");
+  assert.ok(productMenuLinks().some((l) => l.href === "/getting-started"));
   assert.ok(SYSTEM_LINKS.some((l) => l.href === "/getting-started"),
     "the chart's product menu must offer Getting started");
   assert.ok(allNavLinks().some((l) => l.href === "/getting-started"));

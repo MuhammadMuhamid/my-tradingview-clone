@@ -32,7 +32,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { contrast, mixToward, readableOn } from "../lib/chartTheme";
+import { CHART_TEXT_STRONG, contrast, mixToward, readableOn } from "../lib/chartTheme";
 
 const ROOT = path.join(__dirname, "..");
 const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), "utf8");
@@ -196,8 +196,9 @@ test("A LABEL CHIP CHOOSES ITS INK BY MEASURING, NOT BY GUESSING", () => {
   assert.equal(readableOn("#000000"), "#ffffff");
   // `#abc` and `#aabbcc` are the same colour, and both reach this function.
   assert.equal(readableOn("#fff"), readableOn("#ffffff"));
-  // A colour it cannot read must not come back as black on a dark chip.
-  assert.equal(readableOn("rgba(0,0,0,0)"), "#dbdbdb");
+  // A colour it cannot read must not come back as black on a dark chip: it is
+  // the canvas's strong ink (R23 S1: the dark `--ts-ink`, whatever its value).
+  assert.equal(readableOn("rgba(0,0,0,0)"), CHART_TEXT_STRONG);
 
   /*
    * And it never picks the worse of the two — asserted over the whole ramp

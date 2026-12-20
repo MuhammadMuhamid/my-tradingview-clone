@@ -606,8 +606,10 @@ test("CONTRACT — the product entry is a rail cell, and its menu is the row gra
    */
   assert.doesNotMatch(menu, /-right-0\.5 -top-0\.5 h-2\.5 w-2\.5 rounded-full/,
     "the account cell carries a numeric badge or nothing — never a bare dot");
-  assert.match(menu, /note=\{l\.href === HELP_HREF && firstRun \? "Start here" : undefined\}/,
+  // R23 V1: the Manual is the menu's help row (`MANUAL_HREF`), and keeps the nudge.
+  assert.match(menu, /note=\{firstRun \? "Start here" : undefined\}/,
     "the unread manual keeps the nudge the reference gives it");
+  assert.match(menu, /link\.href === MANUAL_HREF\)\.map/, "…on the Manual's own row");
   /*
    * R1c-10: and the brand row has no dot either. Same finding, other end of
    * the same control — an amber health mark at x≈297 in every 1440 capture.
@@ -1419,10 +1421,22 @@ test("CONTRACT — the light theme's watchlist neutrals are measured, not mirror
       assert.match(block, new RegExp(`${token}:`), `${theme} must declare ${token}`);
     }
   }
-  assert.match(blocks[2]!, /--ts-line-soft:\s*#f2f2f2/,
-    "the light reference separates rows with rgb(242,242,242)");
-  assert.match(blocks[2]!, /--ts-ring:\s*#2e2e2e/,
-    "the light reference rings the selected row in rgb(46,46,46)");
+  /*
+   * R23 S1 moved the values off the reference's measured greys onto Trading
+   * Scene's own cool neutrals; what R7b-13 measured is a RELATIONSHIP, and
+   * that is what stays pinned: on white the row separator is SOFTER than the
+   * ordinary line (not a heavier mirrored rule), and the selected ring is a
+   * near-ink dark, not a faint grey that disappears.
+   */
+  const hex = (block: string, token: string): number[] => {
+    const m = new RegExp(`${token}:\\s*#([0-9a-f]{6})`, "i").exec(block);
+    assert.ok(m, `${token} is a six-digit colour`);
+    return [0, 2, 4].map((i) => parseInt(m![1]!.slice(i, i + 2), 16));
+  };
+  const lum = (c: number[]): number => (0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!) / 255;
+  assert.ok(lum(hex(blocks[2]!, "--ts-line-soft")) > lum(hex(blocks[2]!, "--ts-line")),
+    "the light row separator is softer than the light line");
+  assert.ok(lum(hex(blocks[2]!, "--ts-ring")) < 0.25, "the light selected ring is near-ink");
   assert.match(blocks[1]!, /--ts-news-tint:\s*rgba\(179, 136, 255, 0\.20\)/);
   assert.match(blocks[2]!, /--ts-news-tint:\s*rgba\(69, 39, 160, 0\.13\)/);
   assert.match(WATCHLIST, /var\(--ts-line-soft\)/, "the row's separator reads the token");

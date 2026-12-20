@@ -73,9 +73,11 @@ test("/stress lights Stress only, and every tab explains itself on hover", async
   assert.equal(strip().querySelector("a[href='/research?tab=optimize']")?.textContent, "Optimize");
   fireEvent.click(screen.getByRole("button", { name: /go to another part of the application/ }));
   await settle();
-  const rows = [...document.querySelectorAll('a[role="menuitem"][data-nested="true"]')].map((a) => a.getAttribute("href"));
-  assert.deepEqual(rows.filter((h) => h?.startsWith("/research") || h === "/stress"),
-    // R20-10: Research is a group whose first row is its own page (Backtest).
+  // R23 V1: the account menu offers Research once — current here — and the five tasks are this strip's.
+  const rows = [...document.querySelectorAll('a[role="menuitem"]')].map((a) => a.getAttribute("href"));
+  assert.deepEqual(rows.filter((h) => h?.startsWith("/research") || h === "/stress"), ["/research"]);
+  assert.equal(document.querySelector('a[role="menuitem"][href="/research"]')?.getAttribute("aria-current"), "page");
+  assert.deepEqual(tabs().map((a) => a.getAttribute("href")),
     ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 

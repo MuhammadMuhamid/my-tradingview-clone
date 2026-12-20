@@ -2,7 +2,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { useStreamSummary } from "@/lib/navStatus";
 import { allNavLinks, isTabCurrent, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
@@ -102,7 +101,6 @@ export function Nav() {
         )}
       </nav>
       <div className="flex shrink-0 items-center gap-1 pr-2">
-        <LiveDataChip />
         <ThemeToggle className="tvc-control hidden h-[30px] w-[30px] shrink-0 items-center justify-center text-ink sm:flex" />
         <Link
           href={HELP_HREF}
@@ -120,20 +118,5 @@ export function Nav() {
         </Link>
       </div>
     </header>
-  );
-}
-
-function LiveDataChip() {
-  const stream = useStreamSummary();
-  if (!stream) return null;
-  return (
-    <span
-      role="status"
-      title={stream.detail}
-      className="mr-1 hidden items-center gap-1.5 text-[12px] text-ink-muted md:flex"
-    >
-      <span aria-hidden="true" className={`inline-block h-1.5 w-1.5 rounded-full ${stream.dot}`} />
-      {stream.label}
-    </span>
   );
 }
