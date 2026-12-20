@@ -176,7 +176,7 @@ test("X5: a futures BUY is refused as an excluded derivative; FX keeps its unres
   try {
     const res = await app.inject({ method: "POST", url: "/api/traditional-execution/v1/orders", payload: {
       deploymentId: "00000000-0000-4000-8000-000000000050", dedupeKey: "traditional:fixture:CLX:1788966000000",
-      barTime: 1_788_966_000_000, canonicalInstrumentId: DATED, side: "BUY", quantity: "1", orderType: "MARKET" } });
+      barTime: 1_788_966_000_000, canonicalInstrumentId: DATED, side: "BUY", positionEffect: "OPEN_LONG", quantity: "1", orderType: "MARKET" } });
     assert.equal(res.statusCode, 403, res.body);
     assert.match(res.json().error, /automatically excluded from new exposure by instrument type/);
     assert.equal(res.json().shariah.effectiveStatus, "EXCLUDED");

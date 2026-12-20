@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
+import { createHash } from "node:crypto";
+import { canonicalJson } from "../src/manualTrading/client";
 import { config } from "../src/config";
 import { marketCatalogRoutesFor } from "../src/api/routes/marketCatalog";
 import { traditionalExecutionRoutes } from "../src/api/routes/traditionalExecution";
@@ -213,7 +215,7 @@ const pending = { id: 95, deploymentId: "00000000-0000-4000-8000-000000000050", 
   exitLeg: null, state: "pending" as const, resolvedAt: null, detail: null, emitterId: null,
   createdAt: Date.parse("2026-09-09T15:00:00Z") };
 const baseOrder = { deploymentId: pending.deploymentId, dedupeKey: pending.dedupeKey, barTime: pending.barTime,
-  canonicalInstrumentId: CLX, side: "BUY", quantity: "1", orderType: "LIMIT", limitPrice: "70.25" };
+  canonicalInstrumentId: CLX, side: "BUY", positionEffect: "OPEN_LONG", quantity: "1", orderType: "LIMIT", limitPrice: "70.25" };
 
 test("Platform-to-Bot paper boundary derives futures truth and rejects invalid instruments/sessions pre-Bot", async () => {
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
@@ -229,6 +231,8 @@ test("Platform-to-Bot paper boundary derives futures truth and rejects invalid i
     assert.equal(accepted.statusCode, 200, accepted.body); assert.equal(calls, 1); assert.equal(sent.length, 1);
     assert.equal(sent[0]!.environment, "IBKR_PAPER"); assert.equal(sent[0]!.priceBasis, "EXCHANGE_ORDER");
     assert.deepEqual(sent[0]!.contract, { root: "CL", contractCode: "CLX26", expiry: "2026-10-20", multiplier: 1000, tickSize: 0.01, tickValue: 10 });
+    // R21-X5: the effect travels in the signed body and fixes the direction the order acts on.
+    assert.deepEqual([sent[0]!.side, sent[0]!.positionEffect, sent[0]!.positionDirection], ["BUY", "OPEN_LONG", "LONG"]);
     const index = await app.inject({ method: "POST", url: "/api/traditional-execution/v1/orders", payload: { ...baseOrder,
       canonicalInstrumentId: SPX, dedupeKey: "traditional:fixture:SPX:1788966000000" } });
     assert.equal(index.statusCode, 422); assert.match(index.body, /read-only/);
@@ -260,6 +264,25 @@ test("Platform boundary derives FX side basis and rejects caller/provider assert
     const asserted = await app.inject({ method: "POST", url: "/api/traditional-execution/v1/orders",
       payload: { ...order, priceBasis: "MID" } });
     assert.equal(asserted.statusCode, 400); assert.match(asserted.body, /provider-derived/); assert.equal(calls, 1);
+  } finally { config.traditionalPaperExecutionEnabled = old; await app.close(); }
+});
+
+test("R21-X5: an exit is signed with its effect (CLOSE_LONG keeps direction LONG) and the hash covers it", async () => {
+  const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
+  const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter); const sent: Record<string, unknown>[] = [];
+  const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { registry,
+    now: () => Date.parse("2026-09-09T15:00:00Z"), shariah: { readMode: async () => "enforce" },
+    claimIntent: async () => ({ claimed: true, intent: pending }), resolveIntent: async () => {},
+    botRequest: async (input) => { sent.push(input.body as Record<string, unknown>); return {}; } }));
+  try {
+    const order = { ...baseOrder, canonicalInstrumentId: EURUSD, dedupeKey: "traditional:fixture:EURUSD:1788966000001",
+      side: "SELL", positionEffect: "CLOSE_LONG", quantity: "1000", orderType: "MARKET" as const, limitPrice: undefined };
+    const res = await app.inject({ method: "POST", url: "/api/traditional-execution/v1/orders", payload: order });
+    assert.equal(res.statusCode, 200, res.body); assert.equal(sent.length, 1);
+    const { platformIntent, ...command } = sent[0] as { platformIntent: { payloadHash: string } } & Record<string, unknown>;
+    assert.deepEqual([command.side, command.positionEffect, command.positionDirection, command.priceBasis], ["SELL", "CLOSE_LONG", "LONG", "BID"]);
+    assert.equal(platformIntent.payloadHash, createHash("sha256").update(canonicalJson(command)).digest("hex"));
+    assert.equal("shariah" in command, false, "no Shariah block travels on X5");
   } finally { config.traditionalPaperExecutionEnabled = old; await app.close(); }
 });
 

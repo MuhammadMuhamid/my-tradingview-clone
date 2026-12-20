@@ -14,7 +14,18 @@ import {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
-const ALLOWED = new Set(["deploymentId", "dedupeKey", "barTime", "canonicalInstrumentId", "side", "quantity", "orderType", "limitPrice"]);
+const ALLOWED = new Set(["deploymentId", "dedupeKey", "barTime", "canonicalInstrumentId", "side", "positionEffect",
+  "quantity", "orderType", "limitPrice"]);
+/*
+ * X5 order contract v2 (R21-X5, owner decision 5): the caller names the
+ * position effect, with the X4 equities vocabulary. The side must agree with
+ * it; the Shariah gate decides on it (an opening is new exposure, CLOSE_LONG
+ * and COVER_SHORT are exits); and the Bot verifies it against the provider's
+ * position and sends exits reduce-only. A v1 side-only order is refused.
+ */
+const POSITION_EFFECTS = ["OPEN_LONG", "CLOSE_LONG", "OPEN_SHORT", "COVER_SHORT"] as const;
+type PositionEffect = typeof POSITION_EFFECTS[number];
+const SIDE_BY_EFFECT = { OPEN_LONG: "BUY", CLOSE_LONG: "SELL", OPEN_SHORT: "SELL", COVER_SHORT: "BUY" } as const;
 
 const bodyRecord = (value: unknown): Record<string, unknown> => {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new ManualBotError("invalid request body", 400);
@@ -80,6 +91,13 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
     const requested = text(body, "canonicalInstrumentId"); const canonicalId = normalizeCanonicalInstrumentId(requested);
     if (!canonicalId || canonicalId !== requested) throw new ManualBotError("canonicalInstrumentId is invalid", 422);
     const side = text(body, "side"); if (side !== "BUY" && side !== "SELL") throw new ManualBotError("side must be BUY or SELL", 422);
+    if (body.positionEffect === undefined) {
+      throw new ManualBotError("positionEffect is required (OPEN_LONG, CLOSE_LONG, OPEN_SHORT or COVER_SHORT); "
+        + "a side-only X5 order cannot tell opening from closing and is refused", 422);
+    }
+    const positionEffect = text(body, "positionEffect") as PositionEffect;
+    if (!POSITION_EFFECTS.includes(positionEffect)) throw new ManualBotError("positionEffect must be OPEN_LONG, CLOSE_LONG, OPEN_SHORT or COVER_SHORT", 422);
+    if (SIDE_BY_EFFECT[positionEffect] !== side) throw new ManualBotError("side does not match positionEffect", 422);
     const quantity = decimal(body, "quantity")!; const orderType = text(body, "orderType");
     if (orderType !== "MARKET" && orderType !== "LIMIT") throw new ManualBotError("orderType must be MARKET or LIMIT", 422);
     const limitPrice = decimal(body, "limitPrice", true);
@@ -102,50 +120,30 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
     const environment = instrument.fx ? "OANDA_PRACTICE" : "IBKR_PAPER";
     const command = { environment, canonicalInstrumentId: canonicalId, providerId: instrument.listing.providerId,
       providerSymbol: instrument.listing.providerSymbol, instrumentType: instrument.fx ? "FX_PAIR" : "FUTURE",
-      side, positionDirection: side === "BUY" ? "LONG" : "SHORT", quantity, orderType,
+      side, positionEffect, positionDirection: positionEffect.endsWith("LONG") ? "LONG" : "SHORT", quantity, orderType,
       ...(limitPrice ? { limitPrice } : {}), priceBasis: instrument.fx ? (side === "BUY" ? "ASK" : "BID") : "EXCHANGE_ORDER",
       session: { open: true, observedAt: new Date(observedAt).toISOString(), calendarId: instrument.sessions.calendarId },
       contract: instrument.futures ? { root: instrument.futures.root, contractCode: instrument.futures.contractCode,
         expiry: instrument.futures.expiry, multiplier: instrument.futures.multiplier, tickSize: instrument.futures.tickSize,
         tickValue: instrument.futures.tickValue } : undefined };
     /*
-     * X5 routes FX and futures orders and called no gate at all. TS_SHARIAH_V1
-     * makes no finding about either asset class, so while enforcing a new
-     * position is refused here rather than passed through unexamined — which is
-     * what was happening. Reducing is never blocked. Gated before the intent is
-     * claimed, so a refused order consumes no dedupe identity.
+     * Shariah, decided on the position effect (R21-X5; closes REVIEW-R20-09
+     * MEDIUM-1). TS_SHARIAH_V1 makes no finding about FX and excludes futures
+     * by type, so while enforcing any OPENING (long or short) is refused, and
+     * the two exits — CLOSE_LONG (SELL) and COVER_SHORT (BUY to cover) — are
+     * never refused and never even read the mode. Before v2 this route had only
+     * a side: a SELL that opened a short passed, and a BUY that covered a short
+     * was refused. The exit is safe to clear because the Bot checks the effect
+     * against the provider position and sends it REDUCE_ONLY (OANDA), so a
+     * declared exit cannot fill as new exposure. Gated before the intent is
+     * claimed, so a refused order consumes no dedupe identity. No block travels
+     * (see `shariahScopeContract.test.ts`).
      */
-    /*
-     * ── X5 cannot tell opening from closing, and SELL stays ungated ───────
-     *
-     * This route has no `reduceOnly`, no `closePosition` and no
-     * `positionEffect`: it builds `positionDirection` from the wire side
-     * alone. So a SELL here is genuinely ambiguous — it may open a short, and
-     * it may be the only way to flatten a long.
-     *
-     * It was briefly gated on both sides, on the reasoning that every X5 order
-     * opens exposure. That reasoning is wrong at the venue: the Bot submits to
-     * OANDA practice with `positionFill: "DEFAULT"`
-     * (`services/traditionalExecution/adapters.ts`), which on a netted account
-     * reduces the opposing position first — so the offsetting SELL IS how an
-     * X5 long is flattened, whatever this route calls it. Gating it trapped the
-     * operator in the position, which is the one thing `gate.ts` states can
-     * never happen, and the refusal text even promised it could not.
-     *
-     * So the wire side is passed through and SELL is never gated. The known
-     * cost is an asymmetry: while enforcing, a BUY is refused and a genuinely
-     * NEW short is not. That is the lesser wrong. Never trapping someone in a
-     * position outranks refusing every way into one, and this channel is
-     * practice/paper only and off by default.
-     *
-     * The real repair is a `positionEffect` on X5, as `equityExecution.ts` and
-     * `derivativeExecution.ts` both have — it needs the Bot's schema to accept
-     * the field too, so it is recorded for the owner rather than done here.
-     */
+    const opening = positionEffect === "OPEN_LONG" || positionEffect === "OPEN_SHORT";
     // R20-09: a futures contract is a conventional derivative (excluded by type);
     // an FX pair or metal is a contract whose policy is unresolved.
-    await assertShariahScopeAllowed({ scope: instrument.futures ? "derivative" : "traditional", side,
-      userId: userIdOf(req) }, shariahDeps);
+    await assertShariahScopeAllowed({ scope: instrument.futures ? "derivative" : "traditional",
+      side: opening ? "BUY" : "SELL", userId: userIdOf(req) }, shariahDeps);
     const claim = await claimIntent({ deploymentId, dedupeKey, action: side === "BUY" ? "buy" : "sell", barTime });
     if (!claim.claimed) return reply.code(409).send({ error: "this Platform X5 intent was already attempted; no retry was sent" });
     const platformIntent = { id: `x5_platform_intent_${claim.intent.id}`, dedupeKey,
