@@ -507,10 +507,11 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             // 22px measured on a phone. The tab strip is also the handle
             // that brings a collapsed panel back, so it has to be pressable
             // with a thumb, not only clickable with a pointer.
-            className={`tvc-control flex min-h-[32px] items-center px-2 text-[13px] font-medium ${
+            className={`tvc-control flex min-h-[32px] shrink-0 items-center whitespace-nowrap px-2 text-[13px] font-medium ${
               shown === id && !collapsed ? "text-ink" : "text-ink-muted hover:text-ink"
             }`}
           >
+            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. */}
             {label}
             {/* R23 V4: unsaved work in the editor is marked where the user leaves it. */}
             {id === "pine" && pineDirty && (
@@ -522,10 +523,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           {props.indicatorCount > 0 && (
             <button
               onClick={props.onOpenIndicators}
-              className="flex items-center gap-2 text-[11px] text-ink-faint hover:text-ink"
+              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"} on this chart
+              {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"}<span className="hidden lg:inline"> on this chart</span>
             </button>
           )}
           {/* TVP8: maximize, beside collapse, as the reference pairs them. */}

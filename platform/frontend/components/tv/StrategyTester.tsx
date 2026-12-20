@@ -721,7 +721,7 @@ function TesterState({ running, run, err, name, market, planned, pine }: {
   if (run?.status === "error" || err) {
     return (
       <div role="alert" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="error">
-        <p className="text-sm font-medium text-down">The last run did not finish.</p>
+        <p className="text-sm font-medium text-down">{err ? "This run was not started." : "The last run did not finish."}</p>
         <p className="max-w-[720px] text-xs text-ink-muted" title={err?.detail || run?.error || undefined}>
           {err?.headline ?? run?.error}
         </p>
