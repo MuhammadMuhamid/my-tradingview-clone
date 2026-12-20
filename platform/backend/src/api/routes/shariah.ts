@@ -21,7 +21,7 @@
  * No route here classifies anything. Publication carries the operator's own
  * decision, and the service refuses incomplete ones.
  */
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../../config";
 import * as users from "../../repositories/users";
 import { listExchangeSymbols } from "../../data/binanceRest";
@@ -62,6 +62,12 @@ import { refuseOlderThanRejections, researchSelectedSymbols } from "../../sharia
 import { INSTALLATION_CONTROL_ONLY, userIdOf } from "../../security/requestUser";
 import { adoptLegacyDecisionsWithin } from "../../shariah/legacyAdoption";
 import { adoptCrossVenueFindingsWithin, crossVenueOverview, parseCrossVenueItems } from "../../shariah/crossVenueAdoption";
+import { isEquityMethodology } from "../../shariah/aaoifi";
+import { EquityFactsError } from "../../shariah/equityFacts";
+import {
+  EquityMethodologyError, PROFILES as EQUITY_PROFILES, adoptEquityFacts, evaluateUnder, getEquityMethodology,
+  importEquityFacts, listEquityFacts, listMethodologyChanges, setEquityMethodology,
+} from "../../shariah/equityMethodology";
 import {
   MAX_EXCHANGE_BYTES, ShariahExchangeError, adoptDecisionImport, buildDecisionExport,
   listExportableDecisions, parseAdoptRequest, previewDecisionImport,
@@ -630,6 +636,83 @@ export async function shariahRoutes(
   });
 
   /*
+   * R20-08 (owner decision item 6): the account's personal stock-screening
+   * methodology and its own equity facts. Every read and write is THIS
+   * account's (`userIdOf`); the same write permission as publishing. Selecting
+   * needs `confirm: true` (the page shows the effect statement first) and
+   * changes nothing else: no decision is re-approved, crypto Mode and
+   * decisions are untouched, nothing is sold.
+   */
+  const equityFailure = (reply: FastifyReply, error: unknown) => {
+    if (error instanceof EquityFactsError) return reply.code(400).send({ error: error.message, problems: error.problems });
+    if (error instanceof EquityMethodologyError) return reply.code(error.status).send({ error: error.message });
+    throw error;
+  };
+
+  app.get("/api/shariah/equity-methodology", async (req) => {
+    const userId = userIdOf(req);
+    return {
+      selected: await getEquityMethodology(userId),
+      profiles: Object.values(EQUITY_PROFILES),
+      changes: await listMethodologyChanges(userId),
+    };
+  });
+
+  app.put("/api/shariah/equity-methodology", async (req, reply) => {
+    const operator = await accountActorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
+    const body = (req.body ?? {}) as { methodology?: unknown; confirm?: unknown };
+    if (body.methodology !== null && !isEquityMethodology(body.methodology)) {
+      return reply.code(400).send({ error: "methodology must be AAOIFI_SS21_TS1 or null (none)" });
+    }
+    if (body.confirm !== true) {
+      return reply.code(400).send({ error: "changing the stock screening methodology needs confirm: true after reading its effect" });
+    }
+    try {
+      const change = await setEquityMethodology(userIdOf(req), body.methodology, operator.identity);
+      return { selected: change.to, previous: change.from };
+    } catch (error) {
+      return equityFailure(reply, error);
+    }
+  });
+
+  app.get("/api/shariah/equity-facts", async (req) => {
+    const userId = userIdOf(req);
+    const selected = await getEquityMethodology(userId);
+    const now = new Date();
+    const rows = await listEquityFacts(userId);
+    return {
+      selected,
+      // Each document evaluated under AAOIFI as a PREVIEW (the gate uses only the adopted one, and only once selected).
+      factSets: rows.map((row) => ({ ...row, preview: evaluateUnder("AAOIFI_SS21_TS1", row.facts, now) })),
+    };
+  });
+
+  app.post("/api/shariah/equity-facts/import", async (req, reply) => {
+    const operator = await accountActorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
+    const body = (req.body ?? {}) as { facts?: unknown; sourceLabel?: unknown };
+    try {
+      const row = await importEquityFacts(userIdOf(req), body.facts, operator.identity,
+        typeof body.sourceLabel === "string" ? body.sourceLabel : null);
+      return { factSet: { ...row, preview: evaluateUnder("AAOIFI_SS21_TS1", row.facts) } };
+    } catch (error) {
+      return equityFailure(reply, error);
+    }
+  });
+
+  app.post("/api/shariah/equity-facts/:factSetId/adopt", async (req, reply) => {
+    const operator = await accountActorOf(req);
+    if (!("identity" in operator)) return reply.code(operator.status).send({ code: operator.code, error: operator.error });
+    try {
+      const row = await adoptEquityFacts(userIdOf(req), (req.params as { factSetId: string }).factSetId, operator.identity);
+      return { factSet: { ...row, preview: evaluateUnder("AAOIFI_SS21_TS1", row.facts) } };
+    } catch (error) {
+      return equityFailure(reply, error);
+    }
+  });
+
+  /*
    * OWNER17 SH-01 B2: share completed decisions between accounts.
    *
    * Export reads only this account's own completed decisions. Preview
@@ -1117,6 +1200,8 @@ export async function shariahRoutes(
       sellAllowed: true,
       // R20-09: set when the instrument's type settled the status (no decision was read).
       instrumentRule: decision.instrumentRule,
+      // R20-08: the account's stock methodology and its per-condition evaluation, when it answered.
+      equity: decision.equity ?? null,
     });
     /*
      * OWNER17 SH-01C: many listings in one read (the Screener's rows), each

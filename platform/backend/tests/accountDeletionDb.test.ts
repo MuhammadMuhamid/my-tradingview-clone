@@ -89,6 +89,10 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "shariah_account_modes.user_id": "c",
   // OWNER17:ACCT-B (migration 081): the account's own re-review interval goes with it.
   "shariah_account_review_policies.user_id": "c",
+  // R20-08 (migration 095): the account's stock methodology, its change log and its equity facts go with it.
+  "shariah_account_equity_methodology.user_id": "c",
+  "shariah_equity_methodology_changes.user_id": "c",
+  "shariah_equity_fact_sets.user_id": "c",
   "deployments.owner_user_id": "n",
 };
 
@@ -273,6 +277,12 @@ test("account deletion", async (t) => {
                  INSERT INTO shariah_account_records (user_id, asset_id) SELECT $1, asset_id FROM a`, [full.id]);
     await query("INSERT INTO shariah_account_modes (user_id, mode) VALUES ($1, 'enforce')", [full.id]);
     await query("INSERT INTO shariah_account_review_policies (user_id, review_max_age_days) VALUES ($1, 90)", [full.id]);
+    // R20-08 (095): a selected stock methodology, its change record and one imported (synthetic) fact document.
+    await query("INSERT INTO shariah_account_equity_methodology (user_id, methodology) VALUES ($1, 'AAOIFI_SS21_TS1')", [full.id]);
+    await query(`INSERT INTO shariah_equity_methodology_changes (user_id, from_methodology, to_methodology, changed_by)
+      VALUES ($1, NULL, 'AAOIFI_SS21_TS1', 'fixture')`, [full.id]);
+    await query(`INSERT INTO shariah_equity_fact_sets (user_id, instrument_id, schema_version, facts, facts_sha256, imported_by)
+      VALUES ($1, 'instrument:v1:NASDAQ:stock:FIXT:USD:USD:cash', 'TS_EQUITY_FACTS_V1', '{}'::jsonb, repeat('0', 64), 'fixture')`, [full.id]);
     // R20-02 (091): the account's own Screener list choice and view.
     await query(`WITH w AS (INSERT INTO watchlists (user_id, name, symbols) VALUES ($1, 'Deletion screener list', '{}') RETURNING id)
       INSERT INTO screener_preferences (user_id, watchlist_id, column_set) SELECT $1, id, 'checklist' FROM w`, [full.id]);

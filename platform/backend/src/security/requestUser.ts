@@ -141,7 +141,9 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["GET", /^\/api\/shariah\//],
   ["POST", /^\/api\/shariah\/assets\/[^/]+\/(evidence|publications)$/],
   ["POST", /^\/api\/shariah\/(legacy\/adopt|exchange\/(preview|adopt)|snapshots|review-results\/(preview|import))$/],
-  ["PUT", /^\/api\/shariah\/(mode|review-policy)$/],
+  ["PUT", /^\/api\/shariah\/(mode|review-policy|equity-methodology)$/],
+  // R20-08: the account's OWN equity facts (import, then explicit adoption).
+  ["POST", /^\/api\/shariah\/equity-facts\/(import|[0-9]{1,18}\/adopt)$/],
   ["POST", /^\/api\/shariah\/research-batches(\/[^/]+\/(results|approve|reject|close))?$/],
   // Packages are retired (§8.4): browsing and joining answer 410 `packages_retired` for EVERY
   // account (routes/packages.ts), so they stay reachable here to get that answer rather than a 403;
