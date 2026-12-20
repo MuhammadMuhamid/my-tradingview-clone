@@ -37,6 +37,8 @@ export function fmtPrice(n: number | null | undefined): string {
  */
 export function magnitudePriceDigits(n: number): number {
   const abs = Math.abs(n);
+  // R23 A4: below a cent, keep four significant digits (0.00001234, not 0.000012).
+  if (abs > 0 && abs < 0.01) return Math.min(10, Math.ceil(-Math.log10(abs) - 1e-9) + 3);
   return abs >= 100 ? 2 : abs >= 1 ? 4 : 6;
 }
 
@@ -83,11 +85,13 @@ export function fmtPriceAt(n: number | null | undefined, digits: number): string
 export function fmtPriceDelta(
   delta: number | null | undefined, reference: number,
   /** A spread is a magnitude, not a movement, so it is shown unsigned. */
-  signed = true
+  signed = true,
+  /** R23 A4: the instrument's digits, when known — the delta is shown to the price's own precision. */
+  fixedDigits?: number,
 ): string {
   if (delta === null || delta === undefined || Number.isNaN(delta)) return "—";
   const abs = Math.abs(reference);
-  const digits = abs >= 100 ? 2 : abs >= 1 ? 4 : 6;
+  const digits = fixedDigits ?? (abs >= 100 ? 2 : abs >= 1 ? 4 : 6);
   const sign = !signed ? "" : delta >= 0 ? "+" : "−";
   return `${sign}${Math.abs(delta).toLocaleString(undefined, {
     minimumFractionDigits: digits, maximumFractionDigits: digits,

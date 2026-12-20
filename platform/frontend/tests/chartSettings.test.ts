@@ -711,7 +711,8 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
     ["dayOfWeekOnLabels", "CandleChart", /tickMarkFormatter: axisTickFormatter\(\s*settings\.dayOfWeekOnLabels, settings\.timeFormat24h, settings\.timeZone\)/],
     ["indicatorLastValue", "CandleChart", /const lastValueVisible = settings\.indicatorLastValue/],
     // R22-02: the lines read the instrument's own quote feed (`useChartQuote`), canonical markets included.
-    ["bidAskLines", "CandleChart", /enabled: quoteFeed && \(settings\.bidAskLines === "line" \|\| showBidAsk\)/],
+    // R23 A3: and while Buy/Sell are on, since those are quote controls now.
+    ["bidAskLines", "CandleChart", /enabled: quoteFeed && \(settings\.bidAskLines === "line" \|\| showBidAsk \|\| tradeSide !== undefined\)/],
     ["statusBuySell", "CandleChart", /settings\.showStatusLine && settings\.statusBuySell \? market\?\.onTradeSide : undefined/],
     ["bidColor", "CandleChart", /price: bookQuote\.bid, color: settings\.bidColor/],
     ["askColor", "CandleChart", /price: bookQuote\.ask, color: settings\.askColor/],
@@ -733,7 +734,7 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
     ["statusTitle", "CandleChart", /settings\.statusTitle === "symbol" \? displayTicker\(symbol\)/],
     // R3b-24: the mark before the name, and the dot after the venue.
     ["statusLogo", "CandleChart", /settings\.showStatusLine && settings\.statusSymbol && settings\.statusLogo && \(\s*<InstrumentLogo symbol=\{symbol\} \/>\s*\)/],
-    ["statusMarketStatus", "CandleChart", /settings\.statusSymbol && settings\.statusMarketStatus\s*\n?\s*&& marketOpen\(symbol\) === true/],
+    ["statusMarketStatus", "CandleChart", /settings\.statusSymbol && settings\.statusMarketStatus && \(\(\) => \{[\s\S]{0,200}marketStatus !== undefined \? marketStatus : marketOpen\(symbol\) === true/],
     // R3b-25: the plate behind the legend's text runs.
     ["statusLegendBackground", "CandleChart", /const legendPlate = settings\.statusLegendBackground/],
     ["statusLegendBackgroundOpacity", "CandleChart", /\$\{settings\.statusLegendBackgroundOpacity \/ 100\}/],
@@ -754,7 +755,7 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
    * move is not drawn there.
    */
   // SL-2: the pane's own legend is the identity the chart shows when it has one.
-  assert.match(pane, /titleForm=\{\(pane\.chartSettings\?\.statusTitle\) === "symbol" \? "symbol" : "ticker"\}/);
+  assert.match(pane, /titleForm=\{pane\.chartSettings\?\.statusTitle === "symbol" \|\| pane\.chartSettings\?\.statusTitle === "description"/);
   /*
    * R3b-25: `symbol` is the TICKER form now (`BTCUSDT`), not the qualified
    * `BINANCE:BTC/USDT · SPOT` — which is not one of the reference's three

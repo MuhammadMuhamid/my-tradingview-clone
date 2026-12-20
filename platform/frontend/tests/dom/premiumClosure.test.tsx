@@ -71,7 +71,9 @@ test("the pattern overlays are one right-click away, and the menu reads their st
   assert.equal(checkedRow("Candlestick patterns"), "true", "the row must read the overlay's state back");
   await chooseMenuItem("Chart patterns");
   await settle();
-  assert.ok(screen.getByText(/^Chart patterns · \d+/),
+  // R23 A6: the chip reads "Chart patterns" (a count only for what is drawn).
+  assert.ok([...document.querySelectorAll("details > summary")]
+    .some((el) => /^Chart patterns( · \d+)?$/.test(el.firstElementChild?.textContent ?? "")),
     "choosing the row must mount the classical overlay's own controls on the pane");
 });
 

@@ -239,3 +239,24 @@ test("THE PALETTE IS REACHABLE, AND REACHES THE SAME HANDLERS AS EVERYTHING ELSE
     "the palette needs a keyboard route or it is only a button");
   assert.match(page, /case "command-palette": setPaletteOpen\(true\)/);
 });
+
+test("R23 S3: sections — each group once; favourites first on an empty query; best group first on a search", async () => {
+  const { buildCommands, rankCommands, sectionCommands } = await import("../lib/commandPalette");
+  const { GROUPS } = await import("../components/tv/DrawingToolbar");
+  const all = buildCommands(GROUPS, true, { replayActive: false, drawingSelected: false },
+    [{ href: "/screener", label: "Screener" }]);
+  const favs = ["action:fullscreen", "drawing:ray"];
+  const blank = sectionCommands(rankCommands(all, "", favs), "", favs);
+  assert.equal(blank[0]!.group, "Favourites");
+  assert.deepEqual(blank[0]!.rows.map((r) => r.id), favs, "in the order they were starred");
+  const search = sectionCommands(rankCommands(all, "r"), "r");
+  const names = search.map((s) => s.group);
+  assert.equal(new Set(names).size, names.length, "no heading twice");
+  const multi = sectionCommands(rankCommands(all, "horiz ray"), "horiz ray");
+  assert.equal(multi[0]!.rows[0]!.id, "drawing:hray");
+  const page = sectionCommands(rankCommands(all, "screener"), "screener");
+  assert.ok(page.some((s) => s.group === "Pages" && s.rows[0]!.id === "navigate:/screener"));
+  const hline = all.find((c) => c.id === "drawing:hline")!;
+  assert.equal(hline.shortcut, "⌥H", "the keyboard table's chord, though the action is named tool:horizontal");
+  assert.equal(hline.icon, "hline");
+});

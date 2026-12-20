@@ -85,7 +85,8 @@ export function BidAskReadout({ quote, reason = null, format, now: fixedNow }: {
       <span className="text-ink">Bid</span> <span className="text-down">{format(quote.bid)}</span>
       {spread && <span className="text-ink-faint"> · {format(spread.absolute)} · </span>}
       {!spread && " "}
-      <span className="text-ink">Ask</span> <span className="text-up">{format(quote.ask)}</span>
+      {/* accent-is-meaning: the ask is the BUY side's price, in the buy action's colour */}
+      <span className="text-ink">Ask</span> <span className="text-accent">{format(quote.ask)}</span>
       {stale && <span data-quote-age className="text-warn"> · {ageWords(quoteAgeSeconds(quote, now))}</span>}
     </span>
   );
@@ -93,13 +94,35 @@ export function BidAskReadout({ quote, reason = null, format, now: fixedNow }: {
 
 const SIDE_LABEL: Record<TradeSide, string> = { BUY: "Buy", SELL: "Sell" };
 
+/**
+ * The trading mode, said once and the same way the ticket says it (R23 A3):
+ * an outlined badge in the warning ink for anything that is not view-only, so
+ * it cannot be mistaken for a price or for a live account.
+ */
+export function TradeModeBadge({ mode, title }: { mode: string; title: string }) {
+  const viewOnly = mode === "View only";
+  return (
+    <span data-trade-mode title={title}
+      className={`pointer-events-auto shrink-0 rounded-sm border px-1 text-[10px] font-semibold uppercase leading-[14px]
+        tracking-wide ${viewOnly ? "border-border text-ink-faint" : "border-warn/50 text-warn"}`}>{mode}</span>
+  );
+}
+
+/**
+ * R23 A3: Sell and Buy as compact QUOTE controls — each carries its side of
+ * the current book (Sell at the bid, Buy at the ask) with the spread between,
+ * whenever a current quote exists; SELL in the sell red, BUY in the action
+ * blue, never the candle colours. Without a current quote the buttons say
+ * only their side, and the reason (or the stale quote with its age) is beside
+ * them. Clicking opens the existing ticket; nothing is ever submitted here.
+ */
 export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reason = null, showQuote, format, now: fixedNow }: {
   symbol: string;
   onSide: (symbol: string, side: TradeSide) => void;
   botMode?: string | null;
   quote: ChartQuote | null;
   reason?: string | null;
-  /** The Status line's `Bid and ask` is on: the prices ride on the two sides. */
+  /** This market has a quote feed: the buttons carry its prices when they are current. */
   showQuote: boolean;
   format: (price: number) => string;
   now?: number;
@@ -118,17 +141,21 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
       : `Execution Bot manual ticket (paper/testnet accounts only${botMode ? `; the Bot is in ${botMode.toLowerCase()}` : ""}).`;
   const side = (s: TradeSide) => {
     const price = live ? (s === "BUY" ? live.ask : live.bid) : null;
+    // accent-is-meaning: BUY's action colour (R23 A3), not a selection state
+    const tone = s === "BUY"
+      ? "border-accent/60 bg-accent/10 text-accent enabled:hover:bg-accent/20"
+      : "border-down/60 bg-down/10 text-down enabled:hover:bg-down/20";
     return (
       <button type="button" data-trade-side={s} disabled={view}
         onClick={() => onSide(symbol, s)}
         title={view ? `${route.reason} Nothing can be ordered here.`
-          : `Open the order ticket for ${ticker} with ${SIDE_LABEL[s]} selected. Nothing is sent until you place the order there.`}
-        aria-label={`${SIDE_LABEL[s]} ${ticker}${view ? " (view only)" : ""}`}
-        className={`pointer-events-auto flex h-5 items-center gap-1 rounded-sm border bg-surface/75 px-1.5 text-[11px] font-semibold leading-none
-          tabular transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${s === "BUY"
-            ? "border-up/50 text-up enabled:hover:bg-up/15" : "border-down/50 text-down enabled:hover:bg-down/15"}`}>
-        <span>{SIDE_LABEL[s]}</span>
-        {price !== null && <span data-trade-price className="font-normal">{format(price)}</span>}
+          : `Open the order ticket for ${ticker} with ${SIDE_LABEL[s]} selected${price !== null
+            ? ` (${s === "BUY" ? "ask" : "bid"} ${format(price)})` : ""}. Nothing is sent until you place the order there.`}
+        aria-label={`${SIDE_LABEL[s]} ${ticker}${price !== null ? ` at ${format(price)}` : ""}${view ? " (view only)" : ""}`}
+        className={`pointer-events-auto flex h-[22px] items-center gap-1.5 rounded-sm border px-1.5 leading-none tabular
+          transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${s === "BUY" ? "flex-row-reverse" : ""} ${tone}`}>
+        <span className="text-[10px] font-semibold uppercase tracking-wide">{SIDE_LABEL[s]}</span>
+        {price !== null && <span data-trade-price className="text-[12px] font-medium">{format(price)}</span>}
       </button>
     );
   };
@@ -137,12 +164,12 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
       className="flex max-w-full items-center gap-1 whitespace-nowrap">
       {side("SELL")}
       {spread && live && (
-        <span data-trade-spread className="text-[11px] tabular text-ink-faint" title={quoteTitle(live, now, false)}>
+        <span data-trade-spread className="min-w-[2ch] text-center text-[11px] tabular text-ink-muted"
+          title={`Spread ${format(spread.absolute)}. ${quoteTitle(live, now, false)}`}>
           {format(spread.absolute)}</span>
       )}
       {side("BUY")}
-      <span data-trade-mode title={modeTitle}
-        className="pointer-events-auto text-[10px] font-medium uppercase tracking-wide text-ink-faint">{mode}</span>
+      <TradeModeBadge mode={mode} title={modeTitle} />
       {showQuote && !live && <BidAskReadout quote={quote} reason={reason} format={format} now={now} />}
     </div>
   );

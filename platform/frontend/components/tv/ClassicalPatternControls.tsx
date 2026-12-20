@@ -5,7 +5,7 @@ import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
-import { PATTERN_VIEW_LABEL, type PatternTally } from "@/lib/patternPresentation";
+import { patternCountsText, type PatternTally } from "@/lib/patternPresentation";
 import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
 import { Checkbox } from "@/components/ui";
 
@@ -49,22 +49,29 @@ export function ClassicalPatternControls(props: {
    * nothing found it says so in two words and steps back (no shadow, muted).
    */
   const empty = !props.result.loading && !props.result.error && counts.total === 0;
+  const countsText = patternCountsText({ total: counts.total, shown: props.shown ?? 0,
+    view: props.overlay.view, awaiting: counts.awaiting });
   return (
     <details ref={detailsRef} name="chart-pattern-controls" data-pattern-dock-empty={empty ? "" : undefined}
       className={`fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh]
         overflow-auto rounded-md border border-border bg-surface text-base text-ink shadow-2xl
         sm:static sm:w-auto sm:max-w-full sm:rounded sm:text-xs sm:open:w-80 ${empty
           ? "sm:bg-surface/80 sm:shadow-none" : "sm:bg-surface/95 sm:shadow-xl"}`}>
-      <summary className={`flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
+      {/* R23 A6: the chip says what is DRAWN (a count only when there is one) or why nothing
+          can be; what 23 / 0 / 8 mean is explained on demand (tooltip, first line inside). */}
+      <summary title={countsText} className={`flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
         empty ? "text-ink-muted" : ""}`}>
-        <span>Chart patterns · {counts.total}</span>
-        <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
-          {props.result.loading ? "scanning…" : props.result.error ? "could not scan"
-            : empty ? "none found" : `${PATTERN_VIEW_LABEL[props.overlay.view]} · ${
-              props.shown ?? 0} shown · ${counts.awaiting} awaiting`}
-        </span>
+        <span>Chart patterns{(props.shown ?? 0) > 0 ? ` · ${props.shown}` : ""}</span>
+        {(props.result.loading || props.result.error || empty) && (
+          <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
+            {props.result.loading ? "scanning…" : props.result.error ? "could not scan" : "none found"}
+          </span>
+        )}
       </summary>
       <div className="space-y-2 border-t border-border p-2">
+        {!props.result.loading && !props.result.error && !empty && (
+          <p data-pattern-counts className="text-[11px] leading-4 text-ink">{countsText}</p>
+        )}
         <p className="text-[11px] leading-4 text-ink-muted">
           Confirmed {props.overlay.catalog?.pivot_confirmation.left_bars ?? 5}/
           {props.overlay.catalog?.pivot_confirmation.right_bars ?? 5} pivots. Formed structures await a close breakout;

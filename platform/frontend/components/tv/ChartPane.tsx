@@ -121,11 +121,12 @@ import type { LegendStudyAlert } from "@/lib/menuPayloads";
 import { type Candle, type Trade } from "@/lib/types";
 import { useVolumeProfileRefinement } from "@/lib/useVolumeProfileRefinement";
 import {
-  canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId,
+  canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId, marketOpen,
 } from "@/lib/instrument";
 import { isTailStale, missingSlots } from "@/lib/historyFreshness";
 import { chartTabTitle, previousDayClose, useDocumentTitle } from "@/lib/documentTitle";
-import { resolvePriceTick } from "@/lib/priceTick";
+import { usePriceTick } from "@/lib/instrumentTick";
+import { autoPriceDigits, fmtPriceAt } from "@/lib/format";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
 import type { TradeSide } from "@/lib/chartQuote";
@@ -416,29 +417,16 @@ function ChartPaneImpl(props: ChartPaneProps) {
     `${pane.chartType}|${pane.interval}`,
     resolutionMs(pane.interval),
   );
-  const [priceTick, setPriceTick] = useState<number | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    /*
-     * The PREVIOUS instrument's tick is worse than none.
-     *
-     * This effect only ever assigned, so between a symbol switch and the
-     * catalog answering, the pane held the tick of the instrument it had just
-     * left. Range sizes its bars `tick * rangeTicks`, so SOL's executions were
-     * bucketed with BTC's tick whenever the tape arrived before the catalog —
-     * BTC's axis and BTC's readouts over SOLUSDT. Everywhere else a stale tick
-     * only costs axis precision, which is why it went unseen.
-     *
-     * Null is the honest intermediate state and every consumer already handles
-     * it: Range, Kagi and Point & Figure draw nothing and say why.
-     */
-    setPriceTick(null);
-    void api.listSymbols().then((rows) => {
-      if (cancelled) return;
-      setPriceTick(resolvePriceTick(rows, pane.symbol));
-    }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [pane.symbol]);
+  /*
+   * The PREVIOUS instrument's tick is worse than none (Range sizes its bars
+   * `tick * rangeTicks`): the store answers by symbol, so a switch reads null
+   * until the new instrument's tick is known. R23 A4: canonical listings read
+   * the venue's own published tick (Coinbase SOL/USDT 0.01), not the Binance
+   * table only — the axis, legend, title and quote all print to it.
+   */
+  const priceTick = usePriceTick(pane.symbol);
+  /** The instrument's decimals for this pane's price-scaled studies (null → each study's magnitude rule). */
+  const instrumentDigits = priceTick !== null ? autoPriceDigits(priceTick) : null;
   /*
    * ── B-03: another instrument's bars are not this one's ───────────────────
    *
@@ -519,26 +507,41 @@ function ChartPaneImpl(props: ChartPaneProps) {
   // A coarse clock, so a feed that stops quietly turns the title `delayed` without a new bar.
   const [titleClock, setTitleClock] = useState(0);
   useEffect(() => {
-    if (!props.active) return;
     const id = window.setInterval(() => setTitleClock((n) => n + 1), 30_000);
     return () => window.clearInterval(id);
-  }, [props.active]);
+  }, []);
+  /*
+   * R23 S2: the feed's state, read once for the tab title AND the status
+   * line's market-status mark — closed (relay or session calendar), delayed
+   * (a stream notice, a non-live relay, or a tail older than its interval),
+   * or live. Null while nothing has loaded or during a Replay.
+   */
+  const feedState = useMemo((): "closed" | "delayed" | "live" | null => {
+    if (replayActive || !holdingRequested || !last) return null;
+    if (chartMarketClosed(history.liveStatus?.state, marketSession)) return "closed";
+    const delayed = (history.error !== null && history.errorLevel === "notice")
+      || (history.liveStatus ? relayBadgeShown(history.liveStatus) && history.liveStatus.state !== "market_closed" : false)
+      || isTailStale(visibleCandles, pane.interval, Date.now());
+    return delayed ? "delayed" : "live";
+  }, [replayActive, holdingRequested, last, visibleCandles, pane.interval,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- titleClock IS the input (Date.now() above)
+    history.liveStatus, history.error, history.errorLevel, marketSession, titleClock]);
+  const marketStatus = feedState === "closed" ? "closed" as const
+    : feedState === "delayed" ? "delayed" as const
+      : feedState === "live" && (marketOpen(pane.symbol) === true || marketSession?.open === true
+        || history.liveStatus?.state === "live") ? "open" as const : null;
   const tabTitle = useMemo(() => {
     if (!props.active) return null;
     const ticker = displayTicker(pane.symbol);
     if (replayActive) return chartTabTitle({ ticker, last: null, previousClose: null, state: "replay" });
-    if (!holdingRequested || !last) return chartTabTitle({ ticker, last: null, previousClose: null, state: "live" });
-    const closed = chartMarketClosed(history.liveStatus?.state, marketSession);
-    const delayed = (history.error !== null && history.errorLevel === "notice")
-      || (history.liveStatus ? relayBadgeShown(history.liveStatus) && history.liveStatus.state !== "market_closed" : false)
-      || isTailStale(visibleCandles, pane.interval, Date.now());
+    if (!feedState || !last) return chartTabTitle({ ticker, last: null, previousClose: null, state: "live" });
     return chartTabTitle({
       ticker, last: last.close, previousClose: previousDayClose(visibleCandles, pane.interval),
-      state: closed ? "closed" : delayed ? "delayed" : "live",
+      state: feedState,
+      // R23 A4: the instrument's own tick decides the title's decimals (SOL 59.76).
+      ...(priceTick !== null ? { format: (price: number) => fmtPriceAt(price, autoPriceDigits(priceTick)) } : {}),
     });
-  }, [props.active, pane.symbol, pane.interval, replayActive, holdingRequested, last, visibleCandles,
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- titleClock IS the input (Date.now() below)
-    history.liveStatus, history.error, history.errorLevel, marketSession, titleClock]);
+  }, [props.active, pane.symbol, pane.interval, replayActive, feedState, last, visibleCandles, priceTick]);
   useDocumentTitle(tabTitle);
 
   /*
@@ -584,6 +587,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
     viewport: studyViewport,
     visibleRange: visibleRange ?? undefined,
     pending: heldForeign && history.loading,
+    priceDigits: instrumentDigits,
   });
 
   // ── this pane's own applied studies ──
@@ -639,7 +643,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
     () => (adjustment ? drawingSeriesMismatch(drawings, adjustment) : null), [drawings, adjustment]);
 
   const maOverlays = useMemo(
-    () => buildMaOverlays(visibleCandles, pane.maLines), [visibleCandles, pane.maLines]);
+    () => buildMaOverlays(visibleCandles, pane.maLines, instrumentDigits),
+    [visibleCandles, pane.maLines, instrumentDigits]);
   /*
    * One chart, two engines, one series map.
    *
@@ -662,9 +667,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
     () => anchoredVwapOverlays(
       drawingsAtReplayHorizon(replay, drawings, props.replayDrawings),
       visibleCandles,
-      pricePrecision(visibleCandles[visibleCandles.length - 1]?.close ?? 0),
+      instrumentDigits ?? pricePrecision(visibleCandles[visibleCandles.length - 1]?.close ?? 0),
       pane.interval),
-    [replay, drawings, props.replayDrawings, visibleCandles, pane.interval]);
+    [replay, drawings, props.replayDrawings, visibleCandles, pane.interval, instrumentDigits]);
 
   /*
    * The second instrument, loaded once for this pane.
@@ -782,9 +787,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const fixedProfileOverlays = useMemo(
     () => fixedRangeOverlays(
       fixedProfileDrawings, visibleCandles, pane.interval,
-      pricePrecision(visibleCandles[visibleCandles.length - 1]?.close ?? 0),
+      instrumentDigits ?? pricePrecision(visibleCandles[visibleCandles.length - 1]?.close ?? 0),
       fixedRefinementInput),
-    [fixedProfileDrawings, visibleCandles, pane.interval, fixedRefinementInput]);
+    [fixedProfileDrawings, visibleCandles, pane.interval, fixedRefinementInput, instrumentDigits]);
 
   const hlcOverlays = useMemo(() => pane.chartType === "hlcArea" ? [
     {
@@ -1712,7 +1717,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 compare={compare}
                 dense={!showIdentityDetail}
                 /* R6 SL-2: the Status-line tab's `Title` dropdown. */
-                titleForm={(pane.chartSettings?.statusTitle) === "symbol" ? "symbol" : "ticker"}
+                titleForm={pane.chartSettings?.statusTitle === "symbol" || pane.chartSettings?.statusTitle === "description"
+                  ? pane.chartSettings.statusTitle : "ticker"}
+                formatPrice={instrumentDigits !== null ? (price: number) => fmtPriceAt(price, instrumentDigits) : undefined}
                 /* B-17: `Title` off hides the title, never the comparison chip. */
                 titleVisible={(pane.chartSettings ?? userDefaultChartSettings()).statusSymbol !== false}
                 onOpenSymbolSearch={props.onOpenSymbolSearch}
@@ -1735,6 +1742,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             dataset={history.dataset}
             /* CH-03: the relay's DATA-06 state, else the session calendar, stops the countdown. */
             marketClosed={chartMarketClosed(history.liveStatus?.state, marketSession)}
+            marketStatus={marketStatus}
             chartType={pane.chartType}
             trades={indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
             marketTrades={tradesThroughHorizon(marketTrades.trades, replay?.horizonCloseTime ?? null)}

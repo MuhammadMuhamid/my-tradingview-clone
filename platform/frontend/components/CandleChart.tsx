@@ -42,6 +42,7 @@ import {
 } from "@/lib/chartLifecycle";
 import { autoPriceDigits, fmtPrice, fmtPriceAt, fmtPriceDelta } from "@/lib/format";
 import { autoAxisDigits } from "@/lib/priceTick";
+import { previousDayClose } from "@/lib/documentTitle";
 import { DrawingCanvas } from "@/components/tv/DrawingCanvas";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { PineDrawingLayer, PineTables } from "@/components/tv/PineDrawingLayer";
@@ -918,6 +919,7 @@ export function CandleChart({
   priceScale, onPriceScaleChange, resetSignal, goTo, drawingStyleFocusSignal, onDrawingSettings, paneActive,
   chartSettings,
   marketClosed = false,
+  marketStatus,
   market,
 }: {
   symbol: string;
@@ -929,6 +931,12 @@ export function CandleChart({
    * instead of counting down to a bar the market will not trade.
    */
   marketClosed?: boolean;
+  /**
+   * R23 S2: the status line's market mark, from the pane's real session and
+   * feed — `open`, `closed`, `delayed` (stale tail / stream notice) — or null
+   * when neither is known. Absent: the old instrument-type rule (24/7 crypto).
+   */
+  marketStatus?: "open" | "closed" | "delayed" | null;
   /**
    * What `candles` actually are, when that can differ from `symbol` and
    * `interval`: a pane keeps the previous window on screen while the next one
@@ -1341,7 +1349,20 @@ export function CandleChart({
   useEffect(() => () => {
     if (gestureSettleRef.current !== null) window.clearTimeout(gestureSettleRef.current);
   }, []);
-  const [legend, setLegend] = useState<LegendBar | null>(null);
+  /*
+   * R23 A5: the status line's values are stamped with the window they were
+   * read from, and shown only under that window's own name. After D → 5m the
+   * label switched to `5m` a moment before the data effect re-read the bars,
+   * so for ~200 ms `5m` sat over the DAILY bar's O/H/L/C. A stale stamp now
+   * shows no values for that moment instead of wrong ones.
+   */
+  const candlesKeyRef = useRef<string | null>(null);
+  const [legendState, setLegendState] = useState<(LegendBar & { window: string | null }) | null>(null);
+  const setLegend = useCallback((bar: LegendBar | null) => {
+    setLegendState(bar && { ...bar, window: candlesKeyRef.current });
+  }, []);
+  const legend: LegendBar | null = legendState
+    && (legendState.window === null || legendState.window === `${heldSymbol}|${heldInterval}`) ? legendState : null;
   /**
    * The price scale, when nothing outside owns it.
    *
@@ -1453,6 +1474,17 @@ export function CandleChart({
   /* Read out so the precision effect can depend on the value rather than on
      the whole settings object, which changes identity on every keystroke. */
   const precision = settings.precision;
+  /*
+   * R23 A4: the status line prints the instrument's price the way its axis
+   * does — the published tick's decimals (SOL 59.76, not 59.7600), an explicit
+   * Precision choice when pinned, else the magnitude rule. Display only.
+   */
+  const lastCloseForDigits = candles.length ? candles[candles.length - 1]!.close : null;
+  const legendDigits = precision !== "auto" ? precision
+    : priceTick !== null && priceTick !== undefined && priceTick > 0 ? autoPriceDigits(priceTick)
+      : autoAxisDigits(null, lastCloseForDigits, heldSymbol);
+  const priceText = useCallback((n: number | null | undefined) => fmtPriceAt(n, legendDigits), [legendDigits]);
+  const deltaText = (delta: number, reference: number) => fmtPriceDelta(delta, reference, true, legendDigits);
   /*
    * ── TVP8 F-03-R, and A8 ───────────────────────────────────────────────────
    *
@@ -1607,12 +1639,13 @@ export function CandleChart({
    */
   const quoteFeed = market !== undefined && !replaying && quoteSupported(symbol);
   const showBidAsk = settings.showStatusLine && settings.statusBidAsk && quoteFeed;
+  const tradeSide = !replaying && settings.showStatusLine && settings.statusBuySell ? market?.onTradeSide : undefined;
+  /* R23 A3: Buy/Sell are quote controls — they carry the bid and ask whenever a current one exists. */
   const chartQuote = useChartQuote(symbol, {
-    enabled: quoteFeed && (settings.bidAskLines === "line" || showBidAsk),
+    enabled: quoteFeed && (settings.bidAskLines === "line" || showBidAsk || tradeSide !== undefined),
     relay: { quote: market?.relayQuote ?? null, status: market?.relayStatus ?? null },
   });
   const bookQuote = chartQuote.quote;
-  const tradeSide = !replaying && settings.showStatusLine && settings.statusBuySell ? market?.onTradeSide : undefined;
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -1637,9 +1670,22 @@ export function CandleChart({
    */
   const dayChange = useMemo(() => {
     const row = dayTickers[symbol] ?? dayTickers[symbol.toUpperCase()];
-    return row && row.changeKnown !== false && Number.isFinite(row.chgPct)
-      ? { chg: row.chg, chgPct: row.chgPct, last: row.last } : null;
-  }, [dayTickers, symbol]);
+    if (row && row.changeKnown !== false && Number.isFinite(row.chgPct)) {
+      return { chg: row.chg, chgPct: row.chgPct, last: row.last, basis: "24h" as const };
+    }
+    /*
+     * R23 S2: most feeds publish no 24h open (every venue but Binance here),
+     * so the row printed nothing anywhere else. Its defined fallback is the
+     * tab title's basis: the newest loaded close against the previous UTC
+     * day's last close in the loaded bars — labelled `1D`, explained in its
+     * tooltip, and absent on W/M bars or a window holding one day.
+     */
+    if (!settings.showStatusLine || !settings.statusDayChange) return null;
+    const previous = previousDayClose(candles, interval);
+    const last = candles.length ? candles[candles.length - 1]!.close : null;
+    if (previous === null || last === null || !Number.isFinite(last)) return null;
+    return { chg: last - previous, chgPct: ((last - previous) / previous) * 100, last, basis: "1D" as const };
+  }, [dayTickers, symbol, settings.showStatusLine, settings.statusDayChange, candles, interval]);
   const applyScale = useCallback((next: PriceScaleState) => {
     setOwnPriceScale(next);
     onPriceScaleChange?.(next);
@@ -2886,7 +2932,7 @@ export function CandleChart({
    * does, and `minMove` follows from it so the axis does not offer steps it
    * cannot label.
    */
-  const fallbackDigits = autoAxisDigits(null, candles.length ? candles[candles.length - 1]!.close : null, heldSymbol);
+  const fallbackDigits = autoAxisDigits(null, lastCloseForDigits, heldSymbol);
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
@@ -3105,6 +3151,7 @@ export function CandleChart({
       planColoredCandleMutation(candlesRef.current, candles, barColorRef.current, nextColors);
     const mutation = forced ? "replace" : canonicalPlan;
     candlesRef.current = [...candles];
+    candlesKeyRef.current = `${heldSymbol}|${heldInterval}`;
     barColorRef.current = nextColors;
     timeIndexRef.current = new Map(candles.map((c, i) => [c.openTime / 1000, i]));
     const kind = mainKindRef.current;
@@ -4991,18 +5038,22 @@ export function CandleChart({
           own title (`PaneLegend`'s `titleVisible`).
         */}
         {settings.showStatusLine ? <>{identity}</> : null}
-        {settings.showStatusLine && settings.statusSymbol && settings.statusMarketStatus
-          && marketOpen(symbol) === true && (
-          <span
-            data-market-status="open"
-            title="This market is open"
-            className="flex h-4 w-4 shrink-0 items-center justify-center self-center"
-          >
-            <span aria-hidden="true"
-              className="h-2 w-2 rounded-full bg-[var(--ts-positive-strong)]" />
-            <span className="sr-only">Market open</span>
-          </span>
-        )}
+        {settings.showStatusLine && settings.statusSymbol && settings.statusMarketStatus && (() => {
+          /* R23 S2: open / closed / delayed from the pane's session and feed; nothing when unknown. */
+          const status = marketStatus !== undefined ? marketStatus : marketOpen(symbol) === true ? "open" : null;
+          if (status === null || replaying) return null;
+          const text = status === "open" ? "Market open" : status === "closed" ? "Market closed"
+            : "Data delayed — the newest bar is older than this interval or the stream is not live";
+          const tone = status === "open" ? "bg-[var(--ts-positive-strong)]"
+            : status === "closed" ? "bg-ink-faint" : "bg-warn";
+          return (
+            <span data-market-status={status} title={text}
+              className="flex h-4 w-4 shrink-0 items-center justify-center self-center">
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${tone}`} />
+              <span className="sr-only">{text}</span>
+            </span>
+          );
+        })()}
         {settings.showStatusLine && legend && (
           <div
             style={legendPlate ? { backgroundColor: legendPlate } : undefined}
@@ -5064,10 +5115,10 @@ export function CandleChart({
                   means anything off this chart.
                 */}
                 <span className={legend.brick.direction > 0 ? "text-up" : "text-down"}>
-                  {legend.brick.direction > 0 ? "▲" : "▼"} {fmtPrice(legend.open)} → {fmtPrice(legend.close)}
+                  {legend.brick.direction > 0 ? "▲" : "▼"} {priceText(legend.open)} → {priceText(legend.close)}
                 </span>
                 <span className="hidden sm:inline">
-                  {legend.kind === "pointFigureColumn" ? "box" : "size"} <span className="text-ink">{fmtPrice(legend.brick.size)}</span>
+                  {legend.kind === "pointFigureColumn" ? "box" : "size"} <span className="text-ink">{priceText(legend.brick.size)}</span>
                 </span>
                 <span className="hidden lg:inline">
                   from <span className="text-ink">
@@ -5093,15 +5144,15 @@ export function CandleChart({
                 */}
                 {settings.statusOhlc && (
                   <>
-                    <span className="hidden sm:inline text-ink">O<span className={px}>{fmtPrice(legend.open)}</span></span>
-                    <span className="hidden sm:inline text-ink">H<span className={px}>{fmtPrice(legend.high)}</span></span>
-                    <span className="hidden sm:inline text-ink">L<span className={px}>{fmtPrice(legend.low)}</span></span>
-                    <span className="text-ink">C<span className={px}>{fmtPrice(legend.close)}</span></span>
+                    <span className="hidden sm:inline text-ink">O<span className={px}>{priceText(legend.open)}</span></span>
+                    <span className="hidden sm:inline text-ink">H<span className={px}>{priceText(legend.high)}</span></span>
+                    <span className="hidden sm:inline text-ink">L<span className={px}>{priceText(legend.low)}</span></span>
+                    <span className="text-ink">C<span className={px}>{priceText(legend.close)}</span></span>
                   </>
                 )}
                 {settings.statusBarChange && (
                   <span className={chgUp ? "text-up" : "text-down"}>
-                    {fmtPriceDelta(legend.chg, legend.close)} ({chgUp ? "+" : ""}{legend.chgPct.toFixed(2)}%)
+                    {deltaText(legend.chg, legend.close)} ({chgUp ? "+" : ""}{legend.chgPct.toFixed(2)}%)
                   </span>
                 )}
                 {/*
@@ -5114,10 +5165,12 @@ export function CandleChart({
                 */}
                 {settings.statusDayChange && dayChange !== null && (
                   <span
+                    data-day-change={dayChange.basis}
                     className={`hidden sm:inline ${dayChange.chgPct >= 0 ? "text-up" : "text-down"}`}
-                    title="Change over the last 24 hours"
+                    title={dayChange.basis === "24h" ? "Change over the last 24 hours, from the venue's 24h ticker"
+                      : "Change since the previous UTC day's last close in the loaded bars (the tab title's basis)"}
                   >
-                    24h {fmtPriceDelta(dayChange.chg, dayChange.last)}
+                    {dayChange.basis} {deltaText(dayChange.chg, dayChange.last)}
                     {" "}({dayChange.chgPct >= 0 ? "+" : ""}{dayChange.chgPct.toFixed(2)}%)
                   </span>
                 )}
@@ -5131,7 +5184,7 @@ export function CandleChart({
                     in from the candles. No quote, no numbers. With Buy/Sell
                     on, the two prices ride on those buttons instead.
                   */
-                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={fmtPrice} />
+                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={priceText} />
                 )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
@@ -5155,7 +5208,7 @@ export function CandleChart({
         */}
         {tradeSide && (
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
-            quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
+            quote={bookQuote} reason={chartQuote.reason} showQuote={quoteFeed} format={priceText} />
         )}
       </div>
       {/*

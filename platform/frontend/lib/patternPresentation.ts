@@ -207,6 +207,12 @@ export function patternLegendOverlays(
   kind: PatternKind, tally: readonly PatternTally[], geometry: readonly ChartOverlay[] = [],
   state: PatternLegendState = "ready",
 ): ChartOverlay[] {
+  /*
+   * R23 A6: no permanent "Chart patterns  none in view" row. A legend row is
+   * for something DRAWN (or a scan in progress / a scan that could not run);
+   * an analysis that ran and drew nothing says so in its dock, on demand.
+   */
+  if (state === "ready" && tally.length === 0 && geometry.length === 0) return [];
   const id = patternLegendId(kind);
   // The title is the kind alone: the panel's summary already carries the
   // detector's total, and the row says what is DRAWN, pattern by pattern.
@@ -423,4 +429,21 @@ export function labelClearsHeader(input: {
   const usable = input.plotHeight * Math.max(0, 1 - input.marginTop - input.marginBottom);
   const y = input.marginTop * input.plotHeight + ((input.visibleHigh - input.high) / span) * usable;
   return y - LABEL_RISE_PX >= HEADER_BAND_PX;
+}
+
+/**
+ * R23 A6: what the dock's numbers mean, in one sentence, on demand (its
+ * tooltip and the first line of the opened panel) instead of three bare
+ * counts on the chip: `23 found in the loaded bars · 0 drawn in the All view
+ * with the patterns switched on · 8 awaiting a breakout or invalidation`.
+ */
+export function patternCountsText(input: {
+  total: number; shown: number; view: PatternView; awaiting?: number;
+}): string {
+  const parts = [
+    `${input.total} found in the loaded bars`,
+    `${input.shown} drawn in the ${PATTERN_VIEW_LABEL[input.view]} view with the patterns switched on`,
+  ];
+  if (input.awaiting !== undefined) parts.push(`${input.awaiting} awaiting a breakout or invalidation`);
+  return parts.join(" · ");
 }

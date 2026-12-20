@@ -5,7 +5,8 @@ import {
   api, ApiError, type PaperAssumptions, type PaperOrderResult, type PaperPosition, type PaperQuote,
 } from "@/lib/api";
 import { canonicalDisplayParts } from "@/lib/instrument";
-import { fmtNum, fmtPrice } from "@/lib/format";
+import { autoPriceDigits, fmtNum, fmtPrice, fmtPriceAt } from "@/lib/format";
+import { usePriceTick } from "@/lib/instrumentTick";
 import { Button, TextInput } from "@/components/ui";
 import type { TicketSideRequest } from "@/lib/chartQuote";
 
@@ -45,6 +46,10 @@ export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed 
   onSideUsed?: (seq: number) => void;
 }) {
   const identity = canonicalDisplayParts(instrument);
+  // R23 A4: the instrument's own tick prints its prices here as on the chart (display only; the order carries exact values).
+  const tick = usePriceTick(instrument);
+  const price = (value: number | null | undefined): string =>
+    tick !== null && value !== null && value !== undefined ? fmtPriceAt(value, autoPriceDigits(tick)) : fmtPrice(value);
   const [side, setSide] = useState<"BUY" | "SELL">(() => requestedSide?.side ?? "BUY");
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT">("MARKET");
   const [quantity, setQuantity] = useState("");
@@ -157,7 +162,7 @@ export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed 
         <TextInput data-paper-limit inputMode="decimal" value={limitPrice} onChange={(e) => { setLimitPrice(e.target.value); key.current = newKey(); }}
           className="mt-0.5 w-full" /></label>}
       {ref ? <p data-paper-reference className="text-[11px] leading-4 text-ink-muted">
-          Reference {fmtPrice(ref.price)} {quoteUnit} · 1-min {BASIS[ref.basis]} {utcMinute(ref.barOpenAt)} · {ref.source} · {Math.round(ref.ageMs / 1000)} s old</p>
+          Reference {price(ref.price)} {quoteUnit} · 1-min {BASIS[ref.basis]} {utcMinute(ref.barOpenAt)} · {ref.source} · {Math.round(ref.ageMs / 1000)} s old</p>
         : quoteRefusal ? <p data-paper-refusal role="status" className="rounded border border-warn/40 bg-warn/10 p-1.5 text-[11px] leading-4 text-warn">
           Paper orders unavailable now: {quoteRefusal}</p>
         : <p className="text-[11px] text-ink-faint">Checking the reference price…</p>}
@@ -166,13 +171,13 @@ export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed 
     </form>
     {order && <p data-paper-result role="status" className="mt-2 text-[11px] leading-4 text-ink">
       {order.status === "filled"
-        ? `Paper ${order.side} filled: ${plain(order.fillQuantity ?? 0)} ${baseUnit} at ${fmtPrice(order.fillPrice)}, fee ${plain(order.fee ?? 0)} ${quoteUnit} (${order.feeRatePct}%).`
+        ? `Paper ${order.side} filled: ${plain(order.fillQuantity ?? 0)} ${baseUnit} at ${price(order.fillPrice)}, fee ${plain(order.fee ?? 0)} ${quoteUnit} (${order.feeRatePct}%).`
           + (order.realisedPnl !== null ? ` Realized ${fmtNum(order.realisedPnl, 2)} ${quoteUnit} after fees.` : "")
         : `Paper limit not filled. ${order.detail ?? ""}`}
       {result?.replayed ? " (Already recorded; not simulated twice.)" : ""}</p>}
     {failure && <p role="alert" className="mt-2 rounded border border-warn/40 bg-warn/10 p-1.5 text-[11px] leading-4 text-warn">{failure}</p>}
     <p data-paper-position className="mt-2 text-[11px] text-ink-muted">{position
-      ? `Paper position: ${plain(position.qty)} ${baseUnit}${position.entryPrice !== null ? ` · entry ${fmtPrice(position.entryPrice)}` : ""}`
+      ? `Paper position: ${plain(position.qty)} ${baseUnit}${position.entryPrice !== null ? ` · entry ${price(position.entryPrice)}` : ""}`
       : "No paper position in this instrument."}</p>
     {assumptions && <details data-paper-assumptions className="mt-2 text-[11px] leading-4 text-ink-muted">
       <summary className="cursor-pointer hover:text-ink">How paper orders are simulated</summary>

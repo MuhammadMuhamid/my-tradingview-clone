@@ -40,9 +40,10 @@ test("nothing found: a closed, muted chip that says so", async () => {
   assert.match(dock.className, /sm:open:w-80/, "it widens only when opened");
   assert.doesNotMatch(dock.className, /sm:shadow-xl/, "an empty dock does not float a shadow over the plot");
   assert.ok(screen.getByText("none found"));
-  assert.ok(screen.getByText(/^Chart patterns · 0$/));
+  // R23 A6: no bare "· 0" count on the chip.
+  assert.ok(screen.getByText(/^Chart patterns$/));
   // Opening it still reaches the controls.
-  fireEvent.click(screen.getByText(/^Chart patterns · 0$/));
+  fireEvent.click(screen.getByText(/^Chart patterns$/));
   assert.ok(screen.getByRole("button", { name: "Manage in Indicators" }));
 });
 
@@ -51,14 +52,20 @@ test("found patterns: counts on the chip; a failed scan says so and keeps the me
   const view = classical({ analysis }, 1);
   await settle();
   assert.equal(view.container.querySelector("details")!.hasAttribute("data-pattern-dock-empty"), false);
-  assert.ok(screen.getByText(/^Chart patterns · 2$/));
-  assert.ok(screen.getByText(/1 shown · 1 awaiting/));
+  // R23 A6: the chip counts what is DRAWN; the 2 / 1 / 1 are explained on demand, not on the chip.
+  assert.ok(screen.getByText(/^Chart patterns · 1$/));
+  assert.equal(screen.queryByText(/shown ·/), null, "no bare 'N shown · N awaiting' over the plot");
+  const summary = view.container.querySelector("summary")!;
+  assert.equal(summary.getAttribute("title"),
+    "2 found in the loaded bars · 1 drawn in the Active view with the patterns switched on · 1 awaiting a breakout or invalidation");
+  fireEvent.click(summary);
+  assert.equal(view.container.querySelector("[data-pattern-counts]")!.textContent, summary.getAttribute("title"));
   cleanup();
 
   classical({ error: "The pattern service did not answer. Try again." });
   await settle();
   assert.ok(screen.getByText("could not scan"));
-  fireEvent.click(screen.getByText(/^Chart patterns ·/));
+  fireEvent.click(screen.getByText(/^Chart patterns/));
   assert.equal(screen.getByRole("alert").textContent, "The pattern service did not answer. Try again.");
 });
 

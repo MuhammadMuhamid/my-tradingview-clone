@@ -187,3 +187,24 @@ test("R22-01: slots the provider sent no bar for are named in the legend, not si
   assert.equal(note.getAttribute("data-legend-missing-bars"), "3");
   assert.match(note.getAttribute("title") ?? "", /no bar from the provider, and none is filled in/);
 });
+
+test("R23 A5: no rendered frame titles 5m over the daily bar's values", async () => {
+  const chart = await mountChart();
+  await pick(chart, "1d");
+  // The daily series is based at 120, the 5m one at 60: a close over 100 is a daily value.
+  const statusLine = () => (chart.pane(0).querySelector<HTMLElement>("[data-pane-legend]")?.parentElement?.textContent ?? "")
+    .replace(/\s+/g, " ");
+  const frames: string[] = [];
+  const observer = new MutationObserver(() => frames.push(statusLine()));
+  observer.observe(chart.pane(0), { subtree: true, childList: true, characterData: true });
+  const release = holdInterval("5m");
+  try {
+    await pick(chart, "5m");
+    release();
+    await settle(10);
+  } finally { observer.disconnect(); }
+  assert.match(statusLine(), /·\s*5m/);
+  assert.ok(frames.some((text) => /·\s*1d/.test(text) && /C\s*1\d\d\.\d/.test(text)), "the daily frames were observed");
+  const mixed = frames.filter((text) => /·\s*5m/.test(text) && /C\s*1\d\d\.\d/.test(text));
+  assert.deepEqual(mixed, [], "a frame named 5m printed the daily close");
+});

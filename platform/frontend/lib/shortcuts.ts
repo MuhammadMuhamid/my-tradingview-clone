@@ -36,7 +36,8 @@ export type ShortcutAction =
   | "command-palette" | "snapshot-save" | "snapshot-copy"
   | "fullscreen" | "replay-toggle" | "bottom-panel"
   | "replay-step-back" | "replay-step-forward" | "replay-play-pause"
-  | "reset-view" | "toggle-log" | "toggle-auto";
+  | "reset-view" | "toggle-log" | "toggle-auto"
+  | "go-to-date" | "object-tree" | "watchlist-panel" | "alerts-panel";
 
 export interface KeyEventLike {
   key: string;
@@ -154,7 +155,7 @@ export interface Binding {
   chordless?: boolean;
   /** What the shortcuts sheet says this does. */
   label: string;
-  group: "Edit" | "Drawing tools" | "Chart" | "Replay" | "Navigation";
+  group: "Edit" | "Drawing tools" | "Chart" | "Replay" | "Navigation" | "Workspace";
 }
 
 /**
@@ -305,6 +306,17 @@ export const BINDINGS: readonly Binding[] = [
    * symbol search; ⌥B is free on the reference's own sheet. Not `replayOnly`,
    * because it is the way in.
    */
+  /*
+   * R23 S3: workspace panels the function search reaches. Chordless — they
+   * are the same rows the chart's menus and the right rail already open, and
+   * the reference gives them no chord — so the sheet lists none of them and
+   * the palette shows no key cap.
+   */
+  { action: "go-to-date", key: "", chordless: true, label: "Go to date…", group: "Chart" },
+  { action: "object-tree", key: "", chordless: true, label: "Object tree and data window", group: "Workspace" },
+  { action: "watchlist-panel", key: "", chordless: true, label: "Watchlist", group: "Workspace" },
+  { action: "alerts-panel", key: "", chordless: true, label: "Alerts panel", group: "Workspace" },
+
   { action: "replay-toggle", key: "b", alt: true, label: "Bar Replay", group: "Replay" },
   { action: "replay-step-back", key: "ArrowLeft", replayOnly: true, label: "Step back", group: "Replay" },
   { action: "replay-step-forward", key: "ArrowRight", replayOnly: true, label: "Step forward", group: "Replay" },

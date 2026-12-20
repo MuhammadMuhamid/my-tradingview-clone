@@ -634,7 +634,7 @@ test("EVERY CHART ON SCREEN IS THE SAME FIRST-CLASS PANE COMPONENT", () => {
   for (const capability of [
     /useIndicators\(/, /scope: pane\.id/, /chartType=\{pane\.chartType\}/,
     /drawings=\{drawingsAtReplayHorizon\(/, /onDrawingsChange=/, /priceLines=\{props\.priceLines\}/,
-    /onIndicatorPaneAction=\{paneAction\}/, /buildMaOverlays\(visibleCandles, pane\.maLines\)/,
+    /onIndicatorPaneAction=\{paneAction\}/, /buildMaOverlays\(visibleCandles, pane\.maLines, instrumentDigits\)/,
   ]) {
     assert.match(pane, capability, `every pane must support ${capability}`);
   }
@@ -810,7 +810,7 @@ test("A TRANSFORM CANNOT REACH TRADING, ALERTS, STRATEGIES OR STORED CANDLES", (
   // inside the renderer, downstream of everything else the pane computes.
   const pane = read("components/tv/ChartPane.tsx");
   assert.match(pane, /candles=\{visibleCandles\}/);
-  assert.match(pane, /buildMaOverlays\(visibleCandles, pane\.maLines\)/);
+  assert.match(pane, /buildMaOverlays\(visibleCandles, pane\.maLines, instrumentDigits\)/);
   assert.ok(!/chartTransforms|heikinAshi|renkoBricks/.test(pane),
     "a pane started transforming candles before handing them on");
 
