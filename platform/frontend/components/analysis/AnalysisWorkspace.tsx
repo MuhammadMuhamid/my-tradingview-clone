@@ -16,25 +16,11 @@ import {
   canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel,
 } from "@/lib/instrument";
 import {
-  SECTION_LABEL, SECTION_PURPOSE, analysisSections, forgetAnalysisOrigin, recordedOrigin, returnTarget,
+  SECTION_LABEL, SECTION_PURPOSE, analysisSections, instrumentViews, forgetAnalysisOrigin, recordedOrigin, returnTarget,
   type AnalysisLink, type AnalysisSection,
 } from "@/lib/analysis/workspace";
 import { PageHeader, PageShell } from "@/components/ui";
-import { TechnicalsView } from "@/components/technicals/TechnicalsView";
-import { SeasonalityView } from "@/components/analysis/SeasonalityView";
-import { AssetFactsView } from "@/components/analysis/AssetFactsView";
-import { FilingsView } from "@/components/analysis/FilingsView";
-import { DerivativesView } from "@/components/analysis/DerivativesView";
-
-function SectionBody({ section, link }: { section: AnalysisSection; link: AnalysisLink }): ReactNode {
-  switch (section) {
-    case "technicals": return <TechnicalsView symbol={link.symbol} defaultTimeframe={link.timeframe} />;
-    case "seasonality": return <SeasonalityView symbol={link.symbol} />;
-    case "asset": return <AssetFactsView symbol={link.symbol} />;
-    case "filings": return <FilingsView symbol={link.symbol} />;
-    case "derivatives": return <DerivativesView symbol={link.symbol} />;
-  }
-}
+import { InstrumentSection } from "@/components/analysis/InstrumentSection";
 
 export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
   const router = useRouter();
@@ -104,10 +90,16 @@ export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
           ))}
         </div>
         <p data-section-purpose className="mt-2 text-sm text-ink-muted">{SECTION_PURPOSE[section]}</p>
+        {/* R24 B: the views this listing does not have, each with its specific reason — never a dead tab. */}
+        <p data-unavailable-views="" className="mt-1 text-[11px] text-ink-faint">
+          Not available here: {instrumentViews(link.symbol).filter((v) => v.reason !== null)
+            .map((v) => <span key={v.id} title={v.detail ?? undefined}>{v.label} ({(v.reason ?? "").toLowerCase()})</span>)
+            .flatMap((el, i) => (i ? [<span key={`s${i}`}> · </span>, el] : [el]))}
+        </p>
       </div>
       <section role="tabpanel" id={`analysis-panel-${section}`} aria-labelledby={`analysis-tab-${section}`}
-        className={section === "technicals" ? "max-w-[720px] rounded-md border border-border-strong bg-surface" : "rounded-md border border-border-strong bg-surface p-4"}>
-        <SectionBody key={`${section}|${link.symbol}`} section={section} link={link} />
+        className="rounded-md border border-border-strong bg-surface p-3">
+        <InstrumentSection key={`${section}|${link.symbol}`} section={section} symbol={link.symbol} timeframe={link.timeframe} />
       </section>
     </PageShell>
   );

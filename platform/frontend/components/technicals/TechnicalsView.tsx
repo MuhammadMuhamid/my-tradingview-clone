@@ -71,9 +71,14 @@ export function technicalsModel(
   };
 }
 
-export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
+export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "panel" }: {
   symbol: string;
   defaultTimeframe?: Resolution | string | null;
+  /**
+   * "panel": the chart's 360px side panel. "wide": the full chart area or the
+   * analysis page — the same content, laid out in columns (R24 B).
+   */
+  variant?: "panel" | "wide";
   /** Clock override for tests. */
   nowMs?: number;
 }): ReactNode {
@@ -89,21 +94,25 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
     [data, timeframe, preview, nowMs]);
   const tickVolume = volumeIsTickCount(symbol);
 
+  const wide = variant === "wide";
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="technicals-view">
-      <div role="group" aria-label="Technicals timeframe" className="flex flex-wrap gap-1 border-b border-border px-2.5 py-2">
+    <div className={wide ? "flex flex-col" : "flex min-h-0 flex-1 flex-col"} data-testid="technicals-view" data-variant={variant}>
+      <div role="group" aria-label="Technicals timeframe"
+        className={wide ? "flex flex-wrap items-center gap-1 border-b border-border pb-1.5" : "flex flex-wrap gap-1 border-b border-border px-2.5 py-2"}>
+        {wide && <span className="mr-1 text-[11px] text-ink-faint">Timeframe</span>}
         {TECHNICALS_TIMEFRAMES.map((t) => (
           <button key={t.id} type="button" aria-pressed={t.id === timeframe}
             onClick={() => setTimeframe(t.id)}
-            className={`tvc-control min-h-[24px] px-1.5 text-[11px] tabular-nums ${
+            className={`tvc-control min-h-[24px] px-1.5 tabular-nums ${wide ? "text-[12px]" : "text-[11px]"} ${
               t.id === timeframe ? "font-medium text-ink" : "text-ink-muted"}`}>
             {t.label}
           </button>
         ))}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-2.5 py-2 text-[11px]">
-        {data.status === "loading" && <p className="text-ink-faint">Loading {displaySymbol(symbol)} {timeframe} bars…</p>}
+      <div className={wide ? "pt-2 text-[12px]" : "min-h-0 flex-1 overflow-auto px-2.5 py-2 text-[11px]"}>
+        {data.status === "loading" && <p role="status" className="text-ink-faint">Loading {displaySymbol(symbol)} {timeframe} bars…</p>}
         {data.status === "error" && (
           <p role="alert" className="text-down" title={data.errorDetail ?? undefined}>
             Technicals unavailable: {data.error}
@@ -112,26 +121,32 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
         {model && (
           <>
             <AsOf ratings={model.ratings} timeframe={timeframe} preview={preview}
-              formingExists={model.formingExists} onPreview={setPreview} />
+              formingExists={model.formingExists} onPreview={setPreview} source={displaySymbol(symbol)} />
             {model.ratings.bars < MIN_BARS && (
               <p className="mt-1 text-ink-faint">
                 Only {model.ratings.bars} {timeframe} bars exist for this instrument; the method needs at least {MIN_BARS}.
               </p>
             )}
-            <div className="mt-2 grid grid-cols-3 gap-1.5" data-testid="technicals-groups">
-              <GroupCard title="Oscillators" group={model.ratings.osc} />
-              <SummaryCard summary={model.ratings.summary} />
-              <GroupCard title="Moving averages" group={model.ratings.ma} />
+            <div className={`mt-2 grid grid-cols-3 ${wide ? "max-w-[960px] gap-3" : "gap-1.5"}`} data-testid="technicals-groups">
+              <GroupCard title="Oscillators" group={model.ratings.osc} wide={wide} />
+              <SummaryCard summary={model.ratings.summary} wide={wide} />
+              <GroupCard title="Moving averages" group={model.ratings.ma} wide={wide} />
             </div>
-            <ConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2}
-              priceDecimals={model.decimals} />
-            <ConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals}
-              priceDecimals={model.decimals} />
-            {tickVolume && (
-              <p className="mt-1 text-ink-faint">VWMA here weights by tick volume (quote updates), not traded volume.</p>
-            )}
-            <PivotTable model={model} decimals={model.decimals} />
-            <MethodNotes />
+            <div className={wide ? "mt-1 grid grid-cols-[repeat(auto-fit,minmax(300px,1fr))] gap-x-6" : ""}>
+              <ConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2}
+                priceDecimals={model.decimals} />
+              <div>
+                <ConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals}
+                  priceDecimals={model.decimals} />
+                {tickVolume && (
+                  <p className="mt-1 text-ink-faint">VWMA here weights by tick volume (quote updates), not traded volume.</p>
+                )}
+              </div>
+              <div>
+                <PivotTable model={model} decimals={model.decimals} />
+                <MethodNotes open={wide} />
+              </div>
+            </div>
           </>
         )}
       </div>
@@ -139,14 +154,15 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
   );
 }
 
-function AsOf({ ratings, timeframe, preview, formingExists, onPreview }: {
+function AsOf({ ratings, timeframe, preview, formingExists, onPreview, source }: {
   ratings: TechnicalRatings; timeframe: Resolution; preview: boolean; formingExists: boolean;
-  onPreview: (v: boolean) => void;
+  onPreview: (v: boolean) => void; source: string;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-ink-muted" data-testid="technicals-asof">
       <span>
         {ratings.confirmed ? "Closed" : "Forming (preview)"} {timeframe} bar opened {formatUtc(ratings.asOf)} · {ratings.bars} bars
+        <span className="text-ink-faint"> · source: this listing&apos;s own bars ({source})</span>
       </span>
       {formingExists && (
         <label className="flex items-center gap-1">
@@ -182,11 +198,11 @@ function Counts({ sell, neutral, buy, missing }: { sell: number; neutral: number
   );
 }
 
-function GroupCard({ title, group }: { title: string; group: GroupResult }) {
+function GroupCard({ title, group, wide = false }: { title: string; group: GroupResult; wide?: boolean }) {
   return (
-    <section className="rounded border border-border bg-surface-2 p-1.5" aria-label={`${title} rating`}>
-      <h3 className="truncate text-[10px] text-ink-faint">{title}</h3>
-      <p className={`truncate text-[12px] ${group.category ? CATEGORY_CLASS[group.category] : "text-ink-faint"}`}>
+    <section className={`rounded border border-border bg-surface-2 ${wide ? "px-3 py-2" : "p-1.5"}`} aria-label={`${title} rating`}>
+      <h3 className={`truncate text-ink-faint ${wide ? "text-[11px]" : "text-[10px]"}`}>{title}</h3>
+      <p className={`truncate ${wide ? "text-[15px]" : "text-[12px]"} ${group.category ? CATEGORY_CLASS[group.category] : "text-ink-faint"}`}>
         {group.category ?? "Incomplete"}
       </p>
       <Meter score={group.score} category={group.category} />
@@ -195,11 +211,11 @@ function GroupCard({ title, group }: { title: string; group: GroupResult }) {
   );
 }
 
-function SummaryCard({ summary }: { summary: SummaryResult }) {
+function SummaryCard({ summary, wide = false }: { summary: SummaryResult; wide?: boolean }) {
   return (
-    <section className="rounded border border-border-strong bg-surface-2 p-1.5" aria-label="Summary rating">
-      <h3 className="text-[10px] text-ink-faint">Summary</h3>
-      <p className={`truncate text-[13px] ${summary.category ? CATEGORY_CLASS[summary.category] : "text-ink-faint"}`}
+    <section className={`rounded border border-border-strong bg-surface-2 ${wide ? "px-3 py-2" : "p-1.5"}`} aria-label="Summary rating">
+      <h3 className={`text-ink-faint ${wide ? "text-[11px]" : "text-[10px]"}`}>Summary</h3>
+      <p className={`truncate ${wide ? "text-[17px] font-semibold" : "text-[13px]"} ${summary.category ? CATEGORY_CLASS[summary.category] : "text-ink-faint"}`}
         data-testid="technicals-summary">
         {summary.category ?? "Withheld"}
       </p>
@@ -306,19 +322,28 @@ function partialNote(bar: { sourceBarCount?: number; expectedSourceBarCount?: nu
     ? `; that bar was built from ${have} of ${want} trading days` : "";
 }
 
-function MethodNotes() {
+/**
+ * The method, split the way the contract asks: what the PUBLISHED rules fix,
+ * and where this implementation had to choose because they do not.
+ */
+function MethodNotes({ open = false }: { open?: boolean }) {
   return (
-    <details className="mt-3 text-[10px] text-ink-muted">
+    <details className="mt-3 text-[11px] text-ink-muted" open={open} data-testid="technicals-method">
       <summary className="cursor-pointer text-ink-faint">Method {METHOD.label} v{METHOD.version}</summary>
-      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+      <h4 className="mt-1 font-medium text-ink">Published method</h4>
+      <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
         <li>15 moving-average and 11 oscillator inputs each vote buy (+1), neutral (0) or sell (−1). Each group is the mean of its votes; the summary is the mean of the two groups.</li>
         <li>Strong sell below −0.5, sell to −0.1, neutral −0.1 to +0.1, buy to +0.5, strong buy above.</li>
-        <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
-        <li>{METHOD.trendRule} (for Stochastic RSI and Bull Bear Power; the public rules do not define it). ADX follows the primary indicator article. {METHOD.aoRule}. {METHOD.cciSource}. Exact parity with any other platform is not claimed.</li>
-        <li>Computed from up to {TECHNICALS_BARS} bars; long averages are seeded from the first bars loaded.</li>
-        <li>{METHOD.disclaimer}</li>
-        <li>Public rules: <a className="underline" href={METHOD.primarySource} target="_blank" rel="noreferrer">Technical Ratings</a> (checked {METHOD.checked}).</li>
+        <li>Per-input conditions from the <a className="underline" href={METHOD.primarySource} target="_blank" rel="noreferrer">Technical Ratings</a> article (checked {METHOD.checked}); ADX follows that primary article where the Screener help differs.</li>
       </ul>
+      <h4 className="mt-1.5 font-medium text-ink">Trading Scene interpretation (documented, not certified)</h4>
+      <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+        <li>{METHOD.trendRule} — for Stochastic RSI and Bull Bear Power; the public rules do not define the trend.</li>
+        <li>{METHOD.aoRule}. {METHOD.cciSource}. Ichimoku compares the cloud drawn at the evaluated bar (no future values).</li>
+        <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
+        <li>Computed from up to {TECHNICALS_BARS} bars of this listing; long averages are seeded from the first bars loaded. Exact parity with any other platform is not claimed.</li>
+      </ul>
+      <p className="mt-1.5 text-ink-faint">{METHOD.disclaimer} Informational only — not an alert or execution signal.</p>
     </details>
   );
 }

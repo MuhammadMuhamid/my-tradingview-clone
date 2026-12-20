@@ -53,7 +53,7 @@
 export type ToolbarGroup = "context" | "workspace" | "secondary";
 
 export type ToolbarControlId =
-  | "symbol" | "compare" | "timeframe" | "chartType" | "indicators"
+  | "symbol" | "view" | "compare" | "timeframe" | "chartType" | "indicators"
   | "alert" | "replay" | "undo" | "redo"
   | "layout" | "savedLayouts" | "sync"
   | "commandPalette" | "chartSettings" | "fullscreen" | "snapshot" | "more" | "trade"
@@ -70,6 +70,8 @@ export interface ToolbarControl {
 export const TOOLBAR_CONTROLS: readonly ToolbarControl[] = [
   // ── chart context ──
   { id: "symbol", label: "Symbol", group: "context" },
+  /* R24 B: the instrument view switcher (Chart / Technicals / Financials …) beside the symbol. */
+  { id: "view", label: "Instrument view", group: "context" },
   { id: "compare", label: "Compare", group: "context" },
   { id: "timeframe", label: "Timeframe", group: "context" },
   { id: "chartType", label: "Chart style", group: "context" },
@@ -182,21 +184,23 @@ export type OverflowControlId =
 export const TOOLBAR_OVERFLOW_FROM: Readonly<Record<OverflowControlId, number>> = {
   // WS-01: everything from `trade` up is 50px later than before — the
   // `Manual order` pill is 50px wider than `Trade` was (see TOOLBAR_WIDTHS).
-  compare: 640,
-  indicators: 680,
-  trade: 810,
-  chartSettings: 850,
-  snapshot: 890,
-  layout: 930,
-  savedLayouts: 1050,
-  sync: 1050,
-  alert: 1110,
-  replay: 1110,
-  templates: 1170,
-  undo: 1250,
-  redo: 1250,
-  fullscreen: 1290,
-  commandPalette: 1330,
+  // R24 B: everything moved again by the instrument view switcher's 88px,
+  // recomputed from TOOLBAR_WIDTHS (pairs that share a width take the later).
+  compare: 670,
+  indicators: 730,
+  trade: 850,
+  chartSettings: 890,
+  snapshot: 930,
+  layout: 970,
+  savedLayouts: 1100,
+  sync: 1100,
+  alert: 1190,
+  replay: 1190,
+  templates: 1230,
+  undo: 1310,
+  redo: 1310,
+  fullscreen: 1350,
+  commandPalette: 1390,
 };
 
 /**
@@ -213,6 +217,13 @@ export const TOOLBAR_WIDTHS = {
   padding: 10,
   separator: 9,
   symbol: 88,
+  /**
+   * R24 B: the view switcher — glyph, the active view's label and a caret in
+   * a 28px pill with its `ml-1`. Sized for "Chart" plus slack (88); a longer
+   * label ("Seasonality", "Derivatives", up to 84px of text) is truncated
+   * and, past that, absorbed by the saved-layout name like any other excess.
+   */
+  view: 88,
   compare: 38,
   /** 1m 5m 15m 1h 4h D, then the 24px caret. */
   timeframe: 185,
@@ -265,7 +276,7 @@ export function toolbarRowWidth(viewport: number, options: { panes?: number } = 
   const w = TOOLBAR_WIDTHS;
   const on = new Set(toolbarPlacement(viewport).row);
   if ((options.panes ?? 1) < 2) on.delete("sync");
-  let total = w.account + w.padding + w.symbol + w.timeframe + w.chartType + w.more;
+  let total = w.account + w.padding + w.symbol + w.view + w.timeframe + w.chartType + w.more;
   for (const id of on) total += w[id];
   // compare │ interval │ style │ indicators
   if (on.has("compare")) total += 3 * w.separator;
