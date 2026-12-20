@@ -160,8 +160,9 @@ test("a Pine strategy picked for the tester runs only on Run, on the Pine engine
   await settle(6);
   assert.ok(body, "the Pine engine was asked");
   assert.equal(body!["symbol"], BTC);
-  assert.equal(body!["initialCapital"], DEFAULT_PROPERTIES.initialCapital);
-  assert.equal("commissionPct" in body!, false, "the default fee is the venue's (or the script's), not a fixed one");
+  for (const key of ["initialCapital", "commissionPct", "slippageTicks", "qtyPctEquity", "qtyCash"]) {
+    assert.equal(key in body!, false, `${key}: unchanged properties leave the script's strategy() declaration in force`);
+  }
   assertPresent(document.querySelector("[data-tester-report]"), "the shared report");
   assert.match(document.querySelector("[data-run-identity]")?.textContent ?? "", /Pine: MACD Crossover Strategy/);
   assertPresent(document.querySelector("[data-chart-run]"), "said to be not stored");

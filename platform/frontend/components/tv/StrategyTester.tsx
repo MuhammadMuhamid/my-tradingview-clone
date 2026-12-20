@@ -295,6 +295,21 @@ export function StrategyTester({
    * default (or the script's own declaration) applies otherwise, as for a
    * server run.
    */
+  /*
+   * Only the properties the reader changed from the defaults are sent: the
+   * script's own strategy() declaration (capital, sizing, fee, slippage)
+   * applies otherwise — as in the Pine editor and Research → Optimize, so the
+   * same script reads the same in all three.
+   */
+  const pineOverrides: { initialCapital?: number; slippageTicks?: number; qtyPctEquity?: number; qtyCash?: number; commissionPct?: number } = {};
+  if (properties.initialCapital !== DEFAULT_PROPERTIES.initialCapital) pineOverrides.initialCapital = properties.initialCapital;
+  if (properties.slippageTicks !== DEFAULT_PROPERTIES.slippageTicks) pineOverrides.slippageTicks = properties.slippageTicks;
+  if (properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct) pineOverrides.commissionPct = properties.commissionPct;
+  if ((properties.qtyType ?? "cash") !== DEFAULT_PROPERTIES.qtyType || (properties.qtyValue ?? null) !== DEFAULT_PROPERTIES.qtyValue) {
+    if (properties.qtyType === "percent_of_equity") pineOverrides.qtyPctEquity = properties.qtyValue ?? 100;
+    else pineOverrides.qtyCash = properties.qtyValue ?? properties.qtyCash;
+  }
+
   const launchPine = async () => {
     if (!pineScript || pineSymbol === null) return;
     const token = ++attachSeq.current;
@@ -309,12 +324,8 @@ export function StrategyTester({
     }, timeframe);
     try {
       const full = await api.getPineScript(pineScript.id);
-      const percent = properties.qtyType === "percent_of_equity";
       const result = await api.runPine({
-        source: full.source, symbol: pineSymbol, timeframe, ...range, params: {},
-        initialCapital: properties.initialCapital, slippageTicks: properties.slippageTicks,
-        ...(percent ? { qtyPctEquity: properties.qtyValue ?? 100 } : { qtyCash: properties.qtyValue ?? properties.qtyCash }),
-        ...(properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct ? { commissionPct: properties.commissionPct } : {}),
+        source: full.source, symbol: pineSymbol, timeframe, ...range, params: {}, ...pineOverrides,
       });
       if (attachSeq.current !== token) return;
       if (!result.ok) {
@@ -461,7 +472,10 @@ export function StrategyTester({
   const builtinPine = (pineScripts ?? []).filter(isBuiltinScript);
   const ownPine = (pineScripts ?? []).filter((x) => !isBuiltinScript(x));
   /** What the next run will use, said before it runs (the empty state) — the chart's properties. */
-  const planned = `${start} → ${end} UTC · capital ${properties.initialCapital.toLocaleString()} · `
+  const planned = pineMode ? `${start} → ${end} UTC · `
+    + (Object.keys(pineOverrides).length === 0 ? "the script's own strategy() capital, sizing, fee and slippage"
+      : `your changed properties (${Object.keys(pineOverrides).join(", ")}) over the script's strategy() declaration`)
+    : `${start} → ${end} UTC · capital ${properties.initialCapital.toLocaleString()} · `
     + `${properties.qtyType === "percent_of_equity" ? `${properties.qtyValue ?? 100}% of equity per entry` : `${(properties.qtyValue ?? properties.qtyCash).toLocaleString()} cash per entry`} · `
     + `${properties.commissionPct === DEFAULT_PROPERTIES.commissionPct && legacyTicker === null ? "the venue's default fee" : `${properties.commissionPct}% fee per fill`} · `
     + `${properties.slippageTicks} ticks slippage`;

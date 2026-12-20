@@ -96,6 +96,8 @@ export function BacktestForm({
   const [sizingMode, setSizingMode] = useState<"cash" | "equity">(
     Number((preset?.params ?? defaultParamsFor("ma_rr_v9")).qty_pct_equity ?? 0) > 0 ? "equity" : "cash");
   const [busy, setBusy] = useState(false);
+  /** R24 F: the capital and execution fields are open from the start only on a re-run preset. */
+  const [execOpen, setExecOpen] = useState(preset !== null);
   /*
    * R24 E: the Pine strategies (built-in and the account's own) are listed
    * here too, under their own heading. A stored Pine run is made by Optimize
@@ -231,6 +233,11 @@ export function BacktestForm({
   const equityPct = Number(params.qty_pct_equity ?? sizingDefault?.qty_pct_equity ?? 0);
   const cashSize = Number(params.qty_cash ?? sizingDefault?.qty_cash ?? 1000);
   const byEquity = sizingMode === "equity";
+  /** R24 F: what the capital and execution fields hold now, in one line (the disclosure's summary). */
+  const execSummary = `${Number.isFinite(capital) ? capital.toLocaleString() : "—"}${currency && !several ? ` ${currency}` : ""} starting balance · `
+    + `${byEquity ? `${Number.isFinite(equityPct) ? equityPct : "—"}% of equity per entry` : `${Number.isFinite(cashSize) ? cashSize.toLocaleString() : "—"} cash per entry`} · `
+    + `${several && !feeEdited ? "each venue's own fee" : charged.pct !== null && Number.isFinite(charged.pct) ? `${charged.pct}% per fill${feeEdited ? "" : " (venue default)"}` : "the venue's default fee"} · `
+    + `${Number.isFinite(slippageTicks) ? slippageTicks : "—"} ticks slippage`;
 
   return (
     <Card>
@@ -334,7 +341,25 @@ export function BacktestForm({
         </div>
         </Group>
         </div>
-        <Group title="Capital and execution">
+        {/*
+          R24 F: the capital and execution assumptions as a summary line that
+          says what will be charged, with the fields one click away ("Change")
+          — not a defaults sentence above the form repeating them, then the
+          fields, then the planned run. Open from the start on a re-run preset.
+        */}
+        <details className="group rounded-md border border-border/70" open={execOpen}
+          onToggle={(e) => setExecOpen((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary className="flex cursor-pointer select-none flex-wrap items-baseline gap-x-2 px-3 py-2 text-xs text-ink-muted hover:text-ink">
+            <span className="font-semibold uppercase tracking-wide text-ink-muted">Capital and execution</span>
+            <span data-backtest-defaults className="text-ink">
+              {execSummary}
+            </span>
+            {/* accent-is-meaning: a disclosure styled as a link, not a selection */}
+            <span className="text-accent group-open:hidden">Change</span>
+            <span className="hidden text-accent group-open:inline">Done</span>
+          </summary>
+          <div className="border-t border-border/70 p-3">
+        <Group title="Capital and execution" className="[&>legend]:sr-only">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label={`Initial capital${currencySuffix}`}>
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
@@ -380,6 +405,8 @@ export function BacktestForm({
           </Field>
         </div>
         </Group>
+          </div>
+        </details>
         {timeframe === "1s" && <Notice>One-second history can be a large job. Start with a short date range; available history depends on the provider and instrument.</Notice>}
 
         {/*
@@ -433,7 +460,7 @@ export function BacktestForm({
         )}
 
         {/* C-09: affordable once, perhaps not after a loss — said before running. */}
-        {hint && (
+        {hint && !pinePick && (
           <p data-order-size-hint className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
             {hint}
           </p>

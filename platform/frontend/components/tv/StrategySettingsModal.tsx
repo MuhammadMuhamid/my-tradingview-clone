@@ -142,8 +142,9 @@ export function StrategySettingsModal({
         pineName ? (
           <p className="text-sm text-ink-muted" data-pine-inputs-note>
             {pineName} runs with its script&apos;s own input defaults. Change them in the Pine Editor
-            (a built-in script is read-only: Save a copy there to make your own). The Properties tab sets
-            the capital, order size, commission and slippage the Strategy Tester runs it with.
+            (a built-in script is read-only: Save a copy there to make your own). On the Properties tab, a value
+            you change from the default replaces the script&apos;s own strategy() declaration in the Strategy
+            Tester; values left at the default keep the script&apos;s.
           </p>
         ) : groups ? (
           <ParamForm strategyKey={strategyKey} value={draft} onChange={setDraft} />
