@@ -162,7 +162,7 @@ function Metric({ label, value, unknown = false }: { label: string; value: strin
 function JournalItem({ row }: { row: JournalRow }) {
   const pnlKnown = row.realizedPnl !== null;
   return (
-    <article className="border-b border-border px-3 py-3 last:border-b-0 sm:px-4" aria-labelledby={`${row.id}-title`}>
+    <article className="border-b border-border px-3 py-2.5 last:border-b-0 sm:px-4" aria-labelledby={`${row.id}-title`}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -190,7 +190,7 @@ function JournalItem({ row }: { row: JournalRow }) {
         </div>
       </div>
 
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 lg:grid-cols-8">
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 lg:grid-cols-8">
         <Metric label="Quantity" value={row.quantity === null ? "Unknown" : fmtNum(row.quantity, 6)} unknown={row.quantity === null} />
         <Metric label="Entry" value={row.entryPrice === null ? "Unknown" : fmtPrice(row.entryPrice)} unknown={row.entryPrice === null} />
         <Metric label="Exit" value={row.exitPrice === null ? "Unknown" : fmtPrice(row.exitPrice)} unknown={row.exitPrice === null} />
@@ -201,15 +201,17 @@ function JournalItem({ row }: { row: JournalRow }) {
         <Metric label="Duration" value={duration(row.durationMs)} unknown={row.durationMs === null} />
       </dl>
 
-      <div className="mt-3 flex flex-col gap-2 border-t border-border/70 pt-2 text-xs sm:flex-row sm:items-end sm:justify-between">
-        <div className="min-w-0">
-          <p className="leading-5 text-ink-muted">{row.evidenceDetail}</p>
+      <div className="mt-2 flex flex-col gap-1 text-xs sm:flex-row sm:items-start sm:justify-between">
+        {/* R23 D3: how the record was made is one click away on every row, not a paragraph under each. */}
+        <details className="min-w-0" data-journal-evidence>
+          <summary className="w-fit cursor-pointer text-ink-muted hover:text-ink">How this was recorded</summary>
+          <p className="mt-1 leading-5 text-ink-muted">{row.evidenceDetail}</p>
           {(row.strategy || row.deploymentId) && <p className="mt-0.5 truncate text-ink-faint">
             {row.strategy ? `Strategy ${row.strategy.name ?? row.strategy.key ?? row.strategy.id}` : ""}
             {row.config ? ` · Config ${row.config.name ?? row.config.id}` : ""}
             {row.deploymentId ? ` · Deployment ${row.deploymentId}` : ""}
           </p>}
-        </div>
+        </details>
         {row.deploymentId ? <Link href="/trading" className="inline-flex min-h-11 shrink-0 items-center underline text-ink-muted hover:text-ink">
           Open deployment timeline
         </Link> : row.source === "MANUAL" ? <Link href="/chart" className="inline-flex min-h-11 shrink-0 items-center underline text-ink-muted hover:text-ink">
@@ -255,7 +257,7 @@ function JournalView() {
       <header>
         <PageHeader
           title="Journal"
-          description="Every manual order, automation signal and paper fill, newest first, with its result where the record proves it. Real money, paper, testnet and dry runs are totalled separately, and a result the record cannot prove is shown as Unknown, never estimated."
+          description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately; a result the record cannot prove reads Unknown, never estimated."
         />
         {/*
           The one zone statement this page needs.
@@ -297,25 +299,7 @@ function JournalView() {
       {loading && !data && <Loading>Loading Journal evidence…</Loading>}
 
       {data && <>
-        <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <div><h2 className="text-sm font-semibold text-ink">Activity & realizations</h2>
-              <p className="mt-0.5 text-xs text-ink-faint">Newest first · {data.summary.incompleteRows} incomplete evidence row{data.summary.incompleteRows === 1 ? "" : "s"}</p></div>
-            {data.summary.truncated && <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">Summary bound reached</span>}
-          </div>
-          {data.rows.length === 0 ? <Empty>
-              Nothing recorded between these dates. Entries appear here when you place an order from the
-              chart&apos;s Trade panel, or when a Paper or Live automation acts. Widen the dates to look further
-              back; for one automation&apos;s exact order history, open its Timeline under Automations.
-            </Empty>
-            : <div>{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
-          <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
-            <Button variant="ghost" disabled={loading || page <= 1} onClick={() => void load(page - 1)} className="min-h-11 sm:min-h-0">Previous</Button>
-            <span className="text-xs text-ink-faint">Page {page}</span>
-            <Button variant="ghost" disabled={loading || !data.page.hasNext} onClick={() => void load(page + 1)} className="min-h-11 sm:min-h-0">Next</Button>
-          </div>
-        </Card>
-
+        {/* R23 D3: the totals — real money apart from paper, testnet and dry run — before the rows they total. */}
         <section aria-label="Known realized summaries" className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <SummaryCard title="Real money evidence" scope={data.summary.real} environment="REAL"
@@ -350,6 +334,25 @@ function JournalView() {
           </div>
           </>}
         </section>
+        <Card>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+            <div><h2 className="text-sm font-semibold text-ink">Activity & realizations</h2>
+              <p className="mt-0.5 text-xs text-ink-faint">Newest first · {data.summary.incompleteRows} incomplete evidence row{data.summary.incompleteRows === 1 ? "" : "s"}</p></div>
+            {data.summary.truncated && <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">Summary bound reached</span>}
+          </div>
+          {data.rows.length === 0 ? <Empty>
+              Nothing recorded between these dates. Entries appear here when you place an order from the
+              chart&apos;s Trade panel, or when a Paper or Live automation acts. Widen the dates to look further
+              back; for one automation&apos;s exact order history, open its Timeline under Automations.
+            </Empty>
+            : <div>{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
+          <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
+            <Button variant="ghost" disabled={loading || page <= 1} onClick={() => void load(page - 1)} className="min-h-11 sm:min-h-0">Previous</Button>
+            <span className="text-xs text-ink-faint">Page {page}</span>
+            <Button variant="ghost" disabled={loading || !data.page.hasNext} onClick={() => void load(page + 1)} className="min-h-11 sm:min-h-0">Next</Button>
+          </div>
+        </Card>
+
 
         {(data.summary.byPeriod.length > 0 || data.summary.bySymbol.length > 0) && <div className="grid gap-3 lg:grid-cols-2">
           <Card><div className="border-b border-border px-4 py-3"><h2 className="text-sm font-semibold text-ink">

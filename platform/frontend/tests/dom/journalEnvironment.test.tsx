@@ -271,3 +271,17 @@ test("R20-Q1: a manual PAPER order reads as one — PAPER badge, ticker not cano
   // An automation's paper fill keeps its own label.
   assert.match(screen.getByRole("article", { name: "XRPUSDT · Persisted realized outcome" }).textContent ?? "", /Paper automation/);
 });
+
+test("R23 D3: the page names its scope, the totals come before the rows, and each row's provenance is one click away", async () => {
+  admin();
+  server.routes.set("GET /api/journal", () => ({ ...RESPONSE, rows: [row("XRPUSDT", "PAPER", "PAPER", -3)] }));
+  render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
+  await settle(6);
+  assert.match(document.body.textContent ?? "", /Your account's own manual orders, automation signals and paper fills/);
+  const totals = screen.getByRole("region", { name: "Known realized summaries" });
+  const firstRow = screen.getByRole("article", { name: "XRPUSDT · Persisted realized outcome" });
+  assert.ok(totals.compareDocumentPosition(firstRow) & Node.DOCUMENT_POSITION_FOLLOWING, "totals first");
+  const evidence = firstRow.querySelector("details[data-journal-evidence]") as HTMLDetailsElement;
+  assert.ok(evidence && !evidence.open, "provenance is a closed disclosure");
+  assert.match(evidence.textContent ?? "", /fixture evidence/);
+});
