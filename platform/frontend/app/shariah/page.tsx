@@ -631,6 +631,29 @@ export default function ShariahPage() {
               ? "The screening universe could not be read, so this is not a statement that it is empty."
               : "Loading the screening universe…"}</Empty>
           )}
+          {/* R22-05: the next actions sit with the counts they act on (one summary, then its actions). */}
+          {universe && (() => {
+            /*
+             * "Needs attention" and the control that acts on it count the same
+             * assets. The button used to select re-review-DUE decisions only, so on
+             * a freshly synced install it sat disabled beside "4 unscreened".
+             */
+            const attention = assetsNeedingAttention(universe.assets);
+            const unscreened = universe.assets.filter((a) => a.lifecycle === "UNSCREENED").length;
+            const stale = universe.assets.filter((a) => a.lifecycle === "STALE").length;
+            return (
+              <div className="flex flex-wrap items-center gap-3 border-b border-border px-4 py-2 text-xs text-ink-muted" data-shariah-attention>
+                <span>Needs attention: {unscreened} unscreened · {stale} stale · {universe.counts.dueForReReview} due for re-review</span>
+                {canManage && (
+                  <Button disabled={attention.length === 0} onClick={() => setView("research")}>
+                    {`Research the ${countLabel(attention.length, "asset", "assets")} needing review`}
+                  </Button>
+                )}
+                <Button onClick={() => { setView("screening"); setFilter("needs-review"); }}>{canManage ? "Review unresolved assets" : "Show unresolved"}</Button>
+                <Button onClick={() => { setView("screening"); setFilter("due"); }}>{canManage ? "Review today" : "Show due today"} — {universe.counts.dueForReReview} advisory reminders</Button>
+              </div>
+            );
+          })()}
           {universe && universe.counts.active === 0 && (
             <div className="border-b border-border bg-warn/10 px-4 py-2 text-sm leading-5 text-warn">
               {/* The legend's word for an asset with no decision, so the two never disagree. */}
@@ -700,34 +723,12 @@ export default function ShariahPage() {
           <p className="px-4 py-2 text-xs leading-5 text-ink-faint">
             With enforcement on, only ELIGIBLE assets can be bought; REVIEW, UNSCREENED and STALE are refused.
             {canManage
-              ? " Screening, evidence and publication — the work that moves an asset between these states — live under Screening & publication."
+              ? " Choosing, researching and approving — the work that moves an asset between these states — is under Research; each asset's decision and evidence are under Screened assets."
               : " Each asset's published decision and its evidence are under Screened assets."}
           </p>
         </Card>
       )}
 
-      {view === "status" && universe && (() => {
-        /*
-         * "Needs attention" and the control that acts on it count the same
-         * assets. The button used to select re-review-DUE decisions only, so on
-         * a freshly synced install it sat disabled beside "4 unscreened".
-         */
-        const attention = assetsNeedingAttention(universe.assets);
-        const unscreened = universe.assets.filter((a) => a.lifecycle === "UNSCREENED").length;
-        const stale = universe.assets.filter((a) => a.lifecycle === "STALE").length;
-        return (
-          <Card className="mb-3"><div className="flex flex-wrap items-center gap-3 px-4 py-2 text-xs text-ink-muted">
-            <span>Needs attention: {unscreened} unscreened · {stale} stale · {universe.counts.dueForReReview} due for re-review</span>
-            {canManage && (
-              <Button disabled={attention.length === 0} onClick={() => setView("research")}>
-                {`Research the ${countLabel(attention.length, "asset", "assets")} needing review`}
-              </Button>
-            )}
-            <Button onClick={() => { setView("screening"); setFilter("needs-review"); }}>{canManage ? "Review unresolved assets" : "Show unresolved"}</Button>
-            <Button onClick={() => { setView("screening"); setFilter("due"); }}>{canManage ? "Review today" : "Show due today"} — {universe.counts.dueForReReview} advisory reminders</Button>
-          </div></Card>
-        );
-      })()}
       {/*
         OWNER17 SH-01 B2 / ACCT-B: every signed-in account exports, previews and
         adopts — into its own account only; the server enforces the same.
@@ -749,18 +750,6 @@ export default function ShariahPage() {
         <EquityMethodology canManage={canManage}
           onDone={(message) => setNotice(message)}
           onError={(headline, e) => setError(failed(headline, e))} />
-      )}
-      {/* Every step of the batch review ends in a write to this account's own decisions. */}
-      {screeningView && canManage && (
-      <BatchReviewCard
-        currentAssets={universe?.assets ?? []}
-        categoryOptions={universe?.prohibitedCategories ?? []}
-        needsReview={universe ? universe.counts.review : null}
-        universeLoaded={loaded}
-        onError={setError}
-        onNotice={setNotice}
-        onImported={loadUniverse}
-      />
       )}
 
       {screeningView && (
@@ -883,6 +872,21 @@ export default function ShariahPage() {
             />
           : <Card><Empty>{canManage ? "Select an asset to review." : "Select an asset to see its published decision."}</Empty></Card>}
       </div>
+      )}
+      {/*
+        Every step of the batch review ends in a write to this account's own decisions. R22-05: the legacy
+        single-file importer follows the asset list and its decision (Research is where files are normally imported).
+      */}
+      {screeningView && canManage && (
+      <BatchReviewCard
+        currentAssets={universe?.assets ?? []}
+        categoryOptions={universe?.prohibitedCategories ?? []}
+        needsReview={universe ? universe.counts.review : null}
+        universeLoaded={loaded}
+        onError={setError}
+        onNotice={setNotice}
+        onImported={loadUniverse}
+      />
       )}
     </PageShell>
   );

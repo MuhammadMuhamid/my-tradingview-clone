@@ -8,7 +8,7 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import ShariahPage from "@/app/shariah/page";
@@ -167,4 +167,39 @@ test("review MEDIUM-1: a reuse whose source changed says why it is REVIEW on the
   fireEvent.click(screen.getByRole("button", { name: /^BTC/ }));
   await settle();
   assert.match(document.querySelector("[data-reuse-outdated]")?.textContent ?? "", /the finding this\s+reused has changed; review again/);
+});
+
+// R22-05: an asset's listings are grouped behind one line of counts; the group opens itself only when a choice is waiting.
+test("R22-05: listings grouped per asset with counts; open when one can be reused, closed when nothing asks for a choice", async () => {
+  await mount();
+  const group = document.querySelector("[data-cross-venue-listings='BTC']") as HTMLDetailsElement;
+  assert.ok(group, "the listings sit in one group");
+  assert.match(group.querySelector("summary")!.textContent ?? "", /^3 listings of Bitcoin on other venues · 2 can reuse · 1 your own decision$/);
+  assert.equal(group.open, true, "a listing can be reused, so the group is open");
+  cleanup();
+
+  const decidedOnly = { ...OVERVIEW, entries: OVERVIEW.entries.map((e) => ({ ...e,
+    targets: e.targets.filter((t) => t.status !== "adoptable") })) };
+  server.routes.set("GET /api/shariah/cross-venue", () => decidedOnly);
+  await mount();
+  const closed = document.querySelector("[data-cross-venue-listings='BTC']") as HTMLDetailsElement;
+  assert.equal(closed.open, false, "nothing to choose: one line, the list one click away");
+  assert.match(closed.textContent ?? "", /Binance BTC\/USDT/, "the listing is still there");
+  assertAbsent(screen.queryByRole("checkbox", { name: /Reuse for/ }), "nothing is offered for reuse");
+});
+
+// R22-05: Status is one summary with its next actions; Screened assets leads with the assets, the legacy importer after.
+test("R22-05: Status keeps its next actions with the counts; Screened assets shows the asset list before the legacy importer", async () => {
+  await mount();
+  const attention = document.querySelector("[data-shariah-attention]")!;
+  assert.ok(attention, "the next actions are shown");
+  assert.ok(attention.parentElement!.contains(screen.getByText("Universe at a glance")), "the actions sit in the summary card");
+  assert.match(attention.textContent ?? "", /Needs attention: 0 unscreened · 0 stale · 0 due for re-review/);
+  assert.doesNotMatch(document.body.textContent ?? "", /Screening & publication/, "no name of a tab that does not exist");
+
+  fireEvent.click(screen.getByRole("tab", { name: "Screened assets" }));
+  await settle();
+  const list = screen.getByText("Universe");
+  const importer = screen.getByText("Import one results file directly");
+  assert.ok((list.compareDocumentPosition(importer) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, "the assets come first");
 });

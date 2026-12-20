@@ -25,6 +25,16 @@ const STATUS_WORD: Record<CrossVenueTarget["status"], string> = {
   decided: "Your own decision", stale: "Research again", conflict: "Findings differ", no_research: "Not researched",
 };
 
+/** Statuses that ask the account for a choice: their group opens by itself. */
+const ACTIONABLE = new Set<CrossVenueTarget["status"]>(["adoptable", "outdated", "conflict", "stale"]);
+
+/** "3 Can reuse · 9 Not researched", in the order the statuses are named above. */
+function statusCounts(targets: readonly CrossVenueTarget[]): string {
+  return (Object.keys(STATUS_WORD) as CrossVenueTarget["status"][])
+    .map((status) => [STATUS_WORD[status], targets.filter((t) => t.status === status).length] as const)
+    .filter(([, n]) => n > 0).map(([word, n]) => `${n} ${word.toLowerCase()}`).join(" · ");
+}
+
 export function CrossVenueReuse({ canManage, onDone, onError }: {
   canManage: boolean;
   onDone: (message: string) => Promise<void>;
@@ -100,8 +110,15 @@ export function CrossVenueReuse({ canManage, onDone, onError }: {
           {entry.sources.length > 0 && (
             <p className="mt-1 text-ink-muted">Your research: {entry.sources.map((s) => `${s.venue} ${s.pair} (${s.classification}, decision #${s.publicationId})`).join("; ")}</p>
           )}
+          {/*
+            R22-05: the listings, grouped per asset behind one line of counts; open by itself whenever one
+            needs a choice (can reuse, newer finding, findings differ, research again). Nothing is chosen for you.
+          */}
+          {(() => { const shown = entry.targets.filter((t) => t.status !== "source"); return shown.length > 0 && (
+          <details className="mt-1" open={shown.some((t) => ACTIONABLE.has(t.status)) || undefined} data-cross-venue-listings={entry.id}>
+            <summary className="cursor-pointer text-ink-muted">{countLabel(shown.length, "listing", "listings")} of {entry.name} on other venues · {statusCounts(shown)}</summary>
           <ul className="mt-1">
-            {entry.targets.filter((t) => t.status !== "source").map((t) => (
+            {shown.map((t) => (
               <li key={t.instrumentId} className="flex flex-wrap items-center gap-2 py-0.5" data-cross-venue-target={t.pair + "@" + t.venueId}>
                 {canManage && canReuseCrossVenue(t) && (
                   <input type="checkbox" aria-label={`Reuse for ${t.venue} ${t.pair}`} checked={selected.has(t.instrumentId)}
@@ -114,6 +131,7 @@ export function CrossVenueReuse({ canManage, onDone, onError }: {
               </li>
             ))}
           </ul>
+          </details>); })()}
         </div>
       ))}
       {canManage && chosen.length > 0 && !confirming && (
