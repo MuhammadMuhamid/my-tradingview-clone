@@ -1349,7 +1349,20 @@ export function CandleChart({
   useEffect(() => () => {
     if (gestureSettleRef.current !== null) window.clearTimeout(gestureSettleRef.current);
   }, []);
-  const [legend, setLegend] = useState<LegendBar | null>(null);
+  /*
+   * R23 A5: the status line's values are stamped with the window they were
+   * read from, and shown only under that window's own name. After D → 5m the
+   * label switched to `5m` a moment before the data effect re-read the bars,
+   * so for ~200 ms `5m` sat over the DAILY bar's O/H/L/C. A stale stamp now
+   * shows no values for that moment instead of wrong ones.
+   */
+  const candlesKeyRef = useRef<string | null>(null);
+  const [legendState, setLegendState] = useState<(LegendBar & { window: string | null }) | null>(null);
+  const setLegend = useCallback((bar: LegendBar | null) => {
+    setLegendState(bar && { ...bar, window: candlesKeyRef.current });
+  }, []);
+  const legend: LegendBar | null = legendState
+    && (legendState.window === null || legendState.window === `${heldSymbol}|${heldInterval}`) ? legendState : null;
   /**
    * The price scale, when nothing outside owns it.
    *
@@ -3138,6 +3151,7 @@ export function CandleChart({
       planColoredCandleMutation(candlesRef.current, candles, barColorRef.current, nextColors);
     const mutation = forced ? "replace" : canonicalPlan;
     candlesRef.current = [...candles];
+    candlesKeyRef.current = `${heldSymbol}|${heldInterval}`;
     barColorRef.current = nextColors;
     timeIndexRef.current = new Map(candles.map((c, i) => [c.openTime / 1000, i]));
     const kind = mainKindRef.current;
