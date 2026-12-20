@@ -13,7 +13,7 @@ import { closeBrowser, compactSeries, render, resetBrowser, server, settle } fro
 import { chooseInDropdown } from "./harness/chart";
 import { CandleChart } from "@/components/CandleChart";
 import { ChartSettingsModal } from "@/components/tv/ChartSettingsModal";
-import { DEFAULT_CHART_SETTINGS, isDefaultChartSettings, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
+import { CANDLE_DOWN, CANDLE_UP, DEFAULT_CHART_SETTINGS, isDefaultChartSettings, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
 import { CHART_BLACK_GRID, CHART_BLACK_GROUND, CHART_GRID } from "@/lib/chartTheme";
 import { DEFAULT_PRICE_SCALE } from "@/lib/priceScale";
 
@@ -77,13 +77,17 @@ test("a new or default-following chart draws the near-black canvas with a fine d
   assert.equal(chartOptions(view.container).layout.background.color, CHART_BLACK_GROUND);
 });
 
-test("stored appearance values are kept: old candle colours, a solid grid, an explicit near-black", () => {
+test("stored appearance: exact OLD DEFAULT colours migrate (R24 owner decision, backed up); a solid grid, an explicit near-black and a chosen colour are kept", () => {
   const stored = normalizeChartSettings({
     upColor: "#2ebd85", downColor: "#f6465d", gridStyle: "solid", gridVertStyle: "solid", gridHorzStyle: "solid",
     canvasTone: "black",
   });
   assert.deepEqual([stored.upColor, stored.downColor, stored.wickUpColor, stored.gridVertStyle, stored.gridHorzStyle,
-    stored.canvasTone], ["#2ebd85", "#f6465d", "#2ebd85", "solid", "solid", "black"]);
+    stored.canvasTone], [CANDLE_UP, CANDLE_DOWN, CANDLE_UP, "solid", "solid", "black"]);
+  assert.deepEqual(stored.appearanceBackup, { upColor: "#2ebd85", downColor: "#f6465d" },
+    "the replaced values are kept so Chart settings can restore them");
+  // A colour that was never a default is a choice, and stays.
+  assert.equal(normalizeChartSettings({ upColor: "#00ff7f" }).upColor, "#00ff7f");
   // Only the shared legacy key stored: it still seeds both directions.
   assert.equal(normalizeChartSettings({ gridStyle: "dashed" }).gridHorzStyle, "dashed");
   assert.equal(normalizeChartSettings({ canvasTone: "graphite" }).canvasTone, "graphite");
