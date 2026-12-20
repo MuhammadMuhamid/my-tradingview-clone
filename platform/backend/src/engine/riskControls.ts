@@ -37,6 +37,51 @@ export interface RiskLimits {
 
 export type HaltSource = "operator" | "daily_loss" | "exposure" | "concurrency" | "data_gap";
 
+/**
+ * R21 item 8: one account's own switches for ITS automations' deliveries
+ * (migration 096). Set by the account itself from Trading Scene, beside the
+ * same switches at the Bot. Neither touches another account, and neither
+ * closes or changes anything at an external provider.
+ */
+export interface AccountAutomationControls {
+  /** No delivery at all for this account's automations: entries AND exits. */
+  halted: boolean;
+  haltedReason: string | null;
+  haltedAt: string | null;
+  /** No ENTRY delivery for this account's automations; exits are still sent. */
+  entriesPaused: boolean;
+  entriesPausedReason: string | null;
+  entriesPausedAt: string | null;
+}
+
+export const NO_ACCOUNT_AUTOMATION_CONTROLS: AccountAutomationControls = {
+  halted: false, haltedReason: null, haltedAt: null,
+  entriesPaused: false, entriesPausedReason: null, entriesPausedAt: null,
+};
+
+export type AccountAutomationBlockCode = "account_halted" | "account_entries_paused";
+
+/**
+ * The account's own gate, applied after the installation gate (`evaluateRisk`)
+ * at the same chokepoint, for every delivery mode. Its halt mirrors the
+ * Platform halt for this account only (entries and exits); its pause mirrors
+ * the Platform pause (an exit is never paused). It never latches.
+ */
+export function evaluateAccountAutomation(controls: AccountAutomationControls | null | undefined,
+  action: "buy" | "sell"): { allowed: true } | { allowed: false; code: AccountAutomationBlockCode; reason: string } {
+  if (!controls) return { allowed: true };
+  if (controls.halted) {
+    return { allowed: false, code: "account_halted", reason: controls.haltedReason
+      ? `your automations are halted: ${controls.haltedReason}` : "your automations are halted" };
+  }
+  // Exact comparison, as everywhere: anything that is not literally a sell is an entry.
+  if (controls.entriesPaused && action !== "sell") {
+    return { allowed: false, code: "account_entries_paused", reason: controls.entriesPausedReason
+      ? `your new entries are paused: ${controls.entriesPausedReason}` : "your new entries are paused" };
+  }
+  return { allowed: true };
+}
+
 /** What the runner knows at the moment it is about to emit. */
 export interface RiskSnapshot {
   /** Quote currency already committed across every long deployment. */

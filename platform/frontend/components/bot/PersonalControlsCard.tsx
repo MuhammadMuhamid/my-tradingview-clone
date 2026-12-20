@@ -3,11 +3,16 @@
  * OWNER17 ACCT-C — this account's own halt and entries pause.
  *
  * Every account has the same card. Its personal halt stops ITS bots' signals
- * and its manual BUYs at the Bot; its own SELL / Close / Partial and TP/SL
- * protection keep working. Its personal pause stops only its BUYs. The global
- * halt and pause are installation-wide, set by the operator, apply to every
- * account and override these; they are shown here read-only so the two are
- * never confused.
+ * and its manual BUYs at the Bot and holds its TP/SL (as the global halt
+ * does); its own SELL / Close / Partial keep working. Its personal pause stops
+ * only its BUYs. The global halt and pause are installation-wide, set by the
+ * operator, apply to every account and override these; they are shown here
+ * read-only so the two are never confused.
+ *
+ * R21 item 8: the same two switches also cover this account's OWN automations'
+ * 3Commas / custom-webhook deliveries (the Platform half): Halt sends nothing
+ * for them, Pause holds their entries and still sends their exits. The two
+ * halves are answered and shown separately; neither is inferred from the other.
  *
  * OWNER17 ACCT-E: the account's personal risk limits sit here too. They gate
  * only its own new entries against its own trades; reaching its daily-loss
@@ -16,19 +21,28 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card, CardHeader, Field, Loading, Notice, TextInput } from "@/components/ui";
-import { botControlApi, type BotAccountLimits, type BotAccountStatus } from "@/lib/api";
+import { botControlApi, type AccountDeliveriesHalf, type BotAccountLimits, type BotAccountStatus } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { StepUpDialog } from "./StepUpDialog";
 import { useBotCommands } from "./commandRunner";
 import { OutcomeNotices } from "./OutcomeNotices";
 
 export const PERSONAL_HALT_POLICY =
-  "Your halt is the Bot halt for your own bots and trades only: your bots' signals are refused, your manual "
-  + "BUYs are refused and TP/SL protection is NOT checked. Your own SELL, Close and Partial still work. "
-  + "It does not touch anyone else's bots.";
+  "Halting stops all of your own automation. At the Bot: your bots' signals are refused, your manual BUYs are "
+  + "refused and TP/SL protection is NOT checked; your own SELL, Close and Partial still work. For your automations' "
+  + "3Commas and custom-webhook deliveries: nothing is sent, neither entries nor exits. It does not touch anyone "
+  + "else's bots or automations.";
+/** R21 item 8: what Trading Scene cannot do at an external provider, stated at the control. */
 export const PERSONAL_HALT_DELIVERIES =
-  "It does not stop your automations' 3Commas deliveries, or a custom delivery to any webhook other than your own Bot. "
-  + "Of the halts, only the operator's Platform halt stops those; to stop your own, pause or stop that automation.";
+  "Trading Scene cannot close or change a position held at 3Commas or behind your own webhook: halting closes "
+  + "nothing there, and any take-profit or stop-loss set at that provider keeps running under its control. While "
+  + "you are halted your automations' exit signals are not sent either, so close those positions at the provider "
+  + "if you need to. Reaching your daily-loss limit halts your Bot trading only, not these deliveries: Trading "
+  + "Scene does not see the results of trades placed at those providers.";
+export const PERSONAL_PAUSE_POLICY =
+  "Pausing stops your new entries only: your BUYs at the Bot and the entry signals of your 3Commas and "
+  + "custom-webhook automations. Exits keep working everywhere: your automations' exit signals are still sent, "
+  + "and TP/SL, Close and Partial keep working at the Bot.";
 export const GLOBAL_HALT_NOTE =
   "The global halt and pause are set by the operator for the whole installation and apply to every account, "
   + "including yours, whatever your own switches say.";
@@ -36,12 +50,14 @@ export const GLOBAL_HALT_NOTE =
 export const PERSONAL_LIMITS_NOTE =
   "Your limits count only your own trades and gate only your own new BUYs; exits are never capped. When your "
   + "daily loss reaches your limit, your own halt switches on (as above) and stays on until you resume it, which "
-  + "is refused while the loss is still at your limit. Like your halt, it does not stop 3Commas or other-webhook "
-  + "deliveries. Empty means the installation's value.";
+  + "is refused while the loss is still at your limit. That latch holds your Bot trading only; it does not stop your "
+  + "3Commas or custom-webhook deliveries. Empty means the installation's value.";
 export const INSTALLATION_LIMITS_NOTE =
-  "The operator's emergency limits count every account's trades together; reaching the installation's daily-loss "
-  + "limit halts the Bot for everyone. The Bot's global halt does not stop 3Commas deliveries either; of the halts, "
-  + "only the operator's Platform halt stops every automation's signals, 3Commas included.";
+  "The operator's emergency limits cover the whole installation. Exposure and open trades count every account "
+  + "together. The daily-loss limit counts the accounts still trading together (an account already held by its own "
+  + "daily-loss limit is not counted again); reaching it halts the Bot for everyone. Your own loss reaching your own "
+  + "limit halts only you, even when it is the same number. The Bot's global halt does not stop 3Commas deliveries; "
+  + "of the operator's halts, only the Platform halt stops every account's automation deliveries.";
 
 type Dialog = { kind: "halt" | "entries"; on: boolean } | { kind: "limits"; on: true } | null;
 type LimitKey = keyof BotAccountLimits;
@@ -67,11 +83,21 @@ export function personalLimitsPatch(own: BotAccountLimits, draft: Record<LimitKe
   return { patch };
 }
 
+/** The Platform half's answer, in words: what it did to this account's own deliveries. */
+export function deliveriesNote(kind: "halt" | "entries", on: boolean, half: AccountDeliveriesHalf): string {
+  const state = kind === "halt"
+    ? (on ? "halted (nothing is sent; nothing is closed at the provider)" : "resumed")
+    : (on ? "new entries paused (exits are still sent)" : "new entries resumed");
+  return `Your 3Commas / webhook deliveries: ${state}${half.changed ? "" : " (it already was)"}.`;
+}
+
 export function PersonalControlsCard({ disabledReason }: { disabledReason?: string | null }) {
   const [status, setStatus] = useState<BotAccountStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [reason, setReason] = useState("");
+  /** R21 item 8: the last command's Platform half (deliveries), shown beside the Bot half's outcome. */
+  const [deliveryNote, setDeliveryNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try { setStatus(await botControlApi.accountStatus()); setError(null); }
@@ -82,6 +108,14 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
 
   const personal = status?.personal;
   const global = status?.global;
+  const deliveries = status?.automationDeliveries ?? null;
+  // Each half is shown from its own state; a button offers whatever either half still needs.
+  const anyHalted = personal?.halted === true || deliveries?.halted === true;
+  const anyRunning = personal?.halted !== true || deliveries?.halted !== true;
+  const anyPaused = personal?.entriesPaused === true || deliveries?.entriesPaused === true;
+  const anyEntering = personal?.entriesPaused !== true || deliveries?.entriesPaused !== true;
+  const deliveriesWord = !deliveries ? "unknown" : deliveries.halted ? "halted: nothing is sent"
+    : deliveries.entriesPaused ? "new entries paused: exits still sent" : "sending";
   const off = disabledReason ?? null;
   const reasonOk = reason.trim().length >= 3 && reason.trim().length <= 200;
   const open = (kind: "halt" | "entries", on: boolean) => { setReason(""); setDialog({ kind, on }); };
@@ -98,27 +132,29 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
   return (
     <Card>
       <CardHeader title="Your trading" right={status ? <div className="flex flex-wrap gap-2">
-        {personal?.halted
-          ? <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my trading…</Button>
-          : <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt my trading…</Button>}
-        {personal?.entriesPaused
-          ? <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", false)}>Resume my entries…</Button>
-          : <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", true)}>Pause my entries…</Button>}
+        {anyHalted && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my automation…</Button>}
+        {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
+        {anyPaused && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", false)}>Resume my entries…</Button>}
+        {anyEntering && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", true)}>Pause my new entries…</Button>}
       </div> : undefined} />
       <div className="space-y-3 px-4 py-3">
+        {deliveryNote && <Notice tone="success" role="status">{deliveryNote}</Notice>}
         <OutcomeNotices outcomes={commands.outcomes} onRecheck={commands.recheck} onDismiss={commands.dismiss} />
         {!status && !error && <Loading>Reading your trading status…</Loading>}
         {/* Quiet on purpose: the page around it already reports a Bot outage once. */}
         {error && <Notice tone="warn"><span title={error}>Your own halt and pause could not be read from the Bot. Reload to try again.</span></Notice>}
         {status && <>
           <p className="text-sm text-ink">{PERSONAL_HALT_POLICY}</p>
+          <p className="text-sm text-ink">{PERSONAL_PAUSE_POLICY}</p>
           <p className="text-xs text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-border p-3" data-control="personal">
-              <h3 className="text-sm font-semibold text-ink">Your halt <span className="font-normal text-ink-muted">· {personal?.halted ? "halted" : "not halted"}</span></h3>
+              <h3 className="text-sm font-semibold text-ink">Your Bot halt <span className="font-normal text-ink-muted">· {personal?.halted ? "halted" : "not halted"}</span></h3>
               {personal?.halted && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(personal.haltedAt)}{personal.haltedReason ? ` · ${personal.haltedReason}` : ""}</p>}
-              <h3 className="mt-2 text-sm font-semibold text-ink">Your new entries <span className="font-normal text-ink-muted">· {personal?.entriesPaused ? "paused" : "not paused"}</span></h3>
+              <h3 className="mt-2 text-sm font-semibold text-ink">Your new entries at the Bot <span className="font-normal text-ink-muted">· {personal?.entriesPaused ? "paused" : "not paused"}</span></h3>
               {personal?.entriesPaused && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(personal.entriesPausedAt)}{personal.entriesPausedReason ? ` · ${personal.entriesPausedReason}` : ""}</p>}
+              <h3 className="mt-2 text-sm font-semibold text-ink" data-control="deliveries">Your 3Commas / webhook deliveries <span className="font-normal text-ink-muted">· {deliveriesWord}</span></h3>
+              {deliveries && (deliveries.halted || deliveries.entriesPaused) && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(deliveries.halted ? deliveries.haltedAt : deliveries.entriesPausedAt)}{(deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason) ? ` · ${deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason}` : ""}</p>}
               <p className="mt-2 text-xs text-ink-muted">{status.bots.active} active bot{status.bots.active === 1 ? "" : "s"} · {status.openTrades} open trade{status.openTrades === 1 ? "" : "s"} · {status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet} exchange account{status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet === 1 ? "" : "s"}</p>
             </div>
             <div className="rounded-md border border-border p-3" data-control="global">
@@ -182,20 +218,26 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
       </StepUpDialog>}
 
       {dialog && dialog.kind !== "limits" && <StepUpDialog open tier="grant" autoSubmit allowsPassword={dialog.on} danger={dialog.on}
-        title={dialog.kind === "halt" ? (dialog.on ? "Halt my trading" : "Resume my trading") : (dialog.on ? "Pause my new entries" : "Resume my new entries")}
+        title={dialog.kind === "halt" ? (dialog.on ? "Halt all my automation" : "Resume my automation") : (dialog.on ? "Pause my new entries" : "Resume my new entries")}
         confirmLabel={dialog.on ? (dialog.kind === "halt" ? "Halt" : "Pause") : "Resume"}
         canConfirm={!dialog.on || reasonOk} onCancel={() => setDialog(null)}
         intro={<p>{dialog.kind === "halt"
-          ? (dialog.on ? `${PERSONAL_HALT_POLICY} ${PERSONAL_HALT_DELIVERIES}` : "Your bots act on signals again, TP/SL is checked again and your manual BUYs are accepted, unless the operator's global halt is on.")
-          : (dialog.on ? "Stops your new BUYs only. Your exits, TP/SL, Close and Partial keep working." : "Your BUYs are accepted again, unless the operator's global pause is on.")}</p>}
+          ? (dialog.on ? `${PERSONAL_HALT_POLICY} ${PERSONAL_HALT_DELIVERIES}` : "Your bots act on signals again, TP/SL is checked again, your manual BUYs are accepted and your automations' 3Commas / webhook signals are sent again, unless the operator's global halt is on. Signals missed while halted are not sent afterwards.")
+          : (dialog.on ? PERSONAL_PAUSE_POLICY : "Your BUYs and your automations' entry signals are accepted again, unless the operator's global pause is on.")}</p>}
         onConfirm={(credential) => {
           const d = dialog;
           return commands.run({
             intent: `account_${d.kind}:${d.on}:${reason.trim()}`,
-            label: d.kind === "halt" ? (d.on ? "Halt my trading" : "Resume my trading") : (d.on ? "Pause my entries" : "Resume my entries"),
-            send: (requestId) => d.kind === "halt"
-              ? botControlApi.setAccountHalt(requestId, d.on, reason.trim(), credential)
-              : botControlApi.setAccountEntries(requestId, d.on, reason.trim(), credential),
+            label: d.kind === "halt" ? (d.on ? "Halt all my automation — Bot" : "Resume my automation — Bot") : (d.on ? "Pause my new entries — Bot" : "Resume my entries — Bot"),
+            send: async (requestId) => {
+              const both = d.kind === "halt"
+                ? await botControlApi.setAccountHalt(requestId, d.on, reason.trim(), credential)
+                : await botControlApi.setAccountEntries(requestId, d.on, reason.trim(), credential);
+              setDeliveryNote(both.platform ? deliveriesNote(d.kind, d.on, both.platform) : null);
+              // The Platform half has happened whatever the Bot half says: show its state now.
+              if (both.platform) void load();
+              return both.answer;
+            },
             describe: (result) => result.changed === false ? "It already was." : "Done.",
           });
         }}>

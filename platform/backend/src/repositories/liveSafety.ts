@@ -7,7 +7,7 @@
  * tested; this file exists so that only one place writes SQL.
  */
 import { query } from "../db/pool";
-import type { RiskLimits, HaltSource } from "../engine/riskControls";
+import type { AccountAutomationControls, RiskLimits, HaltSource } from "../engine/riskControls";
 import { DEFAULT_RISK_LIMITS } from "../engine/riskControls";
 import type { FeedState } from "../data/feedHealth";
 import {
@@ -232,6 +232,77 @@ export async function getRiskLimits(): Promise<RiskLimits> {
   const { rows } = await query<DbRisk>("SELECT * FROM risk_controls WHERE id = 1");
   const r = rows[0];
   if (!r) return { ...DEFAULT_RISK_LIMITS };
+  return toRiskLimits(r);
+}
+
+interface DbAccountAutomation {
+  acct_halted: boolean | null; acct_halted_reason: string | null; acct_halted_at: Date | null;
+  acct_entries_paused: boolean | null; acct_entries_paused_reason: string | null; acct_entries_paused_at: Date | null;
+}
+
+const toAccountControls = (r: Partial<DbAccountAutomation> | undefined): AccountAutomationControls => ({
+  halted: r?.acct_halted === true, haltedReason: r?.acct_halted_reason ?? null,
+  haltedAt: r?.acct_halted_at ? r.acct_halted_at.toISOString() : null,
+  entriesPaused: r?.acct_entries_paused === true, entriesPausedReason: r?.acct_entries_paused_reason ?? null,
+  entriesPausedAt: r?.acct_entries_paused_at ? r.acct_entries_paused_at.toISOString() : null,
+});
+
+const ACCOUNT_COLUMNS = `ac.deliveries_halted AS acct_halted, ac.halted_reason AS acct_halted_reason,
+  ac.halted_at AS acct_halted_at, ac.entries_paused AS acct_entries_paused,
+  ac.entries_paused_reason AS acct_entries_paused_reason, ac.entries_paused_at AS acct_entries_paused_at`;
+
+/**
+ * R21 item 8: the installation limits AND one account's own automation
+ * switches, in ONE read — what the live runner checks before every emission.
+ * No row for the account (it never set a switch) reads as both off.
+ */
+export async function getRiskLimitsForAccount(account: string):
+  Promise<{ limits: RiskLimits; account: AccountAutomationControls }> {
+  const { rows } = await query<DbRisk & Partial<DbAccountAutomation>>(
+    `SELECT rc.*, ${ACCOUNT_COLUMNS} FROM risk_controls rc
+       LEFT JOIN account_automation_controls ac ON ac.user_id = $1
+      WHERE rc.id = 1`, [account]);
+  const r = rows[0];
+  return { limits: r ? toRiskLimits(r) : { ...DEFAULT_RISK_LIMITS }, account: toAccountControls(r) };
+}
+
+/** One account's own automation switches (both off when it never set one). */
+export async function getAccountAutomationControls(account: string): Promise<AccountAutomationControls> {
+  const { rows } = await query<DbAccountAutomation>(
+    `SELECT ${ACCOUNT_COLUMNS} FROM account_automation_controls ac WHERE ac.user_id = $1`, [account]);
+  return toAccountControls(rows[0]);
+}
+
+/**
+ * Set one account's own halt or entries pause for its automations' deliveries,
+ * as a TARGET state: asking for the state it is already in changes nothing
+ * (`changed: false`) and keeps the original time and reason. Never touches the
+ * installation row or another account.
+ */
+export async function setAccountAutomationSwitch(account: string, which: "halt" | "entries", on: boolean,
+  opts: { reason?: string | null; by: string }): Promise<AccountAutomationControls & { changed: boolean }> {
+  const [flag, reason, at, by] = which === "halt"
+    ? ["deliveries_halted", "halted_reason", "halted_at", "halted_by"]
+    : ["entries_paused", "entries_paused_reason", "entries_paused_at", "entries_paused_by"];
+  // Switching on creates the row if needed; switching off only ever updates one that is on.
+  const updated = on
+    ? await query(
+      `INSERT INTO account_automation_controls AS c (user_id, ${flag}, ${reason}, ${at}, ${by})
+       VALUES ($1, true, $2, now(), $3)
+       ON CONFLICT (user_id) DO UPDATE
+          SET ${flag} = true, ${reason} = EXCLUDED.${reason}, ${at} = now(), ${by} = EXCLUDED.${by},
+              updated_at = now()
+        WHERE c.${flag} = false
+       RETURNING user_id`, [account, opts.reason ?? null, opts.by])
+    : await query(
+      `UPDATE account_automation_controls
+          SET ${flag} = false, ${reason} = NULL, ${at} = NULL, ${by} = NULL, updated_at = now()
+        WHERE user_id = $1 AND ${flag} = true
+       RETURNING user_id`, [account]);
+  return { ...(await getAccountAutomationControls(account)), changed: (updated.rowCount ?? 0) > 0 };
+}
+
+function toRiskLimits(r: DbRisk): RiskLimits {
   return {
     tradingHalted: r.trading_halted,
     haltedReason: r.halted_reason,

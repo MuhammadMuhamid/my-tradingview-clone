@@ -90,7 +90,7 @@ test("D-2: a profitable window counts 0 loss, and the signed P&L is labelled as 
   assert.ok(text.includes("Daily loss 0 USDT of 50 USDT over 24h (realised P&L +1.29 USDT)"), "the strip");
   assert.ok(!/Daily loss \+?1\.29/.test(text), "a profit is never shown as a loss");
   const card = screen.getByRole("heading", { name: "Risk limits" }).closest(".rounded-md") as HTMLElement;
-  assert.ok(within(card).getByText(/Daily loss counted by the limit/));
+  assert.ok(within(card).getByText(/Daily loss, every account/));
   assert.ok((card.textContent ?? "").includes("0 USDT of 50 USDT"));
   assert.ok(within(card).getByText(/Realised P&L \(rolling 24 h, signed\)/));
   assert.ok((card.textContent ?? "").includes("+1.29 USDT"));

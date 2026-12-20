@@ -30,8 +30,9 @@ import {
   sellContracts, validateWebhookUrl, type SignalContext,
 } from "../alerts/dispatcher";
 import * as liveSafety from "../repositories/liveSafety";
+import { ADMIN_USER_ID } from "../repositories/users";
 import {
-  countOpenPositions, describeRiskState, evaluateRisk, intendedExposure,
+  countOpenPositions, describeRiskState, evaluateAccountAutomation, evaluateRisk, intendedExposure,
   shouldLatchHalt, type RiskSnapshot,
 } from "./riskControls";
 import { assessForEvaluation } from "../data/feedHealth";
@@ -643,7 +644,9 @@ export class LiveRunner {
      * exposure is too high would trap the position that caused the problem.
      * Only an explicit operator halt stops an exit.
      */
-    const limits = await liveSafety.getRiskLimits();
+    // R21 item 8: with the installation row, the automation's OWN account's switches (one read). An
+    // ownerless (pre-074) automation is the installation owner's: the account that sees and controls it.
+    const { limits, account } = await liveSafety.getRiskLimitsForAccount(dep.ownerUserId ?? ADMIN_USER_ID);
     const snapshot = await this.riskSnapshot(limits);
     const risk = evaluateRisk(limits, snapshot, {
       action: decision.action,
@@ -675,6 +678,34 @@ export class LiveRunner {
         this.log.error({ by: latch }, "kill switch LATCHED by a risk limit breach");
       }
       // Never advance state on a blocked order: the receiver did not act.
+      return false;
+    }
+
+    /*
+     * R21 item 8: the account's OWN switches for its own automations, after
+     * the installation gate and at the same chokepoint (every delivery mode).
+     * Its halt sends nothing (entries and exits); its pause holds entries only,
+     * so an exit or protective delivery is still sent. Nothing is closed or
+     * changed at the provider, and another account's automations are never
+     * read here. Recorded as a blocked alert, like any refusal; never latches.
+     */
+    const own = evaluateAccountAutomation(account, decision.action);
+    if (!own.allowed) {
+      this.log.warn({ deploymentId: dep.id, code: own.code }, `signal NOT DELIVERED: ${own.reason}`);
+      await alertRepo.createAlert({
+        deploymentId: dep.id,
+        barTime: decision.barTime,
+        decisionTime: decision.barTime + INTERVAL_MS[dep.timeframe],
+        action: decision.action,
+        marketPosition: ctx.marketPosition,
+        positionSize: ctx.positionSize,
+        triggerPrice: decision.price,
+        intendedTriggerPrice: decision.intendedTriggerPrice ?? null,
+        reason: `${decision.reason} [blocked: ${own.code}]`,
+        payload: built.payload,
+        dedupeKey: built.dedupeKey,
+        deliveryStatus: "blocked",
+      });
       return false;
     }
 

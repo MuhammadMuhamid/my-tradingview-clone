@@ -39,6 +39,8 @@ const ADMIN_PASSWORD = "owner password";
  * confdeltype: c = CASCADE, n = SET NULL, r = RESTRICT, a = NO ACTION.
  */
 const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
+  // R21 item 8: the account's own automation switches go with it (their history stays in admin_audit).
+  "account_automation_controls.user_id": "c",
   "admin_audit.actor": "n",
   // MCP-01: an account's AI connections go with it.
   "ai_tokens.user_id": "c",
@@ -216,6 +218,8 @@ test("account deletion", async (t) => {
     // P-81: an execution-notification opt-in and a delivery mark (rows only; the
     // Bot event itself names no account and must survive the deletion).
     await query("INSERT INTO bot_execution_notification_prefs (user_id, enabled) VALUES ($1, true)", [full.id]);
+    // R21 item 8: the account's own automation switches.
+    await query("INSERT INTO account_automation_controls (user_id, entries_paused) VALUES ($1, true)", [full.id]);
     await query(`INSERT INTO bot_execution_events (event_id, seq, side, symbol, environment, executed_at, payload)
                  VALUES ('strategy:del-1', 1, 'BUY', 'BTCUSDT', 'TESTNET', now(), '{}')`);
     await query("INSERT INTO bot_execution_deliveries (event_id, user_id) VALUES ('strategy:del-1', $1)", [full.id]);
