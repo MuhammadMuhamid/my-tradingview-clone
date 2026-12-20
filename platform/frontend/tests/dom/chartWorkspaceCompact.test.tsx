@@ -2,8 +2,8 @@
  * R23 S5: on a phone a multi-chart layout shows one chart at a time.
  *
  * A 2×2 at 390 px drew four 190 px charts whose legends, quote buttons and axes
- * overlapped until none could be read (browser evidence
- * `C/EVIDENCE/r23-layouts/d7-dark-390-4grid-before.png`). The compact
+ * overlapped until none could be read (seen in the browser on the R23
+ * integration head; report O23-LAYOUTS). The compact
  * workspace shows the focused chart full size and a strip of the layout's
  * charts to switch between — without changing the layout itself.
  */

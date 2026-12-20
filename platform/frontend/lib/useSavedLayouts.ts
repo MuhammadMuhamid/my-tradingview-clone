@@ -78,6 +78,28 @@ function workspaceOf(l: Layout): string {
   return layoutContent(l);
 }
 
+/**
+ * Has the workspace drifted from this saved layout?
+ *
+ * A record saved before R23 carries no Pine list and no sync choices. That is
+ * "not recorded", not "none": compared literally, merely opening such a layout
+ * read as an unsaved change and autosave wrote whatever this browser happened
+ * to hold into it. So what the record does not carry is not compared.
+ */
+export function layoutDrifted(saved: Layout, current: WorkspaceState): boolean {
+  const savedWs = saved.workspace as { pine?: unknown; sync?: unknown } | undefined;
+  const strip = (state: WorkspaceState): WorkspaceState => {
+    if (!state.workspace) return state;
+    const { pine, sync, ...rest } = state.workspace as Record<string, unknown>;
+    return { ...state, workspace: {
+      ...rest,
+      ...(savedWs?.pine !== undefined ? { pine } : {}),
+      ...(savedWs?.sync !== undefined ? { sync } : {}),
+    } };
+  };
+  return layoutContent(strip(saved)) !== layoutContent(strip(current));
+}
+
 /** How long autosave waits after the last change before writing (debounce). */
 export const AUTOSAVE_DELAY_MS = 800;
 /** After a failed autosave, how long before it tries again on its own. */
@@ -107,6 +129,15 @@ function readBase(): LayoutBase | null {
     return parsed && typeof parsed.id === "string" && typeof parsed.revision === "string"
       ? { id: parsed.id, revision: parsed.revision, dirty: parsed.dirty === true } : null;
   } catch { return null; }
+}
+
+/**
+ * Record that this browser's arrangement IS layout `l` at its revision — said
+ * before a layout is put on the chart, because putting one up may reload the
+ * page before the effect that normally records it gets to run.
+ */
+function recordBase(l: Layout): void {
+  if (l.revision) remember(BASE_KEY, JSON.stringify({ id: l.id, revision: l.revision, dirty: false }));
 }
 
 /** What a 409 on a create or a rename says, in the product's words. */
@@ -222,7 +253,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
 
   const dirty = useMemo(() => {
     if (!currentLayout || !ready) return false;
-    return layoutContent(currentLayout) !== layoutContent(workspaceState);
+    return layoutDrifted(currentLayout, workspaceState);
   }, [currentLayout, workspaceState, ready]);
 
   const refreshLayouts = useCallback(async () => {
@@ -321,7 +352,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       holdRevision(fresh);
       // R23 S4: "open", so the saved ARRANGEMENT comes back too, not only its
       // symbol — the arrangement is part of what changed elsewhere.
-      if (!keepMine) { applyLayout(fresh, "open"); onError(LAYOUT_CHANGED_ELSEWHERE); return; }
+      if (!keepMine) { recordBase(fresh); applyLayout(fresh, "open"); onError(LAYOUT_CHANGED_ELSEWHERE); return; }
     } finally {
       resolving.current = false;
     }
@@ -363,45 +394,74 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       if (skipRestore) return;
       const curId = layoutStore.getCurrentLayoutId();
       const l = curId ? all.find((x) => x.id === curId) ?? null : null;
-      if (!l) return;
-      // Read BEFORE this layout becomes current: the effect that records the
-      // base runs on the next render and would answer its own question.
-      const base = readBase();
+      // Decided once the page has its own workspace (`ready`), which the
+      // comparison below needs; read the base now, before anything records one.
+      if (l) setPendingMount({ layout: l, base: readBase() });
+    })();
+    return () => { live = false; };
+  }, [skipRestore]);
+
+  /*
+   * Reopen the layout left open, once the page has restored its workspace.
+   *
+   * R23 S4: nothing about it becomes CURRENT until this is decided, so
+   * autosave and the base record cannot act on a stale browser while a
+   * question is on screen (review HIGH: it held the newer revision first, and
+   * autosave wrote the stale arrangement over the other device's edit before
+   * the person answered).
+   *
+   *   same revision as this browser's base → keep the browser's stores (they
+   *     hold this layout plus any unsaved work), as before;
+   *   moved elsewhere, nothing unsaved here → put the saved version up;
+   *   moved elsewhere with unsaved work here, or no base at all (first load of
+   *     this build, cleared storage) and an arrangement that differs → ask.
+   */
+  const mounted = useRef(true);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const [pendingMount, setPendingMount] = useState<{ layout: Layout; base: LayoutBase | null } | null>(null);
+  useEffect(() => {
+    if (!ready || !pendingMount) return;
+    const { layout: l, base } = pendingMount;
+    // Cleared here, which re-runs this effect: the answer below must not be
+    // tied to that cleanup, only to the page still being there.
+    setPendingMount(null);
+    const adoptCurrent = (dirtyHere: boolean) => {
       setCurrentLayoutId(l.id);
       holdRevision(l);
-      const movedElsewhere = base !== null && base.id === l.id && l.revision !== undefined
-        && base.revision !== l.revision;
-      if (!movedElsewhere) {
-        // The browser's stores hold this layout plus whatever was changed and
-        // not saved; re-applying the saved copy would discard that work.
-        if (!(base?.id === l.id && base.dirty)) applyLayout(l, "restore");
+      if (l.revision) remember(BASE_KEY, JSON.stringify({ id: l.id, revision: l.revision, dirty: dirtyHere }));
+    };
+    void (async () => {
+      const sameBase = base !== null && base.id === l.id;
+      const moved = sameBase && l.revision !== undefined && base!.revision !== l.revision;
+      const arrangementDiffers = l.workspace?.panes != null
+        && JSON.stringify(layoutFingerprint(l.workspace)) !== JSON.stringify(layoutFingerprint(workspaceRef.current.workspace));
+      const ask = (moved && base!.dirty) || (!sameBase && arrangementDiffers);
+      if (!moved && !ask) {
+        adoptCurrent(sameBase && base!.dirty);
+        if (!(sameBase && base!.dirty)) applyLayout(l, "restore");
         onRestored();
         return;
       }
-      /*
-       * R23 S4: another device (or tab, or AI connection) saved this layout
-       * since this browser last agreed with it. With nothing unsaved here its
-       * version simply comes up. With unsaved work here, ask — the one thing
-       * not to do is let autosave write this stale browser over it.
-       */
-      const loadSaved = !base!.dirty || !(await askRef.current.confirm({
-        title: `“${l.name}” changed on another device`,
-        body: "It was saved somewhere else after this browser last saved it, and this browser also has "
-          + "unsaved changes. Keep mine saves what is on this chart over the other version. Load saved "
-          + "puts the other version on the chart, and the unsaved changes here are lost.",
+      const loadSaved = !ask || !(await askRef.current.confirm({
+        title: moved ? `“${l.name}” changed on another device` : `“${l.name}” differs from this browser`,
+        body: (moved
+          ? "It was saved somewhere else after this browser last saved it, and this browser also has unsaved changes. "
+          : "The charts this browser has open are not the ones saved in this layout, and it cannot tell which is newer. ")
+          + "Keep mine saves what is on this chart as the layout. Load saved puts the saved layout on the chart "
+          + "instead, and the charts here are replaced.",
         confirmLabel: "Keep mine",
         cancelLabel: "Load saved",
       }));
-      if (!live) return;
-      remember(BASE_KEY, JSON.stringify({ id: l.id, revision: l.revision, dirty: !loadSaved }));
+      if (!mounted.current) return;
+      adoptCurrent(!loadSaved);
       if (loadSaved) {
-        onToastRef.current(`“${l.name}” was saved on another device; its latest version is on the chart.`);
+        recordBase(l);
+        if (moved) onToastRef.current(`“${l.name}” was saved on another device; its latest version is on the chart.`);
         applyLayout(l, "open");
       }
       onRestored();
     })();
-    return () => { live = false; };
-  }, [skipRestore, applyLayout, onRestored, holdRevision]);
+  }, [ready, pendingMount, applyLayout, onRestored, holdRevision]);
 
   // Record which revision this browser's arrangement is based on (see BASE_KEY).
   useEffect(() => {
@@ -469,6 +529,8 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
     const id = currentLayoutId;
     try {
       const saved = await chained(id, (base) => layoutStore.saveLayout(id, workspaceRef.current, base));
+      // Superseded by a conflict being answered: that answer decides, not this switch.
+      if (!saved) return false;
       adopt(saved);
       setAutosaveError(null);
       return true;
@@ -490,7 +552,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
     holdRevision(l);
     lastSent.current.set(l.id, layoutContent(l));
     await refreshLayouts();
-    if (apply) { applyLayout(l, "open"); onRestored(); }
+    if (apply) { recordBase(l); applyLayout(l, "open"); onRestored(); }
   }, [holdRevision, refreshLayouts, applyLayout, onRestored]);
 
   // ⌘S / Ctrl+S saves the current layout, like TV.
@@ -550,6 +612,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
         setRecents(layoutStore.noteLayoutOpened(id));
         setCurrentLayoutId(id);
         holdRevision(l);
+        recordBase(l);
         applyLayout(l, "open");
         onRestored();
       })();
@@ -606,14 +669,21 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
         defaultValue: currentLayout?.name ?? "", confirmLabel: "Rename",
       }).then((name) => {
       if (name === null) return;
-      void chained(currentLayoutId, (base) => layoutStore.renameLayout(currentLayoutId, name, base))
+      const id = currentLayoutId;
+      const rename = () => chained(id, (base) => layoutStore.renameLayout(id, name, base))
         .then(adopt)
-        .then(refreshLayouts)
-        .catch((e: Error) => isLayoutNameTaken(e)
-          ? onError(nameTaken(e, name))
-          : isStaleRevision(e)
-            ? reloadAfterConflict(currentLayoutId)
-            : onError(describeAction(e, "rename the layout")));
+        .then(refreshLayouts);
+      void rename().catch(async (e: Error) => {
+        if (isLayoutNameTaken(e)) { onError(nameTaken(e, name)); return; }
+        if (!isStaleRevision(e)) { onError(describeAction(e, "rename the layout")); return; }
+        // R23 S4: the conflict is answered first, then the rename is made at
+        // the revision that answer left — it used to be dropped in silence.
+        await reloadAfterConflict(id);
+        try { await rename(); }
+        catch (again) {
+          onError(isLayoutNameTaken(again) ? nameTaken(again, name) : describeAction(again, "rename the layout"));
+        }
+      });
       });
     },
     onDelete: (id: string) => {

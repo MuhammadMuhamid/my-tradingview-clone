@@ -266,3 +266,72 @@ test("S4 — a layout saved on another device is not overwritten by this browser
   assert.equal(layoutWrites("l1").length, 0, "this browser wrote its stale arrangement over the other device's");
   assert.equal(server.layouts.get("l1")!.revision, "5");
 });
+
+const OTHER_DEVICE = {
+  panes: { version: 2, presetId: "2-rows", activePaneId: "p1", maximizedPaneId: null, panes: [
+    { id: "p1", symbol: "SOLUSDT", interval: "15m", chartType: "candles", bars: 300, maLines: [] },
+    { id: "p2", symbol: "BTCUSDT", interval: "4h", chartType: "candles", bars: 300, maLines: [] },
+  ] },
+  studies: {},
+  sync: { symbol: false, interval: false, crosshair: true, time: false, dateRange: false },
+};
+
+test("S4 review — unsaved work here AND a newer save elsewhere: asked, and nothing is written before the answer", async () => {
+  setAutosave(true);
+  window.localStorage.setItem("srtrend.currentLayoutBase.v1", JSON.stringify({ id: "l1", revision: "3", dirty: true }));
+  const chart = await mountOn("l1", { revision: "5", workspace: OTHER_DEVICE });
+  const dialog = screen.getByRole("dialog");
+  assert.match(dialog.textContent ?? "", /changed on another device/);
+  // The question stays open well past the autosave debounce: nothing may be saved.
+  await advance(AUTOSAVE_DELAY_MS * 2);
+  assert.equal(layoutWrites("l1").length, 0, "autosave wrote the stale browser while the question was open");
+  assert.equal(JSON.parse(window.localStorage.getItem("srtrend.currentLayoutBase.v1")!).revision, "3",
+    "the base moved to the new revision before the person answered");
+  fireEvent.click(within(dialog).getByRole("button", { name: "Load saved" }));
+  await settle(6);
+  assert.equal(JSON.parse(window.localStorage.getItem("tv.workspace.v2")!).presetId, "2-rows");
+  assert.equal(layoutWrites("l1").length, 0);
+  assert.equal(server.layouts.get("l1")!.revision, "5");
+  void chart;
+});
+
+test("S4 review — no base recorded (first load of this build) and a different arrangement: asked, Keep mine saves", async () => {
+  setAutosave(true);
+  const chart = await mountOn("l1", { revision: "2", workspace: OTHER_DEVICE });
+  const dialog = screen.getByRole("dialog");
+  assert.match(dialog.textContent ?? "", /differs from this browser/);
+  await advance(AUTOSAVE_DELAY_MS * 2);
+  assert.equal(layoutWrites("l1").length, 0);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Keep mine" }));
+  // The history arriving re-renders the page once, which restarts the debounce.
+  for (let k = 0; k < 8 && layoutWrites("l1").length === 0; k += 1) await advance(500);
+  const saved = server.layouts.get("l1")!.workspace as Body["workspace"];
+  assert.notEqual(saved?.panes?.presetId, "2-rows", "Keep mine must save this browser's arrangement");
+  assert.equal(layoutWrites("l1").length, 1);
+  void chart;
+});
+
+test("S4 review — a rename that meets a save made elsewhere is still applied", async () => {
+  setAutosave(false);
+  const chart = await mountOn("l1");
+  // Another tab renames nothing but saves (revision 1 → 2), same content.
+  const row = server.layouts.get("l1")!;
+  server.layouts.set("l1", { ...row, revision: "2" });
+  await menuRow(chart.container, "Rename…");
+  await answerPrompt("Scalp desk renamed");
+  await settle(8);
+  assert.equal(server.layouts.get("l1")!.name, "Scalp desk renamed", "the rename was dropped after the conflict");
+});
+
+test("S4 review — a layout saved before R23 (no Pine, no sync recorded) is not an unsaved change for having none", async () => {
+  const { layoutDrifted } = await import("../../lib/useSavedLayouts");
+  const base = { symbol: "SOLUSDT", interval: "15m", bars: 300, strategyKey: "sr_trend", params: {}, properties: {} as never,
+    movingAverages: [] };
+  const old = { ...base, id: "l1", name: "Old", updatedAt: 0,
+    workspace: { panes: OTHER_DEVICE.panes, studies: {} } };
+  const here = { ...base, workspace: { panes: OTHER_DEVICE.panes, studies: {},
+    pine: { p1: [{ key: "i", scriptId: null, name: "x", source: "s", params: {}, visible: true }] }, sync: OTHER_DEVICE.sync } };
+  assert.equal(layoutDrifted(old as never, here as never), false);
+  const r23 = { ...old, workspace: { ...old.workspace, pine: {}, sync: OTHER_DEVICE.sync } };
+  assert.equal(layoutDrifted(r23 as never, here as never), true, "a record that DOES carry Pine compares it");
+});
