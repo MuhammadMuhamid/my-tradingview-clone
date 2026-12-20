@@ -7,7 +7,7 @@
  * sign-ups). Every reader shares one request; `refreshSession` re-reads after
  * a profile change.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   ORIGINAL_ADMIN_ID, OWNER_KEY, bootAccountStorage, claimOwnerMarker, forgetAccountData, ownerChangeNeedsReload,
   readOwnerMarker, settleAccountStorage, stashOnSignOut, storageAvailable,
@@ -87,6 +87,12 @@ function scheduleReadRetry(): void {
 
 let pending: Promise<SessionState> | null = null;
 let current: SessionState | null = null;
+/**
+ * What `useSession` shows: moves only when listeners are told, so a refresh in
+ * flight (`current` cleared) keeps the last answer on screen, as each hook's
+ * own state used to.
+ */
+let published: SessionState | null = null;
 const listeners = new Set<(s: SessionState) => void>();
 
 async function fetchSession(): Promise<SessionState> {
@@ -132,6 +138,7 @@ export function loadSession(): Promise<SessionState> {
   if (current) return Promise.resolve(current);
   pending ??= fetchSession().then((s) => {
     current = s;
+    published = s;
     pending = null;
     settleStorage(s);
     listeners.forEach((fn) => fn(s));
@@ -157,13 +164,24 @@ export async function refreshSession(): Promise<SessionState> {
 }
 
 /** Who is signed in; `null` while the first read is in flight. */
+function subscribeSession(onChange: () => void): () => void {
+  const listener = () => onChange();
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/*
+ * R22-01: the server never knows the account, so a HYDRATING render must not
+ * either. `/bot` and `/journal` have a `loading.tsx`: their page is a Suspense
+ * boundary React hydrates after the layout, whose own session read could land
+ * first — and `useState(current)` then rendered the page where the server had
+ * rendered "Checking your account…" (an intermittent hydration mismatch). The
+ * server snapshot (null) is what hydration renders; a client navigation, which
+ * does not hydrate, still opens on the known account without a flash.
+ */
 export function useSession(): SessionState | null {
-  const [state, setState] = useState<SessionState | null>(current);
-  useEffect(() => {
-    listeners.add(setState);
-    void loadSession().then(setState);
-    return () => { listeners.delete(setState); };
-  }, []);
+  const state = useSyncExternalStore(subscribeSession, () => published, () => null);
+  useEffect(() => { void loadSession(); }, []);
   return state;
 }
 
@@ -381,6 +399,7 @@ export function resetSessionForTests(): void {
   cancelReadRetry();
   retryAttempt = 0;
   current = null;
+  published = null;
   pending = null;
   settled = null;
   reloading = false;
