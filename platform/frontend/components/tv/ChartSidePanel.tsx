@@ -26,6 +26,7 @@ import { MaPanel } from "@/components/tv/MaPanel";
 import { PushSetup } from "@/components/tv/PushSetup";
 import { Watchlist } from "@/components/tv/Watchlist";
 import { CorrelationPanel } from "@/components/tv/CorrelationPanel";
+import { TechnicalsPanel } from "@/components/tv/TechnicalsPanel";
 import type { MaAlert, ManualTradingState, PineScript } from "@/lib/api";
 import type { NativeStudiesApi } from "@/lib/useNativeStudies";
 import type { AppliedIndicator } from "@/lib/indicators";
@@ -43,7 +44,7 @@ import {
 import { useCanTrade } from "@/lib/session";
 
 export type ChartPanel =
-  | "watchlist" | "alerts" | "objects" | "indicators" | "ma" | "manual" | "correlation" | null;
+  | "watchlist" | "alerts" | "objects" | "indicators" | "ma" | "manual" | "correlation" | "technicals" | null;
 
 export interface ChartSidePanelProps {
   panel: ChartPanel;
@@ -286,6 +287,9 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
               onSelect={props.onSelectSymbol}
             />
           )}
+          {props.panel === "technicals" && (
+            <TechnicalsPanel symbol={props.symbol} interval={props.interval} />
+          )}
           {props.panel === "alerts" && !props.replayActive
     && <AlertsPanel onCreateAlert={props.onOpenAutomation} />}
           {props.panel === "objects" && <ObjectsDataPanel {...props.objects} />}
@@ -397,6 +401,18 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
           <path d="M5 3.5h18v21.5l-9-5.5-9 5.5z" />
           <path d="M9.2 9.2h9.6M9.2 13.2h6" />
+        </svg>
+      </button>
+      <button
+        onClick={() => props.onPanel((p) => (p === "technicals" ? null : "technicals"))}
+        className={railBtn(props.panel === "technicals")}
+        data-tooltip="Technicals — ratings and pivots for this market"
+        data-help="The public 26-input Technical Ratings (moving averages and oscillators) and standard pivot levels, by timeframe. Conditions, not advice."
+        aria-label="Technicals"
+        aria-pressed={props.panel === "technicals"}
+      >
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor" strokeWidth="1">
+          <path d="M5 19a9 9 0 0 1 18 0" /><path d="M14 19l4-5" /><circle cx="14" cy="19" r="1" />
         </svg>
       </button>
       {canTrade && (
@@ -561,6 +577,10 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         <button role="menuitem" className="tvc-menu-row flex min-h-[44px] w-full items-center px-3 text-left text-sm text-ink"
           onClick={() => { togglePanel("correlation"); setMoreOpen(false); }}>
           Correlation
+        </button>
+        <button role="menuitem" className="tvc-menu-row flex min-h-[44px] w-full items-center px-3 text-left text-sm text-ink"
+          onClick={() => { togglePanel("technicals"); setMoreOpen(false); }}>
+          Technicals
         </button>
         <button role="menuitem" className="tvc-menu-row flex min-h-[44px] w-full items-center px-3 text-left text-sm text-ink"
           onClick={() => { togglePanel("objects"); setMoreOpen(false); }}>

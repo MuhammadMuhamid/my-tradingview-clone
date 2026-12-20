@@ -1,0 +1,16 @@
+//@version=5
+// Trading Scene built-in example strategy, written for this platform (no third-party code).
+// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.
+strategy("Consecutive Up/Down Strategy", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)
+barsUp = input.int(3, "Consecutive bars up", minval = 1)
+barsDown = input.int(3, "Consecutive bars down", minval = 1)
+var int ups = 0
+var int downs = 0
+ups := close > close[1] ? ups + 1 : 0
+downs := close < close[1] ? downs + 1 : 0
+if ups >= barsUp
+    strategy.entry("Up Long", strategy.long)
+if downs >= barsDown
+    strategy.close("Up Long")
+plot(ups, "ups")
+plot(downs, "downs")

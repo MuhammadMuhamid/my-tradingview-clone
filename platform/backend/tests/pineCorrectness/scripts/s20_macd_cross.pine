@@ -1,0 +1,14 @@
+//@version=5
+// Trading Scene built-in example strategy, written for this platform (no third-party code).
+// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.
+strategy("MACD Crossover Strategy", overlay = false, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)
+fastLength = input.int(12, "Fast Length", minval = 1)
+slowLength = input.int(26, "Slow Length", minval = 1)
+signalLength = input.int(9, "Signal Length", minval = 1)
+[macdLine, signalLine, hist] = ta.macd(close, fastLength, slowLength, signalLength)
+if ta.crossover(macdLine, signalLine)
+    strategy.entry("MACD Long", strategy.long)
+if ta.crossunder(macdLine, signalLine)
+    strategy.close("MACD Long")
+plot(macdLine, "macd")
+plot(signalLine, "signal")

@@ -101,16 +101,17 @@ const PIVOT_TIMEFRAMES = [
 ] as const;
 
 /**
- * "Auto", resolved as TradingView resolves it: intraday charts of 15 minutes
- * or less take daily pivots, other intraday charts weekly, a daily chart
- * monthly, and anything coarser yearly.
+ * "Auto", resolved as the public Pivot Points Standard help documents it
+ * (43000521824, checked 2026-12-20): chart resolutions up to and including
+ * 15 minutes take daily pivots, above 15 minutes and below a day weekly, and
+ * "1 day and above" monthly — weekly and monthly charts included (R23: was
+ * yearly for those, which the help does not say).
  */
 export function pivotPeriodFor(choice: string, intervalMs: number): string {
   if (choice !== "auto") return choice;
   if (intervalMs <= 15 * 60_000) return "1d";
   if (intervalMs < DAY_MS) return "1w";
-  if (intervalMs < 7 * DAY_MS) return "1M";
-  return "12M";
+  return "1M";
 }
 
 /** The UTC start of the period containing `t`, and of the one after it. */

@@ -315,7 +315,7 @@ export const autoPitchforkStudy: NativeStudyDef = {
 export const rsiDivergenceStudy: NativeStudyDef = {
   id: "rsi_divergence",
   name: "RSI Divergence",
-  aliases: ["rsi divergence", "divergence", "divergence indicator", "hidden divergence", "bullish divergence", "bearish divergence"],
+  aliases: ["rsi divergence indicator", "rsi divergence", "divergence", "divergence indicator", "hidden divergence", "bullish divergence", "bearish divergence"],
   category: "momentum",
   overlay: false,
   description:

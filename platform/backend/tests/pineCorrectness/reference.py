@@ -911,6 +911,154 @@ def s19():
     return {"htf_ema": htf}, b
 
 
+
+# ── R23 B2: generic long-only examples (MACD, channel, Keltner, slow stochastic,
+# momentum, consecutive closes) ─────────────────────────────────────────────
+def _pct50():
+    return Broker(10000, "percent_of_equity", 50, "percent", 0.1)
+
+
+def s20():
+    m, sg, _ = macd(C, 12, 26, 9)
+    b = _pct50()
+
+    def logic(i):
+        if crossover(m, sg, i):
+            b.entry("MACD Long")
+        if crossunder(m, sg, i):
+            b.close("MACD Long")
+    run_strategy(b, logic)
+    return {"macd": m, "signal": sg}, b
+
+
+def s21():
+    up, lo = highest(H, 20), lowest(L, 20)
+    b = _pct50()
+
+    def logic(i):
+        if b.pos() == 0 and not isna(up[i]):
+            b.entry("Breakout", stop=up[i])
+        b.exit("Channel Exit", "Breakout", stop=lo[i])
+    run_strategy(b, logic)
+    return {"upper": up, "lower": lo}, b
+
+
+def s22():
+    basis = ema(C, 20)
+    a = atr(10)
+    up = [NA if isna(x) or isna(y) else x + 2.0 * y for x, y in zip(basis, a)]
+    b = _pct50()
+
+    def logic(i):
+        if crossover(C, up, i):
+            b.entry("KC Long")
+        if crossunder(C, basis, i):
+            b.close("KC Long")
+    run_strategy(b, logic)
+    return {"basis": basis, "upper": up}, b
+
+
+def s23():
+    k = sma(stoch(C, H, L, 14), 3)
+    d = sma(k, 3)
+    b = _pct50()
+
+    def logic(i):
+        if crossover(k, d, i) and k[i] < 20:
+            b.entry("Stoch Long")
+        if crossunder(k, d, i) and k[i] > 80:
+            b.close("Stoch Long")
+    run_strategy(b, logic)
+    return {"k": k, "d": d}, b
+
+
+def s24():
+    m0 = [NA if i < 12 else C[i] - C[i - 12] for i in range(N)]
+    m1 = [NA if i < 1 or isna(m0[i]) or isna(m0[i - 1]) else m0[i] - m0[i - 1] for i in range(N)]
+    b = _pct50()
+
+    def logic(i):
+        if not isna(m0[i]) and not isna(m1[i]) and m0[i] > 0 and m1[i] > 0:
+            b.entry("Mom Long")
+        if not isna(m0[i]) and not isna(m1[i]) and m0[i] < 0 and m1[i] < 0:
+            b.close("Mom Long")
+    run_strategy(b, logic)
+    return {"mom": m0}, b
+
+
+def s25():
+    ups, downs = [], []
+    b = _pct50()
+
+    def logic(i):
+        u = (ups[-1] + 1 if ups else 1) if i > 0 and C[i] > C[i - 1] else 0
+        d = (downs[-1] + 1 if downs else 1) if i > 0 and C[i] < C[i - 1] else 0
+        ups.append(float(u))
+        downs.append(float(d))
+        if u >= 3:
+            b.entry("Up Long")
+        if d >= 3:
+            b.close("Up Long")
+    run_strategy(b, logic)
+    return {"ups": ups, "downs": downs}, b
+
+
+
+def sar(start, inc, mx):
+    """ta.sar as the Pine v5 reference manual lists it (bar_index 1 seed)."""
+    out = [NA] * N
+    result, max_min, acc, below = NA, NA, NA, False
+    for i in range(N):
+        first = False
+        if i == 1:
+            if C[1] > C[0]:
+                below, max_min, result = True, H[1], L[0]
+            else:
+                below, max_min, result = False, L[1], H[0]
+            first = True
+            acc = start
+        if isna(result):
+            continue
+        result = result + acc * (max_min - result)
+        if below:
+            if result > L[i]:
+                first, below = True, False
+                result = max(H[i], max_min)
+                max_min, acc = L[i], start
+        elif result < H[i]:
+            first, below = True, True
+            result = min(L[i], max_min)
+            max_min, acc = H[i], start
+        if not first:
+            if below and H[i] > max_min:
+                max_min, acc = H[i], min(acc + inc, mx)
+            elif not below and L[i] < max_min:
+                max_min, acc = L[i], min(acc + inc, mx)
+        if below:
+            result = min(result, L[i - 1])
+            if i > 1:
+                result = min(result, L[i - 2])
+        else:
+            result = max(result, H[i - 1])
+            if i > 1:
+                result = max(result, H[i - 2])
+        out[i] = result
+    return out
+
+
+def s26():
+    s = sar(0.02, 0.02, 0.2)
+    b = _pct50()
+
+    def logic(i):
+        if crossover(C, s, i):
+            b.entry("SAR Long")
+        if crossunder(C, s, i):
+            b.close("SAR Long")
+    run_strategy(b, logic)
+    return {"sar": s}, b
+
+
 def indicators():
     out = {}
     out["i01_sma_ema"] = {"ema": ema(C, 9), "sma": sma(C, 21), "ema_hl2_50": ema(HL2, 50)}
@@ -1108,6 +1256,9 @@ def main():
         "s09_pyramiding": s09, "s10_limit_entry_cancel": s10, "s11_poc_ema_cross": s11, "s12_partial_tp": s12,
         "s13_order_buy_sell": s13, "s14_close_immediately_slippage": s14, "s15_oca_breakout": s15,
         "s16_trail_price": s16, "s17_stoch_rsi": s17, "s18_stop_limit_entry": s18, "s19_mtf_trend_filter": s19,
+        "s20_macd_cross": s20, "s21_channel_breakout": s21, "s22_keltner_breakout": s22,
+        "s23_stochastic_slow": s23, "s24_momentum": s24, "s25_consecutive_up": s25,
+        "s26_parabolic_sar": s26,
     }
     for name, fn in strategies.items():
         plots, b = fn()

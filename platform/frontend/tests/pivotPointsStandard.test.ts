@@ -25,7 +25,8 @@ test("Auto picks the period TradingView picks", () => {
   assert.equal(pivotPeriodFor("auto", 15 * 60_000), "1d");
   assert.equal(pivotPeriodFor("auto", 60 * 60_000), "1w");
   assert.equal(pivotPeriodFor("auto", DAY), "1M");
-  assert.equal(pivotPeriodFor("auto", 7 * DAY), "12M");
+  // The help: "1M for chart resolutions from 1 day and above" (weekly included).
+  assert.equal(pivotPeriodFor("auto", 7 * DAY), "1M");
   assert.equal(pivotPeriodFor("1d", 60 * 60_000), "1d");
 });
 

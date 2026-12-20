@@ -46,7 +46,7 @@ export const cciStudy: NativeStudyDef = {
 export const williamsRStudy: NativeStudyDef = {
   id: "willr",
   name: "Williams %R",
-  aliases: ["%R", "williams"],
+  aliases: ["williams percent range", "%R", "williams"],
   category: "momentum",
   overlay: false,
   description: "The stochastic, read from the top of the range down.",
@@ -135,7 +135,7 @@ export const trixStudy: NativeStudyDef = {
 export const ppoStudy: NativeStudyDef = {
   id: "ppo",
   name: "Percentage Price Oscillator",
-  aliases: ["PPO"],
+  aliases: ["price oscillator", "PPO"],
   category: "momentum",
   overlay: false,
   description: "MACD expressed as a percentage of the slow average.",

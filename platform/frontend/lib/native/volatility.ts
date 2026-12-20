@@ -286,7 +286,7 @@ export const volumeOscStudy: NativeStudyDef = {
 export const pvtStudy: NativeStudyDef = {
   id: "pvt",
   name: "Price Volume Trend",
-  aliases: ["PVT"],
+  aliases: ["price-volume trend", "PVT"],
   category: "volume",
   overlay: false,
   description: "OBV weighted by the SIZE of each move rather than only its sign.",

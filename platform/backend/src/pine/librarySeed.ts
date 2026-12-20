@@ -43,7 +43,7 @@ import * as scripts from "../repositories/pineScripts";
  * this seed writes, so a later build can say what an installation is running
  * rather than only that it differs.
  */
-export const LIBRARY_VERSION = "4";
+export const LIBRARY_VERSION = "5";
 
 /**
  * Library entries that shipped under another name, old → new.

@@ -101,7 +101,9 @@ const run = (def: NativeStudyDef, candles: Candle[], params?: NativeParams) =>
  */
 const DRAWING_STUDIES = new Set(["pivots", "flux_sr_mtf", "msb_ob", "liquidity_swings", "zigzag",
   // TA-09: every candlestick pattern marks bars with labels.
-  ...CANDLE_PATTERN_STUDIES.map((d) => d.id)]);
+  ...CANDLE_PATTERN_STUDIES.map((d) => d.id),
+  // R23 B1: Gaps draws boxes until a later bar fills them.
+  "gaps"]);
 const producesSomething = (out: ReturnType<NativeStudyDef["compute"]>): boolean =>
   Object.keys(out.plots).length > 0 || (out.drawings !== undefined);
 
@@ -663,6 +665,13 @@ test("a path-dependent study is computed over the whole series, not a window", (
     "gann_hilo",
     // TA-08: Wilder's ASI is a running total of swings from bar 0.
     "asi",
+    // R23 B1: Technical Ratings (EMA 200 converges over the whole history),
+    // Gaps (a gap stays open until filled, any distance back), 24-hour Volume
+    // (a calendar window, not a bar count) and VWAP Auto Anchored (its anchor
+    // is chosen from the newest bars).
+    "technical_ratings", "gaps", "volume_24h", "vwap_auto_anchored",
+    // R23 B2: a profile per calendar period, and one from an anchor chosen in the newest bars.
+    "periodic_vp", "auto_anchored_vp",
   ].sort());
   for (const def of unbounded) {
     assert.equal(computeWindow(series, def.warmup(defaultParams(def)),

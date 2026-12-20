@@ -1,0 +1,13 @@
+//@version=5
+// Trading Scene built-in example strategy, written for this platform (no third-party code).
+// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.
+strategy("Parabolic SAR Strategy", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)
+start = input.float(0.02, "Start", step = 0.01)
+increment = input.float(0.02, "Increment", step = 0.01)
+maximum = input.float(0.2, "Maximum", step = 0.01)
+sar = ta.sar(start, increment, maximum)
+if ta.crossover(close, sar)
+    strategy.entry("SAR Long", strategy.long)
+if ta.crossunder(close, sar)
+    strategy.close("SAR Long")
+plot(sar, "sar")

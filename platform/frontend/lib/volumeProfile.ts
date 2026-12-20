@@ -502,7 +502,9 @@ function valueArea(
  * a 1-minute chart's own bars ARE minute resolution, and saying "coarse" about
  * them would be as wrong as saying "precise" about a daily bar's smear.
  */
-export function profileBasisNotice(profile: VolumeProfile): string {
+export function profileBasisNotice(
+  profile: VolumeProfile, options: { tickVolume?: boolean } = {},
+): string {
   if (profile.bars === 0) return "No bars in this range.";
   const where = profile.basis === "refined"
     ? `Built from ${profile.sourceInterval} bars loaded for this range`
@@ -515,5 +517,10 @@ export function profileBasisNotice(profile: VolumeProfile): string {
   const caveat = profile.basis === "refined"
     ? "."
     : " — the source data does not say where inside a bar its volume traded.";
-  return `${where}${how}${caveat}`;
+  // R23 B2: OANDA FX and metals report a tick COUNT, which is what such a
+  // profile measures; it must never read as traded volume.
+  const tick = options.tickVolume
+    ? " Volume here is tick volume (quote updates), not traded volume."
+    : "";
+  return `${where}${how}${caveat}${tick}`;
 }

@@ -32,6 +32,7 @@ import { PRICE_PANE_ID } from "@/lib/chartSeries";
 import { PROFILE_COLORS } from "@/lib/native/profile";
 import { resolutionMs, type Resolution } from "@/lib/resolution";
 import type { Candle } from "@/lib/types";
+import { volumeIsTickCount } from "@/lib/instrument";
 import {
   computeTpoProfile, computeVolumeProfile, DEFAULT_PROFILE_SETTINGS,
 } from "@/lib/volumeProfile";
@@ -112,7 +113,8 @@ export function sessionProfileDecorations(
    */
   const basisNotice = tpo
     ? `TPO count per UTC-day session from ${interval} bars; each bar contributes one opportunity to every row its range touched`
-    : `UTC-day session estimates from ${interval} bars`;
+    : `UTC-day session estimates from ${interval} bars${
+      volumeIsTickCount(candles[0]?.symbol ?? "") ? "; volume is tick volume (quote updates), not traded volume" : ""}`;
   const out: ChartProfileDecoration[] = [];
   for (let s = 0; s < sessions.length; s++) {
     const session = sessions[s]!;
