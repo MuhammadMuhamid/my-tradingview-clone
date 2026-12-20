@@ -41,7 +41,8 @@ after(closeBrowser);
 function popoverSelector(): string {
   const rule = /([^{}]*\.tvc-popover[^{}]*)\{([^}]*)\}/g;
   for (const [, selector, body] of CSS_CODE.matchAll(rule)) {
-    if (/background-color:\s*var\(--ts-popover\)/.test(body!)) {
+    // R22-03: contextual menus wear the 92% glass ground (--ts-popover-glass); dense dialogs keep --ts-popover.
+    if (/background-color:\s*var\(--ts-popover(-glass)?\)/.test(body!)) {
       return selector!.trim().replace(/\s+/g, " ");
     }
   }
