@@ -51,7 +51,8 @@ function ownListSnapshot(scan: OwnScan, settings: NonNullable<OwnScan["settings"
 function unreadVenues(scan: OwnScan): Array<[string, number]> {
   const venues = new Map<string, number>();
   for (const row of scan.rows) {
-    if (row.state !== "no_data" && freshnessOf(row)?.state !== "failed") continue;
+    // A failed read only: a market that answered with no bars is not a provider failure.
+    if (freshnessOf(row)?.state !== "failed") continue;
     const venue = row.market?.label ?? row.market?.exchange ?? "a provider";
     venues.set(venue, (venues.get(venue) ?? 0) + 1);
   }

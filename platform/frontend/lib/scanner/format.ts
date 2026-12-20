@@ -62,8 +62,9 @@ export function fmtAge(ms: number | null | undefined): string {
 export function fmtCompact(value: unknown): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const abs = Math.abs(value);
+  // Judged on the ROUNDED value, so 999,999.999 reads 1.00M rather than 1000.00K.
   for (const [scale, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
-    if (abs >= scale) return `${value < 0 ? "-" : ""}${(abs / scale).toFixed(2)}${suffix}`;
+    if (Number((abs / scale).toFixed(2)) >= 1) return `${value < 0 ? "-" : ""}${(abs / scale).toFixed(2)}${suffix}`;
   }
   return value.toFixed(2);
 }

@@ -20,6 +20,8 @@ test("compact unsigned values: K/M/B/T with two decimals, never a plus sign", ()
   assert.equal(fmtCompact(4_910_000_000_000), "4.91T");
   assert.equal(fmtCompact(841_100_000_000), "841.10B");
   assert.equal(fmtCompact(304), "304.00");
+  assert.equal(fmtCompact(999_999.999), "1.00M", "rounding rolls up to the next unit");
+  assert.equal(fmtCompact(999.999), "1.00K");
   assert.equal(fmtCompact(0), "0.00");
   assert.equal(fmtCompact(null), "—");
   assert.equal(fmtCompact(Number.NaN), "—");
