@@ -8,7 +8,7 @@ import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
 import { COLUMNS, COLUMN_SET_LABELS } from "@/lib/scanner/columns";
-import { api } from "@/lib/scanner/api";
+import { api, MINE_LIMITS } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
 import { freshnessOf, isCurrent } from "@/lib/scanner/freshness";
 import {
@@ -32,6 +32,31 @@ const VIEWS: readonly ScreenerColumnSet[] = ["overview", "performance", "technic
 const OWN_LIST_POLL_MS = 120_000;
 const NEW_LIST = "__new";
 type OwnScan = Extract<PersonalScreener, { rows: unknown }>;
+
+/**
+ * R22-04: an own list's table from its own scan alone. The settings come with
+ * the scan, so the rows show even while the shared starter table is still
+ * being built (measured on a cold preview: four 15 s timeouts of /api/scanner
+ * in a row, while the own list's scan was already done).
+ */
+function ownListSnapshot(scan: OwnScan, settings: NonNullable<OwnScan["settings"]>): Snapshot {
+  return {
+    exchange: "", market: { exchange: "", market_type: "", contract_type: null, linear: false, spot: false },
+    generated_at: scan.computedAt, last_refresh_at: scan.computedAt, last_refresh_error: null,
+    timeframes: scan.timeframes, ...settings, unverified_symbols: [], rows: scan.rows, compute_ms: 0,
+  };
+}
+
+/** R22-04: which venues' reads failed in an own list's scan, and for how many of its markets. */
+function unreadVenues(scan: OwnScan): Array<[string, number]> {
+  const venues = new Map<string, number>();
+  for (const row of scan.rows) {
+    if (row.state !== "no_data" && freshnessOf(row)?.state !== "failed") continue;
+    const venue = row.market?.label ?? row.market?.exchange ?? "a provider";
+    venues.set(venue, (venues.get(venue) ?? 0) + 1);
+  }
+  return [...venues];
+}
 
 /** The same identity rule the server's own-list scan uses (canonical id, or a legacy Binance pair). */
 function sameListEntry(entry: string, key: string): boolean {
@@ -104,6 +129,11 @@ export default function ScannerPage() {
   /** Outcome of the last own-list action (added, already listed, could not save). */
   const [listNote, setListNote] = useState<string | null>(null);
   const mineSeq = useRef(0);
+  /** R22-04: the own-list read in flight (one at a time; cancelled on leaving the list). */
+  const mineAbort = useRef<AbortController | null>(null);
+  /** When the read in flight started (null: none) — the real elapsed time is shown, never a made-up progress. */
+  const [mineStartedAt, setMineStartedAt] = useState<number | null>(null);
+  const [, setClock] = useState(0);
   const ownListId = preferences?.watchlistId ?? null;
   const ownListRef = useRef<string | null>(null);
   ownListRef.current = ownListId;
@@ -135,15 +165,18 @@ export default function ScannerPage() {
   starterShownRef.current = onStarter || snapshot === null;
   const viewSnapshot = useMemo<Snapshot | null>(() => {
     if (onStarter) return snapshot;
-    if (!snapshot || !ownList) return null;
+    if (!ownList) return null;
+    // R22-04: the scan's own settings first (what its rows were scored with); the shared table only for an older server.
+    if (ownList.settings) return ownListSnapshot(ownList, ownList.settings);
+    if (!snapshot) return null;
     return {
       ...snapshot, rows: ownList.rows, last_refresh_at: ownList.computedAt, last_refresh_error: null,
       unverified_symbols: [], series_summary: undefined, freshness: undefined,
     };
   }, [onStarter, snapshot, ownList]);
 
-  // An own list's scan arrived but the shared settings never did (service still building): ask again now.
-  const ownScanned = ownList !== null;
+  // An own list's scan arrived without settings (older server) and the shared ones never did: ask again now.
+  const ownScanned = ownList !== null && !ownList.settings;
   useEffect(() => { if (ownScanned && snapshot === null) void load(); }, [ownScanned, snapshot, load]);
 
   /**
@@ -212,11 +245,28 @@ export default function ScannerPage() {
     return () => { current = false; window.removeEventListener(WATCHLISTS_CHANGED_EVENT, onChanged); };
   }, [loadLists]);
 
-  /** The own list, scored by the server (bounded, cached; `refresh` asks for a new scan). */
+  /**
+   * The own list, scored by the server (bounded, cached; `refresh` asks for a new scan).
+   *
+   * R22-04: one read at a time. A poll while one is in flight is dropped (the
+   * answer is coming); a refresh — Refresh, or the list just edited — replaces
+   * it. The read is cancelled when the page leaves the list, and bounded by
+   * MINE_LIMITS.timeoutMs.
+   */
   const loadMine = useCallback(async (refresh = false) => {
+    if (mineAbort.current) {
+      if (!refresh) return;
+      mineAbort.current.abort();
+    }
     const token = ++mineSeq.current;
+    const controller = new AbortController();
+    mineAbort.current = controller;
+    let timedOut = false;
+    const limit = MINE_LIMITS.timeoutMs;
+    const timer = window.setTimeout(() => { timedOut = true; controller.abort(); }, limit);
+    setMineStartedAt(Date.now());
     try {
-      const next = await api.mine(refresh);
+      const next = await api.mine(refresh, controller.signal);
       if (token !== mineSeq.current) return;
       // The stored choice changed elsewhere (another tab): follow it rather than wait for a list never scanned.
       if (next.preferences.watchlistId !== ownListRef.current) setPreferences(next.preferences);
@@ -224,19 +274,35 @@ export default function ScannerPage() {
       setMineError(null);
     } catch (nextError) {
       if (token !== mineSeq.current) return;
-      setMineError(message(nextError));
+      setMineError(timedOut
+        ? `Scoring did not finish within ${limit / 1000} s, so it was stopped. The market data services may be slow right now.`
+        : message(nextError));
+    } finally {
+      window.clearTimeout(timer);
+      if (mineAbort.current === controller) mineAbort.current = null;
+      if (token === mineSeq.current) setMineStartedAt(null);
     }
   }, []);
 
   useEffect(() => {
-    if (!ownListId) { mineSeq.current += 1; setMine(null); setMineError(null); return; }
+    const leave = () => { mineSeq.current += 1; mineAbort.current?.abort(); mineAbort.current = null; setMineStartedAt(null); };
+    if (!ownListId) { leave(); setMine(null); setMineError(null); return; }
     setMine(null);
+    setMineError(null);
     void loadMine();
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") void loadMine();
     }, OWN_LIST_POLL_MS);
-    return () => window.clearInterval(id);
+    return () => { window.clearInterval(id); leave(); };
   }, [ownListId, loadMine]);
+
+  // R22-04: while a scan is in flight, the elapsed seconds are redrawn once a second.
+  useEffect(() => {
+    if (mineStartedAt === null) return;
+    const id = window.setInterval(() => setClock(Date.now()), 1_000);
+    return () => window.clearInterval(id);
+  }, [mineStartedAt]);
+  const scoringSeconds = mineStartedAt === null ? 0 : Math.max(0, Math.floor((Date.now() - mineStartedAt) / 1_000));
 
   useEffect(() => {
     let current = true;
@@ -450,6 +516,9 @@ export default function ScannerPage() {
   const categoryLabel = WORKSTATION_CATEGORIES.find((item) => item.id === category)?.label ?? category;
   const listName = ownList ? ownList.universe.name
     : lists.find((item) => item.id === ownListId)?.name ?? "Your list";
+  const listed = lists.find((item) => item.id === ownListId)?.symbols.length;
+  const scoringWhat = listed === undefined ? "your list" : `${listed} market${listed === 1 ? "" : "s"}`;
+  const unread = ownList ? unreadVenues(ownList) : [];
   const starterLabel = snapshot?.market.spot
     ? `${snapshot.market.label ?? (snapshot.market.exchange === "binance" ? "Binance" : snapshot.market.exchange)} Spot`
     : "Crypto Spot";
@@ -523,8 +592,15 @@ export default function ScannerPage() {
   return (
     <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-bg">
       <header className="border-b border-border bg-surface px-3 py-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-          <div className="mr-1 min-w-[220px]">
+        {/*
+          R22-04: the controls in the order they are used — WHAT is screened
+          (market category, list, finding a market to add), then HOW it is
+          shown (view, columns, filters), then the shared settings (checklist
+          and indicator timeframes, presets). Both rows wrap on a narrow
+          screen, so every control stays reachable.
+        */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs" data-screener-toolbar="universe">
+          <div className="mr-1 min-w-[200px]">
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-semibold text-ink">Market Screener</h1>
               <span className="rounded-md border border-border-strong bg-surface-2 px-1.5 py-0.5 font-medium text-ink-muted">
@@ -540,15 +616,15 @@ export default function ScannerPage() {
             <p className="mt-0.5 text-[11px] text-ink-muted">
               {spotCategory && !onStarter ? "Your list · exact markets on any venue" : spotCategory ? "Exact Spot instruments" : "Separate market semantics"} · {!spotCategory
                 ? "no compatible compute snapshot installed"
-                : error ? "market identity unknown"
-                  : !onStarter ? ownList ? "scored from your own market data" : mineError ? "your list could not be scored" : "scoring your list…"
-                  : !snapshot ? "market identity loading"
-                    : !state.resolvedAny
-                      ? state.total === 0
-                        ? "no instruments in this snapshot"
-                        : "no instrument resolved against the exchange"
-                      : snapshot.market.spot ? "API provenance verified"
-                        : "market identity unknown"}
+                : !onStarter ? ownList ? "scored from your own market data" : mineError ? "your list could not be scored" : "scoring your list…"
+                  : error ? "market identity unknown"
+                    : !snapshot ? "market identity loading"
+                      : !state.resolvedAny
+                        ? state.total === 0
+                          ? "no instruments in this snapshot"
+                          : "no instrument resolved against the exchange"
+                        : snapshot.market.spot ? "API provenance verified"
+                          : "market identity unknown"}
             </p>
           </div>
 
@@ -559,7 +635,7 @@ export default function ScannerPage() {
               {WORKSTATION_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label>
-          {spotCategory && <>
+          {spotCategory && (
             <label className="flex items-center gap-1 text-ink-muted"
               data-help="Which markets the Screener scores for you. The starter list is shared by everyone; your own lists are your watchlists and can hold stocks, ETFs, FX, metals and crypto on any venue the chart reads.">
               <span>List</span>
@@ -570,7 +646,82 @@ export default function ScannerPage() {
                 <option value={NEW_LIST}>New list…</option>
               </select>
             </label>
-            <span role="group" aria-label="Screener view" className="flex items-center gap-1">
+          )}
+          {!spotCategory && (
+            <span role="status" className="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-warn">
+              {categoryLabel} fields are category-specific; this installed compute service has no compatible snapshot.
+            </span>
+          )}
+
+          {spotCategory && !onStarter && (
+            <FindMarketButton className="h-7 px-2 text-xs" label="Add market…" ariaLabel={`Add a market to ${listName} by name`}
+              help="Search by ticker or name (Apple, EUR/USD, Solana) on any venue, then pick one to add it to this list."
+              onPick={(symbol) => addToOwnList(symbol)} />
+          )}
+          {spotCategory && operator && onStarter && (
+            <span className="flex items-center gap-1">
+              <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
+              <input id="scanner-symbol" value={newSymbol} onChange={(event) => { setNewSymbol(event.target.value); setPickNote(null); }}
+                placeholder="ADD/USDT" className="scanner-input w-28"
+                data-help="Add a Spot pair to the Screener, written BASE/QUOTE, for example DOGE/USDT. The list is shared by everyone." />
+              <button disabled={busy !== null || !newSymbol.trim()} className="scanner-control"
+                onClick={() => void run("Adding symbol", () => api.addSymbol(newSymbol.trim()), () => setNewSymbol(""))}>
+                Add
+              </button>
+              <FindMarketButton className="h-7 px-2 text-xs" ariaLabel="Find a Spot pair to add by name"
+                help="Search by ticker or name, for example Solana, or browse A to Z. A pair on the Screener's exchange fills the field; press Add to add it."
+                onPick={(symbol, row) => {
+                  const pick = screenerPick(row, symbol, snapshot?.market);
+                  if ("pair" in pick) { setNewSymbol(pick.pair); setPickNote(null); } else setPickNote(pick.refusal);
+                }} />
+              {pickNote && <span role="status" className="text-xs text-ink-muted" data-screener-pick-note>{pickNote}</span>}
+            </span>
+          )}
+
+          {spotCategory && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:ml-auto">
+            <span className="text-ink-muted" data-screener-scan-status>
+              {!onStarter
+                ? ownList
+                  ? `${ownList.rows.length} market${ownList.rows.length === 1 ? "" : "s"} · ${mineStartedAt !== null
+                    ? `scoring again… ${scoringSeconds} s` : `scored ${fmtAge(ownList.computedAt)}`}`
+                  : mineError ? "Not scored"
+                    : `Scoring ${scoringWhat}… ${scoringSeconds} s${scoringSeconds >= 15
+                      ? " — first reads of a market are slow; this stops within two minutes" : ""}`
+                : snapshot
+                  ? `${snapshot.rows.length} symbols · refreshed ${fmtAge(snapshot.last_refresh_at)}`
+                  : error ? "No snapshot loaded" : "Loading cached snapshot…"}
+            </span>
+            {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
+            {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
+            {state.stale > 0 && <span className="text-warn" data-screener-stale-rows
+              data-help="Rows whose latest read failed or whose data stops more than two bars ago. They show their last valid values, marked, after the current rows.">Stale rows {state.stale}</span>}
+            {/* The same failing-series record Operations reads from /api/health. */}
+            {onStarter && (snapshot?.series_summary?.failing ?? 0) > 0 && (
+              <span className="text-warn" data-screener-failing-series tabIndex={0}
+                data-help={failingWords(snapshot!.series_summary!)}
+                aria-label={`Failing series ${snapshot!.series_summary!.failing} of ${snapshot!.series_summary!.total}: ${failingWords(snapshot!.series_summary!)}`}>
+                Failing series {snapshot!.series_summary!.failing} of {snapshot!.series_summary!.total}
+              </span>
+            )}
+            {!onStarter && (
+              <button disabled={busy !== null || mineStartedAt !== null} onClick={() => void loadMine(true)} className="scanner-control"
+                data-help="Score your list again from the latest closed bars. It is also rescored every two minutes while this page is open.">
+                {mineStartedAt !== null ? "Scoring…" : "Refresh"}
+              </button>
+            )}
+            {operator && onStarter && (
+              <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
+                className="scanner-control" data-tooltip="Refresh"
+                data-help="Ask the screening service for bars that closed since the last refresh. The table also reloads by itself every 15 seconds.">
+                {busy === "Refreshing" ? "Refreshing…" : "Refresh"}
+              </button>
+            )}
+          </span>}
+        </div>
+
+        {spotCategory && (
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs" data-screener-toolbar="view">
+            <span role="group" aria-label="Screener view" className="flex flex-wrap items-center gap-1">
               {VIEWS.map((view) => (
                 <button key={view} className="scanner-control" aria-pressed={columnSet === view}
                   disabled={preferences === null}
@@ -579,162 +730,97 @@ export default function ScannerPage() {
                 </button>
               ))}
             </span>
-          </>}
-          {!spotCategory && (
-            <span role="status" className="rounded border border-warn/40 bg-warn/10 px-2 py-1 text-warn">
-              {categoryLabel} fields are category-specific; this installed compute service has no compatible snapshot.
-            </span>
-          )}
-          {spotCategory && <>
-          <span className="text-ink-muted">
-            {!onStarter
-              ? ownList
-                ? `${ownList.rows.length} market${ownList.rows.length === 1 ? "" : "s"} · scored ${fmtAge(ownList.computedAt)}`
-                : mineError ? "Not scored" : "Scoring…"
-              : snapshot
-                ? `${snapshot.rows.length} symbols · refreshed ${fmtAge(snapshot.last_refresh_at)}`
-                : error ? "No snapshot loaded" : "Loading cached snapshot…"}
-          </span>
-          {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
-          {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
-          {state.stale > 0 && <span className="text-warn" data-screener-stale-rows
-            data-help="Rows whose latest read failed or whose data stops more than two bars ago. They show their last valid values, marked, after the current rows.">Stale rows {state.stale}</span>}
-          {/* The same failing-series record Operations reads from /api/health. */}
-          {(snapshot?.series_summary?.failing ?? 0) > 0 && (
-            <span className="text-warn" data-screener-failing-series tabIndex={0}
-              data-help={failingWords(snapshot!.series_summary!)}
-              aria-label={`Failing series ${snapshot!.series_summary!.failing} of ${snapshot!.series_summary!.total}: ${failingWords(snapshot!.series_summary!)}`}>
-              Failing series {snapshot!.series_summary!.failing} of {snapshot!.series_summary!.total}
-            </span>
-          )}
-
-          {!onStarter && <>
-            <button disabled={busy !== null} onClick={() => void loadMine(true)} className="scanner-control"
-              data-help="Score your list again from the latest closed bars. It is also rescored every two minutes while this page is open.">
-              Refresh
+            {columnSet === "checklist" && <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
+              data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
+              {showExtras ? "Fewer columns" : "More columns"}
+            </button>}
+            <button onClick={() => setShowFilters((value) => !value)} className="scanner-control" aria-expanded={showFilters}
+              data-help="Hide rows that do not meet conditions you set, for example RSI below 30. Only your view changes.">
+              Filters{countActive(filters) ? ` (${countActive(filters)})` : ""}
             </button>
-            <FindMarketButton className="h-7 px-2 text-xs" label="Add market…" ariaLabel={`Add a market to ${listName} by name`}
-              help="Search by ticker or name (Apple, EUR/USD, Solana) on any venue, then pick one to add it to this list."
-              onPick={(symbol) => addToOwnList(symbol)} />
-          </>}
 
-          {operator && onStarter && (
-            <button disabled={busy !== null} onClick={() => void run("Refreshing", () => api.refresh(false))}
-              className="scanner-control" data-tooltip="Refresh"
-              data-help="Ask the screening service for bars that closed since the last refresh. The table also reloads by itself every 15 seconds.">
-              {busy === "Refreshing" ? "Refreshing…" : "Refresh"}
-            </button>
-          )}
+            {viewSnapshot?.strategy.enabled && (!operator || !onStarter) && (
+              <span className="text-ink-muted"
+                data-help="The checklist scores each symbol on these three timeframes. They are shared settings, chosen by this installation's operator.">
+                Checklist timeframes {(["1h", "15m", "5m"] as const)
+                  .map((slot) => viewSnapshot.strategy.timeframes[slot] ?? slot).join(" · ")}
+              </span>
+            )}
+            {snapshot?.strategy.enabled && operator && onStarter && (
+              <span className="flex items-center gap-1"
+                data-help="The checklist scores each symbol on three timeframes: a higher one for trend, a middle one and a lower one for timing. Changing one rescores every row for everyone using the Screener.">
+                <span className="text-ink-muted">Checklist timeframes</span>
+                {(["1h", "15m", "5m"] as const).map((slot) => (
+                  <label key={slot} className="flex items-center gap-1">
+                    <span className="sr-only">{slot} checklist slot</span>
+                    <select aria-label={`${slot} checklist slot timeframe`}
+                      value={snapshot.strategy.timeframes[slot] ?? slot} disabled={busy !== null}
+                      onChange={(event) => void changeSlot(slot, event.target.value)} className="scanner-select">
+                      {TIMEFRAMES.map((timeframe) => <option key={timeframe}>{timeframe}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </span>
+            )}
 
-          {snapshot?.strategy.enabled && (!operator || !onStarter) && (
-            <span className="text-ink-muted"
-              data-help="The checklist scores each symbol on these three timeframes. They are shared settings, chosen by this installation's operator.">
-              Checklist timeframes {(["1h", "15m", "5m"] as const)
-                .map((slot) => snapshot.strategy.timeframes[slot] ?? slot).join(" · ")}
-            </span>
-          )}
-          {snapshot?.strategy.enabled && operator && onStarter && (
-            <span className="flex items-center gap-1"
-              data-help="The checklist scores each symbol on three timeframes: a higher one for trend, a middle one and a lower one for timing. Changing one rescores every row for everyone using the Screener.">
-              <span className="text-ink-muted">Checklist timeframes</span>
-              {(["1h", "15m", "5m"] as const).map((slot) => (
-                <label key={slot} className="flex items-center gap-1">
-                  <span className="sr-only">{slot} checklist slot</span>
-                  <select aria-label={`${slot} checklist slot timeframe`}
-                    value={snapshot.strategy.timeframes[slot] ?? slot} disabled={busy !== null}
-                    onChange={(event) => void changeSlot(slot, event.target.value)} className="scanner-select">
-                    {TIMEFRAMES.map((timeframe) => <option key={timeframe}>{timeframe}</option>)}
-                  </select>
-                </label>
-              ))}
-            </span>
-          )}
+            {operator && onStarter && <details className="relative">
+              <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
+                data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
+                Indicator timeframes
+              </summary>
+              <div className="absolute left-0 z-20 mt-1 grid w-56 gap-1 rounded border border-border bg-surface p-2 shadow-lg">
+                {snapshot && INDICATOR_KEYS.map((indicator) => (
+                  <label key={indicator} className="flex items-center justify-between gap-2 text-ink-muted">
+                    <span className="uppercase">{indicator}</span>
+                    <select value={snapshot.indicators[indicator]?.timeframe ?? "1h"} disabled={busy !== null}
+                      onChange={(event) => void changeIndicatorTimeframe(indicator, event.target.value)}
+                      className="scanner-select" aria-label={`${indicator} indicator timeframe`}>
+                      {TIMEFRAMES.map((timeframe) => <option key={timeframe}>{timeframe}</option>)}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </details>}
 
-          {operator && onStarter && <details className="relative">
-            <summary className="scanner-control cursor-pointer list-none" data-tooltip="Indicator timeframes"
-              data-help="The timeframe each single-timeframe column (EMA, RSI, MACD and the rest) is calculated on. Shared: a change applies for everyone.">
-              Indicator timeframes
-            </summary>
-            <div className="absolute right-0 z-20 mt-1 grid w-56 gap-1 rounded border border-border bg-surface p-2 shadow-lg">
-              {snapshot && INDICATOR_KEYS.map((indicator) => (
-                <label key={indicator} className="flex items-center justify-between gap-2 text-ink-muted">
-                  <span className="uppercase">{indicator}</span>
-                  <select value={snapshot.indicators[indicator]?.timeframe ?? "1h"} disabled={busy !== null}
-                    onChange={(event) => void changeIndicatorTimeframe(indicator, event.target.value)}
-                    className="scanner-select" aria-label={`${indicator} indicator timeframe`}>
-                    {TIMEFRAMES.map((timeframe) => <option key={timeframe}>{timeframe}</option>)}
-                  </select>
-                </label>
-              ))}
-            </div>
-          </details>}
-
-          {columnSet === "checklist" && <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
-            data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
-            {showExtras ? "Fewer columns" : "More columns"}
-          </button>}
-          <button onClick={() => setShowFilters((value) => !value)} className="scanner-control"
-            data-help="Hide rows that do not meet conditions you set, for example RSI below 30. Only your view changes.">
-            Filters{countActive(filters) ? ` (${countActive(filters)})` : ""}
-          </button>
-
-          {operator && onStarter && <>
-          <span className="flex items-center gap-1">
-            <label className="sr-only" htmlFor="scanner-symbol">Add Spot symbol</label>
-            <input id="scanner-symbol" value={newSymbol} onChange={(event) => { setNewSymbol(event.target.value); setPickNote(null); }}
-              placeholder="ADD/USDT" className="scanner-input w-28"
-              data-help="Add a Spot pair to the Screener, written BASE/QUOTE, for example DOGE/USDT. The list is shared by everyone." />
-            <button disabled={busy !== null || !newSymbol.trim()} className="scanner-control"
-              onClick={() => void run("Adding symbol", () => api.addSymbol(newSymbol.trim()), () => setNewSymbol(""))}>
-              Add
-            </button>
-            <FindMarketButton className="h-7 px-2 text-xs" ariaLabel="Find a Spot pair to add by name"
-              help="Search by ticker or name, for example Solana, or browse A to Z. A pair on the Screener's exchange fills the field; press Add to add it."
-              onPick={(symbol, row) => {
-                const pick = screenerPick(row, symbol, snapshot?.market);
-                if ("pair" in pick) { setNewSymbol(pick.pair); setPickNote(null); } else setPickNote(pick.refusal);
-              }} />
-            {pickNote && <span role="status" className="text-xs text-ink-muted" data-screener-pick-note>{pickNote}</span>}
-          </span>
-
-          <span className="flex items-center gap-1">
-            <select aria-label="Screener preset" className="scanner-select" value={selectedPreset}
-              onChange={(event) => setSelectedPreset(event.target.value)}
-              data-help="A preset is a saved set of timeframes and indicator settings. Load applies one for everyone; Save stores the current settings under a name.">
-              <option value="">Preset…</option>
-              {presets.map((preset) => <option key={preset}>{preset}</option>)}
-            </select>
-            <button className="scanner-control" disabled={!selectedPreset || busy !== null}
-              onClick={() => void run("Loading preset", () => api.loadPreset(selectedPreset))}>Load</button>
-            <button className="scanner-control" disabled={busy !== null} onClick={() => {
-              void ask.promptFor({
-                title: "Save Screener preset",
-                label: "Save the current indicator configuration as",
-                placeholder: "Preset name", confirmLabel: "Save",
-              }).then((name) => {
-                const trimmed = name?.trim();
-                if (trimmed) void run("Saving preset", () => api.savePreset(trimmed), () => setSelectedPreset(trimmed));
-              });
-            }}>Save</button>
-            <button className="scanner-control" disabled={!selectedPreset || busy !== null} onClick={() => {
-              void ask.confirm({
-                title: `Delete Screener preset “${selectedPreset}”?`,
-                body: "The preset is shared, so it is deleted for everyone.",
-                confirmLabel: "Delete", tone: "danger",
-              }).then((ok) => {
-                if (ok) void run("Deleting preset", () => api.deletePreset(selectedPreset), () => setSelectedPreset(""));
-              });
-            }}>Delete</button>
-          </span>
-          </>}
-          {!operator && onStarter && (
-            <span className="text-ink-faint"
-              data-help="The symbol list, timeframes and presets are shared by the whole installation and set by its operator. Filters and columns are yours to change.">
-              Shared list · view only
-            </span>
-          )}
-          </>}
-        </div>
+            {operator && onStarter && (
+              <span className="flex items-center gap-1">
+                <select aria-label="Screener preset" className="scanner-select" value={selectedPreset}
+                  onChange={(event) => setSelectedPreset(event.target.value)}
+                  data-help="A preset is a saved set of timeframes and indicator settings. Load applies one for everyone; Save stores the current settings under a name.">
+                  <option value="">Preset…</option>
+                  {presets.map((preset) => <option key={preset}>{preset}</option>)}
+                </select>
+                <button className="scanner-control" disabled={!selectedPreset || busy !== null}
+                  onClick={() => void run("Loading preset", () => api.loadPreset(selectedPreset))}>Load</button>
+                <button className="scanner-control" disabled={busy !== null} onClick={() => {
+                  void ask.promptFor({
+                    title: "Save Screener preset",
+                    label: "Save the current indicator configuration as",
+                    placeholder: "Preset name", confirmLabel: "Save",
+                  }).then((name) => {
+                    const trimmed = name?.trim();
+                    if (trimmed) void run("Saving preset", () => api.savePreset(trimmed), () => setSelectedPreset(trimmed));
+                  });
+                }}>Save</button>
+                <button className="scanner-control" disabled={!selectedPreset || busy !== null} onClick={() => {
+                  void ask.confirm({
+                    title: `Delete Screener preset “${selectedPreset}”?`,
+                    body: "The preset is shared, so it is deleted for everyone.",
+                    confirmLabel: "Delete", tone: "danger",
+                  }).then((ok) => {
+                    if (ok) void run("Deleting preset", () => api.deletePreset(selectedPreset), () => setSelectedPreset(""));
+                  });
+                }}>Delete</button>
+              </span>
+            )}
+            {!operator && onStarter && (
+              <span className="text-ink-faint"
+                data-help="The symbol list, timeframes and presets are shared by the whole installation and set by its operator. Filters and columns are yours to change.">
+                Shared list · view only
+              </span>
+            )}
+          </div>
+        )}
 
         {spotCategory && listNote && <p role="status" className="mt-1 text-xs text-ink-muted" data-screener-list-note>{listNote}</p>}
         {spotCategory && ownListGone && (
@@ -745,7 +831,18 @@ export default function ScannerPage() {
         {spotCategory && !onStarter && mineError && (
           <p role="alert" title={mineError} className="mt-1 text-xs text-down">
             Your list could not be scored. {shortReason(mineError)}{" "}
-            <button className="underline" onClick={() => void loadMine(true)}>Try again</button>
+            <button className="underline" disabled={mineStartedAt !== null} onClick={() => void loadMine(true)}>Try again</button>
+          </p>
+        )}
+        {/* R22-04: a scan that could not read every market says which provider, and offers a bounded retry. */}
+        {spotCategory && ownList && !mineError && unread.length > 0 && (
+          <p role="status" className="mt-1 text-xs text-warn" data-screener-unread>
+            Not all market data could be read in this scan: {unread.map(([venue, count]) =>
+              `${venue} (${count} market${count === 1 ? "" : "s"})`).join(", ")}. Those rows show what was read and are
+            marked; a marker&apos;s help gives the reason.{" "}
+            <button className="underline" disabled={mineStartedAt !== null} onClick={() => void loadMine(true)}>
+              {mineStartedAt !== null ? "Trying again…" : "Try again"}
+            </button>
           </p>
         )}
         {spotCategory && ownList && ownList.skipped.length > 0 && (
@@ -796,7 +893,8 @@ export default function ScannerPage() {
           three-letter prefix, and no sentence a reader can act on. The cause
           is the tooltip now, which is where a bug report gets it.
         */}
-        {spotCategory && error && (
+        {/* An own list scored with its own settings does not depend on the shared table, so its failure is not said there. */}
+        {spotCategory && error && (onStarter || !viewSnapshot) && (
           <p role="alert" title={error} className="mt-1 text-xs text-down">
             The Screener did not answer. {shortReason(error)}
           </p>
@@ -855,8 +953,12 @@ export default function ScannerPage() {
         ) : (
           <div className="grid flex-1 place-items-center p-6 text-sm text-ink-muted">
             <div className="text-center">
-              <p>{error ? "Screener service unavailable." : !onStarter && mineError ? "Your list could not be scored." : "Loading the Screener…"}</p>
-              {error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}
+              <p data-screener-wait>{!onStarter
+                ? mineError ? "Your list could not be scored." : ownList ? "Loading the Screener…" : `Scoring ${listName}… ${scoringSeconds} s`
+                : error ? "Screener service unavailable." : "Loading the Screener…"}</p>
+              {!onStarter && mineError && <button className="scanner-control mt-3" disabled={mineStartedAt !== null}
+                onClick={() => void loadMine(true)}>Try again</button>}
+              {(onStarter || ownList) && error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}
             </div>
           </div>
         )}

@@ -28,8 +28,24 @@ export function rowMarketLabel(row: ScreenerRow): string | null {
   return market.spot ? `${venue} · SPOT` : venue;
 }
 
+/**
+ * R22-04: the currency a row's price and traded value are quoted in — the
+ * own-list market's quote, or the shared list's BASE/QUOTE pair. Null when
+ * the row does not say (never guessed).
+ */
+export function rowQuote(row: ScreenerRow): string | null {
+  if (row.market?.quote) return row.market.quote;
+  const pair = /^[A-Z0-9]+\/([A-Z0-9]+)$/.exec(row.symbol);
+  return pair ? pair[1]! : null;
+}
+
 export type CellKind =
-  | "number" | "signed" | "int" | "category" | "bool" | "text" | "price" | "adaptive";
+  | "number" | "signed" | "int" | "category" | "bool" | "text" | "price" | "adaptive" | "compact";
+
+/** R22-04: text and categories read left-aligned; every number right-aligned. */
+export function isNumericKind(kind: CellKind): boolean {
+  return kind !== "text" && kind !== "category" && kind !== "bool";
+}
 
 /** Which strategy slot a column reads from. `null` = not timeframe-scoped. */
 export type Slot = "1h" | "15m" | "5m" | null;
@@ -45,10 +61,8 @@ export interface ColumnSpec {
   title?: string;
   kind: CellKind;
   digits?: number;
-  /** |value| at which the diverging colour saturates. Ignored when colorMode is "sign". */
-  saturateAt?: number;
-  /** "magnitude" scales colour by size; "sign" colours by side of zero only. */
-  colorMode?: "magnitude" | "sign";
+  /** "sign": the value's side of zero is shown as direction colour (R22-04: text, never a fill). */
+  colorMode?: "sign";
   hiddenByDefault?: boolean;
   accessor: (row: ScreenerRow) => unknown;
 }
@@ -94,17 +108,17 @@ export const COLUMNS: ColumnSpec[] = [
     kind: "price", accessor: (r) => r.price },
   { id: "change_24h", group: "Symbol", slot: null, indicator: null, header: "24h %",
     title: "Change over the last 24 hours of closed bars",
-    kind: "signed", digits: 2, saturateAt: 8, accessor: (r) => r.change_24h_pct },
+    kind: "signed", digits: 2, accessor: (r) => r.change_24h_pct },
   { id: "change_7d", group: "Symbol", slot: null, indicator: null, header: "7d %",
     title: "Change over the last 7 days of closed bars. Blank when the loaded history is shorter.",
-    kind: "signed", digits: 2, saturateAt: 15, hiddenByDefault: true, accessor: (r) => r.change_7d_pct ?? null },
+    kind: "signed", digits: 2, hiddenByDefault: true, accessor: (r) => r.change_7d_pct ?? null },
   { id: "change_30d", group: "Symbol", slot: null, indicator: null, header: "30d %",
     title: "Change over the last 30 days of closed bars. Blank when the loaded history is shorter.",
-    kind: "signed", digits: 2, saturateAt: 30, hiddenByDefault: true, accessor: (r) => r.change_30d_pct ?? null },
+    kind: "signed", digits: 2, hiddenByDefault: true, accessor: (r) => r.change_30d_pct ?? null },
   { id: "turnover_24h", group: "Symbol", slot: null, indicator: null, header: "24h value",
     title: "Value traded over the last 24 hours of closed bars (price × volume, in the quote currency). "
          + "Blank where the market's prices carry no traded volume (FX, metals).",
-    kind: "adaptive", hiddenByDefault: true, accessor: (r) => r.turnover_24h ?? null },
+    kind: "compact", hiddenByDefault: true, accessor: (r) => r.turnover_24h ?? null },
   { id: "shariah", group: "Symbol", slot: null, indicator: null, header: "Shariah",
     title: "Your TS_SHARIAH_V1 status for this exact listing (venue and pair; another venue's "
          + "decision never applies). UNSCREENED and STALE read as REVIEW; conventional derivatives "
@@ -145,7 +159,7 @@ export const COLUMNS: ColumnSpec[] = [
     id: `ema_1h_${n}`, group: "EMA", slot: "1h", indicator: null,
     header: `1h ${n}%`,
     title: `Signed distance from the 1h ${n} EMA, in percent. Negative = price below.`,
-    kind: "signed", digits: 2, saturateAt: 6,
+    kind: "signed", digits: 2,
     accessor: m("1h", "ema", `dist_pct_${n}`),
   })),
   { id: "ema_1h_stack", group: "EMA", slot: "1h", indicator: null, header: "1h Stack",
@@ -153,12 +167,12 @@ export const COLUMNS: ColumnSpec[] = [
     kind: "category", accessor: m("1h", "ema", "stack") },
   { id: "ema_15m_200", group: "EMA", slot: "15m", indicator: null, header: "15m 200%",
     title: "Signed distance from the 15m 200 EMA, in percent.",
-    kind: "signed", digits: 2, saturateAt: 4, accessor: m("15m", "ema", "dist_pct_200") },
+    kind: "signed", digits: 2, accessor: m("15m", "ema", "dist_pct_200") },
   { id: "ema_15m_stack", group: "EMA", slot: "15m", indicator: null, header: "15m Stack",
     kind: "category", accessor: m("15m", "ema", "stack") },
   { id: "ema_5m_200", group: "EMA", slot: "5m", indicator: null, header: "5m 200%",
     title: "Signed distance from the 5m 200 EMA, in percent.",
-    kind: "signed", digits: 2, saturateAt: 3, accessor: m("5m", "ema", "dist_pct_200") },
+    kind: "signed", digits: 2, accessor: m("5m", "ema", "dist_pct_200") },
 
   // --- RSI(50) with state, per timeframe -----------------------------
   ...SLOTS.flatMap<ColumnSpec>((slot) => [
@@ -218,7 +232,7 @@ export const COLUMNS: ColumnSpec[] = [
     kind: "category", accessor: m("5m", "vwap", "bias") },
   { id: "vwap_5m_pct", group: "VWAP", slot: "5m", indicator: null, header: "5m %",
     title: "Signed distance from the 5m session VWAP, in percent.",
-    kind: "signed", digits: 2, saturateAt: 1.5, accessor: m("5m", "vwap", "dist_pct") },
+    kind: "signed", digits: 2, accessor: m("5m", "vwap", "dist_pct") },
 
   // --- Candles (unchanged; reads its own configured timeframe) -------
   { id: "candles_top", group: "Candles", slot: null, indicator: "candles", header: "Pattern",
@@ -280,7 +294,7 @@ export const COLUMNS: ColumnSpec[] = [
     title: `Signed distance to the nearest Fibonacci pivot level on ${slot}. `
          + `Negative means price is below it. 5m and 15m anchor to the previous day, `
          + `1h to the previous week, following the built-in's Auto rule.`,
-    kind: "signed", digits: 2, saturateAt: 2,
+    kind: "signed", digits: 2,
     accessor: m(slot, "pivots", "nearest_dist_pct"),
   })),
   ...SLOTS.map<ColumnSpec>((slot) => ({

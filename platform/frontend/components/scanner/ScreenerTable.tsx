@@ -11,7 +11,9 @@ import {
 } from "@tanstack/react-table";
 import { Fragment, useMemo, useState } from "react";
 
-import { COLUMNS, GROUPS, GROUP_INDICATOR, columnsFor, rowMarketLabel, rowName, rowTicker, type GroupName } from "@/lib/scanner/columns";
+import {
+  COLUMNS, GROUPS, GROUP_INDICATOR, columnsFor, isNumericKind, rowMarketLabel, rowName, rowTicker, type GroupName,
+} from "@/lib/scanner/columns";
 import { TIMEFRAMES } from "@/lib/scanner/types";
 import type { IndicatorKey, RowFreshness, ScreenerColumnSet, ScreenerRow, Snapshot } from "@/lib/scanner/types";
 import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
@@ -260,12 +262,14 @@ export function ScreenerTable({
                   title={spec.title ? undefined : spec.header}
                   data-help={spec.title}
                   aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"}
-                  className={`select-none text-right font-medium text-ink-muted ${
-                    spec.group === "Symbol" ? "sticky-col text-left" : ""
+                  /* R22-04: a header aligns with its column (numbers right, text left); only the
+                     symbol column is sticky — Market, Price and 24h % used to stick at the left edge too. */
+                  className={`select-none font-medium text-ink-muted ${isNumericKind(spec.kind) ? "text-right" : "text-left"} ${
+                    spec.id === "symbol" ? "sticky-col" : ""
                   }`}
                 >
                   <button onClick={header.column.getToggleSortingHandler()}
-                    className="cursor-pointer hover:text-ink"
+                    className={`cursor-pointer hover:text-ink ${sorted ? "text-ink" : ""}`}
                     aria-label={`Sort by ${spec.header}${sorted ? `, currently ${sorted}` : ""}`}>
                     {flexRender(header.column.columnDef.header, header.getContext())}
                     {sorted === "asc" ? " ↑" : sorted === "desc" ? " ↓" : ""}
@@ -325,6 +329,7 @@ export function ScreenerTable({
               <Fragment key={data.symbol}>
                 {divider}
                 <tr
+                  /* The open row is the selected one: the neutral selection chip (globals.css), never accent. */
                   className="cursor-pointer hover:bg-state-hover"
                   onClick={() => setExpanded(isOpen ? null : data.symbol)}
                   tabIndex={0}
@@ -345,8 +350,9 @@ export function ScreenerTable({
                         <td key={cell.id} className="sticky-col font-medium"
                           title={data.market?.instrument_id ? `${rowTicker(data)} · ${rowMarketLabel(data)}`
                             : data.market?.spot ? `${data.symbol} · ${data.market.label ?? data.market.exchange} Spot` : data.symbol}>
-                          <span className="mr-1 text-ink-muted">
-                            {isOpen ? "−" : "+"}
+                          {/* R22-04: a chevron, not "+" — a plus beside a ticker read as an add button. */}
+                          <span className="mr-1 inline-block text-ink-muted" aria-hidden="true">
+                            <Chevron open={isOpen} />
                           </span>
                           {rowTicker(data)}
                           {notCurrent && (

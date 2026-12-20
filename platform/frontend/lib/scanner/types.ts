@@ -322,4 +322,10 @@ export type PersonalScreener =
     timeframes: string[];
     rows: ScreenerRow[];
     skipped: Array<{ symbol: string; reason: string }>;
+    /**
+     * R22-04: the screener's settings these rows were scored with (absent from
+     * older servers). The page renders an own list from these, never waiting
+     * for the shared table's first build.
+     */
+    settings?: Pick<Snapshot, "indicators" | "strategy" | "scoring"> | null;
   };

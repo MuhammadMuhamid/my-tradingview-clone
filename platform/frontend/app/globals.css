@@ -1102,6 +1102,10 @@ select:not([multiple]):not([size]) {
 .scanner-workspace table.dense tbody tr:hover > td.sticky-col {
   background: theme("colors.surface-2");
 }
+/* R22-04: the open (selected) row wears the neutral selection chip, sticky symbol included. */
+.scanner-workspace table.dense tbody tr[aria-expanded="true"] > td {
+  background: theme("colors.state-active");
+}
 .scanner-workspace table.dense thead tr:first-child th {
   padding-top: 4px;
   padding-bottom: 4px;

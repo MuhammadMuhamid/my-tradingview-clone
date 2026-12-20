@@ -11,6 +11,14 @@
  * reads at a time, one scan per account in flight, and a result reused for
  * PERSONAL_SCREENER_TTL_MS. Nothing runs in the background: a scan happens
  * when the account opens or refreshes its Screener.
+ *
+ * R22-04: and bounded in TIME. A cold read of 1,800 bars takes 3–12 s per
+ * series on the preview's providers (measured), and nothing bounded the scan
+ * itself, so a slow or silent provider held the whole list on "Scoring…"
+ * until the web proxy gave up at 120 s. Each read now has a timeout; a venue
+ * that timed out is not asked again in the same scan; a read not finished
+ * within the scan's budget fails as such; and the scan answers with what it
+ * read. Every failure is the row's own, named and shown — no bar is invented.
  */
 import { canonicalizeLegacySpotSymbol, normalizeCanonicalInstrumentId } from "../market/model";
 import { venueRegistry } from "../market/venues";
@@ -20,6 +28,14 @@ export const PERSONAL_SCREENER_TTL_MS = 60_000;
 /** A refresh within this long of the last scan gets that scan (no storms from repeated clicks). */
 export const PERSONAL_SCREENER_MIN_REFRESH_MS = 15_000;
 const READ_CONCURRENCY = 4;
+/** R22-04: one candle read's limit; a provider slower than this is named as not answering. */
+export const PERSONAL_READ_TIMEOUT_MS = 25_000;
+/** R22-04: all of a scan's reads finish within this (then the screener scores what was read). */
+export const PERSONAL_READ_BUDGET_MS = 55_000;
+/** R22-04: a session (open/closed) read is a label, never worth holding the scan for. */
+export const PERSONAL_SESSION_TIMEOUT_MS = 8_000;
+
+export interface PersonalScanLimits { readTimeoutMs: number; readBudgetMs: number; sessionTimeoutMs: number }
 
 const SCREENABLE = new Set(["spot", "perpetual", "stock", "etf", "fx_pair", "commodity"]);
 /** OTC FX and metal quotes carry tick counts, not traded volume. */
@@ -79,9 +95,21 @@ export interface PersonalScanDeps {
   requirements(): Promise<{ timeframes: string[]; bars: number }>;
   candles(item: PersonalItem, timeframe: string, bars: number): Promise<CandleRead>;
   session(item: PersonalItem): Promise<{ open: boolean; reason?: string } | null>;
-  rows(body: unknown): Promise<{ timeframes: string[]; rows: Array<Record<string, unknown>> }>;
+  rows(body: unknown): Promise<{ timeframes: string[]; rows: Array<Record<string, unknown>>; settings?: unknown }>;
   now(): number;
+  /** Tests only: smaller bounds. */
+  limits?: PersonalScanLimits;
 }
+
+const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))} s`;
+
+/** A value, or `timedOut` once `ms` passes (the read itself is left to finish on its own). */
+function within<T>(work: Promise<T>, ms: number): Promise<T | typeof TIMED_OUT> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<typeof TIMED_OUT>((resolve) => { timer = setTimeout(() => resolve(TIMED_OUT), Math.max(0, ms)); });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+const TIMED_OUT = Symbol("timed out");
 
 async function pool<T>(jobs: Array<() => Promise<T>>, limit: number): Promise<T[]> {
   const out: T[] = new Array(jobs.length);
@@ -97,15 +125,47 @@ export interface PersonalScan {
   timeframes: string[];
   rows: Array<Record<string, unknown>>;
   skipped: Skipped[];
+  /** R22-04: the screener's indicator and checklist settings the rows were scored with. */
+  settings?: unknown;
 }
 
 export async function scanPersonal(items: PersonalItem[], skipped: Skipped[], deps: PersonalScanDeps): Promise<PersonalScan> {
   const computedAt = deps.now();
   if (items.length === 0) return { computedAt, timeframes: [], rows: [], skipped };
   const { timeframes, bars } = await deps.requirements();
-  const reads = await pool(items.flatMap((item) => timeframes.map((tf) => async () =>
-    [item.id, tf, await deps.candles(item, tf, bars)] as const)), READ_CONCURRENCY);
-  const sessions = await pool(items.map((item) => async () => item.session ? deps.session(item) : null), READ_CONCURRENCY);
+  const limits = deps.limits ?? { readTimeoutMs: PERSONAL_READ_TIMEOUT_MS, readBudgetMs: PERSONAL_READ_BUDGET_MS,
+    sessionTimeoutMs: PERSONAL_SESSION_TIMEOUT_MS };
+  const deadline = Date.now() + limits.readBudgetMs;
+  const budgetSpent = `Not read: this scan's ${seconds(limits.readBudgetMs)} limit for reading market data was reached. Try again.`;
+  /** Venues that timed out in this scan, with the words said for each of their later reads. */
+  const silent = new Map<string, string>();
+  const read = async (item: PersonalItem, tf: string): Promise<CandleRead> => {
+    const skip = silent.get(item.venue);
+    if (skip) return { failure: skip };
+    const left = deadline - Date.now();
+    if (left <= 0) return { failure: budgetSpent };
+    const cutByBudget = left < limits.readTimeoutMs;
+    const result = await within(deps.candles(item, tf, bars), Math.min(limits.readTimeoutMs, left));
+    if (result !== TIMED_OUT) return result;
+    if (cutByBudget) return { failure: budgetSpent };
+    silent.set(item.venue, `${item.venueLabel} did not answer earlier in this scan, so it was not asked again. Try again.`);
+    return { failure: `${item.venueLabel} did not answer within ${seconds(limits.readTimeoutMs)}. Try again.` };
+  };
+  const session = async (item: PersonalItem) => {
+    const left = deadline - Date.now();
+    if (left <= 0) return null;
+    const result = await within(deps.session(item), Math.min(limits.sessionTimeoutMs, left));
+    return result === TIMED_OUT ? null : result;
+  };
+  // Session labels first (few, small), then the bars, in one bounded pool.
+  const sessionJobs = items.map((item, index) => async () =>
+    ({ index, session: item.session ? await session(item) : null }));
+  const readJobs = items.flatMap((item) => timeframes.map((tf) => async () => ({ id: item.id, tf, read: await read(item, tf) })));
+  const done = await pool<unknown>([...sessionJobs, ...readJobs], READ_CONCURRENCY);
+  const sessions = (done.slice(0, items.length) as Array<{ session: { open: boolean; reason?: string } | null }>)
+    .map((entry) => entry.session);
+  const reads = (done.slice(items.length) as Array<{ id: string; tf: string; read: CandleRead }>)
+    .map((entry) => [entry.id, entry.tf, entry.read] as const);
   const series = new Map<string, Record<string, unknown>>();
   for (const [id, tf, read] of reads) {
     const block = "failure" in read ? { failure: read.failure, fetched_at: null }
@@ -126,7 +186,8 @@ export async function scanPersonal(items: PersonalItem[], skipped: Skipped[], de
     return { ...row, market: { ...(row.market as Record<string, unknown>), base: item.base, quote: item.quote,
       ...(session ? { session } : {}) } };
   });
-  return { computedAt, timeframes: scored.timeframes, rows, skipped };
+  return { computedAt, timeframes: scored.timeframes, rows, skipped,
+    ...(scored.settings !== undefined ? { settings: scored.settings } : {}) };
 }
 
 /** Whether any market's read failed in this scan (kept briefly, so "Try again" can try again). */

@@ -1,4 +1,4 @@
-/** Formatting and the colour scale. Colour never carries meaning on its own. */
+/** Formatting and direction colour. Colour never carries meaning on its own. */
 
 export function fmtNum(value: unknown, digits = 2): string {
   if (value === null || value === undefined || typeof value !== "number") return "—";
@@ -54,41 +54,41 @@ export function fmtAge(ms: number | null | undefined): string {
 }
 
 /**
- * Diverging colour for a signed value.
- *
- * Teal for positive, rose for negative — deliberately not red/green. Roughly
- * 8% of men have a red-green deficiency, and a table whose entire meaning is
- * carried by that one axis is unreadable for them. Teal is blue-shifted enough
- * to stay separable from rose under both protanopia and deuteranopia.
- *
- * Colour encodes magnitude only. The number is always rendered next to it, so
- * nothing here is load-bearing on its own.
+ * R22-04: an unsigned magnitude (traded value) in compact form — "214.17M",
+ * never "+214167312". Two decimals at every scale so the column aligns; the
+ * precise value is `fmtRawValue`, carried on the cell's hover and to screen
+ * readers.
  */
-export function divergingStyle(
-  value: unknown,
-  saturateAt: number,
-): { backgroundColor?: string; color?: string } {
-  if (typeof value !== "number" || !Number.isFinite(value) || saturateAt <= 0) return {};
-  const t = Math.min(Math.abs(value) / saturateAt, 1);
-  if (t < 0.04) return {};
-  const alpha = 0.10 + t * 0.42;
-  const rgb = value > 0 ? "13, 148, 136" : "190, 18, 60";
-  return { backgroundColor: `rgba(${rgb}, ${alpha})` };
+export function fmtCompact(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  for (const [scale, suffix] of [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
+    if (abs >= scale) return `${value < 0 ? "-" : ""}${(abs / scale).toFixed(2)}${suffix}`;
+  }
+  return value.toFixed(2);
 }
 
-/**
- * Full-saturation colour from the sign alone, magnitude deliberately ignored.
- *
- * For columns whose question is "which side of zero is this on", magnitude is
- * not comparable across coins — a MACD line of 400 on BTC and 0.0001 on a
- * sub-cent coin can be equally significant. Encoding magnitude there would make
- * the whole column read as "BTC is the only thing happening".
+/** The precise value behind a compact one: grouped digits, no sign added. */
+export function fmtRawValue(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-US", { maximumFractionDigits: 8 });
+}
+
+/*
+ * R22-04 (owner: "overly loud table"): colour is the DIRECTION of a signed
+ * value, as text in the product's own up/down tokens. The solid red/green
+ * cell fills (magnitude-scaled or by sign) and the fills on states such as
+ * oversold or trending are gone: the number or word is always the content,
+ * and a state is not a direction.
  */
-export function signStyle(value: unknown): { backgroundColor?: string } {
-  if (typeof value !== "number" || !Number.isFinite(value) || value === 0) return {};
-  return {
-    backgroundColor: value > 0 ? "rgba(13, 148, 136, 0.28)" : "rgba(190, 18, 60, 0.28)",
-  };
+export function directionClass(value: unknown): string {
+  if (typeof value !== "number" || !Number.isFinite(value) || value === 0) return "";
+  return value > 0 ? "text-up" : "text-down";
+}
+
+/** A categorical value is coloured only when it IS a direction (bull/bear). */
+export function categoryClass(value: unknown): string {
+  return value === "bull" ? "text-up" : value === "bear" ? "text-down" : "";
 }
 
 export const DIRECTION_LABEL: Record<string, string> = {
@@ -103,14 +103,3 @@ export const DIRECTION_LABEL: Record<string, string> = {
   neutral: "Neutral",
   overbought: "Overbought",
 };
-
-export function categoricalStyle(value: unknown): { backgroundColor?: string } {
-  if (value === "bull" || value === "trending" || value === "oversold") {
-    return { backgroundColor: "rgba(13, 148, 136, 0.22)" };
-  }
-  if (value === "bear" || value === "ranging" || value === "overbought") {
-    return { backgroundColor: "rgba(190, 18, 60, 0.22)" };
-  }
-  return {};
-}
-
