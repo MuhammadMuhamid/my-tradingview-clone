@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { signClass } from "@/lib/format";
+
 import { BotStatusStrip } from "@/components/bot/BotStatusStrip";
 import { PersonalControlsCard } from "@/components/bot/PersonalControlsCard";
 import { TradeCards, TradesTable, dollars, money, type TradeActions, type TradeTab } from "@/components/bot/BotTrades";
@@ -49,6 +50,9 @@ import { PartialCloseFields } from "@/components/bot/PartialCloseFields";
 import { TwoFactorBanner } from "@/components/bot/TwoFactorBanner";
 import { capability, capabilityNote, closeBlockReason, startSummary } from "@/components/bot/botLogic";
 import { useVisiblePolling } from "@/components/bot/polling";
+
+/** R22: zero P&L reads neutral, not as a gain. */
+const pnlClass = (n: number | null | undefined) => (n === 0 ? "text-ink" : signClass(n));
 
 const PAGE_SIZE = 50;
 
@@ -325,9 +329,9 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
               <Pill tone="warn">Routing unknown</Pill></span>}
         </div>} />
         <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
-          <Figure label="Open P&L" value={money(summary.stats.upnl)} className={signClass(summary.stats.upnl)} />
-          <Figure label="Realized P&L" value={money(summary.stats.totalRealizedPnl)} className={signClass(summary.stats.totalRealizedPnl)} />
-          <Figure label="Realized today" value={money(summary.stats.todayPnl)} className={signClass(summary.stats.todayPnl)} />
+          <Figure label="Open P&L" value={money(summary.stats.upnl)} className={pnlClass(summary.stats.upnl)} />
+          <Figure label="Realized P&L" value={money(summary.stats.totalRealizedPnl)} className={pnlClass(summary.stats.totalRealizedPnl)} />
+          <Figure label="Realized today" value={money(summary.stats.todayPnl)} className={pnlClass(summary.stats.todayPnl)} />
           <Figure label="In open trades" value={dollars(summary.stats.locked)} />
           <Figure label="Trades" value={`${summary.stats.activeCount} open · ${summary.stats.closedCount} closed`} />
           <Figure label="Bots" value={`${summary.stats.activeBotCount} active · ${summary.stats.stoppedBotCount} stopped`} />
