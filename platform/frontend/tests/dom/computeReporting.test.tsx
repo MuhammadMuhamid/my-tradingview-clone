@@ -46,7 +46,7 @@ test("waiting for a computer: the exact reason, last update, no estimate, and th
     sentence: "Waiting for a computer: research runs only on computers you connect, and none is connected yet. Connect one in Research → Computers.",
   })} />);
   const panel = screen.getByRole("region", { name: "What this search is doing" });
-  assert.match(panel.textContent ?? "", /Waiting for a computer\. Waiting for a computer: research runs only on computers you connect/);
+  assert.match(panel.textContent ?? "", /^Waiting for a computer: research runs only on computers you connect/);
   assert.match(panel.textContent ?? "", /Last update 40 s ago/);
   assert.match(panel.textContent ?? "", /no time estimate until 3 settings have finished/);
   assert.ok(!/left at that rate/.test(panel.textContent ?? ""), "no ETA");
@@ -94,7 +94,7 @@ test("interrupted and completed: the server's reason; a finished search has no e
   render(<SearchActivityPanel nowMs={NOW} active={false} activity={activity({ stage: "interrupted", sentence: reason })} />);
   let panel = screen.getByRole("region", { name: "What this search is doing" });
   assert.equal(panel.querySelector("[data-activity-stage]")!.getAttribute("data-activity-stage"), "interrupted");
-  assert.match(panel.textContent ?? "", new RegExp(`Interrupted\\. ${reason.slice(0, 40)}`));
+  assert.ok((panel.textContent ?? "").startsWith(reason.slice(0, 40)), "the server's reason, said once");
   cleanup();
   render(<SearchActivityPanel nowMs={NOW} active={false} activity={activity({
     stage: "completed", sentence: "Completed: 20 settings of 20 tested.", perMinute: 3.1, measuredOver: 20, elapsedMs: 420_000,
@@ -102,7 +102,8 @@ test("interrupted and completed: the server's reason; a finished search has no e
   })} />);
   panel = screen.getByRole("region", { name: "What this search is doing" });
   const text = panel.textContent ?? "";
-  assert.match(text, /Completed\. Completed: 20 settings of 20 tested\./);
+  assert.match(text, /Completed: 20 settings of 20 tested\./);
+  assert.doesNotMatch(text, /Completed\. Completed/, "the stage is said once");
   assert.match(text, /elapsed 7 min · 3\.1 settings\/min, measured over 20/);
   assert.ok(!/no time estimate|left at that rate/.test(text));
   assert.equal(panel.querySelector("[data-activity-provisional]"), null);

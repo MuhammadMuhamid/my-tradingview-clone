@@ -77,7 +77,8 @@ export function SearchActivityPanel({ activity: a, active, nowMs = Date.now() }:
   return (
     <section data-search-activity aria-label="What this search is doing" className="space-y-2 rounded-md border border-border p-3 text-sm">
       <p role="status" data-activity-stage={a.stage}>
-        <span className="font-medium">{STAGE_LABEL[a.stage]}.</span>{" "}
+        {/* R22: the server's sentence often already opens with the stage ("Completed: …"); say it once. */}
+        {!a.sentence.startsWith(STAGE_LABEL[a.stage]) && <><span className="font-medium">{STAGE_LABEL[a.stage]}.</span>{" "}</>}
         <span data-activity-sentence>{a.sentence}</span>
       </p>
       <p className="text-xs text-ink-muted" data-activity-figures>
