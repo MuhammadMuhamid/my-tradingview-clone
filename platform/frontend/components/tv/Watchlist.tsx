@@ -39,6 +39,7 @@ import { useInstrumentStats } from "@/lib/useInstrumentStats";
 import { CaretGlyph } from "@/components/ui";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 import { AssetMark, WatchlistDetails, type MarketLine } from "@/components/tv/WatchlistDetails";
+import { analysisHref } from "@/lib/analysis/workspace";
 import { WatchlistAddBox } from "@/components/tv/WatchlistAddBox";
 
 type NamedWatchlist = ServerWatchlist;
@@ -1815,6 +1816,7 @@ export function Watchlist({
             daily={derivedStats}
             onEdit={() => onAddAlert?.(selectedDetails.info.symbol)}
             onMenu={(at) => openRowMenu(at, selectedDetails.info.symbol)}
+            analysisHref={analysisHref(selectedDetails.info.symbol, "watchlist")}
           />
         )}
         <ContextMenu

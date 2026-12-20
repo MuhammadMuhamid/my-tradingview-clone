@@ -58,6 +58,10 @@
 :root {
   color-scheme: dark;
   --ts-plot: #08090b;
+  /* R23 analysis charts: three categorical series slots, validated (CVD + normal-vision, all pairs) on this surface. */
+  --ts-viz-1: #338ced;
+  --ts-viz-2: #e76624;
+  --ts-viz-3: #00a888;
   --ts-bg: #0b0d10;
   --ts-surface: #111418;
   --ts-surface-2: #171b21;
@@ -182,6 +186,9 @@
 :root[data-theme="light"] {
   color-scheme: light;
   --ts-plot: #ffffff;
+  --ts-viz-1: #257de0;
+  --ts-viz-2: #f47230;
+  --ts-viz-3: #00b894;
   --ts-bg: #f1f3f5;
   --ts-surface: #ffffff;
   --ts-surface-2: #f6f7f9;

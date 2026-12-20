@@ -4,7 +4,8 @@ import Link from "next/link";
 import { CalibrationPanel } from "./CalibrationPanel";
 import { StrategyPanel } from "./StrategyPanel";
 import { fmtNum, fmtPrice, fmtTime } from "@/lib/scanner/format";
-import { scannerActionHrefs } from "@/lib/spotScene";
+import { platformSpotSymbol, scannerActionHrefs } from "@/lib/spotScene";
+import { analysisHref, rememberAnalysisOrigin } from "@/lib/analysis/workspace";
 import { rowMarketLabel, rowName } from "@/lib/scanner/columns";
 import { useCanTrade } from "@/lib/session";
 import { patternChartQuery } from "@/lib/patternLibrary";
@@ -133,6 +134,7 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
   const classical = (row.indicators.classical?.patterns ?? []) as unknown as ClassicalOccurrence[];
   const levels = (row.indicators.sr?.levels ?? []) as SrLevel[];
   const actions = scannerActionHrefs(row);
+  const analysisSymbol = platformSpotSymbol(row);
   /*
    * OWNER17 ACCT-C: the chart opens the manual ticket for every signed-in
    * account (its own exchange accounts), so "Trade" is offered to each.
@@ -178,6 +180,8 @@ export function RowDetail({ row, span, onRemove, busy, timeframes = {} }: {
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 text-xs font-semibold">{name} · {marketLabel}</span>
               {chartHref && <Link href={chartHref} className={linkClass}>Open Chart</Link>}
+              {/* R23 §4: the same exact listing the chart would open, in the read-only analysis workspace. */}
+              {actions.chart && analysisSymbol && <Link href={analysisHref(analysisSymbol, "screener")} onClick={() => rememberAnalysisOrigin("screener")} className={linkClass}>Analysis</Link>}
               {actions.alert && <Link href={actions.alert} className={linkClass}>Create Alert</Link>}
               {actions.trade && canTrade && <Link href={actions.trade} className={linkClass}>Trade</Link>}
               {!actions.chart && (

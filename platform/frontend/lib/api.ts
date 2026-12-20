@@ -2070,6 +2070,17 @@ export const api = {
   compareDerivatives: (base: string, type: "perpetual" | "future", signal?: AbortSignal) =>
     req<DerivativeCompareResponse>(`/api/market/v1/compare?base=${encodeURIComponent(base)}&type=${type}`,
       signal ? { signal } : undefined),
+  /** R23 C3: asset-level reference facts for a crypto spot listing (422 when no verified identity). */
+  analysisCrypto: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").CryptoAnalysis>(
+    `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R23 C3: SEC filing overview for a U.S. stock listing (422 when the registrant is not confirmed). */
+  analysisFilings: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").FilingsAnalysis>(
+    `/api/market/v1/analysis/filings/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** A stock's corporate actions between two dates (YYYY-MM-DD), from its equity provider. */
+  corporateActions: (instrument: string, start: string, end: string, signal?: AbortSignal) => req<{
+    actions: Array<{ type: "split" | "dividend" | "symbol_change" | "merger"; exDate: string; splitRatio?: number }> }>(
+    `/api/market/v1/corporate-actions/${encodeURIComponent(instrument)}?start=${start}&end=${end}`,
+    signal ? { signal } : undefined),
   /**
    * Candles in the COMPACT wire format.
    *

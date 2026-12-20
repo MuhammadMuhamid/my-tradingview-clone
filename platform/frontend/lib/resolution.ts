@@ -580,7 +580,7 @@ function wallToUtc(wallMs: number, timeZone: string): number {
 }
 
 /** The market date (days since 1970-01-01) a bar opening at `utcMs` trades on. */
-function marketDay(utcMs: number, calendar: CalendarConvention): number {
+export function marketDay(utcMs: number, calendar: CalendarConvention): number {
   const shifted = utcMs - calendar.dayStartMinutes * MINUTE_MS;
   return Math.floor((shifted + zoneOffsetMs(shifted, calendar.timeZone)) / DAY_MS);
 }
