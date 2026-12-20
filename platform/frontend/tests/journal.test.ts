@@ -49,6 +49,8 @@ test("unknown economics are explicit and never styled as profit or loss", () => 
   assert.match(page, /pnlKnown \? signClass\(row\.realizedPnl\) : "text-ink-muted"/);
   assert.match(page, /INCOMPLETE/);
   assert.match(page, /a result the record cannot prove is shown as Unknown, never estimated/);
+  // R23 G1: the scope keeps the pointer to where Bot-only webhook trades live (parity I1).
+  assert.match(page, /Trades of a bot driven only by its own webhook are in the Execution Bot's trade history/);
 });
 
 test("Journal provides bounded filters, period summaries, provenance, and Timeline access", () => {
