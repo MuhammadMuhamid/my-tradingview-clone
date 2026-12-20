@@ -58,6 +58,13 @@ test("the account's CURRENCY and METAL instruments join the catalog; CFDs do not
   assert.equal(by.get("XAG_USD")!.identity.canonicalId, "instrument:v1:OANDA:commodity:XAG:USD:USD:cash");
   assert.equal(by.get("EUR_GBP")!.identity.instrumentType, "fx_pair");
   assert.equal(by.get("EUR_GBP")!.fx?.feed.status, "provider_indicative");
+  // R24 C: an FX price's tick is OANDA's display precision (a fractional pip), not the pip itself.
+  const eurGbp = by.get("EUR_GBP")!;
+  assert.equal(eurGbp.precision.priceTick.state === "known" && eurGbp.precision.priceTick.value, 0.00001);
+  assert.equal(eurGbp.fx?.pipSize, 0.0001, "the pip stays the pip");
+  const eurUsd = by.get("EUR_USD")!;
+  assert.equal(eurUsd.precision.priceTick.state === "known" && eurUsd.precision.priceTick.value, 0.00001,
+    "the built-in pair agrees with the account list");
   assert.equal(rows.filter((row) => row.listing.providerSymbol === "EUR_USD").length, 1, "no duplicate built-in pair");
   assert.ok(!by.has("SPX500_USD") && !by.has("WTICO_USD"), "CFDs are not modeled and are not listed");
   assert.deepEqual((await adapter.catalog.metadata(["XAU_USD"])).map((row) => row.listing.providerSymbol), ["XAU_USD"]);

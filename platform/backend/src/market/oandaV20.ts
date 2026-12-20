@@ -391,7 +391,10 @@ export function oandaAccountRows(instruments: readonly OandaAccountInstrument[])
   return instruments.flatMap((item) => {
     const [base, quote] = item.name.split("_") as [string, string];
     if (!/^[A-Z]{3}$/.test(base) || !/^[A-Z]{3}$/.test(quote)) return [];
-    if (item.type === "CURRENCY") return [oandaFxInstrument(item.name, base, quote, 10 ** item.pipLocation)];
+    if (item.type === "CURRENCY") {
+      return [oandaFxInstrument(item.name, base, quote, Number((10 ** item.pipLocation).toPrecision(1)),
+        Number((10 ** -item.displayPrecision).toPrecision(1)))];
+    }
     if (item.type === "METAL") return [oandaMetalInstrument(item.name, base, quote, Number((10 ** -item.displayPrecision).toPrecision(1)))];
     return [];
   });
