@@ -101,6 +101,8 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
  */
 export const MENU_PAGE_TITLES: Readonly<Record<string, string>> = {
   "/portfolio": "My packages",
+  // R23 §4: opened from a market (chart, watchlist, Screener row), not from the header.
+  "/analysis": "Analysis",
 };
 
 /** Every route the navigation offers, primary and secondary and system. */

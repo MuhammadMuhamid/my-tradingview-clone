@@ -32,6 +32,7 @@ import { tradingOverlayRoutes } from "./routes/tradingOverlays";
 import { realizationEventRoutes } from "./routes/realizationEvents";
 import { shariahRoutes } from "./routes/shariah";
 import { marketCatalogRoutes } from "./routes/marketCatalog";
+import { instrumentAnalysisRoutes } from "./routes/instrumentAnalysis";
 import { marketLiveRoutes } from "./routes/marketLive";
 import { spotExecutionRoutes } from "./routes/spotExecution";
 import { paperTradingRoutes } from "./routes/paperTrading";
@@ -228,6 +229,8 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(realizationEventRoutes);
   app.register(shariahRoutes);
   app.register(marketCatalogRoutes);
+  // R23 C3: read-only reference facts for the analysis workspace (CoinGecko, DefiLlama, SEC EDGAR).
+  app.register(instrumentAnalysisRoutes());
   app.register(spotExecutionRoutes);
   app.register(derivativeExecutionRoutes);
   app.register(equityExecutionRoutes);
