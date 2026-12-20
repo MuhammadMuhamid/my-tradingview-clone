@@ -1437,9 +1437,11 @@ export function CandleChart({
    * wins; otherwise the near-black tone's (dark theme only), otherwise the
    * theme's. The grid is always stated so that leaving the near-black tone
    * puts the theme's grid back rather than keeping the last one drawn.
+   * R22-03: near-black is the default dark canvas — every tone but the
+   * explicit `graphite` draws it.
    */
   const canvas = useMemo(() => {
-    const black = settings.canvasTone === "black" ? nearBlackCanvas() : null;
+    const black = settings.canvasTone !== "graphite" ? nearBlackCanvas() : null;
     const themeGrid = chartGridColor();
     return {
       ground: settings.backgroundColor || black?.ground || "",
@@ -2811,9 +2813,10 @@ export function CandleChart({
    * that true — the tokens it reads live on the document, not in React.
    */
   const volumeBarColor = useMemo(
-    () => volumePalette(upColor, downColor),
+    // R22-03: mixed toward the ground actually painted (near-black, pinned), not the panel surface.
+    () => volumePalette(upColor, downColor, canvas.ground),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
-    [upColor, downColor, themeTick]
+    [upColor, downColor, canvas.ground, themeTick]
   );
   /*
    * The live tick path reads the palette through a ref, not a closure.
@@ -5141,17 +5144,20 @@ export function CandleChart({
             )}
           </div>
         )}
+        {/*
+          R22-02: Sell and Buy. Each opens the existing order ticket with that
+          side chosen; neither submits. Prices ride on them only with the
+          Status line's `Bid and ask` on, and only from a current quote.
+          R22-03: on the status line itself, after the values, rather than a
+          row of their own under it — that row cost every pane ~20px over the
+          candles. A pane too narrow for both wraps them under the values, as
+          a group, like the values under the title.
+        */}
+        {tradeSide && (
+          <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
+            quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
+        )}
       </div>
-      {/*
-        R22-02: Sell and Buy, under the title and values as the reference
-        places them. Each opens the existing order ticket with that side
-        chosen; neither submits. Prices ride on them only with the Status
-        line's `Bid and ask` on, and only from a current quote.
-      */}
-      {tradeSide && (
-        <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
-          quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
-      )}
       {/*
         FC2-M4: one line per series, with the explanation behind it.
 

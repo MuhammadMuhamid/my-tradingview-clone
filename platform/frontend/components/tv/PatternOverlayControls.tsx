@@ -35,14 +35,19 @@ export function PatternOverlayControls(props: {
   }, [catalog, query]);
   const view = viewFor("candle", props.overlay.view);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-candlestick-patterns`;
+  // R22-03: a chip as wide as what it says until opened; muted when nothing was found.
+  const total = props.result.analysis?.patterns.length ?? 0;
+  const empty = !props.result.loading && !props.result.error && total === 0;
   return (
-    <details name="chart-pattern-controls"
-      className="w-72 max-w-full overflow-auto rounded border border-border bg-surface/95 text-xs text-ink shadow-xl">
-      <summary className="flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium">
-        <span>Candle patterns · {props.result.analysis?.patterns.length ?? 0}</span>
-        <span className="text-[10px] font-normal text-ink-muted">
-          {props.result.loading ? "analyzing…"
-            : `${PATTERN_VIEW_LABEL[view]} · ${props.shown ?? 0} shown`}
+    <details name="chart-pattern-controls" data-pattern-dock-empty={empty ? "" : undefined}
+      className={`w-auto max-w-full overflow-auto rounded border border-border text-xs text-ink open:w-72 ${empty
+        ? "bg-surface/80" : "bg-surface/95 shadow-xl"}`}>
+      <summary className={`flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
+        empty ? "text-ink-muted" : ""}`}>
+        <span>Candle patterns · {total}</span>
+        <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
+          {props.result.loading ? "analyzing…" : props.result.error ? "could not analyze"
+            : empty ? "none found" : `${PATTERN_VIEW_LABEL[view]} · ${props.shown ?? 0} shown`}
         </span>
       </summary>
       <div className="space-y-2 border-t border-border p-2">

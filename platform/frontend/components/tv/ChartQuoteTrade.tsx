@@ -124,7 +124,7 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
         title={view ? `${route.reason} Nothing can be ordered here.`
           : `Open the order ticket for ${ticker} with ${SIDE_LABEL[s]} selected. Nothing is sent until you place the order there.`}
         aria-label={`${SIDE_LABEL[s]} ${ticker}${view ? " (view only)" : ""}`}
-        className={`pointer-events-auto flex h-5 items-center gap-1 rounded-sm border px-1.5 text-[11px] font-semibold leading-none
+        className={`pointer-events-auto flex h-5 items-center gap-1 rounded-sm border bg-surface/75 px-1.5 text-[11px] font-semibold leading-none
           tabular transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${s === "BUY"
             ? "border-up/50 text-up enabled:hover:bg-up/15" : "border-down/50 text-down enabled:hover:bg-down/15"}`}>
         <span>{SIDE_LABEL[s]}</span>

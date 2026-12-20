@@ -32,8 +32,9 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import { pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { pageNameFor, pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
+import { pageTitle } from "@/lib/documentTitle";
 import { refreshSession, useSession } from "@/lib/session";
 import { recall, remember } from "@/lib/browserStorage";
 import { GLYPHS } from "@/components/tv/ProductMenu";
@@ -76,13 +77,32 @@ function useRailCollapsed(): [boolean, (next: boolean) => void] {
 
 export function PageFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "";
+  /*
+   * R22-03: every page names itself in the browser tab (`Journal · Trading
+   * Scene`). The chart is the exception: its active pane names the tab with
+   * the instrument and price (`ChartPane`, `lib/documentTitle`).
+   */
+  const titledPath = useRef<string | null>(null);
+  useEffect(() => {
+    const previous = titledPath.current;
+    titledPath.current = path;
+    if (path === "/chart" || path.startsWith("/chart/")) {
+      // Arriving from a page: drop that page's name until the active pane names the tab.
+      // Only that exact leftover is replaced, so a pane's own title is never overwritten.
+      if (previous !== null && document.title === pageTitle(pageNameFor(previous))) document.title = pageTitle(null);
+      return;
+    }
+    document.title = pageTitle(pageNameFor(path));
+  }, [path]);
   const wide = useWideViewport();
   const [collapsed, setCollapsed] = useRailCollapsed();
   const main = (className: string, notice?: ReactNode) => (
     <main id="main" tabIndex={-1} className={className}>{notice}{children}</main>
   );
   if (BARE_ROUTES.has(path)) {
-    return main("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden outline-none");
+    // R22-03: the scroll container wears the page surface, so an overscroll
+    // bounce past a short page shows the page, not the grey ground (a seam).
+    return main("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-surface outline-none");
   }
 
   const labelled = wide && !collapsed;

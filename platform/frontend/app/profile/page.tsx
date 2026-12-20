@@ -142,7 +142,7 @@ export default function ProfilePage() {
           <span className="text-[15px] font-semibold">{PRODUCT_NAME}</span>
         </Link>
         <span className="flex-1" />
-        <Link href="/chart" className="rounded-md px-3 py-1.5 text-[13px] text-ink-muted hover:bg-state-hover hover:text-ink">
+        <Link href="/chart" className="flex items-center rounded-md px-3 py-1.5 text-[13px] text-ink-muted hover:bg-state-hover hover:text-ink">
           Back to chart
         </Link>
       </header>

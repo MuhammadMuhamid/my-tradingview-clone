@@ -334,6 +334,11 @@ export interface DrawingMenuContext {
   hidden: boolean;
   /** The drawing is a single horizontal level an alert can be armed on. */
   alertable: boolean;
+  /**
+   * R22-03: a freehand stroke (brush, highlighter). No alert can ever watch
+   * one, so its menu does not lead with a permanently greyed alert row.
+   */
+  freehand?: boolean;
   replayActive: boolean;
   /** Rendering order can be changed safely for this drawing. */
   canReorder: boolean;
@@ -448,7 +453,7 @@ export function drawingMenu(ctx: DrawingMenuContext): MenuEntry[] {
     disabled: ctx.locked, disabledReason: LOCKED_REASON,
   });
   const templates = ctx.templates ?? [];
-  return [
+  const alertRows: MenuEntry[] = ctx.freehand ? [] : [
     {
       id: "drawing:add-alert", label: `Add alert on ${ctx.toolName}…`, glyph: "alarm",
       hint: menuCap("add-alert", ctx.mac),
@@ -458,6 +463,9 @@ export function drawingMenu(ctx: DrawingMenuContext): MenuEntry[] {
         : "Only a horizontal level can carry a price alert",
     },
     { id: "sep-order", separator: true },
+  ];
+  return [
+    ...alertRows,
     {
       // Save is offered on a locked drawing — it reads the style, it does
       // not change it. Applying one is an edit, and follows the lock.

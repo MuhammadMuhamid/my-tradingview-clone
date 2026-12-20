@@ -135,23 +135,26 @@
   --ts-chart-label: #3d3d3d;
   --ts-chart-muted: #3a3a3a;
   /*
-   * R20-10: the optional NEAR-BLACK chart canvas (Chart settings → Canvas →
-   * Near-black). A darker ground than --ts-surface and a quieter grid, for
-   * the dark theme only — `nearBlackCanvas()` does not read them in light,
+   * R20-10 / R22-03: the NEAR-BLACK chart canvas — the default dark canvas
+   * since R22-03 (Chart settings → Canvas → Graphite brings back the surface).
+   * A deeper ground than --ts-surface and a fine grid drawn dotted by default,
+   * for the dark theme only — `nearBlackCanvas()` does not read them in light,
    * where the light block states its own canvas for them (complete theme).
    */
   --ts-chart-black-ground: #050505;
-  --ts-chart-black-grid: #171717;
+  --ts-chart-black-grid: #1f1f1f;
   /*
    * How much of the direction colour survives in a volume bar.
    *
-   * Volume is drawn UNDER the price series, so it has to recede. On the dark
-   * surface a little of the hue is plenty; on white the same weight would be
-   * invisible, which is why this is a token and not a constant. See
+   * Volume is drawn UNDER the price series, so it has to recede. See
    * `volumePalette` in `lib/chartTheme.ts` — the canvas mixes the user's own
-   * up/down colour toward `--ts-surface` by this much.
+   * up/down colour toward the ground it is painted on by this much.
+   * R22-03: half strength, as on white — the owner's colour audit
+   * (R22 EVIDENCE/COLOR_AUDIT.md, D22/D23 vs L05/L06) measured the reference's
+   * dark and light volume as the same ~50% weight over each canvas. It was
+   * 0.28 here, which on the near-black ground read as near-invisible mud.
    */
-  --ts-chart-volume-alpha: 0.28;
+  --ts-chart-volume-alpha: 0.5;
 
   /*
    * Dense chart-workstation contract.
@@ -209,6 +212,14 @@
      #0f0f0f), so a menu reads as raised without needing a border. */
   --ts-popover: #1f1f1f;
   --ts-popover-shadow: 0 2px 4px rgba(0, 0, 0, 0.4);
+  /*
+   * R22-03: CONTEXTUAL floating surfaces (menus, the drawing style bar, the
+   * calendar) are the popover ground at 92% with a hairline edge — modest
+   * translucency that keeps their rows legible over candles. Dense dialogs
+   * and confirmations keep the opaque --ts-popover / --ts-surface.
+   */
+  --ts-popover-glass: rgb(31 31 31 / 0.92);
+  --ts-popover-edge: rgb(255 255 255 / 0.07);
 
   /* Outlined form controls inside dialogs: 1px solid, cold-gray-650. */
   --ts-control-border: #575757;
@@ -258,7 +269,8 @@
   --ts-positive-rgb: 34 171 148;
   --ts-negative-rgb: 242 54 69;
   --ts-caution-rgb: 148 98 0;
-  --ts-chart-grid: #f0f0f0;
+  /* R22-03: one step firmer than #f0f0f0 — the default grid is dotted now, which halves its ink. */
+  --ts-chart-grid: #e6e6e6;
   /* R20-10: near-black is a dark-theme choice; light keeps its own canvas. */
   --ts-chart-black-ground: #ffffff;
   --ts-chart-black-grid: #f0f0f0;
@@ -315,6 +327,8 @@
   --ts-tooltip-bg: #2e2e2e;
   --ts-popover: #ffffff;
   --ts-popover-shadow: 0 2px 4px rgba(0, 0, 0, 0.16);
+  --ts-popover-glass: rgb(255 255 255 / 0.92);
+  --ts-popover-edge: rgb(0 0 0 / 0.08);
   --ts-control-border: #c9c9c9;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
   --ts-menu-selected-bg: #2e2e2e;
@@ -562,17 +576,28 @@
  * every future portal, rather than moving one component's colours inline where
  * the next portal would have to discover the same trap.
  */
+/*
+ * R22-03: the contextual material is the popover ground at 92% over a small
+ * backdrop blur, with a hairline edge drawn as a ring (no layout change). The
+ * blur is on these transient, small surfaces only — never on panels, dialogs
+ * or the page — and content stays at full opacity (no text opacity, no
+ * click-through: these are ordinary hit-testing boxes).
+ */
 :is(.tv-workstation, .ts-app) .tvc-popover,
 .tvc-popover:is(.tv-workstation, .ts-app) {
-  background-color: var(--ts-popover);
+  background-color: var(--ts-popover-glass);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   border-radius: var(--ts-workstation-radius);
-  box-shadow: var(--ts-popover-shadow);
+  box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
 }
 :is(.tv-workstation, .ts-app) .tvc-menu,
 .tvc-menu:is(.tv-workstation, .ts-app) {
-  background-color: var(--ts-popover);
+  background-color: var(--ts-popover-glass);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
   border-radius: var(--ts-workstation-radius);
-  box-shadow: var(--ts-popover-shadow);
+  box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
   padding: var(--ts-workstation-popover-padding) 0;
   /*
    * A menu is the menu grammar's size wherever it is mounted.
@@ -802,6 +827,14 @@ body {
   [data-drawing-rail="true"] .tvc-menu--compact .tvc-menu-row {
     min-height: 32px !important;
   }
+  /*
+   * R22-03: the chart status line's Sell / Buy. At 44px tall they covered the
+   * top of the plot on a phone; 28px keeps them well above the 24px target
+   * minimum (WCAG 2.5.8) while 44px wide, and leaves the candles visible.
+   */
+  [data-chart-trade] button {
+    min-height: 28px !important;
+  }
   input:not([type="checkbox"]):not([type="radio"]) {
     min-height: 44px !important;
   }
@@ -904,16 +937,22 @@ body {
 }
 
 /* Jump past the navigation, which is the first thing in tab order everywhere. */
+/*
+ * R22-03: parked far enough above the page that its shadow does not reach it
+ * either — at -3rem the shadow-lg bled a grey smudge along the top-left of
+ * every light page — and shadowed only while it is on screen.
+ */
 .skip-link {
   position: absolute;
   left: 0.5rem;
-  top: -3rem;
+  top: -6rem;
   z-index: 100;
   transition: top 0.15s;
-  @apply rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink shadow-lg;
+  @apply rounded-md border border-border bg-surface px-3 py-2 text-sm text-ink;
 }
 .skip-link:focus {
   top: 0.5rem;
+  @apply shadow-lg;
 }
 
 /*
@@ -1004,6 +1043,14 @@ select:not([multiple]):not([size]) {
 /* Scrollable rows (nav, chart toolbar) without a visible scrollbar. */
 .no-scrollbar { scrollbar-width: none; -ms-overflow-style: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
+/* R22-03: a phone's page-tab strip fades at its edges, so a tab scrolled past
+   the edge reads as "more this way" rather than as a label cut by the avatar. */
+@media (max-width: 639px) {
+  [data-nav-strip] {
+    -webkit-mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0, #000 8px, #000 calc(100% - 8px), transparent 100%);
+  }
+}
 
 /*
  * ── TVP8 round two: the Scanner's second colour vocabulary ────────────────

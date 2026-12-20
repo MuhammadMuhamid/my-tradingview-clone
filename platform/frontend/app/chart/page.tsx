@@ -85,7 +85,7 @@ import { ChromeTooltip } from "@/components/ui";
 import { ShortcutsSheet } from "@/components/tv/ShortcutsSheet";
 import { useFullscreen } from "@/lib/fullscreen";
 import {
-  applyDrawingTemplate, defaultDrawingTemplate, intervalVisibilityOf, loadDrawingTemplates, newId,
+  applyDrawingTemplate, defaultDrawingTemplate, intervalVisibilityOf, loadDrawingTemplates, newId, STROKE_TOOLS,
   templatesForTool, visibleOnFor, type Drawing, type DrawingTool, type IntervalVisibility,
 } from "@/lib/drawings";
 import { saveDrawingTemplateAs } from "@/components/tv/DrawingTemplateMenu";
@@ -2304,6 +2304,7 @@ export default function TvWorkspace() {
           mac: isMacPlatform(),
           // Only a single-anchor horizontal level is a price an alert can watch.
           alertable: drawing?.tool === "hline" || drawing?.tool === "hray",
+          freehand: drawing ? STROKE_TOOLS.has(drawing.tool) : false,
           // THIS drawing's state, not the workspace's — the menu used to
           // report the global "hide drawings" flag as the drawing's own.
           replayActive,

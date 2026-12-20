@@ -444,9 +444,16 @@ test("CONTRACT — the canvas is themed too, not just the DOM", () => {
   const alpha = [...css.matchAll(/--ts-chart-volume-alpha:\s*([\d.]+)/g)].map((m) => Number(m[1]));
   assert.equal(alpha.length, 2, "dark and light each state their own weight");
   assert.ok(alpha.every((a) => a > 0 && a <= 1), alpha.join(", "));
-  assert.ok(Math.max(...alpha) > Math.min(...alpha),
-    "the same weight in both themes is the bug, not the fix: what recedes on "
-    + "black disappears on white");
+  /*
+   * R22-03: restrained, not invisible. The owner's colour audit (R22
+   * COLOR_AUDIT.md: dark D22/D23 against light L05/L06) measured the
+   * reference's volume as roughly the SAME half-strength weight over black
+   * and over white — the mix is toward each theme's own ground, which is what
+   * makes one weight recede on both. The earlier rule that the two had to
+   * differ (0.28 in dark) left near-invisible bars on the near-black canvas.
+   */
+  assert.ok(alpha.every((a) => a >= 0.4 && a <= 0.6),
+    `volume is drawn at about half strength in both themes (${alpha.join(", ")})`);
 
   // The muted fallback is themed for the same reason.
   assert.equal([...css.matchAll(/--ts-chart-muted:/g)].length, 2);

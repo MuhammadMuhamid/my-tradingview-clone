@@ -67,7 +67,7 @@ import { useOpsHealth, useStreamSummary } from "@/lib/navStatus";
 import { productMenuLinks, PRODUCT_NAME, SYSTEM_LINKS } from "@/lib/navigation";
 import { refreshSession, signOut as signOutSession, useIsOperator, useSession } from "@/lib/session";
 import { SESSION_UNREADABLE_NOTICE } from "@/components/AccountPage";
-import { Avatar } from "@/components/AuthShell";
+import { Avatar, ProductMark } from "@/components/AuthShell";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { THEME_KEY, type ThemeName } from "@/components/ThemeToggle";
 import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
@@ -465,12 +465,8 @@ export function ProductMenu(
             the time — this row is a wordmark and nothing else.
           */}
           <div className="flex h-10 items-center gap-2 px-3" title={statusDetail}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"
-              className="shrink-0 text-ink">
-              <rect x="2.5" y="3.5" width="19" height="17" rx="3" stroke="currentColor" strokeWidth="1.5" />
-              <path d="M6.5 15.5l3.5-4 2.8 2.2L18 8.5" stroke="currentColor" strokeWidth="1.7"
-                strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
+            {/* R22-03: the product's one mark, the favicon's, everywhere it is shown. */}
+            <span className="flex shrink-0"><ProductMark size={18} /></span>
             <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight text-ink">
               {PRODUCT_NAME}
             </span>

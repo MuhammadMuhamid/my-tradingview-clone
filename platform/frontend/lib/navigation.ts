@@ -224,3 +224,27 @@ const ACCOUNT_PAGE_HREFS: readonly string[] = ["/trading", "/journal", "/bot", "
 /** Whether the page at `path` reports an unreadable session itself (so the frame does not say it twice). */
 export const pageReportsSession = (path: string): boolean =>
   ACCOUNT_PAGE_HREFS.some((h) => path === h || path.startsWith(`${h}/`));
+
+/** R22-03: the bare routes' own page names, for the browser tab. */
+const BARE_PAGE_TITLES: Readonly<Record<string, string>> = {
+  "/login": "Sign in", "/signup": "Create account", "/verify-email": "Verify email",
+  "/onboarding": "Get started", "/profile": "Profile",
+};
+
+/**
+ * R22-03: the page name a browser tab carries for `path`, or null for the
+ * chart (its active pane names the tab) and for an unknown route.
+ *
+ * The current section TAB where there is one (`Journal`, not `Trading`), else
+ * the destination, else a menu or bare page's own name.
+ */
+export function pageNameFor(path: string): string | null {
+  if (path === "/chart" || path.startsWith("/chart/")) return null;
+  const tab = sectionTabsFor(path)?.find((t) => isTabCurrent(t, path));
+  return tab?.label
+    ?? primaryFor(path)?.label
+    ?? allNavLinks().find((l) => under(path, pathOf(l.href)))?.label
+    ?? MENU_PAGE_TITLES[path]
+    ?? BARE_PAGE_TITLES[path]
+    ?? null;
+}

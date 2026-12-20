@@ -123,7 +123,8 @@ import { useVolumeProfileRefinement } from "@/lib/useVolumeProfileRefinement";
 import {
   canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId,
 } from "@/lib/instrument";
-import { missingSlots } from "@/lib/historyFreshness";
+import { isTailStale, missingSlots } from "@/lib/historyFreshness";
+import { chartTabTitle, previousDayClose, useDocumentTitle } from "@/lib/documentTitle";
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
@@ -508,6 +509,37 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const gapSlots = useMemo(() => (holdingRequested && continuousMarket && !isCalendarResolution(pane.interval)
     ? missingSlots(visibleCandles, pane.interval) : 0),
   [holdingRequested, continuousMarket, pane.interval, visibleCandles]);
+
+  /*
+   * R22-03: the browser tab names the ACTIVE pane — its instrument, the last
+   * loaded bar's close (never a crosshair or replayed price) and the change
+   * since the previous UTC day's close; `delayed` / `closed` when the price is
+   * not current. Throttled in `useDocumentTitle`. See `lib/documentTitle`.
+   */
+  // A coarse clock, so a feed that stops quietly turns the title `delayed` without a new bar.
+  const [titleClock, setTitleClock] = useState(0);
+  useEffect(() => {
+    if (!props.active) return;
+    const id = window.setInterval(() => setTitleClock((n) => n + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [props.active]);
+  const tabTitle = useMemo(() => {
+    if (!props.active) return null;
+    const ticker = displayTicker(pane.symbol);
+    if (replayActive) return chartTabTitle({ ticker, last: null, previousClose: null, state: "replay" });
+    if (!holdingRequested || !last) return chartTabTitle({ ticker, last: null, previousClose: null, state: "live" });
+    const closed = chartMarketClosed(history.liveStatus?.state, marketSession);
+    const delayed = (history.error !== null && history.errorLevel === "notice")
+      || (history.liveStatus ? relayBadgeShown(history.liveStatus) && history.liveStatus.state !== "market_closed" : false)
+      || isTailStale(visibleCandles, pane.interval, Date.now());
+    return chartTabTitle({
+      ticker, last: last.close, previousClose: previousDayClose(visibleCandles, pane.interval),
+      state: closed ? "closed" : delayed ? "delayed" : "live",
+    });
+  }, [props.active, pane.symbol, pane.interval, replayActive, holdingRequested, last, visibleCandles,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- titleClock IS the input (Date.now() below)
+    history.liveStatus, history.error, history.errorLevel, marketSession, titleClock]);
+  useDocumentTitle(tabTitle);
 
   /*
    * ── this pane's own BUILT-IN studies ──
