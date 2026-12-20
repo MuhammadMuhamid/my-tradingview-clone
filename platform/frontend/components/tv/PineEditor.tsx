@@ -165,15 +165,9 @@ export function PineEditor({
    * to what was saved, removes it. Nothing is saved to the server or run.
    */
   const draftRestored = useRef(false);
-  useEffect(() => {
-    if (!draftRestored.current) return;
-    if (dirty) rememberJson(PINE_DRAFT_KEY, { scriptId, builtin, name, source, savedSource, baseline } satisfies PineDraft, "session");
-    else forget(PINE_DRAFT_KEY, "session");
-  }, [dirty, scriptId, builtin, name, source, savedSource, baseline]);
-  useEffect(() => {
-    const draft = recallJson<PineDraft | null>(PINE_DRAFT_KEY, null, "session");
-    draftRestored.current = true;
-    if (!draft || typeof draft.source !== "string" || openScript) return;
+  /** Recheck LOW: a draft found while a script is being handed over on mount, kept until the user chooses. */
+  const pendingDraft = useRef<PineDraft | null>(null);
+  const applyDraft = (draft: PineDraft): void => {
     setScriptId(draft.scriptId);
     setBuiltin(Boolean(draft.builtin));
     setName(draft.name);
@@ -181,6 +175,19 @@ export function PineEditor({
     setSavedSource(draft.savedSource);
     setBaseline(draft.baseline);
     setStatus(`Restored your unsaved changes to “${draft.name}”`);
+  };
+  useEffect(() => {
+    if (!draftRestored.current || pendingDraft.current) return;
+    if (dirty) rememberJson(PINE_DRAFT_KEY, { scriptId, builtin, name, source, savedSource, baseline } satisfies PineDraft, "session");
+    else forget(PINE_DRAFT_KEY, "session");
+  }, [dirty, scriptId, builtin, name, source, savedSource, baseline]);
+  useEffect(() => {
+    const draft = recallJson<PineDraft | null>(PINE_DRAFT_KEY, null, "session");
+    draftRestored.current = true;
+    if (!draft || typeof draft.source !== "string") return;
+    // A hand-over arriving with the editor asks about the draft first (below), instead of dropping it.
+    if (openScript) { pendingDraft.current = draft; return; }
+    applyDraft(draft);
     // Mount only: the draft belongs to the editor that was open when the user left.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -218,6 +225,22 @@ export function PineEditor({
     if (!openScript || askingFor.current === openScript) return;
     askingFor.current = openScript;
     void (async () => {
+      const draft = pendingDraft.current;
+      if (draft) {
+        const replace = await ask.confirm({
+          title: `You have unsaved changes to “${draft.name}”`,
+          body: `They were kept when you left the editor. Opening “${openScript.name}” discards them; keep them to go on editing.`,
+          confirmLabel: `Open “${openScript.name}”`, cancelLabel: "Keep my changes", tone: "danger",
+        });
+        pendingDraft.current = null;
+        if (!replace) {
+          askingFor.current = null;
+          applyDraft(draft);
+          handover.current.onOpenScriptConsumed?.();
+          return;
+        }
+        forget(PINE_DRAFT_KEY, "session");
+      }
       const keep = await confirmDiscard(`“${openScript.name}”`);
       askingFor.current = null;
       const h = handover.current;
@@ -239,6 +262,7 @@ export function PineEditor({
       setStatus(`Opened “${openScript.name}”`);
       h.onOpenScriptConsumed?.();
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openScript, confirmDiscard]);
 
   const errors = useMemo(() => result?.errors ?? [], [result?.errors]);

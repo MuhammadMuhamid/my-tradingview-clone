@@ -17,7 +17,7 @@ import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
 import { LOW_SAMPLE_WINDOW, runSettings } from "@/lib/backtestFigures";
 import {
   annualizedReturnPct, breakevensAmongLosses, buyAndHold, declinePeriods, defaultPeriod, durationText, entriesOf,
-  excursionSummary, excursionsReliable, exposure, markedDrawdown, MIN_ANNUALIZE_DAYS,
+  entryKeysOf, excursionAllowanceOf, excursionSummary, exposure, unreliableExcursionLegs, markedDrawdown, MIN_ANNUALIZE_DAYS,
   MAX_PERIOD_ROWS, openAtEnd, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
   reconcile, reportWindow, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
   type Benchmark, type DeclineSummary, type Exposure, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period,
@@ -43,8 +43,9 @@ export interface ReportModel {
   declines: DeclineSummary | null;
   /** R23 D6: time in the market and capital committed (null without trades). */
   exposure: Exposure | null;
-  /** Review HIGH: false when this run's stored excursions are impossible (exit bar left out). */
-  excursionsReliable: boolean;
+  /** Review HIGH / recheck M: legs (trade numbers) whose stored excursions are impossible, and their entries. */
+  unreliableLegs: Set<number>;
+  unreliableEntries: Set<string>;
   /** Trades the run recorded, to tell "none" from "rows not loaded yet". */
   recordedTrades: number;
 }
@@ -71,7 +72,10 @@ export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): R
       endMs,
       declines: declinePeriods(bt.equityCurve),
       exposure: exposure(trades, entries, bt.equityCurve, startMs, endMs),
-      excursionsReliable: excursionsReliable(trades),
+      ...(() => {
+        const legs = unreliableExcursionLegs(trades, excursionAllowanceOf(bt));
+        return { unreliableLegs: legs, unreliableEntries: entryKeysOf(trades, legs) };
+      })(),
       recordedTrades: bt.metrics.totalTrades,
     };
   }, [bt, trades]);
@@ -571,15 +575,16 @@ function Breakdown({ model, trades }: { model: ReportModel; trades: readonly Tra
  */
 function Excursions({ model }: { model: ReportModel }) {
   if (model.entries.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">{noRows(model, "no excursions to show")}</p>;
-  if (!model.excursionsReliable) {
-    return (
-      <p data-excursions-unreliable className="py-4 text-center text-sm text-ink-faint">
-        Run-up and adverse moves were not reliably recorded for this run: it was computed before the engine counted
-        each trade&apos;s exit bar, so some stored values are below the trade&apos;s own move. They are not shown. A new run records them.
-      </p>
-    );
-  }
-  const x = excursionSummary(model.entries);
+  const withheld = model.unreliableEntries.size;
+  const unreliable = (
+    <p data-excursions-unreliable className="text-sm text-ink-faint">
+      {withheld === model.entries.length ? "Run-up and adverse moves were not reliably recorded for this run" : `${withheld} of ${model.entries.length} entries are left out: their run-up and adverse moves were not reliably recorded`}
+      {" "}— stored values below the trade&apos;s own move, beyond its slippage and spread (runs computed before the engine counted each
+      trade&apos;s exit bar). They are not shown. A new run records them.
+    </p>
+  );
+  if (withheld === model.entries.length) return <div className="py-4 text-center">{unreliable}</div>;
+  const x = excursionSummary(model.entries, model.unreliableEntries);
   if (!x) return <p className="py-4 text-center text-sm text-ink-faint">This run did not record run-up and adverse moves for its trades.</p>;
   const top = Math.max(...x.rows.map((r) => Math.max(r.runUpPct, r.returnPct, 0)), 0.0001);
   const bottom = Math.max(...x.rows.map((r) => Math.max(r.adversePct, -r.returnPct, 0)), 0.0001);
@@ -618,6 +623,7 @@ function Excursions({ model }: { model: ReportModel }) {
         <dt className="text-ink-muted">Winners kept</dt><dd title="Mean of net return ÷ run-up over winning entries">{x.winCapturePct === null ? "—" : `${fmtNum(x.winCapturePct, 0)}% of it`}</dd>
         <dt className="text-ink-muted">Losers&apos; avg adverse</dt><dd>{x.avgLossAdversePct === null ? "—" : `−${fmtNum(x.avgLossAdversePct)}%`}</dd>
       </dl>
+      {withheld > 0 && unreliable}
       <p className="text-xs text-ink-faint">Bar-based: the best and worst price reached while held, up to the exit fill, % of the entry price. On the exit bar the path is the engine&apos;s own (open → low → high on a rising bar, open → high → low on a falling one).</p>
     </div>
   );
@@ -634,7 +640,21 @@ function noRows(model: ReportModel, none: string): string {
 function GrowthDecline({ model }: { model: ReportModel }) {
   const g = model.declines;
   if (!g) return <p className="py-4 text-center text-sm text-ink-faint">This run stored no equity curve to read periods from.</p>;
-  if (g.periods.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">Equity never closed below a previous high in this window.</p>;
+  const dip = g.worstDip && (g.periods.length === 0 || g.worstDip.pct > g.periods[0]!.depthPct + 1e-9) ? g.worstDip : null;
+  const dipLine = dip && (
+    <p data-worst-dip className="text-xs text-ink-muted">
+      Worst dip at a bar&apos;s low (the headline drawdown&apos;s basis): <span className="tabular text-down">−{fmtNum(dip.pct)}%</span> on {day(dip.time)}
+      {g.periods.length === 0 ? "; equity closed back at or above its high." : ", deeper than any close below a high."}
+    </p>
+  );
+  if (g.periods.length === 0) {
+    return (
+      <div className="space-y-1 py-4 text-center">
+        <p className="text-sm text-ink-faint">Equity never closed below a previous high in this window.</p>
+        {dipLine}
+      </div>
+    );
+  }
   const shown = g.periods.slice(0, 8);
   const recovered = g.periods.filter((p) => p.recoveredTime !== null);
   const avgRecover = recovered.length ? recovered.reduce((a, p) => a + (p.recoveredTime! - p.peakTime), 0) / recovered.length : null;
@@ -671,10 +691,10 @@ function GrowthDecline({ model }: { model: ReportModel }) {
         </table>
       </div>
       <p className="text-xs text-ink-faint">
-        Deepest first{g.periods.length > shown.length ? `, ${shown.length} of ${g.periods.length}` : ""}. From the stored curve ({g.points.toLocaleString()} points);
-        depth on the headline&apos;s basis (equity at each bar&apos;s low), so a bar that dipped and closed back at the high is a period too.
-        Time below a high counts closes only.
+        Deepest first{g.periods.length > shown.length ? `, ${shown.length} of ${g.periods.length}` : ""}. From the stored curve ({g.points.toLocaleString()} points).
+        A period is a stretch that CLOSED below the previous high; its depth is read at each bar&apos;s low, the headline&apos;s basis.
       </p>
+      {dipLine}
     </div>
   );
 }

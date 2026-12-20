@@ -8,6 +8,7 @@ import {
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
+import { excursionAllowanceOf } from "@/lib/strategyReport";
 import { AllMetrics, ReportAnalysis, ReportCurves, RunReportHead, useReportModel } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
@@ -343,7 +344,7 @@ function BacktestDetailView() {
                   : <div className="py-10 text-center text-ink-faint">No candle data</div>}
               </div>
             ) : (
-              <TradeList trades={trades} commissionPct={bt.commissionPct}
+              <TradeList trades={trades} commissionPct={bt.commissionPct} excursionAllowance={excursionAllowanceOf(bt)}
                 onJump={(t) => { setTab("chart"); setPendingJump(t.entryTime); }} />
             )}
           </Card>

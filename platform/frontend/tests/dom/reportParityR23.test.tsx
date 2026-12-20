@@ -198,7 +198,7 @@ test("a run with no trades: neutral zero, no excursion or exposure figures inven
   assert.match(document.body.textContent ?? "", /No closed trades — nothing was held/);
 });
 
-test("review HIGH: an older native run with impossible excursions withholds them (tab and trade columns), never shows numbers", async () => {
+test("review HIGH / recheck M: a leg with an impossible stored excursion is withheld, the run's other legs still shown", async () => {
   // A +4% winner whose stored run-up is 0.5%: recorded before the engine counted the exit bar.
   const bad = TRADES.map((t, i) => (i === 0 ? { ...t, runUpPct: 0.5 } : t));
   serve();
@@ -206,13 +206,23 @@ test("review HIGH: an older native run with impossible excursions withholds them
   render(<Route><BacktestDetail /></Route>);
   await settle(8);
   fireEvent.click(screen.getByRole("tab", { name: "Excursions" }));
-  assert.ok(document.querySelector("[data-excursions-unreliable]"), "said, not drawn");
-  assert.equal(document.querySelector("[data-excursion-chart]"), null);
+  assert.match(document.querySelector("[data-excursions-unreliable]")?.textContent ?? "", /^1 of 4 entries are left out/);
+  assert.ok(document.querySelector("[data-excursion-chart]"), "the reliable entries are still drawn");
+  assert.equal(document.querySelectorAll("[data-excursion-chart] > div").length, 3);
   fireEvent.click(screen.getByRole("button", { name: "trades" }));
   await settle(2);
-  const cells = [...document.querySelectorAll("[data-excursion-cell]")].map((c) => c.textContent);
-  assert.ok(cells.length > 0 && cells.every((c) => c === "—"), "no stored excursion figure is printed for this run");
-  assert.match(screen.getByRole("columnheader", { name: "Run-up" }).getAttribute("title") ?? "", /Not reliably recorded for this run/);
+  const cells = [...document.querySelectorAll("[data-excursion-cell]")].map((c) => c.textContent?.trim());
+  assert.deepEqual(cells.slice(0, 2), ["—", "—"], "the offending trade prints no excursion");
+  assert.ok(cells.slice(2).every((c) => c !== "—"), "the others keep theirs");
+
+  // Every leg impossible: the family is withheld for the run, said once.
+  cleanup();
+  server.routes.set(`GET /api/backtests/${ID}/trades`, () => TRADES.map((t) => ({ ...t, runUpPct: 0, drawdownPct: 0 })));
+  render(<Route><BacktestDetail /></Route>);
+  await settle(8);
+  fireEvent.click(screen.getByRole("tab", { name: "Excursions" }));
+  assert.match(document.querySelector("[data-excursions-unreliable]")?.textContent ?? "", /^Run-up and adverse moves were not reliably recorded for this run/);
+  assert.equal(document.querySelector("[data-excursion-chart]"), null);
 });
 
 test("review LOW: while a run's trade rows load, the analysis says so instead of 'no trades'", async () => {

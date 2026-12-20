@@ -479,3 +479,25 @@ test("when the markets cannot be read, the form says so and waits for the reader
   assert.ok([...picker.options].some((o) => o.textContent === "Search all markets…"), "the search stays available");
   assert.match(text(), /Choose a market\./);
 });
+
+test("R23 recheck LOW: a kept editor draft is not dropped when a search hands a script over on arrival — the user chooses", async () => {
+  servePine();
+  server.setDefaultCandles(compactSeries(300, { intervalMs: 3_600_000 }));
+  const draftSource = '//@version=5\nindicator("My draft")\nplot(close)\n// unsaved';
+  window.sessionStorage.setItem("tv.pineDraft", JSON.stringify({ scriptId: null, builtin: false, name: "My draft",
+    source: draftSource, savedSource: null, baseline: { source: "x", name: "My draft" } }));
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(createWorkspace({ symbol: "SOLUSDT", interval: "15m" })));
+  const q = new URLSearchParams({ source: "pine-search", pineScript: ID, symbol: "BTCUSDT", interval: "1h",
+    pineParams: btoa(JSON.stringify({ fastLen: 2, slowLen: 5 })).replace(/=+$/, "") });
+  window.history.replaceState(null, "", `/chart?${q.toString()}`);
+  await mountChart();
+  await settle(10);
+  const dialog = screen.getByRole("dialog");
+  assert.match(dialog.textContent ?? "", /You have unsaved changes to “My draft”/);
+  fireEvent.click(screen.getByRole("button", { name: "Keep my changes" }));
+  await settle(6);
+  assert.equal((screen.getByRole("textbox", { name: /^Script source/ }) as HTMLTextAreaElement).value, draftSource,
+    "the draft is in the editor; the handed-over script did not replace it");
+  assert.ok(window.sessionStorage.getItem("tv.pineDraft"), "and it is still kept");
+  assert.equal(server.callsTo("/api/pine/run").length, 0, "nothing ran");
+});

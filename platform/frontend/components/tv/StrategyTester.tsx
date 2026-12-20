@@ -14,6 +14,7 @@ import { api, researchApi } from "@/lib/api";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
 import { fmtUtcStamp } from "@/lib/format";
+import { excursionAllowanceOf } from "@/lib/strategyReport";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
@@ -526,6 +527,7 @@ export function StrategyTester({
               </div>
             )}
             <TradeList trades={trades} commissionPct={run?.commissionPct ?? null}
+              excursionAllowance={run ? excursionAllowanceOf(run) : null}
               {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})} />
           </>)}
       </div>

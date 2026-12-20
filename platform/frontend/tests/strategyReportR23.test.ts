@@ -91,18 +91,22 @@ test("curve units: equity and buy & hold as a return on capital, realized as a s
 
 // ── Independent review follow-ups ───────────────────────────────────────────
 
-import { excursionsReliable } from "../lib/strategyReport";
+import { unreliableExcursionLegs } from "../lib/strategyReport";
 
-test("review M: the deepest decline period equals the curve's worst stored drawdown (intrabar dips at a new high count)", () => {
-  const curve = [
-    pt(0, 1000), pt(1, 1100, 6),   // closed at a new high, but its low dipped 6% below the old high
-    pt(2, 1080, 1.8), pt(3, 1120, 0.5), // a 1.8% close below the high, recovered on day 3 whose own low dipped 0.5%
-  ];
+test("recheck HIGH: periods come only from closes below the previous high; the worst intrabar dip is its own figure", () => {
+  // Equity makes a new high every bar while a position is open: each bar's low sits a little under its own close.
+  const rising = Array.from({ length: 200 }, (_, i) => pt(i, 1000 + i * 5, i === 0 ? 0 : 0.4));
+  const r = declinePeriods(rising)!;
+  assert.deepEqual(r.periods, [], "no close below a previous high: no decline period");
+  assert.equal(r.belowHighPct, 0);
+  assert.deepEqual(r.worstDip, { pct: 0.4, time: T0 + 1 * D }, "the headline-basis dip is said separately");
+
+  const curve = [pt(0, 1000), pt(1, 1100, 6), pt(2, 1080, 1.8), pt(3, 1120, 0.5)];
   const g = declinePeriods(curve)!;
-  const worst = Math.max(...curve.map((p) => p.drawdownPct));
-  assert.equal(g.periods[0]!.depthPct, worst, "the table's deepest row matches the headline basis");
-  assert.equal(g.periods[0]!.recoveredTime, T0 + 1 * D, "an intrabar dip that closed at a new high recovered on that bar");
-  assert.equal(g.periods.length, 2);
+  assert.equal(g.periods.length, 1, "only day 2 closed below the high");
+  assert.equal(g.periods[0]!.depthPct, 1.8);
+  assert.equal(g.periods[0]!.recoveredTime, T0 + 3 * D);
+  assert.deepEqual(g.worstDip, { pct: 6, time: T0 + 1 * D });
 });
 
 test("review M: capital committed is measured against equity at the close BEFORE the entry bar", () => {
@@ -113,14 +117,17 @@ test("review M: capital committed is measured against equity at the close BEFORE
   assert.equal(e.avgCommittedPct, 50, "500 of the 1,000 before the entry bar, not of the entry bar's own 900");
 });
 
-test("review HIGH: excursions recorded without the exit bar (old native runs) are detected, never shown as figures", () => {
+test("review HIGH / recheck M: impossible excursions are found per leg, allowing the run's own slippage, tick and spread", () => {
   // A +5% target whose stored run-up is 1%: impossible, the run did not record the exit bar.
-  const old = [leg(1, 0, 1, 5, { qty: 1, pnlPct: 5, runUpPct: 1, drawdownPct: 0.5 })];
-  assert.equal(excursionsReliable(old), false);
-  // A stop 5% down whose stored adverse is 1%: impossible too.
-  assert.equal(excursionsReliable([leg(1, 0, 1, -5, { qty: 1, pnlPct: -5, runUpPct: 0.2, drawdownPct: 1 })]), false);
-  // Slippage past the trigger (a few ticks) is not a defect.
-  assert.equal(excursionsReliable([leg(1, 0, 1, -5.02, { qty: 1, pnlPct: -5.02, runUpPct: 0.2, drawdownPct: 5 })]), true);
-  assert.equal(excursionsReliable([leg(1, 0, 1, 5, { qty: 1, pnlPct: 5, runUpPct: 6, drawdownPct: 1 })]), true);
-  assert.equal(excursionsReliable([leg(1, 0, null, 0, { runUpPct: 0.1, drawdownPct: 0.1 })]), true, "an open trade is not judged");
+  const old = leg(1, 0, 1, 5, { qty: 1, pnlPct: 5, runUpPct: 1, drawdownPct: 0.5 });
+  const stop = leg(2, 2, 3, -5, { qty: 1, pnlPct: -5, runUpPct: 0.2, drawdownPct: 1 });
+  const good = leg(3, 4, 5, 5, { qty: 1, pnlPct: 5, runUpPct: 6, drawdownPct: 1 });
+  const open = leg(4, 6, null, 0, { runUpPct: 0.1, drawdownPct: 0.1 });
+  assert.deepEqual([...unreliableExcursionLegs([old, stop, good, open], null)].sort(), [1, 2], "only the offending legs");
+  // A correct new run on a coarse-tick, low-priced market: price 5, tick 0.01, 2 ticks of slippage, a 2% stop.
+  // The adverse move is measured to the stop trigger (2.39%), the loss after slippage and half-spread (2.79%).
+  const coarse = leg(5, 0, 1, -0.14, { entryPrice: 5, exitPrice: 4.86, qty: 1, pnlPct: -2.79, runUpPct: 0.1, drawdownPct: 2.39 });
+  assert.equal(unreliableExcursionLegs([coarse], { slippageTicks: 2, tickSize: 0.01, halfSpread: 0.005 }).size, 0);
+  assert.equal(unreliableExcursionLegs([coarse], { slippageTicks: 0, tickSize: null, halfSpread: null }).size, 1,
+    "without the run's costs the same leg cannot be told from a defect");
 });
