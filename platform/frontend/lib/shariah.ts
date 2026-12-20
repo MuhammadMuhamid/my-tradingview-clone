@@ -133,9 +133,50 @@ export interface ShariahPublication {
   adoptedFromPublicationId?: string | null;
   /** OWNER17 SH-01 B2: for a decision adopted from another account's file, its source as the file stated it. */
   importedFrom?: { sourceLabel?: string; classification?: string } | null;
+  /** R21 item 4: for a cross-venue reuse, the identity mapping (version, entry, both sources) that verified it. */
+  identityMapping?: ShariahIdentityMappingProvenance | null;
 }
 
-export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import";
+export type ShariahPublicationSource = "manual" | "review_import" | "legacy_adoption" | "account_import" | "cross_venue_adoption";
+
+export interface ShariahIdentityEvidence { document: string; publisher: string; url: string; date: string; statement: string }
+
+export interface ShariahIdentityMappingProvenance {
+  version: string; entryId: string; entryName: string;
+  from: { venueId: string; baseAsset: string; evidence: ShariahIdentityEvidence };
+  to: { venueId: string; baseAsset: string; evidence: ShariahIdentityEvidence };
+}
+
+/** R21 item 4 (R20-Q4): research reuse across venues, for underlying assets the curated mapping verifies. */
+export type CrossVenueTargetStatus = "adoptable" | "outdated" | "adopted" | "source" | "decided" | "stale" | "conflict" | "no_research";
+
+export interface CrossVenueTarget {
+  instrumentId: string; assetId: string | null; venueId: string; venue: string; baseAsset: string; pair: string;
+  status: CrossVenueTargetStatus;
+  current: { classification: ShariahClassification; publicationId: string; source: string | null } | null;
+  offerPublicationId: string | null;
+  reason: string;
+}
+
+export interface CrossVenueEntry {
+  id: string; name: string; definition: string;
+  listings: { venueId: string; venue: string; baseAsset: string; evidence: ShariahIdentityEvidence }[];
+  sources: { assetId: string; publicationId: string; venueId: string; venue: string; baseAsset: string; pair: string;
+    classification: ShariahClassification; reviewedAt: string | null; publishedAt: string | null }[];
+  conflict: boolean;
+  targets: CrossVenueTarget[];
+}
+
+export interface CrossVenueOverview { mappingVersion: string; reviewedAt: string; entries: CrossVenueEntry[]; notGrouped: string[] }
+
+export interface CrossVenueAdoptResult {
+  adopted: { instrumentId: string; assetId: string; publicationId: string; adoptedFromPublicationId: string; classification: ShariahClassification }[];
+  refused: { instrumentId: string; reason: string }[];
+}
+
+/** A listing whose reuse the account can choose now. */
+export const canReuseCrossVenue = (t: Pick<CrossVenueTarget, "status" | "offerPublicationId">): boolean =>
+  (t.status === "adoptable" || t.status === "outdated") && t.offerPublicationId !== null;
 
 /**
  * The history chip's words. The operator's name is on both kinds of decision,
@@ -145,6 +186,7 @@ export function publicationSourceLabel(source: ShariahPublicationSource | null |
   if (source === "review_import") return "Imported from review pack";
   if (source === "legacy_adoption") return "Adopted from the legacy installation decision";
   if (source === "account_import") return "Adopted from a shared decisions file";
+  if (source === "cross_venue_adoption") return "Reused from your research on the same verified asset";
   if (source === "manual") return "Entered by hand";
   return "Source not recorded";
 }
@@ -165,6 +207,8 @@ export interface ShariahAssetDetail {
   asset: ShariahAssetState;
   evidence: ShariahEvidence[];
   publications: ShariahPublication[];
+  /** R21 item 4: the original research's evidence a reused decision cites (another listing's; read-only). */
+  citedEvidence?: ShariahEvidence[];
 }
 
 export interface ShariahSnapshotMeta {
@@ -931,6 +975,11 @@ export const shariahApi = {
   /** OWNER17 SH-01 B1: adopt legacy decisions as this account's own — chosen ones, or every adoptable one. */
   adoptLegacy: (body: { assetIds: string[] } | { all: true }) =>
     req<ShariahLegacyAdoption>("/api/shariah/legacy/adopt", { method: "POST", body: JSON.stringify(body) }),
+
+  /** R21 item 4: this account's cross-venue reuse picture, and an explicit per-listing adoption. */
+  crossVenue: () => req<CrossVenueOverview>("/api/shariah/cross-venue"),
+  adoptCrossVenue: (items: readonly { instrumentId: string; fromPublicationId: string }[]) =>
+    req<CrossVenueAdoptResult>("/api/shariah/cross-venue/adopt", { method: "POST", body: JSON.stringify({ items }) }),
 
   /** OWNER17 SH-01 B2: this account's completed decisions, the export, a file's preview, and a deliberate adoption. */
   exportableDecisions: () => req<{ decisions: ShariahExportableDecision[] }>("/api/shariah/exchange/decisions"),
