@@ -61,7 +61,9 @@ test("an automation is not 'running' when the strategy runner is off", () => {
   assert.equal(runnerOff(null), false, "an unanswered status is unknown, not off");
 
   assert.equal(automationsHeadline(1, LIVE), "1 running");
-  assert.equal(automationsHeadline(1, null), "1 running");
+  // R23 D3 (was "1 running"): an unread runner is unknown — neither "off" nor "running".
+  assert.equal(automationsHeadline(1, null), "1 active");
+  assert.doesNotMatch(automationsHeadline(1, null), /running|off/);
   assert.equal(automationsHeadline(1, OFF), "1 active · runner off");
   assert.doesNotMatch(automationsHeadline(1, OFF), /running/);
   assert.equal(automationsHeadline(2, HALTED), "2 active · trading halted");

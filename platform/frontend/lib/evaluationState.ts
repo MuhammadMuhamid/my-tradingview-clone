@@ -101,7 +101,24 @@ export function deploymentStatusLabel(
 export function automationsHeadline(activeCount: number, runner: StrategyRunnerStatus | null | undefined): string {
   if (runnerOff(runner)) return `${activeCount} active · runner off`;
   if (runner?.state === "halted") return `${activeCount} active · trading halted`;
+  /*
+   * R23 D3: "running" only when an answer says something runs them. Unknown is still not "off", but it
+   * is not "running" either: an ordinary account can never read the installation's runner
+   * (`/api/ops/*` is the operator's), so its page said "N running" on an installation whose runner was off.
+   */
+  if (runner === null || runner === undefined) return `${activeCount} active`;
   return `${activeCount} running`;
+}
+
+/** R23 D3: the strategy runner in one short phrase, for the Automations status line. */
+export function runnerPhrase(runner: StrategyRunnerStatus | null | undefined): string {
+  if (!runner) return "not readable from your account";
+  switch (runner.state) {
+    case "off": return "off on this installation";
+    case "halted": return "trading halted";
+    case "live": return "evaluating closed bars";
+    default: return "on standby";
+  }
 }
 
 /** The chart rail's count, under the same rule. */

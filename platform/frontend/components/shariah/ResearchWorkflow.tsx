@@ -464,7 +464,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             <a href={`#shariah-step-${n}`} aria-current={n === activeStep ? "step" : undefined}
               className={n === activeStep ? "font-medium text-ink" : "text-ink-muted hover:text-ink hover:underline"}>
               <span className={`mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full border text-xs font-semibold ${
-                n === activeStep ? "border-accent bg-accent text-white" : "border-border"}`}>{n}</span>
+                n === activeStep ? "border-transparent bg-[var(--ts-menu-selected-bg)] text-[var(--ts-menu-selected-ink)]" : "border-border"}`}>{n}</span>
               {label}
             </a>
           </li>
