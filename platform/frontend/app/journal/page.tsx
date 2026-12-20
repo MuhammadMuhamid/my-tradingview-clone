@@ -257,7 +257,7 @@ function JournalView() {
       <header>
         <PageHeader
           title="Journal"
-          description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately; a result the record cannot prove reads Unknown, never estimated."
+          description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately, and a result the record cannot prove is shown as Unknown, never estimated."
         />
         {/*
           The one zone statement this page needs.
