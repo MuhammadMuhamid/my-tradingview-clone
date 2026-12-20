@@ -268,12 +268,14 @@ test("R6 MIGRATION — one grid appearance becomes one per direction", () => {
   assert.equal(explicit.gridVertStyle, "dashed");
   assert.equal(explicit.gridHorzStyle, "dotted");
 
-  // Nothing stored: the theme's own, in all four.
+  // Nothing stored: the theme's own colour, and R22-03's default fine dotted style.
   const fresh = normalizeChartSettings({});
   assert.equal(fresh.gridVertColor, "");
   assert.equal(fresh.gridHorzColor, "");
-  assert.equal(fresh.gridVertStyle, "solid");
-  assert.equal(fresh.gridHorzStyle, "solid");
+  assert.equal(fresh.gridVertStyle, "dotted");
+  assert.equal(fresh.gridHorzStyle, "dotted");
+  // A solid style that was stored stays solid.
+  assert.equal(normalizeChartSettings({ gridStyle: "solid" }).gridHorzStyle, "solid");
 });
 
 test("R6 MIGRATION — the watermark boolean becomes a three-state mode", () => {
@@ -413,7 +415,7 @@ test("an empty colour means the theme's own, and survives a round trip", () => {
 
 test("a line style and a date format cannot be anything the renderer cannot draw", () => {
   assert.equal(normalizeChartSettings({ gridStyle: "dotted" }).gridStyle, "dotted");
-  assert.equal(normalizeChartSettings({ gridStyle: "squiggly" }).gridStyle, "solid");
+  assert.equal(normalizeChartSettings({ gridStyle: "squiggly" }).gridStyle, DEFAULT_CHART_SETTINGS.gridStyle);
   assert.equal(normalizeChartSettings({ crosshairStyle: "solid" }).crosshairStyle, "solid");
   assert.equal(normalizeChartSettings({ dateFormat: "yyyy-MM-dd" }).dateFormat, "yyyy-MM-dd");
   assert.equal(normalizeChartSettings({ dateFormat: "stardate" }).dateFormat, "dd MMM yy");
@@ -686,7 +688,8 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
     // R20-10: through `canvas` — the pinned colour first, then the near-black tone's.
     ["backgroundColor", "CandleChart", /ground: settings\.backgroundColor \|\| black\?\.ground \|\| ""/],
     ["backgroundColor", "CandleChart", /const ground = canvas\.ground \|\| "rgba\(0,0,0,0\)"/],
-    ["canvasTone", "CandleChart", /settings\.canvasTone === "black" \? nearBlackCanvas\(\) : null/],
+    // R22-03: near-black for every tone but the explicit `graphite`.
+    ["canvasTone", "CandleChart", /settings\.canvasTone !== "graphite" \? nearBlackCanvas\(\) : null/],
     ["watermarkMode", "CandleChart", /visible: settings\.watermarkMode === "replay" \? replaying : settings\.watermark/],
     ["watermarkColor", "CandleChart", /color: settings\.watermarkColor \|\| chartWatermarkColor\(\)/],
     ["scaleTextColor", "CandleChart", /settings\.scaleTextColor \? \{ textColor: settings\.scaleTextColor \}/],

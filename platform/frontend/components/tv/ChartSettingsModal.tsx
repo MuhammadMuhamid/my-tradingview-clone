@@ -928,23 +928,24 @@ export function ChartSettingsModal(props: {
             <>
               <Section>Chart basic styles</Section>
               {/*
-                R20-10: a near-black canvas with a quieter grid, beside the
-                theme's own. Choosing it turns a solid grid dotted (and back),
-                visibly in the rows below, so it stays the user's to change.
+                R22-03: near-black (with a fine dotted grid) is the default dark
+                canvas; Graphite is the previous dark-grey one. A stored `black`
+                reads as Near-black. Choosing Graphite turns a dotted grid solid
+                (and back), visibly in the rows below, so it stays the user's.
               */}
-              <FieldRow label="Canvas" note="Near-black applies in the dark theme; the light theme keeps its canvas.">
-                <Dropdown value={settings.canvasTone} label="Canvas" width={150}
+              <FieldRow label="Canvas" note="Applies in the dark theme; the light theme keeps its white canvas.">
+                <Dropdown value={settings.canvasTone === "graphite" ? "graphite" : "theme"} label="Canvas" width={150}
                   onChange={(v) => {
-                    const black = v === "black";
-                    const from = black ? "solid" : "dotted";
-                    const to = black ? "dotted" : "solid";
+                    const graphite = v === "graphite";
+                    const from = graphite ? "dotted" : "solid";
+                    const to = graphite ? "solid" : "dotted";
                     setMany({
-                      canvasTone: black ? "black" : "theme",
+                      canvasTone: graphite ? "graphite" : "theme",
                       ...(settings.gridVertStyle === from ? { gridVertStyle: to } : {}),
                       ...(settings.gridHorzStyle === from ? { gridHorzStyle: to } : {}),
                     });
                   }}
-                  options={[{ value: "theme", label: "Theme" }, { value: "black", label: "Near-black" }]} />
+                  options={[{ value: "theme", label: "Near-black" }, { value: "graphite", label: "Graphite" }]} />
               </FieldRow>
               <FieldRow label="Background">
                 <Dropdown value={settings.backgroundGradient ? "gradient" : "solid"}
@@ -952,7 +953,7 @@ export function ChartSettingsModal(props: {
                   onChange={(v) => set("backgroundGradient", v === "gradient")}
                   options={[{ value: "solid", label: "Solid" }, { value: "gradient", label: "Gradient" }]} />
                 <Swatch label="Background colour" allowTheme value={settings.backgroundColor}
-                  effectiveColor="var(--ts-surface)"
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-surface)" : "var(--ts-chart-black-ground)"}
                   onChange={(v) => set("backgroundColor", v)} />
                 {/*
                   R6b-18: `Gradient` shows a SECOND well, as the reference
@@ -976,7 +977,7 @@ export function ChartSettingsModal(props: {
               <CheckRow label="Vertical grid lines" checked={settings.gridVertical}
                 onChange={(v) => set("gridVertical", v)}>
                 <LineStyleButton label="Vertical grid line appearance" allowTheme
-                  effectiveColor="var(--ts-chart-grid)"
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-grid)" : "var(--ts-chart-black-grid)"}
                   disabled={!settings.gridVertical}
                   color={settings.gridVertColor} width={1} style={settings.gridVertStyle}
                   onChange={(next) => setMany({
@@ -986,7 +987,7 @@ export function ChartSettingsModal(props: {
               <CheckRow label="Horizontal grid lines" checked={settings.gridHorizontal}
                 onChange={(v) => set("gridHorizontal", v)}>
                 <LineStyleButton label="Horizontal grid line appearance" allowTheme
-                  effectiveColor="var(--ts-chart-grid)"
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-grid)" : "var(--ts-chart-black-grid)"}
                   disabled={!settings.gridHorizontal}
                   color={settings.gridHorzColor} width={1} style={settings.gridHorzStyle}
                   onChange={(next) => setMany({

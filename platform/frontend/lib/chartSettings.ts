@@ -80,8 +80,17 @@ export type StatusTitleForm = "ticker" | "symbol" | "description";
 /** The three `Title` options, in the reference's order. */
 export const STATUS_TITLE_FORMS: readonly StatusTitleForm[] = ["ticker", "symbol", "description"];
 
-/** R20-10: the dark theme's chart canvas — the theme's own, or near-black. */
-export type CanvasTone = "theme" | "black";
+/**
+ * The dark theme's chart canvas.
+ *
+ * R22-03: `theme` FOLLOWS the product's default dark canvas, which is now the
+ * deep near-black one; `black` pins near-black; `graphite` is the previous
+ * dark-grey canvas for anyone who prefers it. A stored `theme` therefore moves
+ * to near-black with every default-following chart (that is what the value
+ * has always meant: "whatever the theme's canvas is"), while a pinned
+ * background or grid colour still wins over all three.
+ */
+export type CanvasTone = "theme" | "black" | "graphite";
 
 export interface ChartSettings {
   // ── Series appearance (the reference's "Symbol" tab) ──────────────────────
@@ -338,10 +347,10 @@ export interface ChartSettings {
   /** R6 C-2: the watermark's colour; `""` is the theme's own. */
   watermarkColor: string;
   /**
-   * R20-10: the chart canvas's tone in the DARK theme. `theme` is the canvas
-   * every chart had; `black` is a near-black ground with a quieter grid
-   * (`--ts-chart-black-*`). A colour the user pinned (background, grid) still
-   * wins, and the light theme ignores it.
+   * The chart canvas's tone in the DARK theme (see `CanvasTone`). `theme` and
+   * `black` draw the near-black ground with its quieter grid
+   * (`--ts-chart-black-*`); `graphite` draws the theme surface. A colour the
+   * user pinned (background, grid) still wins, and the light theme ignores it.
    */
   canvasTone: CanvasTone;
   /** Solid ground, or the reference's vertical gradient. */
@@ -481,6 +490,10 @@ export interface ChartSettings {
   tpoBlockMinutes: number;
 }
 
+/** R22-03: the default candle pair — the product's own up/down. */
+export const CANDLE_UP = "#22ab94";
+export const CANDLE_DOWN = "#f23645";
+
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   candleBody: true,
   candleBorders: true,
@@ -489,14 +502,20 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   // The library's own default, and the reference's: a Bars chart is hairline
   // until somebody asks for otherwise.
   thinBars: true,
-  upColor: "#2ebd85",
-  downColor: "#f6465d",
+  /*
+   * R22-03: the product's own up/down (`--ts-positive` teal, the light
+   * theme's `--ts-negative` red) rather than a second, brighter mint/pink pair
+   * the status line's coloured values never matched. A colour stored in a
+   * saved chart is kept as it is: these are only what a chart starts with.
+   */
+  upColor: CANDLE_UP,
+  downColor: CANDLE_DOWN,
   // The same two colours: a border and a wick follow the body until somebody
   // says otherwise, which is what the chart drew before these keys existed.
-  borderUpColor: "#2ebd85",
-  borderDownColor: "#f6465d",
-  wickUpColor: "#2ebd85",
-  wickDownColor: "#f6465d",
+  borderUpColor: CANDLE_UP,
+  borderDownColor: CANDLE_DOWN,
+  wickUpColor: CANDLE_UP,
+  wickDownColor: CANDLE_DOWN,
   precision: "auto",
 
   showStatusLine: true,
@@ -550,8 +569,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   scaleButtons: "hover",
   indicatorLastValue: true,
   bidAskLines: "hidden",
-  bidColor: "#2ebd85",
-  askColor: "#f6465d",
+  bidColor: CANDLE_UP,
+  askColor: CANDLE_DOWN,
   dayOfWeekOnLabels: true,
   noOverlappingLabels: true,
   plusButton: true,
@@ -564,11 +583,12 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   gridVertical: true,
   gridHorizontal: true,
   gridColor: "",
-  gridStyle: "solid",
+  gridStyle: "dotted",
   gridVertColor: "",
-  gridVertStyle: "solid",
+  // R22-03: a fine dotted grid by default; a style stored in a saved chart is kept.
+  gridVertStyle: "dotted",
   gridHorzColor: "",
-  gridHorzStyle: "solid",
+  gridHorzStyle: "dotted",
   showCrosshair: true,
   crosshairColor: "",
   crosshairWidth: 1,
@@ -755,7 +775,8 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
   const down = hex(value.downColor, DEFAULT_CHART_SETTINGS.downColor) || DEFAULT_CHART_SETTINGS.downColor;
   /** C-1: one grid colour and style became one of each per direction. */
   const legacyGridColor = hex(value.gridColor, "");
-  const legacyGridStyle = lineStyle(value.gridStyle, "solid");
+  // Absent everywhere means no style was ever stated: today's default (dotted).
+  const legacyGridStyle = lineStyle(value.gridStyle, DEFAULT_CHART_SETTINGS.gridStyle);
   /** SL-1: one indicator switch became titles / inputs / values. */
   const legacyIndicators = bool(value.statusIndicatorValues, true);
   /** C-2: the watermark boolean became a three-state mode. */
@@ -851,7 +872,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     watermarkMode,
     watermark: watermarkMode === "symbol",
     watermarkColor: hex(value.watermarkColor, ""),
-    canvasTone: value.canvasTone === "black" ? "black" : "theme",
+    canvasTone: value.canvasTone === "black" || value.canvasTone === "graphite" ? value.canvasTone : "theme",
     backgroundGradient: bool(value.backgroundGradient, false),
     backgroundColor: hex(value.backgroundColor, ""),
     backgroundColor2: hex(value.backgroundColor2, ""),

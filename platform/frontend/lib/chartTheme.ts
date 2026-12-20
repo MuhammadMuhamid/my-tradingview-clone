@@ -53,8 +53,8 @@ export const CHART_FONT =
  * Every series, marker and histogram reads these rather than its own literal,
  * so the product's meaning of green, red, blue and amber is decided once.
  */
-export const CHART_UP = "#2ebd85";
-export const CHART_DOWN = "#f6465d";
+export const CHART_UP = "#22ab94";
+export const CHART_DOWN = "#f23645";
 export const CHART_ACCENT = "#4f8cff";
 export const CHART_CAUTION = "#f0b90b";
 /** A series with no direction yet (an empty volume histogram, a muted line). */
@@ -161,8 +161,9 @@ export function mixToward(color: string, surface: string, alpha: number): string
  * Resolved once per data pass rather than once per bar: a full series is ten
  * thousand candles and `getComputedStyle` is not free.
  */
-export function volumePalette(up: string, down: string): (open: number, close: number) => string {
-  const surface = cssToken("--ts-surface", CHART_SURFACE);
+export function volumePalette(up: string, down: string, ground = ""): (open: number, close: number) => string {
+  // The ground the bars are painted on: a solid canvas colour when one is drawn, else the surface.
+  const surface = expand(ground) ?? cssToken("--ts-surface", CHART_SURFACE);
   const alpha = Number(cssToken("--ts-chart-volume-alpha", String(CHART_VOLUME_ALPHA_DARK)));
   const weight = Number.isFinite(alpha) ? alpha : CHART_VOLUME_ALPHA_DARK;
   const upBar = mixToward(up, surface, weight);

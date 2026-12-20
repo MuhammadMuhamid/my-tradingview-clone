@@ -68,7 +68,7 @@ export class VolumeCandlePrimitive implements ISeriesPrimitive {
   private requestUpdate: (() => void) | null = null;
   private readonly views: readonly ISeriesPrimitivePaneView[];
   private style: VolumeCandleStyle = {
-    up: "#2ebd85", down: "#f6465d", wickUp: "#2ebd85", wickDown: "#f6465d", body: true, wicks: true,
+    up: "#22ab94", down: "#f23645", wickUp: "#22ab94", wickDown: "#f23645", body: true, wicks: true,
   };
 
   /**

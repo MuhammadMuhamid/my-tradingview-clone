@@ -41,8 +41,8 @@ const MIN_GLYPH = 3;
 
 export class PointFigurePrimitive implements ISeriesPrimitive {
   private columns: readonly PointFigureColumn[] = [];
-  private up = "#2ebd85";
-  private down = "#f6465d";
+  private up = "#22ab94";
+  private down = "#f23645";
   private series: ISeriesApi<SeriesType> | null = null;
   private chart: IChartApiBase<Time> | null = null;
   private requestUpdate: (() => void) | null = null;

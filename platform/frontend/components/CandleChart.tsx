@@ -1437,9 +1437,11 @@ export function CandleChart({
    * wins; otherwise the near-black tone's (dark theme only), otherwise the
    * theme's. The grid is always stated so that leaving the near-black tone
    * puts the theme's grid back rather than keeping the last one drawn.
+   * R22-03: near-black is the default dark canvas — every tone but the
+   * explicit `graphite` draws it.
    */
   const canvas = useMemo(() => {
-    const black = settings.canvasTone === "black" ? nearBlackCanvas() : null;
+    const black = settings.canvasTone !== "graphite" ? nearBlackCanvas() : null;
     const themeGrid = chartGridColor();
     return {
       ground: settings.backgroundColor || black?.ground || "",
@@ -2811,9 +2813,10 @@ export function CandleChart({
    * that true — the tokens it reads live on the document, not in React.
    */
   const volumeBarColor = useMemo(
-    () => volumePalette(upColor, downColor),
+    // R22-03: mixed toward the ground actually painted (near-black, pinned), not the panel surface.
+    () => volumePalette(upColor, downColor, canvas.ground),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
-    [upColor, downColor, themeTick]
+    [upColor, downColor, canvas.ground, themeTick]
   );
   /*
    * The live tick path reads the palette through a ref, not a closure.

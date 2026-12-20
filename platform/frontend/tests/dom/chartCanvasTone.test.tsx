@@ -1,8 +1,10 @@
 /*
- * R20-10: an optional near-black chart canvas with a quieter grid, beside the
- * theme's own. Existing preferences keep the theme canvas; a pinned colour
- * still wins; the light theme is untouched; choosing it turns a solid grid
- * dotted, visibly, in the same dialog.
+ * R20-10 added an optional near-black chart canvas; R22-03 makes it the
+ * DEFAULT dark canvas for new and default-following charts (`theme`), keeps a
+ * stored `black` near-black, and offers `graphite` for the previous dark-grey
+ * canvas. A pinned colour still wins; the light theme is untouched; a stored
+ * grid style or candle colour is never rewritten; switching canvas turns the
+ * grid's style with it, visibly, in the same dialog.
  */
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,7 +13,7 @@ import { closeBrowser, compactSeries, render, resetBrowser, server, settle } fro
 import { chooseInDropdown } from "./harness/chart";
 import { CandleChart } from "@/components/CandleChart";
 import { ChartSettingsModal } from "@/components/tv/ChartSettingsModal";
-import { DEFAULT_CHART_SETTINGS, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
+import { DEFAULT_CHART_SETTINGS, isDefaultChartSettings, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
 import { CHART_BLACK_GRID, CHART_BLACK_GROUND, CHART_GRID } from "@/lib/chartTheme";
 import { DEFAULT_PRICE_SCALE } from "@/lib/priceScale";
 
@@ -29,7 +31,7 @@ interface Fiber { child: Fiber | null; sibling: Fiber | null; type: unknown;
   memoizedState: { memoizedState: unknown; next: unknown } | null }
 interface ChartOptionsLike {
   layout: { background: { color?: string } };
-  grid: { vertLines: { color: string; style: number }; horzLines: { color: string } };
+  grid: { vertLines: { color: string; style: number }; horzLines: { color: string; style: number } };
 }
 
 /** The price chart's applied options, read from CandleChart's own chart ref. */
@@ -55,25 +57,47 @@ function chartOptions(container: Element): ChartOptionsLike {
   throw new Error("no chart found");
 }
 
-test("an existing preference keeps the theme canvas", async () => {
+test("a new or default-following chart draws the near-black canvas with a fine dotted grid", async () => {
   assert.equal(normalizeChartSettings({}).canvasTone, "theme");
   assert.equal(normalizeChartSettings({ canvasTone: "neon" }).canvasTone, "theme");
+  assert.ok(isDefaultChartSettings(normalizeChartSettings({})), "an empty blob is still exactly the default");
+  assert.equal(DEFAULT_CHART_SETTINGS.gridVertStyle, "dotted");
   const view = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} />);
   await settle(3);
   const options = chartOptions(view.container);
-  assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
-  assert.equal(options.grid.vertLines.color, CHART_GRID);
-});
-
-test("near-black paints the dark ground and the quiet grid; a pinned colour wins; light is untouched", async () => {
-  const black: ChartSettings = { ...DEFAULT_CHART_SETTINGS, canvasTone: "black" };
-  const view = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={black} />);
-  await settle(3);
-  let options = chartOptions(view.container);
   assert.equal(options.layout.background.color, CHART_BLACK_GROUND);
   assert.equal(options.grid.vertLines.color, CHART_BLACK_GRID);
-  assert.equal(options.grid.horzLines.color, CHART_BLACK_GRID);
+  assert.equal(options.grid.vertLines.style, 1, "LineStyle.Dotted");
+  assert.equal(options.grid.horzLines.style, 1, "LineStyle.Dotted");
 
+  // A stored `theme` (what every saved chart carried) follows the default too.
+  view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
+    chartSettings={normalizeChartSettings({ ...DEFAULT_CHART_SETTINGS, canvasTone: "theme", statusVolume: true })} />);
+  await settle(3);
+  assert.equal(chartOptions(view.container).layout.background.color, CHART_BLACK_GROUND);
+});
+
+test("stored appearance values are kept: old candle colours, a solid grid, an explicit near-black", () => {
+  const stored = normalizeChartSettings({
+    upColor: "#2ebd85", downColor: "#f6465d", gridStyle: "solid", gridVertStyle: "solid", gridHorzStyle: "solid",
+    canvasTone: "black",
+  });
+  assert.deepEqual([stored.upColor, stored.downColor, stored.wickUpColor, stored.gridVertStyle, stored.gridHorzStyle,
+    stored.canvasTone], ["#2ebd85", "#f6465d", "#2ebd85", "solid", "solid", "black"]);
+  // Only the shared legacy key stored: it still seeds both directions.
+  assert.equal(normalizeChartSettings({ gridStyle: "dashed" }).gridHorzStyle, "dashed");
+  assert.equal(normalizeChartSettings({ canvasTone: "graphite" }).canvasTone, "graphite");
+});
+
+test("graphite keeps the previous theme canvas; a pinned colour wins; light is untouched", async () => {
+  const graphite: ChartSettings = { ...DEFAULT_CHART_SETTINGS, canvasTone: "graphite" };
+  const view = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={graphite} />);
+  await settle(3);
+  let options = chartOptions(view.container);
+  assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
+  assert.equal(options.grid.vertLines.color, CHART_GRID);
+
+  const black: ChartSettings = { ...DEFAULT_CHART_SETTINGS, canvasTone: "black" };
   view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
     chartSettings={{ ...black, backgroundColor: "#112233", gridHorzColor: "#445566" }} />);
   await settle(3);
@@ -82,7 +106,7 @@ test("near-black paints the dark ground and the quiet grid; a pinned colour wins
   assert.equal(options.grid.horzLines.color, "#445566", "a pinned grid colour wins");
   assert.equal(options.grid.vertLines.color, CHART_BLACK_GRID);
 
-  // Light theme: the option changes nothing.
+  // Light theme: the near-black canvas does not apply.
   view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={black} />);
   await act(async () => {
     document.documentElement.dataset.theme = "light";
@@ -92,20 +116,9 @@ test("near-black paints the dark ground and the quiet grid; a pinned colour wins
   options = chartOptions(view.container);
   assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
   assert.notEqual(options.grid.vertLines.color, CHART_BLACK_GRID);
-
-  // And leaving near-black in the dark theme puts the theme's grid back.
-  await act(async () => {
-    delete document.documentElement.dataset.theme;
-    window.dispatchEvent(new window.CustomEvent("trading-scene-theme", { detail: "dark" }));
-  });
-  view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={DEFAULT_CHART_SETTINGS} />);
-  await settle(3);
-  options = chartOptions(view.container);
-  assert.equal(options.grid.vertLines.color, CHART_GRID);
-  assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
 });
 
-test("the Canvas row chooses the tone and turns a solid grid dotted, and back", async () => {
+test("the Canvas row chooses Graphite or Near-black and turns the grid's style with it", async () => {
   const changes: ChartSettings[] = [];
   let current: ChartSettings = DEFAULT_CHART_SETTINGS;
   const dialog = () => (
@@ -115,13 +128,13 @@ test("the Canvas row chooses the tone and turns a solid grid dotted, and back", 
   );
   const view = render(dialog());
   await settle();
-  await chooseInDropdown("Canvas", "Near-black");
+  assert.ok(screen.getByText(/Applies in the dark theme/));
+  await chooseInDropdown("Canvas", "Graphite");
   assert.deepEqual([changes.at(-1)?.canvasTone, changes.at(-1)?.gridVertStyle, changes.at(-1)?.gridHorzStyle],
-    ["black", "dotted", "dotted"]);
+    ["graphite", "solid", "solid"]);
   view.rerender(dialog());
   await settle();
-  assert.ok(screen.getByText(/Near-black applies in the dark theme/));
-  await chooseInDropdown("Canvas", "Theme");
+  await chooseInDropdown("Canvas", "Near-black");
   assert.deepEqual([changes.at(-1)?.canvasTone, changes.at(-1)?.gridVertStyle, changes.at(-1)?.gridHorzStyle],
-    ["theme", "solid", "solid"]);
+    ["theme", "dotted", "dotted"]);
 });
