@@ -341,6 +341,37 @@ export function spliceRelayBarsInto(held: HeldWindow, bars: readonly Candle[]): 
   return heldWindow(next, held.dataset);
 }
 
+/**
+ * R24: how many whole slots are MISSING between the held tail and a live bar
+ * that would be appended after it (0 = contiguous). 24/7 markets only: a
+ * session market's overnight or weekend buckets are a closure, not a hole.
+ */
+export function liveGapSlots(held: HeldWindow, bar: Candle): number {
+  const tail = held.candles[held.candles.length - 1];
+  if (!tail || isSessionMarketId(held.dataset.symbol) || isCalendarResolution(held.dataset.interval)) return 0;
+  const missing = Math.round((bar.openTime - tail.openTime) / resolutionMs(held.dataset.interval)) - 1;
+  return missing > 0 ? missing : 0;
+}
+
+/**
+ * R24: fill a hole with the provider's own bars — only slots the window does
+ * NOT hold are added (a live bar already there is never overwritten by an
+ * older REST read), nothing is synthesised for a slot the provider did not
+ * return, and freshness is re-measured. Exported for the tests.
+ */
+export function fillGapInto(held: HeldWindow, bars: readonly Candle[]): HeldWindow {
+  if (held.candles.length === 0) return held;
+  const byOpen = new Map(held.candles.map((bar) => [bar.openTime, bar]));
+  let added = false;
+  for (const bar of bars) {
+    if (datasetKey(bar) !== datasetKey(held.dataset) || byOpen.has(bar.openTime)) continue;
+    byOpen.set(bar.openTime, bar); added = true;
+  }
+  if (!added) return held;
+  const next = [...byOpen.values()].sort((a, b) => a.openTime - b.openTime).slice(-held.dataset.bars);
+  return heldWindow(next, held.dataset);
+}
+
 export function useCandleHistory(
   request: HistoryRequest,
   options: {
@@ -538,6 +569,7 @@ export function useCandleHistory(
     if (!live || !isCanonicalInstrumentId(symbol) || !canonicalStreamReady ||
       !canonicalCandleStreamSupported(symbol, interval)) return;
     let stopped = false;
+    let gapFilling = false;
     let release: (() => void) | null = null;
     const controller = new AbortController();
     const key = datasetKey({ symbol, interval });
@@ -591,6 +623,23 @@ export function useCandleHistory(
           if (event.kind !== "candle") return;
           setStreamWarning(null);
           if (relayStateRef.current === null || relayStateRef.current === "live") setLiveStreamKey(key);
+          /*
+           * R24: the first frame after a reconnect can land a slot or more past
+           * the tail. It is still folded in (the chart keeps moving), and the
+           * missing slots are read ONCE from the provider's REST history and
+           * filled — never synthesised. Before this a one-slot hole stayed
+           * until a reload: within tolerance, so nothing repaired it.
+           */
+          const missing = datasetKey(heldRef.current.dataset) === key ? liveGapSlots(heldRef.current, event.candle) : 0;
+          if (missing > 0 && !gapFilling) {
+            gapFilling = true;
+            const from = heldRef.current.candles[heldRef.current.candles.length - 1]!.openTime;
+            void api.candlesRange(symbol, interval, from, event.candle.openTime, missing + 2,
+              controller.signal, "chart", adjustment)
+              .then((bars) => { if (!stopped && bars.length > 0) setHeld((existing) => fillGapInto(existing, bars)); })
+              .catch(() => { /* the gap stays visible ("missing" in the legend); the next reconnect retries */ })
+              .finally(() => { gapFilling = false; });
+          }
           mergeLiveBars(null, event.candle);
         },
         onState: (state) => {
