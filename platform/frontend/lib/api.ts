@@ -1561,6 +1561,13 @@ export interface BotRiskView {
   latched: boolean;
   /** The loss is at or past the limit right now (Bot OD-3 and later; absent on an older Bot). */
   dailyLossBreached?: boolean;
+  /** OWNER17 ACCT-C: "account" = `snapshot` is the signed-in account's own figures (an account-named C0). */
+  snapshotScope?: "account";
+  /**
+   * R21 item 7 (installation reads only): the rolling loss the emergency daily-loss limit counts —
+   * the accounts still trading, together. Absent on an account-named read and on an older Bot.
+   */
+  countedLossInWindow?: number;
 }
 /** C0, as the Bot reports it. `dryRun` and `halt` are independent facts. */
 export interface BotControlStatus {
@@ -1655,6 +1662,14 @@ export interface BotAccountStatus {
     snapshot: { openExposureQuote: number; openTrades: number; realisedPnlInWindow: number };
     latched: boolean;
   };
+  /**
+   * R21 item 8: the Platform half of the same switches — this account's own
+   * automations' 3Commas / custom-webhook deliveries. Absent = unknown.
+   */
+  automationDeliveries?: {
+    halted: boolean; haltedReason: string | null; haltedAt: string | null;
+    entriesPaused: boolean; entriesPausedReason: string | null; entriesPausedAt: string | null;
+  };
   policy: string;
   time: string;
 }
@@ -1709,24 +1724,66 @@ export async function botControlSend(method: "POST" | "PATCH", path: string,
   }
   let parsed: unknown;
   try { parsed = await res.json(); } catch { parsed = undefined; }
-  const payload = isPlainObject(parsed) ? parsed : {};
-  if (res.status === 200 && payload.status === "succeeded") {
-    return { kind: "succeeded", requestId: body.requestId,
+  return commandAnswerOf(res.status, isPlainObject(parsed) ? parsed : {}, path, body.requestId);
+}
+
+/** One answer body (or, for a two-half command, its Bot half) read as a `BotCommandAnswer`. */
+function commandAnswerOf(status: number, payload: Record<string, unknown>, path: string,
+  requestId: string, signInOn401 = true): BotCommandAnswer {
+  if (status === 200 && payload.status === "succeeded") {
+    return { kind: "succeeded", requestId,
       result: isPlainObject(payload.result) ? payload.result : {}, replayed: payload.replayed === true };
   }
-  if (res.status === 202 && payload.status === "pending") {
-    return { kind: "pending", requestId: body.requestId, result: isPlainObject(payload.result) ? payload.result : {} };
+  if (status === 202 && payload.status === "pending") {
+    return { kind: "pending", requestId, result: isPlainObject(payload.result) ? payload.result : {} };
   }
-  if (res.status === 401) {
+  if (status === 401 && signInOn401) {
     redirectToSignIn(path);
     return { kind: "refused", status: 401, code: "not_authenticated", message: "Your session has ended. Sign in again." };
   }
-  if (res.status >= 400 && typeof payload.code === "string") {
-    return { kind: "refused", status: res.status, code: payload.code,
+  if (status >= 400 && typeof payload.code === "string") {
+    return { kind: "refused", status, code: payload.code,
       message: typeof payload.error === "string" ? payload.error : payload.code,
       ...(payload.method === "totp" || payload.method === "password" ? { method: payload.method } : {}) };
   }
-  return { kind: "uncertain", requestId: body.requestId };
+  return { kind: "uncertain", requestId };
+}
+
+/**
+ * R21 item 8: the Platform half of the account's personal halt / pause — its
+ * own automations' deliveries. Null when the command was refused before it.
+ */
+export interface AccountDeliveriesHalf { halted?: boolean; paused?: boolean; changed: boolean; reason: string | null }
+
+/**
+ * A personal halt / pause: the Platform half (the account's automations'
+ * deliveries) and the Bot half, each read from its own answer — the Bot half
+ * is never inferred from the Platform half.
+ */
+export async function botControlSendTwoHalves(path: string, body: Record<string, unknown> & { requestId: string }):
+  Promise<{ platform: AccountDeliveriesHalf | null; answer: BotCommandAnswer }> {
+  let res: Response;
+  try {
+    res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify(body), cache: "no-store" });
+  } catch {
+    return { platform: null, answer: { kind: "uncertain", requestId: body.requestId } };
+  }
+  let parsed: unknown;
+  try { parsed = await res.json(); } catch { parsed = undefined; }
+  const payload = isPlainObject(parsed) ? parsed : {};
+  if (res.status === 200 && isPlainObject(payload.platform) && isPlainObject(payload.bot)) {
+    const p = payload.platform;
+    const bot = payload.bot;
+    const platform: AccountDeliveriesHalf = { changed: p.changed === true,
+      reason: typeof p.reason === "string" ? p.reason : null,
+      ...(typeof p.halted === "boolean" ? { halted: p.halted } : {}),
+      ...(typeof p.paused === "boolean" ? { paused: p.paused } : {}) };
+    const httpStatus = typeof bot.httpStatus === "number" ? bot.httpStatus : 0;
+    // The Bot half's own status: a Bot-side 401 is not this browser's session ending.
+    return { platform, answer: commandAnswerOf(httpStatus, bot, path, body.requestId, false) };
+  }
+  return { platform: null, answer: commandAnswerOf(res.status, payload, path, body.requestId) };
 }
 
 /**
@@ -1766,11 +1823,34 @@ export const botControlApi = {
       { requestId, archived, credential }),
   /** OWNER17 ACCT-C: this account's own halt / entries pause, beside the global ones. */
   accountStatus: () => req<BotAccountStatus>("/api/bot/account/status"),
+  /**
+   * R21 review MEDIUM-1: the same read, keeping the Platform half (this account's automations'
+   * deliveries) when the Bot's read failed. `status` is null and `botError` says why in that case.
+   */
+  accountStatusWithDeliveries: async (): Promise<{ status: BotAccountStatus | null; botError: string | null;
+    deliveries: BotAccountStatus["automationDeliveries"] | null }> => {
+    const path = "/api/bot/account/status";
+    let res: Response;
+    try { res = await fetch(path, { cache: "no-store" }); } catch {
+      return { status: null, botError: "Trading Scene could not be reached.", deliveries: null };
+    }
+    if (res.status === 401) { redirectToSignIn(path); }
+    let parsed: unknown;
+    try { parsed = await res.json(); } catch { parsed = undefined; }
+    const body = isPlainObject(parsed) ? parsed : {};
+    const d = body.automationDeliveries;
+    const deliveries = isPlainObject(d) && typeof d.halted === "boolean" && typeof d.entriesPaused === "boolean"
+      ? d as unknown as NonNullable<BotAccountStatus["automationDeliveries"]> : null;
+    if (res.ok) return { status: body as unknown as BotAccountStatus, botError: null, deliveries };
+    return { status: null, deliveries,
+      botError: typeof body.error === "string" ? body.error : `The Bot's status could not be read (${res.status}).` };
+  },
+  /** R21 item 8: two halves — the account's own automations' deliveries (Platform) and the Bot. */
   setAccountHalt: (requestId: string, halted: boolean, reason: string, credential: BotCredential) =>
-    botControlSend("POST", "/api/bot/account/halt",
+    botControlSendTwoHalves("/api/bot/account/halt",
       { requestId, halted, ...(halted ? { reason } : {}), credential }),
   setAccountEntries: (requestId: string, paused: boolean, reason: string, credential: BotCredential) =>
-    botControlSend("POST", "/api/bot/account/entries",
+    botControlSendTwoHalves("/api/bot/account/entries",
       { requestId, paused, ...(paused ? { reason } : {}), credential }),
   /** OWNER17 ACCT-E: this account's own limits (null = use the installation's value). */
   setAccountRiskLimits: (requestId: string, patch: Partial<BotAccountLimits>, credential: BotCredential) =>

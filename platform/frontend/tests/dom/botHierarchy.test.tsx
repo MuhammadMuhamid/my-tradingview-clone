@@ -28,7 +28,7 @@ test("an ordinary account sees its own activity and controls before the read-onl
   botFixtures();
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
-  const own = screen.getByRole("button", { name: "Halt my trading…" });
+  const own = screen.getByRole("button", { name: "Halt all my automation…" });
   const installation = document.querySelector("[data-bot-installation]")!;
   assert.ok(installation, "the installation-wide controls are their own section");
   assert.ok(screen.getByRole("heading", { level: 2, name: "Whole installation" }));
@@ -56,7 +56,7 @@ test("the operator gets the installation switches in that section, after their o
   const installation = document.querySelector("[data-bot-installation]")!;
   const halt = screen.getByRole("button", { name: "Halt Bot…" });
   assert.ok(installation.contains(halt));
-  assert.ok(before(screen.getByRole("button", { name: "Halt my trading…" }), halt));
+  assert.ok(before(screen.getByRole("button", { name: "Halt all my automation…" }), halt));
   assert.match(installation.textContent ?? "", /You operate these switches for every account/);
 });
 

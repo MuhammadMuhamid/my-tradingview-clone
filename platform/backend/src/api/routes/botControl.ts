@@ -348,10 +348,50 @@ export interface Answer {
 const CHANNEL_REJECTED = "The execution bot refused this Platform's signed request (channel configuration).";
 
 /**
+ * R21 item 8: the Platform half of the account's personal halt / entries pause
+ * — the same switch for that account's OWN automations' deliveries (3Commas,
+ * custom webhooks), set first, like C9's Platform half. Only the signed-in
+ * account's own row is written. Switching on reduces risk and is set first;
+ * switching off is recorded before it takes effect and refused when it cannot
+ * be recorded. Its answer sits beside the Bot's as `{ platform, bot }`.
+ */
+function accountAutomationHalf(which: "halt" | "entries", on: boolean, reason: string | null):
+  NonNullable<CommandSpec["platformHalf"]> {
+  const [onAction, offAction] = which === "halt"
+    ? ["platform.account_automations_halted", "platform.account_automations_resumed"]
+    : ["platform.account_entries_paused", "platform.account_entries_resumed"];
+  return async ({ actor, requestId, proof }) => {
+    const step = { requestId, stepUpMethod: proof.method, ...(proof.grantId ? { grantId: proof.grantId } : {}) };
+    if (!on) {
+      try {
+        await appendAdminAudit(actor, `${offAction}.requested`, `account:${actor}`, step);
+      } catch {
+        throw new Refusal(503, "audit_unavailable",
+          "Nothing was resumed because the change could not be recorded. Try again.");
+      }
+    }
+    const state = await liveSafety.setAccountAutomationSwitch(actor, which, on, { reason, by: actor });
+    try {
+      await appendAdminAudit(actor, on ? onAction : offAction, `account:${actor}`,
+        { ...step, changed: state.changed, ...(on ? { reason } : {}) });
+    } catch {
+      // The switch is set (risk-reducing when switching on); a lost audit row must not hide that.
+    }
+    return which === "halt"
+      ? { scope: "automation_deliveries", halted: state.halted, at: state.haltedAt, reason: state.haltedReason,
+        changed: state.changed }
+      : { scope: "automation_deliveries", paused: state.entriesPaused, at: state.entriesPausedAt,
+        reason: state.entriesPausedReason, changed: state.changed };
+  };
+}
+
+/**
  * OWNER17 ACCT-C: the signed-in account's PERSONAL halt (target state). It
  * stops that account's bots' signals and manual BUYs at the Bot; its own SELL
- * / Close / Partial and TP/SL keep working. Halting is risk-reducing (the
- * password is accepted when two-factor is off); lifting it needs two-factor.
+ * / Close / Partial work and its TP/SL is held, as under the global halt.
+ * Halting is risk-reducing (the password is accepted when two-factor is off);
+ * lifting it needs two-factor. R21 item 8: its Platform half stops every
+ * delivery of the account's own automations (nothing is closed at a provider).
  */
 function accountHaltSpec(body: Record<string, unknown>): CommandSpec {
   if (typeof body.halted !== "boolean") throw invalid("halted must be true or false.");
@@ -363,10 +403,13 @@ function accountHaltSpec(body: Record<string, unknown>): CommandSpec {
   }
   return { kind: "account_halt", method: "POST", botPath: `${BOT_BASE}/account/halt`, target: "account",
     params, accept: botControlReplies.accountControl, long: false, allowsPassword: body.halted === true,
-    tier: "grant" };
+    tier: "grant", platformHalf: accountAutomationHalf("halt", body.halted, (params.reason as string) ?? null) };
 }
 
-/** OWNER17 ACCT-C: the signed-in account's PERSONAL entries pause (target state); BUYs only. */
+/**
+ * OWNER17 ACCT-C: the signed-in account's PERSONAL entries pause (target state); BUYs only.
+ * R21 item 8: its Platform half holds the entry deliveries of the account's own automations; exits still go.
+ */
 function accountEntriesSpec(body: Record<string, unknown>): CommandSpec {
   if (typeof body.paused !== "boolean") throw invalid("paused must be true or false.");
   const params: Record<string, unknown> = { paused: body.paused };
@@ -377,7 +420,7 @@ function accountEntriesSpec(body: Record<string, unknown>): CommandSpec {
   }
   return { kind: "account_entries", method: "POST", botPath: `${BOT_BASE}/account/entries`, target: "account",
     params, accept: botControlReplies.accountControl, long: false, allowsPassword: body.paused === true,
-    tier: "grant" };
+    tier: "grant", platformHalf: accountAutomationHalf("entries", body.paused, (params.reason as string) ?? null) };
 }
 
 /**
@@ -727,9 +770,14 @@ export async function botControlRoutes(app: FastifyInstance): Promise<void> {
 
   /** The signed-in account's personal status: its halt / pause beside the global ones. */
   app.get("/api/bot/account/status", async (req, reply) => {
+    const account = userIdOf(req);
     const answer = readAnswer(await botControlCommand({ method: "GET", path: `${BOT_BASE}/account/status`,
-      accept: botControlReplies.accountStatus, timeoutMs: timeouts.defaultMs, account: userIdOf(req) }));
-    return reply.code(answer.status).send(answer.payload);
+      accept: botControlReplies.accountStatus, timeoutMs: timeouts.defaultMs, account }));
+    // R21 item 8: the Platform half of the same switches — this account's own automations' deliveries.
+    // It is answered even when the Bot's read failed (review MEDIUM-1): the Bot's status code and error
+    // stay as they are, so the Bot half is never pretended, and the delivery switch stays visible and usable.
+    const automationDeliveries = await liveSafety.getAccountAutomationControls(account);
+    return reply.code(answer.status).send({ ...answer.payload, automationDeliveries });
   });
   app.post("/api/bot/account/halt", async (req, reply) => runCommand(req, reply, accountHaltSpec));
   app.post("/api/bot/account/entries", async (req, reply) => runCommand(req, reply, accountEntriesSpec));

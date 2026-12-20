@@ -38,7 +38,7 @@ test("ACCT-C: an ordinary account opens its own Bot page with its own controls, 
   await settle(6);
   assert.equal(body().includes(RETIRED_PAGE_REFUSAL), false);
   assert.ok(screen.getByRole("heading", { level: 1, name: "Execution Bot" }));
-  assert.ok(screen.getByRole("button", { name: "Halt my trading…" }));
+  assert.ok(screen.getByRole("button", { name: "Halt all my automation…" }));
   assert.ok(screen.queryByRole("button", { name: /Halt Bot/ }) === null);
   assert.ok(screen.queryByRole("button", { name: /Pause new entries/ }) === null);
   assert.equal((screen.getByRole("button", { name: "Edit limits…" }) as HTMLButtonElement).disabled, true);
@@ -82,7 +82,7 @@ test("the page offers exactly these controls, and opening it sends only reads", 
   const allowed = ["Refresh", "Open trades", "Trade history", "Halt Bot…", "Resume Bot…", "Edit limits…",
     "Stop…", "Start…", "Partial…", "Close…", "Pause new entries…", "Resume new entries…",
     // OWNER17 ACCT-C: the account's own halt / pause card.
-    "Halt my trading…", "Resume my trading…", "Pause my entries…", "Resume my entries…",
+    "Halt all my automation…", "Resume my automation…", "Pause my new entries…", "Resume my entries…",
     "All (1)", "Active (1)", "Stopped (0)"];
   const names = screen.getAllByRole("button").map((b) => b.textContent ?? "");
   for (const name of names) assert.ok(allowed.includes(name), `unexpected control: ${name}`);

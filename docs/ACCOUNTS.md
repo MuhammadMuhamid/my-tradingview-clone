@@ -137,8 +137,10 @@ enrols its own exchange keys on the Bot's credential page (`/enroll`); keys
 never reach Trading Scene.
 
 On Operations every account has its **own** trading status, halt, entries
-pause and risk limits (`/api/bot/account/*`, OWNER17:ACCT-C/E); a personal halt
-does not stop 3Commas deliveries, which only the Platform halt stops. The
+pause and risk limits (`/api/bot/account/*`, OWNER17:ACCT-C/E). Since R21 item 8
+the personal halt and pause also cover that account's own automations' 3Commas /
+custom-webhook deliveries (halt: nothing sent; pause: entries held, exits sent),
+never another account's; see OPERATIONS.md. The
 installation-wide controls (§1, operator capability) stay out of this list.
 Packages and Members are retired for now: only an account's own recorded
 statement (`/api/portfolio`) is read; browsing and joining answer 410

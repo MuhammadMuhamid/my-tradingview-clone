@@ -25,12 +25,18 @@ export const RECOVERY_NOTE =
   + "Bot's break-glass command; stopping the Bot's process also stops the TP/SL checks.";
 
 export const PLATFORM_HALT_BLOCKS =
-  "Stops this Platform's automated signals — 3Commas and custom-webhook deliveries included; of the halts, only this "
-  + "one stops those — and new manual BUYs from the Trade panel. It never reaches the Bot.";
+  "Stops every account's automated signals on this Platform — 3Commas and custom-webhook deliveries included (an "
+  + "account's own halt stops only its own) — and new manual BUYs from the Trade panel. It never reaches the Bot.";
 
 export const BOT_HALT_BLOCKS =
   "Stops every automated Bot order — webhook and Platform-signal BUYs and SELLs, both TP/SL monitors and the "
   + "intent reconciler — and new manual BUYs sent through the Bot. Your own SELL, Close and Partial still work.";
+
+/** R21 item 7: what the installation's daily-loss limit counts, beside the every-account figure. */
+export const EMERGENCY_LOSS_NOTE =
+  "These are the installation's emergency limits. Exposure and open trades count every account together. The "
+  + "daily-loss limit counts the accounts still trading together: an account already over its own daily-loss limit "
+  + "is held by its own latch and is not counted again, so one account's loss halts only that account.";
 
 export const LATCH_NOTE =
   "Changing a limit never clears a halt that is already latched; resume it separately.";

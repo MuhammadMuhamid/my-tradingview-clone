@@ -92,6 +92,9 @@ export function deploymentRoutes(
     getDeployment?: (id: string) => Promise<DeploymentRow | null>;
     /** X-03: the step-up check for activating a live-delivery automation. */
     stepUp?: ActivationStepUp;
+    /** R21 item 8: the automation's own account's switches (injected for the same reason). */
+    accountControls?: (account: string) => Promise<{ halted: boolean; haltedReason: string | null;
+      entriesPaused: boolean; entriesPausedReason: string | null }>;
   } = {}
 ) {
   return async function (app: FastifyInstance): Promise<void> {
@@ -99,6 +102,7 @@ export function deploymentRoutes(
     const readRiskLimits = deps.riskLimits ?? liveSafety.getRiskLimits;
     const readDeployment = deps.getDeployment ?? deploymentRepo.getDeployment;
     const stepUp = deps.stepUp ?? realStepUp;
+    const readAccountControls = deps.accountControls ?? liveSafety.getAccountAutomationControls;
 
     /** X-01: the strategies an automation may use — the live runner's own list. */
     app.get("/api/deployments/automatable-strategies", async () => ({ keys: [...AUTOMATION_STRATEGY_KEYS] }));
@@ -411,6 +415,17 @@ export function deploymentRoutes(
       const dep = await readDeployment(id);
       if (!dep) return reply.code(404).send({ error: "deployment not found" });
       if (!(await mayActFor(req, dep))) return reply.code(403).send({ error: NOT_YOURS });
+      // R21 item 8: the automation's own account's halt / pause refuse a test BUY too (a test SELL still goes,
+      // as under the Platform halt). An ownerless automation is the installation owner's.
+      if (body.action === "buy") {
+        const own = await readAccountControls(dep.ownerUserId ?? users.ADMIN_USER_ID);
+        if (own.halted || own.entriesPaused) {
+          return reply.code(409).send({ code: own.halted ? "account_halted" : "account_entries_paused",
+            error: own.halted
+              ? `this account's automations are halted${own.haltedReason ? `: ${own.haltedReason}` : ""}. Selling is still allowed.`
+              : `this account's new entries are paused${own.entriesPausedReason ? `: ${own.entriesPausedReason}` : ""}. Selling is still allowed.` });
+        }
+      }
       if (dep.status !== "paused") {
         return reply.code(409).send({ error: "test-signal requires a paused deployment" });
       }

@@ -95,7 +95,7 @@ other. `/bot` and the Bot panel on this page show both, each with what it blocks
 - **The owner's options** (one switch for both, or a Bot halt that keeps TP/SL
   running) are an owner decision and are not implemented.
 
-### Personal halt, personal limits and what each switch stops (OWNER17:ACCT-E, 2026-12-18)
+### Personal halt, personal limits and what each switch stops (OWNER17:ACCT-E, 2026-12-18; R21 items 7–8, 2026-12-20)
 
 Every account has its own halt, entries pause and risk limits on its own
 Operations page (and `/bot`). The installation's switches above stay the
@@ -103,26 +103,53 @@ operator's and apply to every account.
 
 | Switch | Stops | Does NOT stop |
 |---|---|---|
-| **Personal halt** (`/api/bot/account/halt`) | At the Bot, for this account's bots and trades only: its bots' webhook/Platform signals (BUY and SELL), its manual BUYs, and its TP/SL pollers (exactly the Bot halt, for one account) | Its own manual SELL / *Close* / *Partial*; any other account; **3Commas deliveries and custom deliveries to any webhook other than the Bot** (they never reach the Bot) |
-| **Personal entries pause** | This account's BUYs at the Bot | Exits, TP/SL, other accounts, 3Commas / other-webhook deliveries |
-| **Personal risk limits** (`PATCH /api/bot/account/risk-limits`, fresh code) | This account's new BUYs at the Bot when ITS OWN open exposure, open trades or rolling realised loss reach ITS limits. Reaching its daily-loss limit switches on its **personal** halt (`haltedBy: daily_loss`); resuming it is refused (409 `still_breached`) while the loss is still at the limit | Exits; other accounts; the global halt; 3Commas / other-webhook deliveries |
-| **Bot global halt / limits** (operator) | Every account at the Bot. The installation limits are the **emergency** limits: they count every account's trades together, and their daily-loss breach latches the global Bot halt for everyone | 3Commas / other-webhook deliveries |
-| **Platform halt** (this page, operator) | Every automation's emission on this Platform, entries and exits — **3Commas and custom-webhook deliveries included** — and manual BUYs from the Trade panel. The Platform's own emitter limits are likewise installation-wide | Anything already at the Bot (TP/SL keeps running) |
+| **Personal halt** — "Halt all my automation" (`/api/bot/account/halt`) | Two halves, answered separately. **Platform half** (R21 item 8, migration 097 `account_automation_controls`): every delivery of this account's own automations — 3Commas and custom-webhook (and paper/off) — entries AND exits. **Bot half**: this account's bots' webhook/Platform signals (BUY and SELL), its manual BUYs, and its TP/SL pollers (exactly the Bot halt, for one account) | Its own manual SELL / *Close* / *Partial*; any other account. **Nothing at an external provider**: Trading Scene cannot close or change a position held at 3Commas or behind a webhook, and that provider's own TP/SL keeps running. Exit signals missed while halted are not replayed |
+| **Personal entries pause** — "Pause my new entries" (`/api/bot/account/entries`) | Platform half: this account's automations' ENTRY deliveries. Bot half: this account's BUYs at the Bot | Exits and protective deliveries (always sent), TP/SL, other accounts |
+| **Personal risk limits** (`PATCH /api/bot/account/risk-limits`, fresh code) | This account's new BUYs at the Bot when ITS OWN open exposure, open trades or rolling realised loss reach ITS limits. Reaching its daily-loss limit switches on its **personal** Bot halt (`haltedBy: daily_loss`); resuming it is refused (409 `still_breached`) while the loss is still at the limit | Exits; other accounts; the global halt; 3Commas / custom-webhook deliveries (Trading Scene does not see those trades' results) |
+| **Bot global halt / limits** (operator) | Every account at the Bot. The installation limits are the **emergency** backstop (values unchanged): exposure and open trades count every account together (refuse entries, never latch); the daily-loss limit counts the accounts **still trading** together and latches the global Bot halt for everyone | 3Commas / custom-webhook deliveries |
+| **Platform halt** (this page, operator) | Every account's automation emissions on this Platform, entries and exits — **3Commas and custom-webhook deliveries included** — and manual BUYs from the Trade panel. The Platform's own emitter limits are installation-wide | Anything already at the Bot (TP/SL keeps running) |
 
 - **Defaults.** An account that never set a limit uses the installation's value
   (empty = "installation value" in the card), so it starts exactly as strict as
   the installation was. A personal value may not be looser than an installation
   limit that is set (400 `limit_above_installation`). The window is the
-  installation's.
-- **Isolation in practice.** With the defaults, one account's loss that reaches
-  the installation's daily-loss limit also latches the global halt (it is the
-  same number). For one account to latch only itself, the operator sets the
-  installation's emergency limit above the personal ones.
-- **3Commas.** Of the halts, only the Platform halt (and the Platform's entries
-  pause, for BUYs) stops a 3Commas or other-webhook delivery, and both are the
-  operator's. A personal halt or latch does not, nor does the Bot's global halt;
-  the card and the Bot's account status say so. To stop your own 3Commas
-  deliveries, pause or stop that automation.
+  installation's. No limit value was changed by R21.
+- **One account's breach stays personal (R21 item 7).** The entry gate is one
+  function at the Bot (`gateOrderRisk`): halt/pause → the account's own limits
+  → the installation backstop. The installation daily-loss check no longer
+  counts the loss of an account that has already reached its OWN daily-loss
+  limit (that account is held by its personal latch). So one account reaching
+  the installation's value — the default personal value — halts only itself,
+  even when another account's BUY is the next order checked; at that moment
+  the breaching account's personal latch is set (exactly when the global latch
+  used to be). Losses of accounts still under their own limits that together
+  reach the installation limit still latch the global halt for everyone, and
+  the global resume re-checks that same total. Removing a contained account's
+  loss can only lower the total, so the backstop is never stricter than before;
+  it is narrower by exactly those accounts, whose own latch holds them (their
+  TP/SL is held as under the global latch). Exposure and open-trade totals are
+  unchanged and still count every account together. Consequence (review LOW-1):
+  the realised loss of accounts already at their own limit is not capped at the
+  installation level; they cannot enter again, and if the exposure cap is null
+  nothing else totals them. The operator's Risk limits card shows "Daily loss,
+  every account" beside "Counted by the emergency limit (accounts still
+  trading)" (Bot C3 `countedLossInWindow`, installation reads only).
+- **Deliveries (R21 item 8).** An account's halt / pause applies to its own
+  automations at the live runner's one chokepoint, after the installation gate;
+  a held signal is a `blocked` alert (`[blocked: account_halted]` /
+  `account_entries_paused`), never latches and never advances the automation's
+  state. An ownerless (pre-074) automation follows the installation owner's
+  switches. A deployment test BUY is refused under either switch (a test SELL is
+  not). Switching on is set first (risk-reducing); switching off is recorded in
+  `admin_audit` before it takes effect (503 `audit_unavailable` otherwise); both
+  are audited `platform.account_automations_*` / `platform.account_entries_*`.
+  Step-up is unchanged (grant; the password is accepted only for halting /
+  pausing). A Bot-host break-glass personal halt and the Bot's daily-loss latch
+  set only the Bot half. Halts set before migration 097 have no Platform half
+  until set again. The deliveries half is read and switched by Trading Scene
+  even while the Bot cannot be read (`/api/bot/account/status` keeps the Bot's
+  error status and adds `automationDeliveries`); the card then shows the Bot
+  half as "Bot unavailable" and states when the two halves differ.
 
 ### Pause new entries (added 2026-11-09, OD-3)
 

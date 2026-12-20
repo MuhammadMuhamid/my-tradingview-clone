@@ -132,6 +132,8 @@ export class FakeBot {
   readonly deletionBlockers = new Map<string, { code: string; count: number; message: string }[]>();
   readonly accountBotIds = new Map<string, string[]>();
   readonly retiredAccounts = new Set<string>();
+  /** R21 item 8: each account's personal halt / entries pause at the Bot. */
+  readonly accountSwitches = new Map<string, { halted: boolean; entriesPaused: boolean }>();
   /** OWNER17 ACCT-E: personal limits per account (null = the installation's value). */
   readonly accountLimits = new Map<string, Record<string, number | null>>();
   /** C9 state. `legacyStatus` makes C0 omit `entries` and `capabilities`, as a Bot before OD-3 does. */
@@ -187,6 +189,7 @@ export class FakeBot {
     this.accountBotIds.clear();
     this.retiredAccounts.clear();
     this.accountLimits.clear();
+    this.accountSwitches.clear();
   }
 
   /** Requests that reached a command route (not C0/C3/C8 reads). */
@@ -430,6 +433,26 @@ export class FakeBot {
         return { status: 200, body: { retired: true, alreadyRetired: already, botIds,
           botsPaused: already ? 0 : botIds.length, exchangeAccountsErased: 0, enrollmentsRevoked: 0 } };
       });
+    }
+    // R21 item 8: the personal halt / entries pause and the account status, like the real Bot.
+    if (signedAccount && (path === `${base}/account/halt` || path === `${base}/account/entries`
+      || path === `${base}/account/status`)) {
+      const own = this.accountSwitches.get(signedAccount) ?? { halted: false, entriesPaused: false };
+      const personal = () => ({ halted: own.halted, haltedReason: null, haltedAt: null,
+        entriesPaused: own.entriesPaused, entriesPausedReason: null, entriesPausedAt: null });
+      if (method === "GET") {
+        return { status: 200, body: { platformUserId: signedAccount, personal: personal(),
+          global: { halted: this.halted, haltedReason: null, haltedAt: null, entriesPaused: this.entries.paused } } };
+      }
+      const halt = path.endsWith("/halt");
+      return this.command(requestId, halt ? "account_halt" : "account_entries", `account:${signedAccount}`, params,
+        actor, () => {
+          const target = (halt ? params.halted : params.paused) === true;
+          const changed = (halt ? own.halted : own.entriesPaused) !== target;
+          this.accountSwitches.set(signedAccount, halt ? { ...own, halted: target } : { ...own, entriesPaused: target });
+          Object.assign(own, this.accountSwitches.get(signedAccount));
+          return { status: 200, body: { personal: personal(), changed } };
+        });
     }
     if (method === "PATCH" && path === `${base}/account/risk-limits` && signedAccount) {
       return this.command(requestId, "account_risk_limits", `account:${signedAccount}`, params, actor, () => {
