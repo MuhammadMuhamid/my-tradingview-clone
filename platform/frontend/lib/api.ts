@@ -1855,6 +1855,36 @@ export interface JournalRow {
   deploymentId: string | null; config: { id: string; name: string | null } | null;
   reason: string | null; identifiers: Record<string, string | undefined>;
 }
+/**
+ * R20-Q1: manual PAPER trading (backend `routes/paperTrading.ts`). Simulated by
+ * the Platform paper engine; never sent to an exchange, broker or the Bot.
+ */
+export interface PaperReference {
+  price: number; basis: "last_close" | "ask_close" | "bid_close";
+  barOpenAt: number; barCloseAt: number; ageMs: number; source: string;
+}
+export interface PaperAssumptions {
+  feeRatePct: number; referenceMaxAgeMs: number; separation: string; reference: string; freshness: string;
+  fees: string; slippage: string; limit: string; sizing: string; position: string;
+}
+export interface PaperOrderRow {
+  id: number; instrumentId: string; side: "BUY" | "SELL"; orderType: "MARKET" | "LIMIT";
+  quantity: number; limitPrice: number | null; reference: PaperReference; feeRatePct: number;
+  status: "filled" | "not_filled"; fillPrice: number | null; fillQuantity: number | null;
+  quoteAmount: number | null; fee: number | null; realisedPnl: number | null;
+  positionQtyAfter: number; detail: string | null; createdAt: number;
+}
+export interface PaperPosition { instrumentId: string; qty: number; costBasis: number; entryPrice: number | null; openedAt: number | null }
+export interface PaperState { environment: "PAPER"; assumptions: PaperAssumptions; positions: PaperPosition[]; orders: PaperOrderRow[] }
+export interface PaperQuote { environment: "PAPER"; instrument: string; side: "BUY" | "SELL"; reference: PaperReference; assumptions: PaperAssumptions }
+export interface PaperOrderRequest {
+  idempotencyKey: string; instrument: string; side: "BUY" | "SELL"; orderType: "MARKET" | "LIMIT";
+  quantity: string; limitPrice?: string;
+}
+export interface PaperOrderResult {
+  environment: "PAPER"; replayed: boolean; order: PaperOrderRow; position?: PaperPosition | null; assumptions: PaperAssumptions;
+}
+
 export interface JournalResponse {
   rows: JournalRow[];
   page: { number: number; limit: number; hasNext: boolean };
@@ -1938,6 +1968,15 @@ export const api = {
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   equityInstrument: (instrument: string, signal?: AbortSignal) => req<EquityInstrumentResponse>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R20-Q1: this account's PAPER book and the simulation's stated assumptions. */
+  paperState: (instrument: string, signal?: AbortSignal) => req<PaperState>(
+    `/api/paper-trading/state?instrument=${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** The reference a paper order would be simulated at now, or its refusal (thrown). */
+  paperQuote: (instrument: string, side: "BUY" | "SELL", signal?: AbortSignal) => req<PaperQuote>(
+    `/api/paper-trading/quote?instrument=${encodeURIComponent(instrument)}&side=${side}`, signal ? { signal } : undefined),
+  /** Places a PAPER order: simulated by Trading Scene, never sent anywhere. */
+  paperOrder: (body: PaperOrderRequest) => req<PaperOrderResult>("/api/paper-trading/orders",
+    { method: "POST", body: JSON.stringify(body) }),
   traditionalInstrument: (instrument: string, signal?: AbortSignal) => req<TraditionalInstrumentResponse>(
     `/api/market/v1/instrument/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   derivative: (instrument: string, signal?: AbortSignal) => req<DerivativeSnapshotResponse>(

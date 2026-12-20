@@ -4,6 +4,7 @@ import {
   manualOrderEnvironment,
   type ExecutionEnvironment, type ManualAccountEnvironmentEvidence,
 } from "./environment";
+import type { ManualPaperJournalEvidence } from "../repositories/manualPaperOrders";
 import type {
   JournalPeriod, JournalRow, JournalSource, JournalSummary, JournalSummarySlice,
 } from "./types";
@@ -234,6 +235,67 @@ export function paperFillRows(rows: readonly PaperFillEvidence[]): JournalRow[] 
       reason: row.reason,
       identifiers: { paperFillId: String(row.id), deploymentId: row.deploymentId,
         strategyId: String(row.strategyId), ...(row.configId ? { configId: row.configId } : {}) },
+    };
+  });
+}
+
+const BASIS_WORDS: Record<ManualPaperJournalEvidence["reference"]["basis"], string> = {
+  last_close: "the close", ask_close: "the ask close", bid_close: "the bid close",
+};
+
+/** The simulation's stated assumptions for one manual paper order, in words. */
+export function manualPaperAssumptionText(row: ManualPaperJournalEvidence): string {
+  const ref = row.reference;
+  const ageSeconds = Math.round(ref.ageMs / 1000);
+  return `Simulated by the Platform paper engine at ${BASIS_WORDS[ref.basis]} ${ref.price} of the 1-minute bar `
+    + `that closed ${iso(ref.barCloseAt)} (${ref.source}; ${ageSeconds} s old at submission). `
+    + `Fee ${row.feeRatePct}% per side; no slippage modelled`
+    + (row.orderType === "LIMIT" ? "; a paper limit fills only if crossed at submission, never later" : "")
+    + ". No exchange, broker or Bot order was sent.";
+}
+
+/**
+ * The account's manual PAPER orders (migration 096). Same accounting as a paper
+ * automation's fills (`paperFillRows`): an entry is activity; a sell realizes
+ * net of its own fee and the proportionate entry fee. Never REAL, never mixed
+ * with an automation's rows (no deployment, no strategy).
+ */
+export function manualPaperRows(rows: readonly ManualPaperJournalEvidence[]): JournalRow[] {
+  return rows.map((row) => {
+    const assumptions = manualPaperAssumptionText(row);
+    const common = {
+      id: `manual-paper:${row.id}`, source: "PAPER" as const, environment: "PAPER" as const,
+      symbol: row.instrumentId, side: row.side, occurredAt: iso(row.createdAt),
+      strategy: null, deploymentId: null, config: null, reason: row.detail,
+      identifiers: { paperOrderId: String(row.id) },
+    };
+    if (row.status === "not_filled") {
+      return { ...common, kind: "ACTIVITY", title: "Manual paper limit not filled",
+        entryAt: null, realizationAt: null, durationMs: null, quantity: row.quantity, entryPrice: null, exitPrice: null,
+        grossRealizedPnl: null, fees: 0, realizedPnl: null, netRealizedPnl: null,
+        economicsState: "UNKNOWN", feeState: "KNOWN", evidenceState: "COMPLETE",
+        evidenceDetail: `${row.detail ?? "The limit was not crossed at submission."} ${assumptions}` };
+    }
+    const sell = row.side === "SELL" && row.realisedPnl !== null;
+    const fraction = sell && row.entry && row.entry.quantity > 0
+      ? Math.min(1, (row.fillQuantity ?? 0) / row.entry.quantity) : null;
+    const fees = !sell ? row.fee : fraction === null || !row.entry ? null : row.entry.fee * fraction + (row.fee ?? 0);
+    const entryAt = sell && row.entry ? row.entry.occurredAt : null;
+    return { ...common,
+      kind: sell ? (row.positionQtyAfter <= 0 ? "CLOSED_TRADE" : "REALIZATION") : "ACTIVITY",
+      title: sell ? (row.positionQtyAfter <= 0 ? "Manual paper position closed" : "Manual paper partial sell")
+        : "Manual paper buy filled",
+      entryAt: entryAt === null ? null : iso(entryAt), realizationAt: sell ? iso(row.createdAt) : null,
+      durationMs: entryAt === null ? null : Math.max(0, row.createdAt - entryAt),
+      quantity: row.fillQuantity, entryPrice: sell ? row.entry?.price ?? null : row.fillPrice,
+      exitPrice: sell ? row.fillPrice : null,
+      grossRealizedPnl: sell && fees !== null ? row.realisedPnl! + fees : null,
+      fees, realizedPnl: sell ? row.realisedPnl : null, netRealizedPnl: sell ? row.realisedPnl : null,
+      economicsState: sell ? "KNOWN" : "UNKNOWN", feeState: fees !== null ? "KNOWN" : "UNKNOWN",
+      evidenceState: sell && fees !== null ? "COMPLETE" : "INCOMPLETE",
+      evidenceDetail: sell
+        ? `Net P&L includes the proportionate entry fee and this exit fee. ${assumptions}`
+        : `A simulated entry fill is activity, not a realized outcome. ${assumptions}`,
     };
   });
 }

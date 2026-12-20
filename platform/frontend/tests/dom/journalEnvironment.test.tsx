@@ -243,3 +243,23 @@ test("R20-06: rows and filters use readable labels; the date fields name the UTC
   assert.ok(screen.getByLabelText(/^Through \(UTC date\)/));
   assert.match(text, /The From \/ Through filter is inclusive and uses the UTC date/);
 });
+
+test("R20-Q1: a manual PAPER order reads as one — PAPER badge, ticker not canonical id, and its stated assumptions", async () => {
+  admin();
+  const manual: JournalRow = { ...row("instrument:v1:COINBASE:spot:BTC:USD:USD:spot", "PAPER", "PAPER", null),
+    id: "manual-paper:7", title: "Manual paper buy filled", fees: 1, feeState: "KNOWN",
+    evidenceDetail: "A simulated entry fill is activity, not a realized outcome. Simulated by the Platform paper engine at the close 2000 of the 1-minute bar that closed 2026-11-04T11:59:00.000Z (Coinbase Exchange; 20 s old at submission). Fee 0.1% per side; no slippage modelled. No exchange, broker or Bot order was sent.",
+    identifiers: { paperOrderId: "7" } };
+  server.routes.set("GET /api/journal", () => ({ ...RESPONSE, rows: [manual, row("XRPUSDT", "PAPER", "PAPER", -3)] }));
+  render(<AppRoute path="/journal"><JournalPage /></AppRoute>);
+  await settle(6);
+  const article = screen.getByRole("article", { name: "BTCUSD · Manual paper buy filled" });
+  assert.equal(article.querySelector("[data-environment]")?.getAttribute("data-environment"), "PAPER");
+  const text = article.textContent ?? "";
+  assert.match(text, /Manual paper order/);
+  assert.doesNotMatch(text, /instrument:v1:/, "the canonical id is never row copy");
+  assert.match(text, /Fee 0\.1% per side; no slippage modelled/);
+  assert.match(text, /No exchange, broker or Bot order was sent/);
+  // An automation's paper fill keeps its own label.
+  assert.match(screen.getByRole("article", { name: "XRPUSDT · Persisted realized outcome" }).textContent ?? "", /Paper automation/);
+});

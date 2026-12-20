@@ -107,3 +107,31 @@ test("a paper deployment never starts an alert as `pending`, because nothing wil
   const src = fs.readFileSync(path.join(SRC, "engine", "liveRunner.ts"), "utf8");
   assert.match(src, /deliveryStatus: deliversLiveOrders\(dep\.delivery\) \? "pending" : "skipped"/);
 });
+
+/*
+ * R20-Q1 (owner decision 2026-12-20 §3): manual PAPER orders from the chart
+ * ticket must be as separated from real money as paper automations. The rule
+ * module is pure; the route reads Platform market data and its own table, and
+ * can reach no Bot client, execution route, dispatcher or credential.
+ */
+const ORDER_PATHS = [
+  ...FORBIDDEN.filter((f) => !f.startsWith("data/")), // public market-data reads are allowed; order paths are not
+  "manualTrading/client.ts",            // the signed Platform -> Bot order transport
+  "api/routes/manualTrading.ts",
+  "api/routes/spotExecution.ts",
+  "api/routes/derivativeExecution.ts",
+  "api/routes/equityExecution.ts",
+  "api/routes/traditionalExecution.ts",
+];
+
+test("the manual paper rule is pure: it reaches only the paper engine", () => {
+  const closure = [...importClosure(path.join(SRC, "engine", "manualPaper.ts"))].map(relative).sort();
+  assert.deepEqual(closure, ["engine/manualPaper.ts", "engine/paperBroker.ts"]);
+});
+
+test("the manual paper route and its recorder can reach no order path, Bot client or credential", () => {
+  for (const entry of [["api", "routes", "paperTrading.ts"], ["repositories", "manualPaperOrders.ts"]]) {
+    const reachable = new Set([...importClosure(path.join(SRC, ...entry))].map(relative));
+    assert.deepEqual(ORDER_PATHS.filter((f) => reachable.has(f)), [], `${entry.join("/")} can reach an order path`);
+  }
+});

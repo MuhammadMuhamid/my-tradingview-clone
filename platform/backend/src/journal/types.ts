@@ -14,6 +14,8 @@ export interface JournalIdentifiers {
   intentId?: string;
   realizedPnlId?: string;
   paperFillId?: string;
+  /** A manual PAPER order (migration 096). */
+  paperOrderId?: string;
   partialCloseId?: string;
   strategyOrderIntentId?: string;
   realizationEventId?: string;
