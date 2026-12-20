@@ -472,7 +472,7 @@
  * dimmed. A glyph that states its own colour (`text-accent`, `text-down` …)
  * keeps it. One rule here, so no toolbar has to restate it.
  */
-:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover, :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon);
 }
 

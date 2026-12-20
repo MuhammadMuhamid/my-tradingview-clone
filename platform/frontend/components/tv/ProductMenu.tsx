@@ -81,7 +81,7 @@ import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
  */
 const MENU_HELP = "Your account, every page you can open, the theme and sign out.";
 
-/** The manual. Read once, and then it stops asking. */
+/** Whether the manual has been opened: read once, and then it stops asking. */
 const FIRST_RUN_KEY = "ts.firstRun.v1";
 
 /**

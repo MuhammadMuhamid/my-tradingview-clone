@@ -27,6 +27,7 @@
  * means this file draws and nothing else — it owns no state that could
  * disagree with the series.
  */
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chartSettings";
 import type {
   IChartApiBase, ISeriesApi, ISeriesPrimitive, ISeriesPrimitivePaneRenderer,
   ISeriesPrimitivePaneView, SeriesAttachedParameter, SeriesType, Time,
@@ -41,8 +42,8 @@ const MIN_GLYPH = 3;
 
 export class PointFigurePrimitive implements ISeriesPrimitive {
   private columns: readonly PointFigureColumn[] = [];
-  private up = "#22ab94";
-  private down = "#f23645";
+  private up = CANDLE_UP;
+  private down = CANDLE_DOWN;
   private series: ISeriesApi<SeriesType> | null = null;
   private chart: IChartApiBase<Time> | null = null;
   private requestUpdate: (() => void) | null = null;

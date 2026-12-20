@@ -1237,9 +1237,10 @@ export function DrawingToolbar({
    * area it could have had for the sake of looking like a web control. No
    * hover transition, for the reason given on the toolbar.
    *
-   * Ink is full at rest in BOTH states: the reference draws every rail glyph
-   * at #dbdbdb and lets the 34×34 chip say which one is armed. Dimming the
-   * unselected ones made the whole column read as secondary chrome.
+   * The 34×34 chip says which tool is armed. R23 A1: a glyph at rest is the
+   * quieter `--ts-icon` (the colour audit read ours at 219 against the
+   * reference's 184) and returns to full ink under the pointer, on focus and
+   * when armed — one rule in `globals.css`, not a per-rail class.
    */
   const btn = (): string =>
     "tvc-control peer/cell flex h-[38px] w-[52px] items-center justify-center text-ink";

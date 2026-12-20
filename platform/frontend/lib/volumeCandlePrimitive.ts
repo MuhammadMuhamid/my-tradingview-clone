@@ -30,6 +30,7 @@
  * with almost no volume a visible body rather than nothing, and the wick is
  * always centred in the slot, whatever the body's width.
  */
+import { CANDLE_DOWN, CANDLE_UP } from "@/lib/chartSettings";
 import type {
   IChartApiBase, ISeriesApi, ISeriesPrimitive, ISeriesPrimitivePaneRenderer,
   ISeriesPrimitivePaneView, SeriesAttachedParameter, SeriesType, Time,
@@ -68,7 +69,8 @@ export class VolumeCandlePrimitive implements ISeriesPrimitive {
   private requestUpdate: (() => void) | null = null;
   private readonly views: readonly ISeriesPrimitivePaneView[];
   private style: VolumeCandleStyle = {
-    up: "#22ab94", down: "#f23645", wickUp: "#22ab94", wickDown: "#f23645", body: true, wicks: true,
+    // The default candle pair until the pane's own colours arrive (R23 A1: the token pair).
+    up: CANDLE_UP, down: CANDLE_DOWN, wickUp: CANDLE_UP, wickDown: CANDLE_DOWN, body: true, wicks: true,
   };
 
   /**
