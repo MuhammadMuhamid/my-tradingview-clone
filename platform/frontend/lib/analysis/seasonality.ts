@@ -192,7 +192,9 @@ export function seasonality(input: SeasonalityInput): Seasonality {
     if (year === thisYear) flags.push("current_year");
     else if (!atMonthEnd(monthLast.get(`${year}-11`))) flags.push("ends_early");
     const first = list[0]!;
-    const missingDays = input.sessionMarket ? 0 : (last.day - first.day + 1) - list.length;
+    // Through 31 Dec for a past year (trailing gaps count), through yesterday for this one.
+    const spanEnd = year === thisYear ? today - 1 : Math.floor(Date.UTC(year, 11, 31) / DAY_MS);
+    const missingDays = input.sessionMarket ? 0 : Math.max(0, (spanEnd - first.day + 1) - list.length);
     years.push({
       year, basis: fromPrior ? "prior_year_close" : "first_close",
       basisClose: basisDay.close, basisDate: isoDay(basisDay.day),

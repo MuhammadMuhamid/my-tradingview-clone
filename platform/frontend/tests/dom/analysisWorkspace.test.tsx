@@ -156,6 +156,25 @@ test("a U.S. stock: Financials instead of asset facts; valuation from a compatib
   assert.doesNotMatch(document.body.textContent!, /Withheld: A split/);
 });
 
+test("a contract listing shows its own venue figures and never a code-matched comparison", async () => {
+  const PERP = "instrument:v1:KRAKEN_FUTURES:perpetual:BTC:USD:USD:perpetual";
+  server.routes.set(`GET /api/market/v1/derivatives/${encodeURIComponent(PERP)}`, () => ({
+    contractVersion: "market.v1",
+    instrument: { identity: { canonicalId: PERP, venueId: "KRAKEN_FUTURES", instrumentType: "perpetual", baseAsset: "BTC", quoteAsset: "USD",
+      settlementAsset: "USD", series: { kind: "perpetual" } }, listing: { providerId: "kraken_futures", providerSymbol: "PF_XBTUSD", status: "active" } },
+    observation: { canonicalInstrumentId: PERP, providerSymbol: "PF_XBTUSD", observedAt: Date.UTC(2026, 11, 20, 14), prices: { mark: 46500, index: 46480 },
+      funding: null, openInterest: { value: 2606, unit: "base" }, volume24h: null, basis: { absolute: 20, rate: 20 / 46480, mark: 46500, index: 46480 }, liquidation: null },
+    freshness: null, health: {},
+  }));
+  open(new URLSearchParams({ symbol: PERP, from: "chart", section: "derivatives" }).toString());
+  await settle(8);
+  assert.deepEqual(tabs(), ["Technicals", "Seasonality", "Derivatives"]);
+  assert.ok(screen.getByRole("row", { name: /KRAKEN_FUTURES · PF_XBTUSD/ }));
+  assert.equal(server.callsTo("/compare").length, 0);
+  assert.equal(server.callsTo("/analysis/crypto/").length, 0);
+  assert.match(document.body.textContent!, /never matched by contract code/);
+});
+
 test("FX: technicals and seasonality only — no fundamentals pretending to exist", async () => {
   open(new URLSearchParams({ symbol: EURUSD, from: "chart" }).toString());
   await settle(8);

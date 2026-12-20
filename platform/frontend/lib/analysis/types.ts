@@ -15,8 +15,8 @@ export interface CryptoAnalysis {
   identity: { ok: true; entryId: string; entryName: string; definition: string; mappingVersion: string;
     venueId: string; baseAsset: string; coingeckoId: string; evidence: string };
   facts: Fact[];
-  series: { marketCap: { unit: "USD"; source: string; points: Point[] } | null;
-    tvl: { unit: "USD"; source: string; chain: string; points: Point[] } | null };
+  series: { marketCap: { unit: "USD"; source: string; points: Point[]; fetchedAt?: string; stale?: boolean } | null;
+    tvl: { unit: "USD"; source: string; chain: string; points: Point[]; fetchedAt?: string; stale?: boolean } | null };
   sources: Array<{ name: string; url: string; attribution: string; fetchedAt: string | null;
     stale: boolean; note: string | null; error: string | null }>;
 }

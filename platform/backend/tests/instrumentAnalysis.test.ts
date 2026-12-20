@@ -160,6 +160,42 @@ test("cache: shares one in-flight load, serves fresh, then stale-on-failure with
   await assert.rejects(cache.get("k", async () => { throw new SourceError("down", "unavailable"); }), /down/);
 });
 
+test("cache: a failed refresh is not retried upstream until retryAfter; a synchronous throw never sticks", async () => {
+  let clock = 0;
+  const cache = new SourceCache<number>({ ttlMs: 10, maxStaleMs: 1_000, maxEntries: 2, retryAfterMs: 100, now: () => clock });
+  await cache.get("k", async () => 1);
+  clock = 20;
+  let calls = 0;
+  const failing = async () => { calls++; throw new SourceError("429", "rate_limited"); };
+  assert.equal((await cache.get("k", failing)).stale, true);
+  clock = 60;
+  assert.equal((await cache.get("k", failing)).stale, true);
+  assert.equal(calls, 1, "no second upstream request inside retryAfter");
+  clock = 130;
+  assert.equal((await cache.get("k", async () => 2)).value, 2, "asked again after retryAfter");
+  const sync = new SourceCache<number>({ ttlMs: 10, maxStaleMs: 10, maxEntries: 2, retryAfterMs: 0, now: () => clock });
+  await assert.rejects(sync.get("s", (() => { throw new Error("boom"); }) as unknown as () => Promise<number>), /boom/);
+  assert.equal((await sync.get("s", async () => 7)).value, 7, "the failed run is not left in flight");
+});
+
+test("crypto: stale global total and stale series are named in the source note", () => {
+  const identity = resolveCryptoAsset(COINBASE_BTC);
+  assert.ok(identity.ok);
+  const at = Date.parse("2026-12-20T10:00:00Z");
+  const out = buildCryptoAnalysis({ instrumentId: COINBASE_BTC, identity,
+    coin: { value: normalizeCoin(coinFixture(), "bitcoin"), fetchedAt: at, stale: false, staleReason: null },
+    global: { value: normalizeGlobal(globalFixture), fetchedAt: at - 3_600_000, stale: true, staleReason: "CoinGecko rate limit reached" },
+    chains: { value: chainsFixture, fetchedAt: at, stale: false, staleReason: null },
+    marketCaps: { value: [[1, 2], [2, 3]], fetchedAt: at - 7_200_000, stale: true, staleReason: "CoinGecko did not answer" },
+    tvlHistory: () => null });
+  const cg = out.sources.find((s) => s.name === "CoinGecko")!;
+  assert.equal(cg.stale, true);
+  assert.match(cg.note!, /total market cap from 2026-12-20 09:00 UTC/);
+  assert.match(cg.note!, /market-cap history from 2026-12-20 08:00 UTC/);
+  assert.equal(out.series.marketCap!.stale, true);
+  assert.equal(out.sources.find((s) => s.name === "DefiLlama")!.stale, false);
+});
+
 // ── SEC ───────────────────────────────────────────────────────────────────
 
 const fy = (start: string, end: string, val: number, form = "10-K", filed = "2026-11-03", accn = "0000320193-26-000026") =>

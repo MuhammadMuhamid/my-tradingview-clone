@@ -7,6 +7,9 @@
  * - When a refresh fails (429, timeout, 5xx) and the last good value is still
  *   younger than `maxStaleMs`, that value is served marked `stale` with the
  *   failure, instead of an error: the reader sees its age, never a silent mix.
+ * - After a failed refresh the source is not asked again for `retryAfterMs`
+ *   (the stale value, or the failure, is answered meanwhile), so an outage or
+ *   a 429 is not prolonged by every reader.
  * - Bounded: at most `maxEntries` keys (oldest evicted).
  *
  * Nothing is written anywhere else; a restart starts empty.
@@ -25,9 +28,13 @@ export class SourceCache<T> {
   private readonly inFlight = new Map<string, Promise<Cached<T>>>();
 
   constructor(private readonly options: { ttlMs: number; maxStaleMs: number; maxEntries: number;
-    now?: () => number }) {}
+    /** After a failed refresh, how long before the source is asked again (default 60 s). */
+    retryAfterMs?: number; now?: () => number }) {}
 
   private now(): number { return this.options.now?.() ?? Date.now(); }
+
+  /** The last failed refresh per key: no new upstream request until `retryAfterMs` has passed. */
+  private readonly failures = new Map<string, { at: number; error: unknown }>();
 
   async get(key: string, load: () => Promise<T>): Promise<Cached<T>> {
     const hit = this.entries.get(key);
@@ -36,30 +43,35 @@ export class SourceCache<T> {
     }
     const pending = this.inFlight.get(key);
     if (pending) return pending;
-    const run = (async (): Promise<Cached<T>> => {
-      try {
-        const value = await load();
-        const fetchedAt = this.now();
-        this.entries.delete(key);
-        this.entries.set(key, { value, fetchedAt });
-        while (this.entries.size > this.options.maxEntries) this.entries.delete(this.entries.keys().next().value!);
-        return { value, fetchedAt, stale: false, staleReason: null };
-      } catch (error) {
-        const last = this.entries.get(key);
-        if (last && this.now() - last.fetchedAt < this.options.maxStaleMs) {
-          return { value: last.value, fetchedAt: last.fetchedAt, stale: true,
-            staleReason: error instanceof Error ? error.message : String(error) };
-        }
-        throw error;
-      } finally {
-        this.inFlight.delete(key);
+    const staleOr = (error: unknown): Cached<T> => {
+      const last = this.entries.get(key);
+      if (last && this.now() - last.fetchedAt < this.options.maxStaleMs) {
+        return { value: last.value, fetchedAt: last.fetchedAt, stale: true,
+          staleReason: error instanceof Error ? error.message : String(error) };
       }
-    })();
+      throw error;
+    };
+    // A source that just failed (429, outage) is not asked again on every read.
+    const failed = this.failures.get(key);
+    if (failed && this.now() - failed.at < (this.options.retryAfterMs ?? 60_000)) return staleOr(failed.error);
+    const run: Promise<Cached<T>> = Promise.resolve().then(load).then((value) => {
+      const fetchedAt = this.now();
+      this.failures.delete(key);
+      this.entries.delete(key);
+      this.entries.set(key, { value, fetchedAt });
+      while (this.entries.size > this.options.maxEntries) this.entries.delete(this.entries.keys().next().value!);
+      return { value, fetchedAt, stale: false, staleReason: null };
+    }, (error: unknown) => {
+      this.failures.set(key, { at: this.now(), error });
+      return staleOr(error);
+    }).finally(() => {
+      if (this.inFlight.get(key) === run) this.inFlight.delete(key);
+    });
     this.inFlight.set(key, run);
     return run;
   }
 
-  clear(): void { this.entries.clear(); this.inFlight.clear(); }
+  clear(): void { this.entries.clear(); this.inFlight.clear(); this.failures.clear(); }
 }
 
 /** A typed upstream failure whose message is safe to show (no URL secrets: these sources take none). */

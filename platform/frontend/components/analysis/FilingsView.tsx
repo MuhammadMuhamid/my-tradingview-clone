@@ -13,6 +13,9 @@ import type { ReactNode } from "react";
 import { api } from "@/lib/api";
 import type { ConceptKey, FilingsAnalysis, FiledValue } from "@/lib/analysis/types";
 import { loadCandleWindow } from "@/lib/useCandleHistory";
+import { marketCalendarFor } from "@/lib/instrument";
+import { marketDay } from "@/lib/resolution";
+import { isoDay } from "@/lib/analysis/seasonality";
 import { Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
@@ -73,14 +76,17 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
       if (!fyEnd) return { close: null, splitSince: null };
       const bars = await loadCandleWindow({ symbol, interval: "1d", bars: 10, adjustment: "raw" }, signal);
       const today = new Date().toISOString().slice(0, 10);
-      const done = bars.filter((b) => new Date(b.openTime).toISOString().slice(0, 10) < today);
+      // Completed = a session before today's market date (New York), as the seasonality rule.
+      const calendar = marketCalendarFor(symbol);
+      const now = marketDay(Date.now(), calendar);
+      const done = bars.filter((b) => marketDay(b.openTime, calendar) < now);
       const last = done[done.length - 1];
       let splitSince: boolean | null = null;
       try {
         const ca = await api.corporateActions(symbol, fyEnd, today, signal);
         splitSince = ca.actions.some((x) => x.type === "split" && x.exDate > fyEnd);
       } catch { splitSince = null; }
-      return { close: last ? { value: last.close, date: new Date(last.openTime).toISOString().slice(0, 10) } : null, splitSince };
+      return { close: last ? { value: last.close, date: isoDay(marketDay(last.openTime, calendar)) } : null, splitSince };
     });
 
   if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading SEC filings…</p>;

@@ -16,7 +16,7 @@ import {
   canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel,
 } from "@/lib/instrument";
 import {
-  SECTION_LABEL, SECTION_PURPOSE, analysisSections, recordedOrigin, returnTarget,
+  SECTION_LABEL, SECTION_PURPOSE, analysisSections, forgetAnalysisOrigin, recordedOrigin, returnTarget,
   type AnalysisLink, type AnalysisSection,
 } from "@/lib/analysis/workspace";
 import { PageHeader, PageShell } from "@/components/ui";
@@ -61,7 +61,8 @@ export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
    * origin's page.
    */
   const [origin, setOrigin] = useState<string | null>(null);
-  useEffect(() => { setOrigin(recordedOrigin(link.from)); }, [link.from]);
+  // Read once and consumed: a later hand-opened analysis URL never reuses an old record.
+  useEffect(() => { setOrigin(recordedOrigin(link.from)); forgetAnalysisOrigin(); }, [link.from]);
   const canGoBack = origin !== null && window.history.length > 1;
 
   return (

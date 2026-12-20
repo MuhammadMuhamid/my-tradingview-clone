@@ -107,7 +107,8 @@ test("missing days: a 24/7 gap is counted; a missing month end excludes the mont
   assert.match(cell(3).reason!, /last close is 2024-04-29/);
   assert.equal(cell(4).status, "excluded", "May has no valid starting close");
   assert.equal(cell(5).status, "complete");
-  assert.equal(s.years.find((y) => y.year === 2024)!.missingDays, 4);
+  // 4 interior/month-end gaps + 1 July (a completed day before "now" with no bar: trailing gaps count).
+  assert.equal(s.years.find((y) => y.year === 2024)!.missingDays, 5);
   // Nothing is filled: the path skips the missing dates.
   assert.equal(s.years.find((y) => y.year === 2024)!.points.some((p) => p.date === "2024-02-11"), false);
 });
@@ -160,4 +161,15 @@ test("no bars: an empty, honest result", () => {
   assert.equal(s.start, null);
   assert.equal(s.years.length, 0);
   assert.equal(s.stats.every((m) => m.count === 0 && m.mean === null), true);
+});
+
+test("missing days include a past year's trailing gap and this year's to yesterday", () => {
+  const bars = daily("2022-12-01", "2023-12-29", (i) => 100 + i); // 30 and 31 Dec 2023 absent
+  const s = seasonality({ bars, calendar: UTC_CALENDAR, nowMs: D("2024-01-10"), sessionMarket: false });
+  const y2023 = s.years.find((y) => y.year === 2023)!;
+  assert.deepEqual(y2023.flags, ["ends_early"]);
+  assert.equal(y2023.missingDays, 2);
+  const live = seasonality({ bars: daily("2023-12-01", "2024-01-05", (i) => 100 + i), calendar: UTC_CALENDAR,
+    nowMs: D("2024-01-09") + 1000, sessionMarket: false });
+  assert.equal(live.years.find((y) => y.year === 2024)!.missingDays, 3, "6, 7 and 8 January have no bar yet");
 });

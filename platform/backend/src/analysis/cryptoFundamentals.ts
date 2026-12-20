@@ -149,8 +149,8 @@ export interface CryptoAnalysis {
   instrumentId: string;
   identity: Extract<CryptoIdentity, { ok: true }>;
   facts: Fact[];
-  series: { marketCap: { unit: "USD"; source: string; points: Point[] } | null;
-    tvl: { unit: "USD"; source: string; chain: string; points: Point[] } | null };
+  series: { marketCap: { unit: "USD"; source: string; points: Point[]; fetchedAt: string; stale: boolean } | null;
+    tvl: { unit: "USD"; source: string; chain: string; points: Point[]; fetchedAt: string; stale: boolean } | null };
   sources: Array<{ name: string; url: string; attribution: string; fetchedAt: string | null;
     stale: boolean; note: string | null; error: string | null }>;
 }
@@ -217,23 +217,31 @@ export function buildCryptoAnalysis(input: {
   ];
 
   const tvlHist = chain ? input.tvlHistory(chain.name) : null;
+  const age = (c: Cached<unknown>) => ({ fetchedAt: new Date(c.fetchedAt).toISOString(), stale: c.stale });
   const marketCapSeries = input.marketCaps instanceof Error || input.marketCaps.value.length < 2 ? null
-    : { unit: "USD" as const, source: CG, points: input.marketCaps.value };
+    : { unit: "USD" as const, source: CG, points: input.marketCaps.value, ...age(input.marketCaps) };
   const tvlSeries = !chain || !tvlHist || tvlHist instanceof Error || tvlHist.value.length < 2 ? null
-    : { unit: "USD" as const, source: DL, chain: chain.name, points: tvlHist.value };
+    : { unit: "USD" as const, source: DL, chain: chain.name, points: tvlHist.value, ...age(tvlHist) };
+  // Every part a source answered from an older copy is named, not only the headline record.
+  const staleParts = (parts: Array<[string, Cached<unknown> | Error | null]>) => parts
+    .filter((p): p is [string, Cached<unknown>] => !!p[1] && !(p[1] instanceof Error) && p[1].stale)
+    .map(([name, c]) => `${name} from ${new Date(c.fetchedAt).toISOString().slice(0, 16).replace("T", " ")} UTC (refresh failed: ${c.staleReason})`);
 
-  const status = (c: Cached<unknown> | Error | null) => c === null ? { fetchedAt: null, stale: false, note: null, error: null }
-    : c instanceof Error ? { fetchedAt: null, stale: false, note: null, error: c.message }
-      : { fetchedAt: new Date(c.fetchedAt).toISOString(), stale: c.stale,
-        note: c.stale ? `refresh failed (${c.staleReason}); showing the last answer` : null, error: null };
+  const status = (c: Cached<unknown> | Error | null, parts: Array<[string, Cached<unknown> | Error | null]>) => {
+    const stale = staleParts(parts);
+    const note = stale.length ? `showing older copies: ${stale.join("; ")}` : null;
+    return c === null ? { fetchedAt: null, stale: stale.length > 0, note, error: null }
+      : c instanceof Error ? { fetchedAt: null, stale: stale.length > 0, note, error: c.message }
+        : { fetchedAt: new Date(c.fetchedAt).toISOString(), stale: stale.length > 0, note, error: null };
+  };
   return {
     contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId: input.instrumentId, identity, facts,
     series: { marketCap: marketCapSeries, tvl: tvlSeries },
     sources: [
       { name: CG, url: `https://www.coingecko.com/en/coins/${identity.coingeckoId}`, attribution: "Powered by CoinGecko",
-        ...status(input.coin) },
+        ...status(input.coin, [["asset record", input.coin], ["total market cap", input.global], ["market-cap history", input.marketCaps]]) },
       { name: DL, url: chain ? `https://defillama.com/chain/${encodeURIComponent(chain.name)}` : "https://defillama.com/chains",
-        attribution: "TVL data: DefiLlama", ...status(input.chains) },
+        attribution: "TVL data: DefiLlama", ...status(input.chains, [["chain list", input.chains], ["TVL history", tvlHist]]) },
     ],
   };
 }

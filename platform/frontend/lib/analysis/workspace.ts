@@ -90,6 +90,10 @@ export function recordedOrigin(from: AnalysisOrigin | null, now = Date.now()): s
   } catch { return null; }
 }
 
+export function forgetAnalysisOrigin(): void {
+  try { sessionStorage.removeItem(ORIGIN_KEY); } catch { /* nothing to forget */ }
+}
+
 /** Where Back goes: the chart for the chart and its watchlist, else the Screener. */
 export function returnTarget(from: AnalysisOrigin | null): { href: string; label: string } {
   return from === "screener" ? { href: "/screener", label: "Screener" } : { href: "/chart", label: "Chart" };
