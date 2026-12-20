@@ -130,7 +130,7 @@ import { useCandleHistory } from "@/lib/useCandleHistory";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker, volumeIsTickCount } from "@/lib/instrument";
-import { useBookQuote } from "@/lib/useBookQuote";
+import { quoteSupported, type TicketSideRequest, type TradeSide } from "@/lib/chartQuote";
 import { alertCapability } from "@/lib/workstation";
 import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
 import type { ChartSettings } from "@/lib/chartSettings";
@@ -558,6 +558,19 @@ export default function TvWorkspace() {
   const [manualState, setManualState] = useState<ManualTradingState | null>(null);
   /** When `manualState` was last read successfully (ms since epoch); null until then. */
   const [manualReadAt, setManualReadAt] = useState<number | null>(null);
+  /*
+   * R22-02: a side chosen with a pane's status-line `Buy` / `Sell`. It focuses
+   * that pane and opens the EXISTING ticket; `ChartSidePanel` hands the side
+   * on only when the ticket is for that same instrument (a ticket held on a
+   * staged order elsewhere keeps its own side and says why). `seq` makes the
+   * same side chosen twice news. Nothing is ever submitted from here.
+   */
+  const [ticketSide, setTicketSide] = useState<TicketSideRequest | null>(null);
+  const openTicketSide = useCallback((paneId: string, paneSymbol: string, side: TradeSide) => {
+    setWorkspace((ws) => setActivePane(ws, paneId));
+    setTicketSide((previous) => ({ side, symbol: paneSymbol, seq: (previous?.seq ?? 0) + 1 }));
+    setPanel("manual");
+  }, []);
   /**
    * Why the latest read failed, for the bottom strip; the ticket has its own.
    * Set beside a retained `manualState` it means "what you see is from
@@ -707,17 +720,11 @@ export default function TvWorkspace() {
     setChartSettingsOpen(true);
   }, []);
   /*
-   * R6 SC-4: whether the Scales tab may offer a `Bid and ask` row.
-   *
-   * The rule the dialog states about itself is that a control which moves
-   * nothing must not exist, so the row appears only for a feed that has
-   * actually answered with a quote. Subscribed only while the dialog is open:
-   * asking the question costs a socket, and nobody is asking it the rest of
-   * the time. `lib/marketStream`'s registry shares the connection with the
-   * ticket and with any pane already drawing the levels.
+   * R6 SC-4 / R22-02: the dialog offers the `Bid and ask` rows only for an
+   * instrument with an authorised quote feed (`lib/chartQuote`): a control
+   * that moves nothing must not exist. Where the feed is quiet, refused or
+   * closed, the readout itself says so — it never subscribes from here.
    */
-  const settingsQuote = useBookQuote(
-    chartSettingsOpen && !isCanonicalInstrumentId(symbol) ? symbol : "");
   /*
    * TVP8: "Go to…" on the time axis.
    *
@@ -2940,6 +2947,10 @@ export default function TvWorkspace() {
         maximized={context.maximized}
         canMaximize={paneCount > 1}
         canClose={paneCount > 1}
+        onTradeSide={canTrade && !replayActive
+          ? (paneSymbol, side) => openTicketSide(pane.id, paneSymbol, side) : undefined}
+        // The Bot's dry run is a fact about every Binance ticket; anything else the ticket itself says.
+        botMode={manualState?.dryRun ? "Dry run" : null}
         onActivate={activatePane}
         onInterval={changePaneInterval}
         resolutions={resolutions}
@@ -3040,7 +3051,7 @@ export default function TvWorkspace() {
     occurrenceInScope, scannerOccurrence, clearScannerOccurrence, goToPaneTime,
     maAlerts, candleOverlays, classicalOverlays, resolutions, replayPickerOpen, beginReplay,
     replayActive, candles, setReplayPlaying, setReplaySpeed, changeBars,
-    exitReplay]);
+    exitReplay, canTrade, openTicketSide, manualState?.dryRun]);
 
   return (
     <div ref={fullscreen.ref} className="flex min-h-0 flex-1 flex-col bg-bg pb-[52px] md:pb-0 tv-workstation">
@@ -3421,6 +3432,7 @@ export default function TvWorkspace() {
         onTicketStagedChange={setTicketStaged}
         onManualState={recordManualState}
         manualSellTarget={manualSellTarget}
+        ticketSide={ticketSide}
         onManualSellTargetUsed={() => setManualSellTarget(null)}
         maLines={maLines}
         maValues={maValues}
@@ -3546,7 +3558,8 @@ export default function TvWorkspace() {
         }}
         settings={paneChartSettings(workspace, workspace.activePaneId)}
         onSettings={(next: ChartSettings) => setWorkspace((ws) => setPaneChartSettings(ws, ws.activePaneId, next))}
-        hasBidAsk={settingsQuote !== null}
+        hasBidAsk={quoteSupported(symbol)}
+        hasBuySell={canTrade}
       />
       <DrawingSettingsModal
         open={drawingSettingsOpen && selectedDrawing !== null}

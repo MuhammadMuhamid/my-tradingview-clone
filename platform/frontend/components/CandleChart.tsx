@@ -27,8 +27,9 @@ import {
   isCanonicalInstrumentId,
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
-import { useBookQuote } from "@/lib/useBookQuote";
-import { spreadOf } from "@/lib/manualSizing";
+import { useChartQuote } from "@/lib/useChartQuote";
+import { QUOTE_STALE_MS, quoteSupported } from "@/lib/chartQuote";
+import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/components/tv/ChartQuoteTrade";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
@@ -917,6 +918,7 @@ export function CandleChart({
   priceScale, onPriceScaleChange, resetSignal, goTo, drawingStyleFocusSignal, onDrawingSettings, paneActive,
   chartSettings,
   marketClosed = false,
+  market,
 }: {
   symbol: string;
   interval: Resolution;
@@ -1155,6 +1157,12 @@ export function CandleChart({
   paneActive?: boolean;
   /** Per-pane visibility switches from Chart Settings. */
   chartSettings?: ChartSettings;
+  /**
+   * R22-02: the workstation pane's market context — its relayed quote and
+   * the Buy/Sell route to the existing ticket. Absent on every other chart
+   * (a backtest's), which then shows no quote and no order actions.
+   */
+  market?: ChartMarketContext;
   /**
    * Phone layout: drop the per-series price-axis badges and shorten the
    * legend. Ten moving averages each stamp a label on the scale, which on a
@@ -1583,19 +1591,26 @@ export function CandleChart({
   /*
    * R6 SC-4: the best bid and the best ask, as two levels on the plot.
    *
-   * The socket is `lib/useBookQuote`'s — the same one the manual ticket reads,
-   * shared through `lib/marketStream`'s registry, so a pane showing the levels
-   * costs no second connection. It is opened ONLY while the setting asks for
-   * them: a quote feed nobody is looking at is a socket nobody asked for, and
-   * the row that turns this on is itself only offered once the feed has
-   * answered. A canonical instrument has no browser book stream, and a pane
-   * under replay is not showing the market, so neither subscribes.
+   * Every socket is shared through `lib/marketStream`'s registries (the
+   * Binance ticket, the watchlist), so a pane showing the levels costs no
+   * second connection. It is opened ONLY while a setting asks for it: a quote
+   * feed nobody is looking at is a socket nobody asked for. A pane under
+   * replay is not showing the market, so it does not subscribe.
+   *
+   * R20-10 / R22-02: the status line's readout, the Buy/Sell prices and the
+   * lines read ONE quote, from this instrument's own authorised feed
+   * (`lib/useChartQuote`: Binance book ticker, a crypto venue's ticker, or
+   * the OANDA relay's quote events) — subscribed only while one of them is
+   * on, never during replay, never on a chart outside the workstation.
    */
-  /* R20-10: the status line's bid/ask readout reads the same quote. */
-  const quoteFeed = live && !isCanonicalInstrumentId(symbol);
-  const bookQuote = useBookQuote(
-    (settings.bidAskLines === "line" && live && !isCanonicalInstrumentId(symbol))
-      || (settings.statusBidAsk && quoteFeed) ? symbol : "");
+  const quoteFeed = market !== undefined && !replaying && quoteSupported(symbol);
+  const showBidAsk = settings.showStatusLine && settings.statusBidAsk && quoteFeed;
+  const chartQuote = useChartQuote(symbol, {
+    enabled: quoteFeed && (settings.bidAskLines === "line" || showBidAsk),
+    relay: { quote: market?.relayQuote ?? null, status: market?.relayStatus ?? null },
+  });
+  const bookQuote = chartQuote.quote;
+  const tradeSide = !replaying && settings.showStatusLine && settings.statusBuySell ? market?.onTradeSide : undefined;
   /*
    * R6 SL-3: the instrument's 24h change, for the status line's last row.
    *
@@ -3470,7 +3485,11 @@ export function CandleChart({
       axisLabelVisible: true,
       title: level.title,
     }));
-    return () => { for (const line of drawn) series.removePriceLine(line); };
+    // R22-02: a quote that has gone quiet is not the market; its levels leave the plot.
+    let removed = false;
+    const remove = () => { if (removed) return; removed = true; for (const line of drawn) series.removePriceLine(line); };
+    const expiry = window.setTimeout(remove, Math.max(0, bookQuote.at + QUOTE_STALE_MS - Date.now()));
+    return () => { window.clearTimeout(expiry); remove(); };
   }, [bookQuote, settings.bidColor, settings.askColor, settings.bidAskLines, chartReady]);
 
   /** Auxiliary levels backed by the loaded candles, never fabricated values. */
@@ -5102,13 +5121,14 @@ export function CandleChart({
                 {legend.volume !== null && settings.statusVolume && (
                   <span className="hidden xl:inline">{tickCountVolume ? "Tick vol" : "Vol"} <span className="text-ink">{legend.volume.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span></span>
                 )}
-                {settings.statusBidAsk && quoteFeed && (
+                {showBidAsk && !tradeSide && (
                   /*
-                    R20-10: the live best bid and ask and the spread between
-                    them — a quote, not a trade, so it is labelled and never
-                    filled in from the candles. No quote, no numbers.
+                    R20-10: the best bid and ask and the spread between them —
+                    a quote, not a trade, so it is labelled and never filled
+                    in from the candles. No quote, no numbers. With Buy/Sell
+                    on, the two prices ride on those buttons instead.
                   */
-                  <BidAskReadout quote={bookQuote} format={fmtPrice} />
+                  <BidAskReadout quote={bookQuote} reason={chartQuote.reason} format={fmtPrice} />
                 )}
                 {/* Review F1: a finished calendar bar short of trading days says so. */}
                 {legend.partial && (
@@ -5122,6 +5142,16 @@ export function CandleChart({
           </div>
         )}
       </div>
+      {/*
+        R22-02: Sell and Buy, under the title and values as the reference
+        places them. Each opens the existing order ticket with that side
+        chosen; neither submits. Prices ride on them only with the Status
+        line's `Bid and ask` on, and only from a current quote.
+      */}
+      {tradeSide && (
+        <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
+          quote={bookQuote} reason={chartQuote.reason} showQuote={showBidAsk} format={fmtPrice} />
+      )}
       {/*
         FC2-M4: one line per series, with the explanation behind it.
 
@@ -5808,35 +5838,5 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
 
 export { INTERVAL_MS };
 
-/**
- * R20-10: `Bid 62,817.10 · 0.01 · Ask 62,817.11` in the status line.
- *
- * The quote is Binance's public best bid/ask (`useBookQuote`), the same feed
- * the bid/ask price lines and the order ticket read; it is null whenever that
- * stream is not live, and then the readout says `No live quote` rather than
- * showing a stale or invented pair. Source and age are its tooltip.
- */
-export function BidAskReadout({ quote, format, now = Date.now() }: {
-  quote: { bid: number; ask: number; at: number } | null;
-  format: (price: number) => string;
-  now?: number;
-}) {
-  if (!quote) {
-    return (
-      <span data-bid-ask="none" className="hidden sm:inline text-ink-faint"
-        title="Binance best bid and ask: the quote stream is not live right now.">
-        No live quote
-      </span>
-    );
-  }
-  const spread = spreadOf(quote);
-  const age = Math.max(0, Math.round((now - quote.at) / 1000));
-  return (
-    <span data-bid-ask="live" className="hidden sm:inline"
-      title={`Best bid and ask from Binance (public book ticker), ${age === 0 ? "just now" : `${age}s ago`}. A quote, not a trade.`}>
-      <span className="text-ink">Bid</span> <span className="text-down">{format(quote.bid)}</span>
-      {spread && <span className="text-ink-faint"> · {format(spread.absolute)} · </span>}
-      <span className="text-ink">Ask</span> <span className="text-up">{format(quote.ask)}</span>
-    </span>
-  );
-}
+/** R20-10: the status line's readout, now in `components/tv/ChartQuoteTrade` (R22-02). */
+export { BidAskReadout };

@@ -126,6 +126,7 @@ import {
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
+import type { TradeSide } from "@/lib/chartQuote";
 import {
   drawingSeriesMismatch, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment,
 } from "@/lib/equityAdjustment";
@@ -139,6 +140,14 @@ export interface ChartPaneProps {
   canMaximize: boolean;
   /** Whether the pane may be closed — false when it is the only one. */
   canClose: boolean;
+  /**
+   * R22-02: the status line's Buy/Sell — open the existing order ticket for
+   * this pane's instrument with that side chosen. Absent when the account
+   * cannot trade or a replay is running; never submits.
+   */
+  onTradeSide?: (symbol: string, side: TradeSide) => void;
+  /** The Execution Bot's mode in words, when read ("Dry run", "Testnet"). */
+  botMode?: string | null;
 
   onActivate: (paneId: string) => void;
   onInterval: (paneId: string, interval: Resolution) => void;
@@ -389,10 +398,12 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * and cache keys are what they were.
    */
   const adjustment = requestAdjustment(pane.symbol, paneEquityAdjustment(pane));
+  // R22-02: the relayed stream's quote events re-render on every tick, so they are kept only when shown.
+  const quoteSettings = pane.chartSettings ?? userDefaultChartSettings();
   const history = useCandleHistory({
     symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence),
     ...(adjustment ? { adjustment } : {}),
-  });
+  }, { quote: quoteSettings.bidAskLines === "line" || (quoteSettings.showStatusLine && quoteSettings.statusBidAsk) });
   // CH-03b / F2: open or closed for every interval, not only the relay's.
   const marketSession = useMarketSession(pane.symbol);
   const tradeMode = pane.chartType === "range" || pane.chartType === "footprint";
@@ -1704,6 +1715,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
             canIndicatorAction={studyActionable}
             indicatorAlertFor={studyAlertFor}
             hiddenStudies={hiddenStudies}
+            market={{ relayQuote: history.relayQuote, relayStatus: history.liveStatus,
+              onTradeSide: props.onTradeSide, botMode: props.botMode ?? null }}
           />
           </PaneErrorBoundary>
           {/*

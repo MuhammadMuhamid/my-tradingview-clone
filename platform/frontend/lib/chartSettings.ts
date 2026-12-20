@@ -171,11 +171,18 @@ export interface ChartSettings {
   tickVolume: boolean;
   /**
    * R20-10: the best bid, the spread and the best ask in the status line, from
-   * the same authorised feed the bid/ask price lines read (Binance's public
-   * `@bookTicker`). Off by default. Never derived from candles: with no quote
-   * the readout says so. Markets without a browser quote feed show nothing.
+   * the same authorised feed the bid/ask price lines read (`lib/chartQuote`:
+   * Binance book ticker, a crypto venue's ticker, OANDA's relayed quote). Off
+   * by default. Never derived from candles: with no quote the readout says so.
    */
   statusBidAsk: boolean;
+  /**
+   * R22-02: `Sell` / `Buy` under the status line, each opening the existing
+   * order ticket for the pane's instrument with that side chosen (never
+   * submitting). On by default, as the reference's `Buy/sell buttons` are;
+   * drawn only where this account can trade and no replay is running.
+   */
+  statusBuySell: boolean;
   /**
    * R6 SL-3: the instrument's 24h change, which the quote contract carries.
    *
@@ -511,6 +518,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   statusVolume: false,
   tickVolume: false,
   statusBidAsk: false,
+  statusBuySell: true,
   // The reference's `Last day change values` is off before anybody chooses.
   statusDayChange: false,
   statusIndicatorTitles: true,
@@ -782,6 +790,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     statusVolume: bool(value.statusVolume, false),
     tickVolume: bool(value.tickVolume, false),
     statusBidAsk: bool(value.statusBidAsk, false),
+    statusBuySell: bool(value.statusBuySell, true),
     statusDayChange: bool(value.statusDayChange, false),
     // SL-1: the single switch seeds all three, so a user who had the legend
     // off does not find titles and inputs back.

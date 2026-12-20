@@ -213,6 +213,7 @@ test("EVERY NEW R6 KEY HAS A DEFAULT AND A CONTROL THAT WRITES IT", () => {
     ["scaleButtons", /set\("scaleButtons", v as ChartSettings\["scaleButtons"\]\)/],
     ["indicatorLastValue", /set\("indicatorLastValue", v === "value"\)/],
     ["bidAskLines", /set\("bidAskLines", v === "line" \? "line" : "hidden"\)/],
+    ["statusBuySell", /set\("statusBuySell", v\)/],
     ["bidColor", /set\("bidColor", v\)/],
     ["askColor", /set\("askColor", v\)/],
     ["dayOfWeekOnLabels", /set\("dayOfWeekOnLabels", v\)/],
@@ -706,7 +707,9 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
      */
     ["dayOfWeekOnLabels", "CandleChart", /tickMarkFormatter: axisTickFormatter\(\s*settings\.dayOfWeekOnLabels, settings\.timeFormat24h, settings\.timeZone\)/],
     ["indicatorLastValue", "CandleChart", /const lastValueVisible = settings\.indicatorLastValue/],
-    ["bidAskLines", "CandleChart", /settings\.bidAskLines === "line" && live && !isCanonicalInstrumentId\(symbol\)/],
+    // R22-02: the lines read the instrument's own quote feed (`useChartQuote`), canonical markets included.
+    ["bidAskLines", "CandleChart", /enabled: quoteFeed && \(settings\.bidAskLines === "line" \|\| showBidAsk\)/],
+    ["statusBuySell", "CandleChart", /settings\.showStatusLine && settings\.statusBuySell \? market\?\.onTradeSide : undefined/],
     ["bidColor", "CandleChart", /price: bookQuote\.bid, color: settings\.bidColor/],
     ["askColor", "CandleChart", /price: bookQuote\.ask, color: settings\.askColor/],
     ["scaleButtons", "CandleChart", /settings\.scaleButtons !== "hidden" &&/],
@@ -787,8 +790,8 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
   assert.match(workspace, /paneChartSettings\(workspace, pane\.id\)\.onlyActiveAlerts/);
   assert.match(workspace, /kind: "alert" as const/,
     "an alert level must be distinguishable from a position level, or one switch hides both");
-  assert.match(workspace, /hasBidAsk=\{settingsQuote !== null\}/,
-    "the Bid and ask row appears only for a feed that has answered");
+  assert.match(workspace, /hasBidAsk=\{quoteSupported\(symbol\)\}/,
+    "the Bid and ask row appears only for an instrument with a quote feed (R22-02)");
   // T-2: the only positions in this product that prove a P&L.
   assert.match(overlays, /manualPnl\.get\(item\.identifiers\.manualPositionId \?\? ""\)/);
   assert.match(workspace, /manualPositions: manualState\?\.positions \?\? \[\]/);

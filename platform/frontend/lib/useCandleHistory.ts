@@ -29,7 +29,7 @@ import { isCalendarResolution, resolutionMs, type Resolution } from "./resolutio
 import { describeFailure, type FailureCopy } from "./errorCopy";
 import { canonicalDisplayParts, isCanonicalInstrumentId, isSessionMarketId, isTraditionalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
-import type { RelayStatus } from "./marketStream";
+import type { RelayQuote, RelayStatus } from "./marketStream";
 
 /**
  * Fetch a window, repairing thin history once and a stale tail once.
@@ -188,6 +188,12 @@ export interface CandleHistoryState {
    * Null for browser-direct (crypto) streams. See `describeRelayStatus`.
    */
   liveStatus: RelayStatus | null;
+  /**
+   * R22-02: the relayed stream's newest quote event (OANDA bid/ask; Alpaca
+   * IEX sends a last trade only), held only while `options.quote` asks for
+   * it. Null for browser-direct streams and for another dataset.
+   */
+  relayQuote: RelayQuote | null;
   /** Merge a live bar (and the bar it closed) into this pane's series. */
   mergeLiveBars: (closed: Candle | null, current: Candle) => void;
   /** Force a reload of this window, bypassing the cache. */
@@ -355,6 +361,8 @@ export function useCandleHistory(
      * nobody asked for even when it is harmless, and it was not harmless.
      */
     live?: boolean;
+    /** R22-02: keep the relayed stream's quote events (they re-render on every tick). Default false. */
+    quote?: boolean;
   } = {}
 ): CandleHistoryState {
   const enabled = options.enabled !== false;
@@ -386,6 +394,10 @@ export function useCandleHistory(
   const [relay, setRelay] = useState<{ key: string; status: RelayStatus } | null>(null);
   const relayStateRef = useRef<RelayStatus["state"] | null>(null);
   const relayStatusRef = useRef<RelayStatus | null>(null);
+  const [relayQuote, setRelayQuote] = useState<{ key: string; quote: RelayQuote } | null>(null);
+  const wantQuote = options.quote === true;
+  const wantQuoteRef = useRef(wantQuote);
+  wantQuoteRef.current = wantQuote;
   const heldRef = useRef(held);
   heldRef.current = held;
   /*
@@ -569,6 +581,12 @@ export function useCandleHistory(
             if (relayStateRef.current === "live") setLiveStreamKey(key);
             return;
           }
+          if (event.kind === "ticker") {
+            if (wantQuoteRef.current) {
+              setRelayQuote({ key, quote: { observedAt: event.observedAt, bid: event.bid, ask: event.ask } });
+            }
+            return;
+          }
           if (event.kind !== "candle") return;
           setStreamWarning(null);
           if (relayStateRef.current === null || relayStateRef.current === "live") setLiveStreamKey(key);
@@ -640,9 +658,12 @@ export function useCandleHistory(
       streamLive,
       liveStatus: relay && relay.key === datasetKey({ symbol: request.symbol, interval: request.interval })
         ? relay.status : null,
+      relayQuote: wantQuote && relayQuote && relayQuote.key === datasetKey({ symbol: request.symbol, interval: request.interval })
+        ? relayQuote.quote : null,
       mergeLiveBars, reload,
     }),
-    [held, loading, failure, streamWarning, streamLive, relay, request.symbol, request.interval, mergeLiveBars, reload]
+    [held, loading, failure, streamWarning, streamLive, relay, relayQuote, wantQuote, request.symbol, request.interval,
+      mergeLiveBars, reload]
   );
 }
 

@@ -50,6 +50,8 @@ const SLOW = "instrument:v1:PAPERFIX:spot:SLOW:USD:USD:spot"; // last trade 8 mi
 const DEAD = "instrument:v1:PAPERFIX:spot:DEAD:USD:USD:spot"; // no bars at all
 const AAPL = "instrument:v1:PAPERFIX_EQ:stock:AAPL:USD:USD:cash";
 const EURUSD = "instrument:v1:PAPERFIX_FX:fx_pair:EUR:USD:USD:cash";
+/** R22-02: an FX source that publishes mid prices only (no bid/ask bars). */
+const GBPUSD_MID = "instrument:v1:PAPERFIX_MID:fx_pair:GBP:USD:USD:cash";
 
 function instrument(canonicalId: string, providerId: string, providerSymbol: string, extra: Partial<CanonicalInstrument> = {}): CanonicalInstrument {
   const [, , venueId, instrumentType, baseAsset, quoteAsset] = canonicalId.split(":");
@@ -116,6 +118,8 @@ test("manual PAPER orders: exact simulation, honest refusals, idempotency, Journ
   (fx.candles as { bidAsk?: unknown }).bidAsk = async (_s: string, _i: string, from: number, to: number) =>
     bars(from, to, () => 1).map((b) => ({ openTime: b.openTime, bidOpen: 1.125, askOpen: 1.25, bidClose: 1.125, askClose: 1.25 }));
   registry.register(fx);
+  registry.register(provider("paperfix-mid", "PAPERFIX_MID", [instrument(GBPUSD_MID, "paperfix-mid", "GBP_USD")], {},
+    (_s, from, to) => bars(from, to, () => 1.27)));
 
   const user = async (name: string) => (await query<{ id: string }>(
     "INSERT INTO users (display_name, role) VALUES ($1, 'user') RETURNING id", [name])).rows[0]!.id;
@@ -245,6 +249,13 @@ test("manual PAPER orders: exact simulation, honest refusals, idempotency, Journ
     side: "BUY", orderType: "MARKET", quantity: "1" });
   assert.equal(perp.statusCode, 422);
   assert.equal(perp.json().code, "type_not_simulated");
+  // R22-02: FX/metals need an authentic bid and ask; a mid-only source is refused, both sides, never priced from the mid.
+  for (const side of ["BUY", "SELL"] as const) {
+    const midOnly = await order(B, { idempotencyKey: key(), instrument: GBPUSD_MID, side, orderType: "MARKET", quantity: "1000" });
+    assert.equal(midOnly.statusCode, 422, midOnly.body);
+    assert.equal(midOnly.json().code, "no_bid_ask");
+    assert.match(midOnly.json().error, /Only mid prices/);
+  }
   const bad = await order(B, { idempotencyKey: key(), instrument: BTC, side: "BUY", orderType: "MARKET", quantity: "-1" });
   assert.equal(bad.statusCode, 400);
   assert.equal(Number((await query("SELECT count(*) FROM manual_paper_orders WHERE user_id = $1", [B])).rows[0]!.count), 0,

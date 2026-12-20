@@ -44,7 +44,7 @@
  *
  * A control that moves nothing must not exist (contract §6). The reference
  * rows this product cannot honour are listed in the contract's §6 omissions —
- * instrument logo, open-market status, buy/sell buttons and one-click trading,
+ * instrument logo, open-market status, one-click trading,
  * execution sound, alert volume, ideas, economic calendar, news, session
  * breaks, currency/unit and plus-button axis affordances, lock-price-to-bar
  * ratio, no-overlapping-labels, value-according-to-scale, navigation and pane
@@ -183,16 +183,21 @@ export function ChartSettingsModal(props: {
   /**
    * Whether this pane's ticker has reported a bid and an ask.
    *
-   * R6 SC-4: the Bid and ask row appears only for a feed that HAS quotes, the
-   * same rule Body/Borders/Wick follow for presentations that have them. A
-   * provider without quotes must not be shown a control that cannot move.
+   * R6 SC-4: the Bid and ask row appears only for an instrument whose feed
+   * CAN quote (`lib/chartQuote` `quoteSupported`), the same rule
+   * Body/Borders/Wick follow for presentations that have them. A market with
+   * no quote feed (a U.S. stock on IEX trades, an index) is not shown a
+   * control that cannot move.
    */
   hasBidAsk?: boolean;
+  /** R22-02: the `Buy/sell buttons` row, offered only to an account that can trade. */
+  hasBuySell?: boolean;
   /** The tab it opens on — `status` from the legend menu's `Settings…` (W2A-11). Symbol otherwise. */
   initialTab?: ChartSettingsTab;
 }) {
   const {
     open, onClose, chartType, scale, onScale, settings, onSettings, hasBidAsk = false,
+    hasBuySell = false,
   } = props;
   const [tab, setTab] = useState<Tab>("symbol");
   /*
@@ -750,10 +755,15 @@ export function ChartSettingsModal(props: {
                 onChange={(v) => set("statusVolume", v)} />
               <CheckRow label="Last day change values" checked={settings.statusDayChange}
                 disabled={statusOff} onChange={(v) => set("statusDayChange", v)} />
-              {/* R20-10: offered where the chart has a live book feed, like the bid/ask lines. */}
+              {/* R20-10: offered where the chart has a quote feed, like the bid/ask lines. */}
               {hasBidAsk && (
                 <CheckRow label="Bid and ask" checked={settings.statusBidAsk} disabled={statusOff}
                   onChange={(v) => set("statusBidAsk", v)} />
+              )}
+              {/* R22-02: each opens the existing order ticket with that side chosen; never submits. */}
+              {hasBuySell && (
+                <CheckRow label="Buy/sell buttons" checked={settings.statusBuySell} disabled={statusOff}
+                  onChange={(v) => set("statusBuySell", v)} />
               )}
 
               <Section>Indicators</Section>

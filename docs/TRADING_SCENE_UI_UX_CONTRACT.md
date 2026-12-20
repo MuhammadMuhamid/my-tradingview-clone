@@ -439,8 +439,10 @@ library's own `alignLabels` on both price scales and has a test — F-15.)
 Conversely: if a control renders, it must reach the object it names. Body /
 Borders / Wick appear only for presentations that have them; a study pane's
 eye and trash resolve to the API that owns the study. A row whose datum is
-PROVIDER-dependent appears only once the pane has that datum — `Bid and ask`
-is rendered only after this instrument's ticker has reported a quote.
+PROVIDER-dependent appears only where the pane can have that datum — `Bid and
+ask` is rendered only for an instrument with an authorised quote feed
+(`lib/chartQuote` `quoteSupported`; R22-02), and the readout itself says when
+that feed is quiet, refused, stale or closed.
 
 ### 6a. What the Chart settings dialog deliberately omits (TVP8, R6)
 
@@ -450,7 +452,7 @@ back is a decision rather than a drift:
 
 - **Status line** — `Logo` (no instrument-logo pipeline), `Open market status`
   (no market-hours model; the feed-state pill is a different fact),
-  `Buy/sell buttons` (no on-chart order entry), indicator `Background` and its
+  indicator `Background` and its
   opacity slider (the legend's ground is a token, and this dialog has no
   slider control type).
 - **Scales and lines** — `Currency and Unit`, `Value according to scale` and
@@ -463,7 +465,7 @@ back is a decision rather than a drift:
   low` are dialog rows too and are not omissions either.
 - **Canvas** — `Pane separators` (a theme token), the `BUTTONS` section
   (`Navigation`, `Pane`: no navigation overlay).
-- **Trading** — `Buy/sell buttons`, `One-click trading`, `Execution sound`,
+- **Trading** — `One-click trading`, `Execution sound`,
   `Show only rejection notifications`, `Reverse position button`, `Project
   order for market orders`, `Brackets`, order/position alignment, trades in
   snapshots. Money / Pips / % sub-rows are omitted too: the ticket reports in
@@ -730,11 +732,27 @@ recorded below in §7c once finalised, and are not to be "tidied" back.
   only. A pinned background or grid colour wins; choosing it turns a solid
   grid dotted in the same dialog (and back). Price and study panes get the
   same resolved canvas.
-- **Bid and ask are a quote, from a quote feed** (R20-10). The Status line's
-  optional `Bid and ask` (off by default; offered where the bid/ask lines
-  are) reads the same Binance book ticker as those lines and the ticket:
-  `Bid · spread · Ask`, source and age in the tooltip, `No live quote` when
-  the stream is not live — never derived from candles.
+- **Bid and ask are a quote, from a quote feed** (R20-10, R22-02). The Status
+  line's optional `Bid and ask` (off by default; offered where the bid/ask
+  lines are) and those lines read ONE quote from the instrument's own
+  authorised feed: Binance's book ticker (Binance Spot), the venue's public
+  ticker when its frames carry both sides (Coinbase, Kraken, Bybit, OKX…),
+  OANDA's relayed bid/ask (FX, metals; only while the relay is live). U.S.
+  stocks/ETFs stream IEX trades only, so they have no quote and say so.
+  `Bid · spread · Ask`, source and as-of time in the tooltip; older than 30 s
+  it keeps its age beside it and is never called live (and the lines leave
+  the plot); `No live quote` with the reason otherwise — never derived from
+  candles, a last trade or the crosshair, never crossed, never another venue's.
+- **Buy / Sell on the status line** (R22-02). `Sell` and `Buy` under the
+  title row (Status line → `Buy/sell buttons`, on by default, offered only to
+  an account that can trade; absent during Replay) open the EXISTING ticket
+  for that pane's exact instrument with the side selected — first open, an
+  open ticket, every switch: the Execution Bot ticket for Binance Spot, the
+  PAPER ticket elsewhere, both sides disabled with the reason on a view-only
+  market. They never submit and never change the environment; the mode
+  (`Paper`, `Dry run`, `View only`) sits beside them. With `Bid and ask` on, a
+  current bid rides on Sell and the ask on Buy, the spread between. A ticket
+  held on a staged order for another market keeps its own side.
 - **A legend collapses by ROWS, not plots** (CH-04). It opens collapsed past
   six price-pane legend rows — study instances — rather than six plots, so a
   chart pattern's many plots, or one Bollinger study's three, do not collapse
@@ -1096,6 +1114,7 @@ from being lost — §9 has the test:
 | FX and metals draw no tick-count histogram unless `Tick volume` is on; the row is offered only for them | `tests/dom/tickVolume.test.tsx` |
 | the near-black canvas: default theme canvas for saved preferences, pinned colours win, light untouched, solid ↔ dotted grid | `tests/dom/chartCanvasTone.test.tsx`, `tests/chartSettings.test.ts` |
 | the bid/ask readout is a labelled quote or `No live quote`, offered only with a feed | `tests/dom/bidAskReadout.test.tsx` |
+| Buy/Sell open the existing ticket on the chosen side, never submit; quotes per venue feed, stale never live | `tests/dom/chartBuySell.test.tsx`, `tests/chartQuote.test.ts` |
 | the product menu groups Trading and Research, offers every route once, wraps the identity, closes on Escape / outside / Tab out | `tests/dom/productMenuGroups.test.tsx`, `tests/dom/navRoleLinks.test.tsx` |
 | an alert dialog confirms in `contrast` and names its symbol in ink | `tests/alertEditing.test.ts` |
 | a text tool types inline at the click (no dialog); Escape / empty removal; one undo per placed text; its keys never reach a shortcut; the floating toolbar's widget set is per tool, with no Clone or Hide | `tests/dom/drawingTextInline.test.tsx`, `tests/drawingRail.test.ts` |
