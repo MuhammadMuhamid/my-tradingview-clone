@@ -5,8 +5,15 @@ import { Nav } from "@/components/Nav";
 import { PageFrame } from "@/components/PageFrame";
 import { AskProvider } from "@/components/AskDialog";
 
+
+/*
+ * R22-03: no `title` in the metadata. Next re-applies a metadata title after
+ * hydration and after every client navigation, which overwrote the page's
+ * own tab title (`Journal · Trading Scene`) and the chart's live one
+ * (`SOLUSDT 59.74 ▼ −0.93%`). The server still sends the product name (the
+ * `<title>` below); `PageFrame` and the active chart pane own it from there.
+ */
 export const metadata: Metadata = {
-  title: "Trading Scene",
   description: "Charting, screening, alerts, paper and Spot trading on Binance — the Trading Scene workstation",
   // The manifest is what makes "Add to Home Screen" produce a standalone app —
   // on iOS that installation is a hard prerequisite for Web Push.
@@ -35,6 +42,9 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
+      <head>
+        <title>Trading Scene</title>
+      </head>
       <body>
         <Script src="/theme-init.js" strategy="beforeInteractive" />
         {/*

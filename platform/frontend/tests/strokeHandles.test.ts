@@ -53,3 +53,19 @@ test("a dense brush is saved and reopened with every sample", () => {
   assert.deepEqual(reopened?.points, arc);
   assert.deepEqual(drawingHandleIndices(reopened!), [0, 29]);
 });
+
+test("a freehand stroke's menu does not lead with an alert it can never carry", async () => {
+  const { drawingMenu } = await import("../lib/menuPayloads");
+  const base = { toolName: "brush", locked: false, hidden: false, alertable: false, replayActive: false,
+    canReorder: true, mac: true };
+  const brush = drawingMenu({ ...base, freehand: true });
+  assert.equal(brush.some((e) => e.id === "drawing:add-alert"), false);
+  assert.notEqual(brush[0]?.separator, true, "no orphaned separator at the top");
+  for (const id of ["drawing:clone", "drawing:copy", "drawing:toggle-lock", "drawing:toggle-hidden", "drawing:remove", "drawing:template", "drawing:visibility", "drawing:object-tree", "drawing:settings"]) {
+    assert.ok(brush.some((e) => e.id === id), `${id} is kept`);
+  }
+  // A trendline keeps its alert row (disabled, with the reason).
+  const trend = drawingMenu({ ...base, toolName: "trendline" });
+  assert.equal(trend[0]?.id, "drawing:add-alert");
+  assert.equal(trend[0]?.disabled, true);
+});
