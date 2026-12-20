@@ -47,3 +47,21 @@ test("title writes are throttled; the newest value lands; null leaves it alone",
   view.unmount();
   assert.equal(document.title, "Trading Scene", "leaving puts the product name back");
 });
+
+test("a pane that goes inactive drops its pending write; the newly active pane's title stays", async () => {
+  function Two({ active }: { active: "a" | "b" }) {
+    return <><Titled title={active === "a" ? "A2" : null} /><Titled title={active === "b" ? "B" : null} /></>;
+  }
+  function First() { return <><Titled title="A1" /><Titled title={null} /></>; }
+  const view = render(<First />);
+  await settle();
+  assert.equal(document.title, "A1");
+  view.rerender(<Two active="a" />); // A2 is now pending behind A's throttle
+  await settle();
+  view.rerender(<Two active="b" />); // B becomes active and writes at once
+  await settle();
+  assert.equal(document.title, "B");
+  await act(async () => { await advance(TITLE_THROTTLE_MS + 50); });
+  assert.equal(document.title, "B", "A's stale pending title did not land over B's");
+  view.unmount();
+});

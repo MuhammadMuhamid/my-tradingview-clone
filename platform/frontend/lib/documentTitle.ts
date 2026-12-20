@@ -87,6 +87,9 @@ export function useDocumentTitle(title: string | null, throttleMs = TITLE_THROTT
   const timer = useRef<number | null>(null);
   const wrote = useRef<string | null>(null);
   useEffect(() => {
+    // Cleared first: a pane that has just gone inactive must not land a pending
+    // write over the newly active pane's title.
+    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
     if (title === null || typeof document === "undefined") return;
     const write = (): void => {
       timer.current = null;
@@ -94,7 +97,6 @@ export function useDocumentTitle(title: string | null, throttleMs = TITLE_THROTT
       wrote.current = title;
       if (document.title !== title) document.title = title;
     };
-    if (timer.current !== null) { window.clearTimeout(timer.current); timer.current = null; }
     const wait = lastWrite.current + throttleMs - Date.now();
     if (wait <= 0) write();
     else timer.current = window.setTimeout(write, wait);

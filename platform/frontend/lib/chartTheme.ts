@@ -291,7 +291,7 @@ export function chartGridColor(): string {
 
 /** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-chart-black-*`. */
 export const CHART_BLACK_GROUND = "#050505";
-export const CHART_BLACK_GRID = "#171717";
+export const CHART_BLACK_GRID = "#1f1f1f";
 
 /**
  * The near-black canvas's ground and grid, or null where it does not apply.

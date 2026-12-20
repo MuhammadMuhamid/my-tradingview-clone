@@ -516,6 +516,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * since the previous UTC day's close; `delayed` / `closed` when the price is
    * not current. Throttled in `useDocumentTitle`. See `lib/documentTitle`.
    */
+  // A coarse clock, so a feed that stops quietly turns the title `delayed` without a new bar.
+  const [titleClock, setTitleClock] = useState(0);
+  useEffect(() => {
+    if (!props.active) return;
+    const id = window.setInterval(() => setTitleClock((n) => n + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [props.active]);
   const tabTitle = useMemo(() => {
     if (!props.active) return null;
     const ticker = displayTicker(pane.symbol);
@@ -523,14 +530,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
     if (!holdingRequested || !last) return chartTabTitle({ ticker, last: null, previousClose: null, state: "live" });
     const closed = chartMarketClosed(history.liveStatus?.state, marketSession);
     const delayed = (history.error !== null && history.errorLevel === "notice")
-      || (history.liveStatus ? relayBadgeShown(history.liveStatus) && history.liveStatus.state !== "closed" : false)
+      || (history.liveStatus ? relayBadgeShown(history.liveStatus) && history.liveStatus.state !== "market_closed" : false)
       || isTailStale(visibleCandles, pane.interval, Date.now());
     return chartTabTitle({
       ticker, last: last.close, previousClose: previousDayClose(visibleCandles, pane.interval),
       state: closed ? "closed" : delayed ? "delayed" : "live",
     });
   }, [props.active, pane.symbol, pane.interval, replayActive, holdingRequested, last, visibleCandles,
-    history.liveStatus, history.error, history.errorLevel, marketSession]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- titleClock IS the input (Date.now() below)
+    history.liveStatus, history.error, history.errorLevel, marketSession, titleClock]);
   useDocumentTitle(tabTitle);
 
   /*

@@ -32,7 +32,7 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { pageNameFor, pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
 import { pageTitle } from "@/lib/documentTitle";
 import { refreshSession, useSession } from "@/lib/session";
@@ -82,8 +82,16 @@ export function PageFrame({ children }: { children: ReactNode }) {
    * Scene`). The chart is the exception: its active pane names the tab with
    * the instrument and price (`ChartPane`, `lib/documentTitle`).
    */
+  const titledPath = useRef<string | null>(null);
   useEffect(() => {
-    if (path === "/chart" || path.startsWith("/chart/")) return;
+    const previous = titledPath.current;
+    titledPath.current = path;
+    if (path === "/chart" || path.startsWith("/chart/")) {
+      // Arriving from a page: drop that page's name until the active pane names the tab.
+      // Only that exact leftover is replaced, so a pane's own title is never overwritten.
+      if (previous !== null && document.title === pageTitle(pageNameFor(previous))) document.title = pageTitle(null);
+      return;
+    }
     document.title = pageTitle(pageNameFor(path));
   }, [path]);
   const wide = useWideViewport();
