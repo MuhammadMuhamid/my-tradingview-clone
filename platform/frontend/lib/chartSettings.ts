@@ -113,6 +113,18 @@ export interface ChartSettings {
    */
   thinBars: boolean;
   /** Up colour, as a hex literal — a canvas cannot read a custom property. */
+  /**
+   * R24: which generation of DEFAULT colours this blob was written under
+   * (`APPEARANCE_VERSION`). A blob without it predates the neutral theme and is
+   * migrated once by `migrateLegacyAppearance`; a blob carrying it is never
+   * touched again, so a colour chosen after the update stays chosen.
+   */
+  appearanceVersion: number;
+  /**
+   * R24: the exact stored values the migration replaced (key → old hex), kept
+   * so Chart settings can restore them. Absent when nothing was replaced.
+   */
+  appearanceBackup?: Record<string, string>;
   upColor: string;
   /** Down colour, as a hex literal. */
   downColor: string;
@@ -497,10 +509,75 @@ export interface ChartSettings {
  * stored and compared as hex; a colour stored in a saved chart is kept as it
  * is — these are only what a chart starts with.
  */
-export const CANDLE_UP = "#15967e";
-export const CANDLE_DOWN = "#e8414e";
+export const CANDLE_UP = "#1aa385";
+export const CANDLE_DOWN = "#eb4452";
+
+/** R24: the neutral reference-line grey (last value, previous close, high/low) — was a blue-grey #758696. */
+export const NEUTRAL_LINE = "#8b8883";
+
+/**
+ * ── R24: retiring old DEFAULT colours, versioned ──────────────────────────
+ *
+ * Precedence is theme/defaults → explicit user customisation → transient
+ * interaction state. Defaults were written into every saved chart as concrete
+ * hex, so a chart saved under an older palette kept that palette forever and a
+ * neutral theme drew old blue-grey lines and old candles over it. Only values
+ * EXACTLY equal to a default this product shipped (git history of this file,
+ * `CHART_UP`/`CHART_DOWN`, and the chart library's own `#26a69a`/`#ef5350`)
+ * are moved; any other colour was chosen and is kept. Each replaced value is
+ * recorded in `appearanceBackup` so Chart settings can restore it.
+ */
+export const APPEARANCE_VERSION = 2;
+const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#089981", "#15967e"];
+const LEGACY_DOWN = ["#ef5350", "#f6465d", "#f23645", "#e8414e"];
+const LEGACY_LINE = ["#758696"];
+const APPEARANCE_KEYS: Record<string, "up" | "down" | "line"> = {
+  upColor: "up", borderUpColor: "up", wickUpColor: "up", bidColor: "up",
+  downColor: "down", borderDownColor: "down", wickDownColor: "down", askColor: "down",
+  lastValueLineColor: "line", previousDayCloseColor: "line", highLowColor: "line",
+};
+/** The colour keys `resetAppearance` returns to the defaults. */
+export const APPEARANCE_COLOR_KEYS = [
+  ...Object.keys(APPEARANCE_KEYS), "gridColor", "gridVertColor", "gridHorzColor", "crosshairColor",
+  "watermarkColor", "backgroundColor", "backgroundColor2", "scaleTextColor", "scaleLineColor",
+  "paneSeparatorColor",
+] as const;
+
+/** Returns the raw blob with exact old defaults replaced, or the same object when there is nothing to do. */
+export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<string, unknown> {
+  if (typeof raw.appearanceVersion === "number" && raw.appearanceVersion >= APPEARANCE_VERSION) return raw;
+  const next: Record<string, unknown> = { ...raw, appearanceVersion: APPEARANCE_VERSION };
+  const backup: Record<string, string> = {};
+  for (const [key, role] of Object.entries(APPEARANCE_KEYS)) {
+    const v = raw[key];
+    if (typeof v !== "string") continue;
+    const lower = v.toLowerCase();
+    const legacy = role === "up" ? LEGACY_UP : role === "down" ? LEGACY_DOWN : LEGACY_LINE;
+    if (!legacy.includes(lower)) continue;
+    next[key] = role === "up" ? CANDLE_UP : role === "down" ? CANDLE_DOWN : NEUTRAL_LINE;
+    backup[key] = v;
+  }
+  if (Object.keys(backup).length > 0) next.appearanceBackup = backup;
+  return next;
+}
+
+/** Every colour back to the current defaults; every other setting untouched. */
+export function resetAppearance(settings: ChartSettings): ChartSettings {
+  const next = { ...settings } as Record<string, unknown>;
+  for (const key of APPEARANCE_COLOR_KEYS) next[key] = (DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>)[key];
+  delete next.appearanceBackup;
+  return next as unknown as ChartSettings;
+}
+
+/** The colours the R24 migration replaced, put back (and the record of them dropped). */
+export function restoreAppearanceBackup(settings: ChartSettings): ChartSettings {
+  if (!settings.appearanceBackup) return settings;
+  const { appearanceBackup, ...rest } = settings;
+  return { ...rest, ...appearanceBackup } as ChartSettings;
+}
 
 export const DEFAULT_CHART_SETTINGS: ChartSettings = {
+  appearanceVersion: APPEARANCE_VERSION,
   candleBody: true,
   candleBorders: true,
   candleWicks: true,
@@ -556,7 +633,7 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   timeFormat24h: true,
   timeZone: "UTC",
   lastValueLine: true,
-  lastValueLineColor: "#758696",
+  lastValueLineColor: NEUTRAL_LINE,
   lastValueLineWidth: 1,
   lastValueLineStyle: "dashed",
   lastValueLabel: true,
@@ -582,9 +659,9 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   plusButton: true,
   countdownToBarClose: true,
   previousDayClose: "hidden",
-  previousDayCloseColor: "#758696",
+  previousDayCloseColor: NEUTRAL_LINE,
   highLow: "hidden",
-  highLowColor: "#758696",
+  highLowColor: NEUTRAL_LINE,
 
   gridVertical: true,
   gridHorizontal: true,
@@ -763,7 +840,7 @@ export function deleteChartSettingsTemplate(
  */
 export function normalizeChartSettings(raw: unknown): ChartSettings {
   if (!raw || typeof raw !== "object") return { ...DEFAULT_CHART_SETTINGS };
-  const value = raw as Partial<ChartSettings> & { showGrid?: unknown };
+  const value = migrateLegacyAppearance(raw as Record<string, unknown>) as Partial<ChartSettings> & { showGrid?: unknown };
   const legacyGrid = bool(value.showGrid, true);
   const precision = PRECISIONS.includes(value.precision as PricePrecision)
     ? value.precision as PricePrecision : "auto";
@@ -790,7 +867,13 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     ? value.watermarkMode as WatermarkMode
     : value.watermark === true ? "symbol" : "hidden";
 
+  const backup = value.appearanceBackup && typeof value.appearanceBackup === "object"
+    ? Object.fromEntries(Object.entries(value.appearanceBackup)
+      .filter((e): e is [string, string] => e[0] in APPEARANCE_KEYS && typeof e[1] === "string" && /^#[0-9a-f]{6}$/i.test(e[1])))
+    : {};
   return {
+    appearanceVersion: APPEARANCE_VERSION,
+    ...(Object.keys(backup).length > 0 ? { appearanceBackup: backup } : {}),
     candleBody: bool(value.candleBody, true),
     candleBorders: bool(value.candleBorders, true),
     candleWicks: bool(value.candleWicks, true),
@@ -936,6 +1019,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
 }
 
 export function isDefaultChartSettings(value: ChartSettings): boolean {
+  if (value.appearanceBackup) return false;
   return (Object.keys(DEFAULT_CHART_SETTINGS) as (keyof ChartSettings)[])
     .every((key) => value[key] === DEFAULT_CHART_SETTINGS[key]);
 }
@@ -1083,8 +1167,8 @@ const THEME_GRADIENT_MIX = 0.14;
 export function resolveBackgroundGradient(top: string, bottom: string): {
   top: string; bottom: string;
 } {
-  const surface = themeToken("--ts-surface", "#111418");
-  const ink = themeToken("--ts-ink", "#e4e7eb");
+  const surface = themeToken("--ts-surface", "#151515");
+  const ink = themeToken("--ts-ink", "#ececea");
   return {
     top: top || mix(surface, ink, THEME_GRADIENT_MIX),
     bottom: bottom || surface,

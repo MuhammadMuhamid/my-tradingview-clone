@@ -61,6 +61,7 @@ import {
   type ChartSettingsTemplate,
   type ChartSettings, type DateFormatName,
   type PricePrecision, type ScalePlacement, type StatusTitleForm, type WatermarkMode,
+  resetAppearance, restoreAppearanceBackup,
 } from "@/lib/chartSettings";
 import { chartTransform, chartTypeLabel, renderKind, type ChartType } from "@/lib/chartType";
 import {
@@ -389,6 +390,9 @@ export function ChartSettingsModal(props: {
               writeSettings(DEFAULT_CHART_SETTINGS);
             }}
             onSaveAsDefault={() => saveUserDefaultChartSettings(settings)}
+            onResetColours={() => writeSettings(resetAppearance(settings))}
+            onRestoreColours={settings.appearanceBackup
+              ? () => writeSettings(restoreAppearanceBackup(settings)) : undefined}
           />
           <span className="flex-1" />
           {/*
@@ -1259,7 +1263,12 @@ function FieldRow({ label, children, indent = false, note }: {
  */
 function TemplateMenu({
   templates, onApply, onSaveAs, onApplyDefaults, onSaveAsDefault, onDelete,
+  onResetColours, onRestoreColours,
 }: {
+  /** R24: every colour back to the theme defaults, other settings kept. */
+  onResetColours: () => void;
+  /** R24: put back the colours the neutral-theme migration replaced; absent when it replaced none. */
+  onRestoreColours?: () => void;
   templates: readonly ChartSettingsTemplate[];
   onApply: (name: string) => void;
   onSaveAs: () => void;
@@ -1337,6 +1346,17 @@ function TemplateMenu({
             onClick={() => { setOpen(false); onApplyDefaults(); }}>
             Apply defaults
           </button>
+          <button type="button" role="menuitem" className={row}
+            onClick={() => { setOpen(false); onResetColours(); }}>
+            Reset colours to defaults
+          </button>
+          {onRestoreColours && (
+            <button type="button" role="menuitem" className={row}
+              title="The colours this chart had before the neutral theme replaced its old defaults"
+              onClick={() => { setOpen(false); onRestoreColours(); }}>
+              Restore colours from before the update
+            </button>
+          )}
           <button type="button" role="menuitem" className={row}
             onClick={() => { setOpen(false); onSaveAsDefault(); }}>
             Save as my default

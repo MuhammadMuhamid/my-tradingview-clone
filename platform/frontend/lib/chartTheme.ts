@@ -20,11 +20,11 @@
  */
 import { ColorType, CrosshairMode, LineStyle, type DeepPartial, type ChartOptions, type IChartApi } from "lightweight-charts";
 
-export const CHART_SURFACE = "#111418";
-export const CHART_GRID = "#1a1e23";
-export const CHART_BORDER = "#22272e";
-export const CHART_TEXT = "#a3aab4";
-export const CHART_TEXT_STRONG = "#e4e7eb";
+export const CHART_SURFACE = "#151515";
+export const CHART_GRID = "#161616";
+export const CHART_BORDER = "#262626";
+export const CHART_TEXT = "#aaa6a0";
+export const CHART_TEXT_STRONG = "#ececea";
 
 /**
  * The chart speaks the UI's voice, not a terminal's.
@@ -59,14 +59,14 @@ export const CHART_FONT =
  * so the product's meaning of green, red, blue and amber is decided once.
  */
 /** The default candle pair: `--ts-candle-up` / `--ts-candle-down`. */
-export const CHART_UP = "#15967e";
-export const CHART_DOWN = "#e8414e";
-export const CHART_ACCENT = "#518cf2";
+export const CHART_UP = "#1aa385";
+export const CHART_DOWN = "#eb4452";
+export const CHART_ACCENT = "#4f8ef5";
 export const CHART_CAUTION = "#e6b23a";
 /** A series with no direction yet (an empty volume histogram, a muted line). */
-export const CHART_MUTED = "#353b44";
-export const CHART_CROSSHAIR = "#6e7682";
-export const CHART_LABEL_BG = "#2a3039";
+export const CHART_MUTED = "#3a3a3a";
+export const CHART_CROSSHAIR = "#78746e";
+export const CHART_LABEL_BG = "#2d2d2d";
 
 function cssToken(name: string, fallback: string): string {
   if (typeof document === "undefined") return fallback;
@@ -301,8 +301,8 @@ export function chartGridColor(): string {
 }
 
 /** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-plot` / `--ts-chart-black-grid`. */
-export const CHART_BLACK_GROUND = "#08090b";
-export const CHART_BLACK_GRID = "#191c22";
+export const CHART_BLACK_GROUND = "#000000";
+export const CHART_BLACK_GRID = "#151515";
 
 /**
  * R23 A1: how strongly a MEASUREMENT fills its area — the ruler and the

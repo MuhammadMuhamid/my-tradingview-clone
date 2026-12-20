@@ -14,7 +14,7 @@ import { AskProvider } from "@/components/AskDialog";
  * `<title>` below); `PageFrame` and the active chart pane own it from there.
  */
 export const metadata: Metadata = {
-  description: "Charting, screening, alerts, paper and Spot trading on Binance — the Trading Scene workstation",
+  description: "Trading Scene — charting, screening, alerts, research and paper trading across crypto, US equities and FX",
   // The manifest is what makes "Add to Home Screen" produce a standalone app —
   // on iOS that installation is a hard prerequisite for Web Push.
   manifest: "/manifest.webmanifest",
@@ -23,7 +23,17 @@ export const metadata: Metadata = {
     title: "Trading Scene",
     statusBarStyle: "black-translucent",
   },
-  icons: { icon: "/icon.svg", apple: "/icon.svg" },
+  /*
+   * R24: ONE mark everywhere. `?v=` is a cache key: browsers keep a favicon per
+   * site long after the file changes, which is how an old candle icon outlived
+   * the TS mark. `/favicon.ico` (app/favicon.ico, the same drawing rasterised)
+   * answers the browser's own implicit request, which used to 404 and leave
+   * that stale cached icon in the tab.
+   */
+  icons: {
+    icon: [{ url: "/icon.svg?v=r24", type: "image/svg+xml" }, { url: "/favicon.ico?v=r24", sizes: "16x16 32x32 48x48 64x64" }],
+    apple: "/apple-touch-icon.png?v=r24",
+  },
 };
 
 /** Render at device width; allow pinch-zoom up to 5x for chart inspection. */
@@ -34,8 +44,8 @@ export const viewport: Viewport = {
   // Must match `bg` in tailwind.config.ts, or mobile Safari paints its chrome
   // a different near-black and the page appears to start with a seam.
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f1f3f5" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0d10" },
+    { media: "(prefers-color-scheme: light)", color: "#f3f3f2" },
+    { media: "(prefers-color-scheme: dark)", color: "#0c0c0c" },
   ],
 };
 

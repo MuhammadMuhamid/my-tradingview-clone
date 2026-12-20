@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- Trading Scene's mark (R23 A4): a T and a stepped S — the S drawn as a price path —
-       on a charcoal tile with a hairline rim, so it holds its shape on dark and light tab
-       strips. Two strokes and two colours, drawn for 16px first. Colours are the dark
-       theme's tokens: surface, line-strong, ink, accent. -->
-  <rect x="1" y="1" width="62" height="62" rx="14" fill="#111418" stroke="#3b424c" stroke-width="2"/>
-  <path d="M10 17h20M20 17v34.5" fill="none" stroke="#e4e7eb" stroke-width="7.5"/>
-  <path d="M54 17H36.5v15.5H51.5V48H34" fill="none" stroke="#518cf2" stroke-width="7.5" stroke-linejoin="miter"/>
+  <!-- Trading Scene's mark: a T and a stepped S — the S drawn as a price path — on a
+       charcoal tile with a hairline rim, so it holds its shape on dark and light tab strips.
+       Colours are the dark theme's tokens (R24 neutral): surface, line-strong, ink, accent.
+       /favicon.ico is the same drawing rasterised (scripts/brand-icons.py). -->
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="#151515" stroke="#3a3a3a" stroke-width="2"/>
+  <path d="M10 17h20M20 17v34.5" fill="none" stroke="#ececea" stroke-width="7.5"/>
+  <path d="M54 17H36.5v15.5H51.5V48H34" fill="none" stroke="#4f8ef5" stroke-width="7.5" stroke-linejoin="miter"/>
 </svg>

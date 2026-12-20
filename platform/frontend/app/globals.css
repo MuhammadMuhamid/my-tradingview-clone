@@ -37,19 +37,21 @@
  * Density, type and radii are below (`--ts-workstation-*`): one 14px face,
  * 34px controls, 38px chrome rows, 40px menu rows, radius 6.
  *
- * ── R23: why the values moved ────────────────────────────────────────────
+ * ── R24: one neutral black/charcoal system ───────────────────────────────
  *
- * The owner rejected a grey ground showing as seams between black panels and
- * walls of identical grey rectangles. Dark is now a DEEP near-black: the plot
- * is the darkest thing on screen, the app ground a step above it, the chrome
- * and page panels a restrained charcoal, raised panels and overlays one and
- * two steps above that. The neutrals share one faint cool cast (blue channel
- * about +7) — Trading Scene's own, quieter than the old navy (FC2) and not
- * the reference's pure grey. Light is an off-white ground with white sheets
- * and hairlines, measured for contrast rather than inverted. Primary text
- * stays crisp; utility icons rest at `--ts-icon` (≈184, the colour audit's
- * D08/D26 reference reading, where ours measured 219) and come up to ink on
- * hover or selection.
+ * The owner rejected R23's faint cool cast: next to a black chart, menus,
+ * dialogs and pages read as a separate blue-grey admin app. Dark is now
+ * NEUTRAL: plot #000, app ground #0c0c0c, chrome/panels #151515, raised and
+ * overlay steps #1c1c1c/#1a1a1a(+glass) above it, borders a quiet #262626.
+ * Secondary text and icons are warm-neutral greys, primary text crisp; the
+ * accent is the one restrained blue of the TS mark. Light keeps its own
+ * measured set (off-white ground, white sheets, warm-neutral greys).
+ *
+ * Precedence (one, everywhere): these tokens/defaults → a colour the user set
+ * explicitly in Chart settings → transient interaction state. The chart
+ * canvas reads these same properties (`lib/chartTheme.ts`); saved charts that
+ * still carry an OLD default colour are migrated once, exactly, by
+ * `migrateLegacyAppearance` in `lib/chartSettings.ts` (backup + restore).
  *
  * `-rgb` twins: Tailwind builds `rgb(var(--ts-X-rgb) / <alpha-value>)`, so a
  * token used with an opacity utility is ALSO written as three numbers, and
@@ -57,31 +59,31 @@
  */
 :root {
   color-scheme: dark;
-  --ts-plot: #08090b;
+  --ts-plot: #000000;
   /* R23 analysis charts: three categorical series slots, validated (CVD + normal-vision, all pairs) on this surface. */
   --ts-viz-1: #338ced;
   --ts-viz-2: #e76624;
   --ts-viz-3: #00a888;
-  --ts-bg: #0b0d10;
-  --ts-surface: #111418;
-  --ts-surface-2: #171b21;
-  --ts-surface-3: #1e232a;
-  --ts-line: #22272e;
-  --ts-line-strong: #2c323a;
+  --ts-bg: #0c0c0c;
+  --ts-surface: #151515;
+  --ts-surface-2: #1c1c1c;
+  --ts-surface-3: #242424;
+  --ts-line: #262626;
+  --ts-line-strong: #333333;
   /* The watchlist's row separator (R7b-13) and the selected row's ring. */
-  --ts-line-soft: #1d2128;
-  --ts-ring: #7a828e;
+  --ts-line-soft: #1f1f1f;
+  --ts-ring: #8b8883;
   /* A neutral text field's border while it holds focus (R7b-15). */
-  --ts-control-border-strong: #6e7682;
+  --ts-control-border-strong: #79756f;
   /* The hairline between the drawing rail's blocks: a line that must read on the rail. */
-  --ts-rail-separator: #2c323a;
+  --ts-rail-separator: #2e2e2e;
   /* The rail's tooltip pill (TVP8 R2c-07); its ink is white in both themes at the call site. */
-  --ts-tooltip-bg: #2a3039;
-  --ts-ink: #e4e7eb;
-  --ts-ink-muted: #a3aab4;
-  --ts-ink-faint: #808995;
-  --ts-icon: #b5bbc3;
-  --ts-accent: #518cf2;
+  --ts-tooltip-bg: #2d2d2d;
+  --ts-ink: #ececea;
+  --ts-ink-muted: #aaa6a0;
+  --ts-ink-faint: #88847e;
+  --ts-icon: #bcb8b2;
+  --ts-accent: #4f8ef5;
   --ts-focus: var(--ts-accent);
   /* Gain / loss — text and readouts, theme-tuned for contrast. */
   --ts-positive: #22a58d;
@@ -97,22 +99,22 @@
    * dark-only: #dbdbdb plain text on a white light-theme sheet).
    */
   --ts-code-plain: var(--ts-ink);
-  --ts-code-comment: #8b94a0;
+  --ts-code-comment: #8f8a83;
   --ts-code-string: #3fbf8f;
   --ts-code-number: #e0b04a;
   --ts-code-keyword: #c792ea;
   --ts-code-builtin: #6ea2f7;
   --ts-code-func: #4fc8de;
-  --ts-plot-rgb: 8 9 11;
-  --ts-bg-rgb: 11 13 16;
-  --ts-surface-rgb: 17 20 24;
-  --ts-surface-2-rgb: 23 27 33;
-  --ts-line-rgb: 34 39 46;
-  --ts-ink-rgb: 228 231 235;
-  --ts-ink-muted-rgb: 163 170 180;
-  --ts-ink-faint-rgb: 128 137 149;
-  --ts-icon-rgb: 181 187 195;
-  --ts-accent-rgb: 81 140 242;
+  --ts-plot-rgb: 0 0 0;
+  --ts-bg-rgb: 12 12 12;
+  --ts-surface-rgb: 21 21 21;
+  --ts-surface-2-rgb: 28 28 28;
+  --ts-line-rgb: 38 38 38;
+  --ts-ink-rgb: 236 236 234;
+  --ts-ink-muted-rgb: 170 166 160;
+  --ts-ink-faint-rgb: 136 132 126;
+  --ts-icon-rgb: 188 184 178;
+  --ts-accent-rgb: 79 142 245;
   --ts-positive-rgb: 34 165 141;
   --ts-negative-rgb: 240 82 94;
   --ts-caution-rgb: 230 178 58;
@@ -122,19 +124,19 @@
    * `--ts-chart-grid`). Its ground IS the plot role; the grid is a fine,
    * low-salience dotted line. Light states its own canvas below.
    */
-  --ts-chart-grid: #1a1e23;
-  --ts-chart-crosshair: #6e7682;
-  --ts-chart-label: #2a3039;
-  --ts-chart-muted: #353b44;
+  --ts-chart-grid: #161616;
+  --ts-chart-crosshair: #78746e;
+  --ts-chart-label: #2d2d2d;
+  --ts-chart-muted: #3a3a3a;
   --ts-chart-black-ground: var(--ts-plot);
-  --ts-chart-black-grid: #191c22;
+  --ts-chart-black-grid: #151515;
   /*
    * How much of the direction colour survives in a volume bar, mixed toward
    * the ground it is painted on (`volumePalette`). Half strength in both
    * themes: the colour audit (D22/D23 against L05/L06) measured the
    * reference's volume as ~50% over black and over white alike.
    */
-  --ts-chart-volume-alpha: 0.5;
+  --ts-chart-volume-alpha: 0.45;
 
   /*
    * Dense chart-workstation contract — TVP7, re-measured from the live
@@ -155,26 +157,26 @@
    * step above hover, never an accent wash: accent means an action, a link,
    * focus or data that is "ours", not "this one is selected".
    */
-  --ts-state-hover: #1c2026;
-  --ts-state-active: #262b33;
+  --ts-state-hover: #1f1f1f;
+  --ts-state-active: #2b2b2b;
 
   /* Overlays sit a step above the surface they open from, so a menu reads as raised. */
-  --ts-popover: #1a1e25;
-  --ts-popover-shadow: 0 8px 24px rgb(0 0 0 / 0.45), 0 1px 2px rgb(0 0 0 / 0.4);
+  --ts-popover: #1a1a1a;
+  --ts-popover-shadow: 0 10px 32px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.5);
   /*
    * R22-03: CONTEXTUAL floating surfaces (menus, the drawing style bar, the
    * calendar) are the overlay at 94% with a hairline edge — modest
    * translucency that keeps rows legible over candles. Dialogs stay opaque.
    */
-  --ts-popover-glass: rgb(26 30 37 / 0.94);
-  --ts-popover-edge: rgb(255 255 255 / 0.07);
+  --ts-popover-glass: rgb(26 26 26 / 0.86);
+  --ts-popover-edge: rgb(255 255 255 / 0.08);
 
   /* Outlined form controls: 1px, transparent inside. */
-  --ts-control-border: #4a525e;
+  --ts-control-border: #4a4744;
 
   /* A selected row in a dropdown is an INVERTED chip, not a tinted one. */
-  --ts-menu-selected-bg: #e4e7eb;
-  --ts-menu-selected-ink: #111418;
+  --ts-menu-selected-bg: #ececea;
+  --ts-menu-selected-ink: #151515;
 }
 
 /*
@@ -189,15 +191,15 @@
   --ts-viz-1: #257de0;
   --ts-viz-2: #f47230;
   --ts-viz-3: #00b894;
-  --ts-bg: #f1f3f5;
+  --ts-bg: #f3f3f2;
   --ts-surface: #ffffff;
-  --ts-surface-2: #f6f7f9;
-  --ts-surface-3: #eceef1;
-  --ts-line: #e3e6ea;
-  --ts-ink: #15181d;
-  --ts-ink-muted: #4b5461;
-  --ts-ink-faint: #646d7b;
-  --ts-icon: #555e6b;
+  --ts-surface-2: #f7f7f6;
+  --ts-surface-3: #eeeeec;
+  --ts-line: #e3e3e1;
+  --ts-ink: #161616;
+  --ts-ink-muted: #514e4a;
+  --ts-ink-faint: #67635e;
+  --ts-icon: #57544f;
   --ts-accent: #2b6be0;
   --ts-positive: #087f69;
   --ts-negative: #d42f3c;
@@ -212,44 +214,44 @@
   --ts-code-builtin: #1f5fcf;
   --ts-code-func: #0b7285;
   --ts-plot-rgb: 255 255 255;
-  --ts-bg-rgb: 241 243 245;
+  --ts-bg-rgb: 243 243 242;
   --ts-surface-rgb: 255 255 255;
-  --ts-surface-2-rgb: 246 247 249;
-  --ts-line-rgb: 227 230 234;
-  --ts-ink-rgb: 21 24 29;
-  --ts-ink-muted-rgb: 75 84 97;
-  --ts-ink-faint-rgb: 100 109 123;
-  --ts-icon-rgb: 85 94 107;
+  --ts-surface-2-rgb: 247 247 246;
+  --ts-line-rgb: 227 227 225;
+  --ts-ink-rgb: 22 22 22;
+  --ts-ink-muted-rgb: 81 78 74;
+  --ts-ink-faint-rgb: 103 99 94;
+  --ts-icon-rgb: 87 84 79;
   --ts-accent-rgb: 43 107 224;
   --ts-positive-rgb: 8 127 105;
   --ts-negative-rgb: 212 47 60;
   --ts-caution-rgb: 148 98 0;
   /* The light canvas: white plot, a dotted grid a step firmer than a hairline (dots halve the ink). */
-  --ts-chart-grid: #e7eaee;
+  --ts-chart-grid: #e8e8e6;
   --ts-chart-black-ground: var(--ts-plot);
-  --ts-chart-black-grid: #e9ecef;
-  --ts-chart-crosshair: #9aa1ab;
-  --ts-chart-label: #4b5461;
-  --ts-chart-muted: #d3d7dd;
-  --ts-chart-volume-alpha: 0.5;
+  --ts-chart-black-grid: #eaeae8;
+  --ts-chart-crosshair: #9b9893;
+  --ts-chart-label: #514e4a;
+  --ts-chart-muted: #d6d5d2;
+  --ts-chart-volume-alpha: 0.45;
 
-  --ts-state-hover: #f1f3f5;
-  --ts-state-active: #e6e9ed;
-  --ts-line-strong: #d6dae0;
+  --ts-state-hover: #f2f2f1;
+  --ts-state-active: #e7e7e5;
+  --ts-line-strong: #d7d6d3;
   /* R7b-13: a soft row separator lighter than the line, and a selected ring in near-ink. */
-  --ts-line-soft: #eef0f3;
-  --ts-ring: #2a3039;
-  --ts-control-border-strong: #8e96a2;
-  --ts-rail-separator: #e3e6ea;
+  --ts-line-soft: #efefed;
+  --ts-ring: #2d2d2d;
+  --ts-control-border-strong: #8f8b85;
+  --ts-rail-separator: #e3e3e1;
   /* A dark pill over a white chart: a step lighter than dark's, so it does not read as a hole. */
-  --ts-tooltip-bg: #353b44;
+  --ts-tooltip-bg: #363636;
   --ts-popover: #ffffff;
-  --ts-popover-shadow: 0 8px 24px rgb(15 23 42 / 0.12), 0 1px 2px rgb(15 23 42 / 0.08);
-  --ts-popover-glass: rgb(255 255 255 / 0.96);
-  --ts-popover-edge: rgb(15 23 42 / 0.10);
-  --ts-control-border: #b3b9c2;
+  --ts-popover-shadow: 0 10px 28px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
+  --ts-popover-glass: rgb(255 255 255 / 0.9);
+  --ts-popover-edge: rgb(0 0 0 / 0.09);
+  --ts-control-border: #b5b3ae;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
-  --ts-menu-selected-bg: #2a3039;
+  --ts-menu-selected-bg: #2d2d2d;
   --ts-menu-selected-ink: #ffffff;
 }
 
@@ -272,8 +274,8 @@
  * every surface and every control tone in either theme.
  */
 :root {
-  --ts-candle-up: #15967e;
-  --ts-candle-down: #e8414e;
+  --ts-candle-up: #1aa385;
+  --ts-candle-down: #eb4452;
   --ts-buy: #2b6be0;
   --ts-sell: #d42f3c;
   --ts-buy-rgb: 43 107 224;
