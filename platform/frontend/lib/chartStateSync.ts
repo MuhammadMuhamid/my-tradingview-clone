@@ -191,6 +191,18 @@ export function notePaneLocalBase(scope: string, half: PaneHalf, base: number): 
   try { window.localStorage.setItem(PANE_LOCAL_BASE_KEY, JSON.stringify(all)); } catch { /* quota: server wins */ }
 }
 
+/**
+ * R23 S4: a pane half's LOCAL list was just replaced by something the user
+ * chose (opening a saved layout), so it is unsent work on the version this
+ * browser last agreed on — exactly what an edit in the pane itself records.
+ * Without it the reload that follows an open read the opened layout's studies
+ * as stale local state and adopted the server's previous list over them.
+ */
+export function notePaneLocalEdit(scope: string, half: PaneHalf): void {
+  const seen = readPaneSeen()[`${half}:${scope}`];
+  if (seen && Number.isFinite(seen.v)) notePaneLocalBase(scope, half, seen.v);
+}
+
 /** What `decideSync` needs to know about this device's copy of one half. */
 function paneLocalState(
   scope: string, half: PaneHalf, local: readonly unknown[], serverVersion: number,

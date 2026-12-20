@@ -78,6 +78,7 @@ import { IndicatorTemplatesMenu, type TemplateStudies } from "@/components/tv/In
 import type { IndicatorTemplate, TemplateApplication } from "@/lib/indicatorTemplates";
 import { LayoutSelector } from "@/components/tv/LayoutSelector";
 import { LayoutMenu } from "@/components/tv/LayoutMenu";
+import type { LayoutSaveState } from "@/lib/useSavedLayouts";
 import { SyncMenu } from "@/components/tv/SyncMenu";
 import { TradingOverlayMenu } from "@/components/tv/TradingOverlays";
 import type { ChartType } from "@/lib/chartType";
@@ -267,6 +268,10 @@ export interface ChartToolbarProps {
   autosave: boolean;
   layoutDirty: boolean;
   autosaveError: string | null;
+  /** R23 S4: the save control's one state (saved / unsaved / saving / failed). */
+  layoutSaveState?: LayoutSaveState;
+  /** R23 S4: bumped to open the `Open layout…` dialog (the function search). */
+  layoutBrowseSignal?: number;
   layoutHandlers: {
     onSelect: (id: string) => void;
     onSaveNow: () => void;
@@ -917,6 +922,8 @@ function SavedLayoutIdentity(props: ChartToolbarProps & { className: string }) {
         currentId={props.currentLayoutId}
         autosave={props.autosave}
         dirty={props.layoutDirty}
+        saveState={props.layoutSaveState}
+        browseSignal={props.layoutBrowseSignal}
         {...props.layoutHandlers}
       />
     </div>

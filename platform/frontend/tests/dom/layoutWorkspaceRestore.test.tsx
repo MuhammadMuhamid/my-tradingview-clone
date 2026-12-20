@@ -157,5 +157,51 @@ test("only a user-opened layout applies its arrangement, and only it can reload"
   // The arrangement write AND the reload are both behind the same gate, so a
   // restore can neither clobber the live stores nor ask for a reload.
   assert.match(page, /const panesRestored = how === "open" && restoreLayoutWorkspace\(s\.workspace\);/);
-  assert.match(page, /if \(panesRestored\) window\.location\.reload\(\);/);
+  // R23 S4: and on the way to that reload nothing writes the old arrangement back.
+  assert.match(page, /if \(panesRestored\) \{\s*reloadingRef\.current = true;\s*setReloading\(true\);\s*window\.location\.reload\(\);\s*return;\s*\}/);
+});
+
+// ── R23 S4: what a layout holds, and what opening one must not do ──────────
+
+test("R23 S4 — opening a layout puts back its studies and sync, clears other panes' studies, and never rewrites drawings", async () => {
+  const { layoutFingerprint, layoutSync } = await import("../../lib/layoutWorkspace");
+  const { loadStoredNative } = await import("../../lib/native/storage");
+  const { loadStored } = await import("../../lib/indicators");
+  const { loadSync } = await import("../../lib/paneSync");
+  const { drawingStore } = await import("../../lib/drawingStore");
+
+  const two = { ...PANES, presetId: "2-cols", panes: [PANES.panes[0], { ...PANES.panes[0], id: "p2", symbol: "BTCUSDT" }] };
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(two));
+  // Another layout's study is on p2 in this browser, and a drawing on SOL.
+  window.localStorage.setItem("tv.nativeStudies.v1.p2", JSON.stringify([{ key: "x", defId: "rsi", params: { length: 14, source: "close" }, visible: true, styles: {} }]));
+  assert.equal(loadStoredNative("p2").length, 1);
+  const drawing = { id: "d1", type: "hline", points: [{ time: 1, price: 2 }] };
+  drawingStore.set("SOLUSDT", [drawing as never]);
+
+  const held = {
+    panes: two,
+    studies: { p1: [{ key: "n1", defId: "macd", params: {}, visible: true, styles: {} }] },
+    pine: { p1: [{ key: "i1", scriptId: null, name: "Mine", source: "//@version=5\nindicator('x')", params: {}, visible: true }] },
+    sync: { symbol: true, interval: false, crosshair: true, time: true, dateRange: false },
+    drawings: { SOLUSDT: [] },
+  };
+  assert.equal(restoreLayoutWorkspace(held), true, "studies changed, so the page must reload to read them");
+  assert.deepEqual(loadStoredNative("p1").map((s) => s.defId), ["macd"]);
+  assert.deepEqual(loadStoredNative("p2"), [], "another layout's study stayed on this layout's pane");
+  assert.deepEqual(loadStored("p1").map((s) => s.name), ["Mine"]);
+  assert.equal(loadSync().symbol, true);
+  assert.equal(loadSync().time, true);
+  assert.equal(drawingStore.get("SOLUSDT").length, 1, "opening a layout deleted the instrument's drawing");
+  // Settled: the same layout again changes nothing.
+  assert.equal(restoreLayoutWorkspace(held), false);
+
+  // The fingerprint ignores focus and the visible range, and reads absent
+  // studies the same as empty ones.
+  const moved = { ...held, panes: { ...two, activePaneId: "p2",
+    panes: two.panes.map((p) => ({ ...p, viewport: { symbol: p.symbol, interval: "15m", bars: 80, rightOffset: 0, toTime: 5 } })) },
+  studies: { ...held.studies, p2: [] } };
+  assert.equal(JSON.stringify(layoutFingerprint(moved)), JSON.stringify(layoutFingerprint(held)));
+  assert.notEqual(JSON.stringify(layoutFingerprint({ ...held, sync: { ...held.sync, symbol: false } })),
+    JSON.stringify(layoutFingerprint(held)), "a sync choice is part of what the layout is");
+  assert.equal(layoutSync({ sync: { symbol: "yes" } })?.symbol, false, "a malformed sync value falls back to the default");
 });

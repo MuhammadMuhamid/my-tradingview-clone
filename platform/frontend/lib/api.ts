@@ -2313,6 +2313,9 @@ export const api = {
     name: string; symbol: string; timeframe: Resolution; bars: number;
     strategyKey: string; params: StrategyParams; properties: unknown;
     movingAverages?: { type: MaType; length: number; visible: boolean }[];
+    workspace?: unknown;
+    /** R23 S4: refuse a taken name (409) rather than update that layout. */
+    createOnly?: boolean;
   }) => req<ServerLayout>("/api/layouts", { method: "POST", body: JSON.stringify(body) }),
   updateLayout: (id: string, body: Partial<{
     name: string; symbol: string; timeframe: Resolution; bars: number;
@@ -2916,8 +2919,13 @@ export interface ServerLayout { revision?: string }
 /** Recheck N3: another part of this page changed a watchlist; an open panel re-reads. */
 export const WATCHLISTS_CHANGED_EVENT = "ts:watchlists-changed";
 
+/** R23 S4: a layout create or rename refused because the account already uses the name. */
+export const isLayoutNameTaken = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 409 && e.code === "layout_name_taken";
+
 /** A 409 from a save made at a revision that is no longer current. */
-export const isStaleRevision = (e: unknown): boolean => e instanceof ApiError && e.status === 409;
+export const isStaleRevision = (e: unknown): boolean =>
+  e instanceof ApiError && e.status === 409 && !isLayoutNameTaken(e);
 
 export const revisionedApi = {
   updateWatchlist: (id: string, body: Partial<{ name: string; symbols: string[]; position: number }>,

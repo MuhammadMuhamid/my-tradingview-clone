@@ -5,6 +5,7 @@ import { useAsk } from "@/components/AskDialog";
 import { Modal } from "@/components/Modal";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { LAYOUT_RECENTS_SHOWN, orderByRecents, type Layout } from "@/lib/layouts";
+import type { LayoutSaveState } from "@/lib/useSavedLayouts";
 import { TOOL_BUTTON, TOOL_CARET_BUTTON, TOOL_CARET_GLYPH } from "@/components/tv/toolbarChrome";
 import { displayTicker } from "@/lib/instrument";
 import { isMacPlatform } from "@/lib/shortcuts";
@@ -60,9 +61,17 @@ const OPEN_GLYPH = <MenuGlyphIcon name="folder" />;
 const NEW_GLYPH = <MenuGlyphIcon name="newLayout" />;
 
 export function LayoutMenu({
-  layouts, recents = [], currentId, autosave, dirty, autosaveError,
+  layouts, recents = [], currentId, autosave, dirty, autosaveError, saveState, browseSignal = 0,
   onSelect, onSaveNow, onToggleAutosave, onCreate, onCopy, onRename, onDelete, onDownload,
 }: {
+  /**
+   * R23 S4: the hook's own answer — it knows whether a save is waiting out
+   * the debounce or on the wire, which `dirty` alone cannot say. Optional for
+   * callers that only have `dirty`.
+   */
+  saveState?: LayoutSaveState;
+  /** R23 S4: a change opens `Open layout…` — the function search's door to it. */
+  browseSignal?: number;
   layouts: Layout[];
   /**
    * Layout ids most-recently-opened first (TVP8 F-07).
@@ -125,6 +134,14 @@ export function LayoutMenu({
    */
   const saveCap = isMacPlatform() ? "⌘S" : "Ctrl+S";
 
+  const firstSignal = useRef(browseSignal);
+  useEffect(() => {
+    if (browseSignal === firstSignal.current) return;
+    firstSignal.current = browseSignal;
+    setQuery("");
+    setBrowseOpen(true);
+  }, [browseSignal]);
+
   useEffect(() => {
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
@@ -153,29 +170,41 @@ export function LayoutMenu({
     }
   };
 
-  /** The one sentence about where this workspace's arrangement currently lives. */
-  const status: { label: string; tone: string; help: string } = autosaveError
+  /**
+   * The one sentence about where this workspace's arrangement currently lives.
+   *
+   * R23 S4: five states, each true: Saved, Unsaved changes (autosave off),
+   * Saving… (only while a save is actually waiting or on the wire — it used to
+   * say "Saving…" for any drift with autosave on, including while autosave was
+   * failing), Not saved (a failed save, automatic or manual) and, with no
+   * layout, Not saved as a layout.
+   */
+  const state: LayoutSaveState = saveState ?? (!current ? "none" : autosaveError ? "failed"
+    : dirty ? (autosave ? "saving" : "unsaved") : "saved");
+  const status: { label: string; tone: string; help: string } = state === "failed"
     ? {
-      label: "Autosave failing",
+      label: autosave ? "Autosave failing" : "Not saved",
       tone: "text-warn",
-      help: `The last automatic save failed: ${autosaveError}. Use Save layout, or the changes `
-        + "stay in this browser only.",
+      help: `The last save failed: ${autosaveError ?? "the server did not answer"}. ${autosave
+        ? "Autosave tries again on its own; Save layout tries now." : "Save layout tries again."} `
+        + "Until then the changes are in this browser only.",
     }
-    : !current
+    : state === "none"
       ? {
         label: "Not saved",
         tone: "text-ink-faint",
-        help: "This workspace is not stored as a named layout yet. Make a copy… creates one.",
+        help: "This workspace is not stored as a named layout yet. Save layout names and stores it.",
       }
-      : dirty
-        ? autosave
-          ? { label: "Saving…", tone: "text-ink-muted", help: "Autosave is writing these changes." }
-          : {
+      : state === "saving"
+        ? { label: "Saving…", tone: "text-ink-muted", help: "Autosave is writing these changes." }
+        : state === "unsaved"
+          ? {
             label: "Unsaved changes",
             tone: "text-warn",
-            help: `“${current.name}” on the server is behind this workspace. Save layout writes it.`,
+            help: `“${current?.name ?? ""}” on the server is behind this workspace. Save layout writes it.`,
           }
-        : { label: "Saved", tone: "text-ink-faint", help: `“${current.name}” matches this workspace.` };
+          : { label: "Saved", tone: "text-ink-faint", help: `“${current?.name ?? ""}” matches this workspace.` };
+  const showCloud = state === "unsaved" || state === "saving" || state === "failed";
 
   /**
    * Opening another layout replaces the focused chart's state. When the current
@@ -245,7 +274,7 @@ export function LayoutMenu({
         readable.
       */}
       <button
-        onClick={() => { if (dirty && current) onSaveNow(); }}
+        onClick={() => { if (state !== "saved") onSaveNow(); }}
         /*
           `!shrink` over TOOL_BUTTON's `shrink-0`: the name is the toolbar
           row's one absorber (`TOOLBAR_OVERFLOW_FROM`), so a long name or a
@@ -277,15 +306,16 @@ export function LayoutMenu({
         */}
         <span
           className={`relative shrink-0 items-center ${
-            dirty || autosaveError ? "flex" : "hidden group-hover:flex"
-          } ${autosaveError ? "text-warn" : ""}`}
+            showCloud ? "flex" : "hidden group-hover:flex"
+          } ${state === "failed" ? "text-warn" : ""}`}
           aria-hidden="true"
+          data-save-state={state}
         >
           <svg width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor"
             strokeWidth="1" strokeLinecap="round" strokeLinejoin="round">
             <path d="M7 18.5H17.2a4 4 0 0 0 .3-7.6 6 6 0 0 0-11.4-1.3 4.6 4.6 0 0 0 .9 8.9z" />
           </svg>
-          {dirty && (
+          {(state === "unsaved" || state === "saving" || state === "failed") && (
             <span className="absolute left-1/2 top-[11px] h-[5px] w-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-current" />
           )}
         </span>
@@ -345,7 +375,8 @@ export function LayoutMenu({
           <div ref={menuRef} role="menu" aria-label="Saved layouts" onKeyDown={onMenuKeyDown}
             style={edgeClamp}
             className="tvc-menu tvc-menu--compact absolute left-0 top-full z-40 mt-[2px] w-[201px]">
-            <Item onClick={onSaveNow} disabled={!current} cap={saveCap}>Save layout</Item>
+            {/* R23 S4: enabled with no layout too — a first save asks for a name. */}
+            <Item onClick={onSaveNow} cap={saveCap}>Save layout</Item>
             <button
               onClick={onToggleAutosave}
               role="switch"
@@ -386,14 +417,14 @@ export function LayoutMenu({
             */}
             <Item onClick={current ? onCopy : onCreate} glyph={COPY_GLYPH}>Make a copy…</Item>
             <Item onClick={onRename} disabled={!current} glyph={RENAME_GLYPH}>Rename…</Item>
-            <Item onClick={onDownload} disabled={!current}>Download chart data…</Item>
             {/*
-              `Download chart data…` is deliberately absent. The reference's row
-              exports the loaded window as CSV and this product has no such
-              export — not in the More strip's history group, not anywhere. A
-              row that cannot do what it says is worse than a missing one.
-              Recorded for the owner in the round-4 report.
+              R23 S4: the focused chart's loaded bars as a labelled CSV
+              (`lib/chartDataExport`). Not tied to a saved layout: the data is
+              the chart's, not the layout's. There is no `Share layout` row —
+              layouts are private, and a switch that shares nothing would be a
+              dead control.
             */}
+            <Item onClick={onDownload}>Download chart data…</Item>
 
             <div role="separator" className="tvc-menu-sep" />
 

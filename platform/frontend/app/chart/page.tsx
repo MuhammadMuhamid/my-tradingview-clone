@@ -26,7 +26,8 @@ import { applyTemplateTo } from "@/lib/indicatorTemplates";
  * `lib/tradingTarget`.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { captureLayoutWorkspace, restoreLayoutWorkspace } from "@/lib/layoutWorkspace";
+import { captureLayoutWorkspace, layoutSync, restoreLayoutWorkspace } from "@/lib/layoutWorkspace";
+import { buildChartDataExport } from "@/lib/chartDataExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 import { parsePineApplyLink, type PineRunSettings } from "@/lib/pineSearch";
 import { useAsk } from "@/components/AskDialog";
@@ -62,7 +63,7 @@ import {
 import { useIsMobile } from "@/lib/useIsMobile";
 import {
   crosshairForPane, DEFAULT_SYNC, followEdgeForPane, loadSync,
-  rangeSyncActive, saveSync, visibleRangeForPane,
+  rangeSyncActive, saveSync, SYNC_LABELS, visibleRangeForPane,
   type CrosshairSignal, type RangeSignal, type SyncOptions,
 } from "@/lib/paneSync";
 import { loadChartType, saveChartType, type ChartType } from "@/lib/chartType";
@@ -133,7 +134,8 @@ import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker, volumeIsTickCount } from "@/lib/instrument";
 import { quoteSupported, sideRequestBlocked, type TicketSideRequest, type TradeSide } from "@/lib/chartQuote";
 import { alertCapability } from "@/lib/workstation";
-import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
+import { equitySeriesLabel, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
+import { downloadText } from "@/lib/tradeExport";
 import type { ChartSettings } from "@/lib/chartSettings";
 import {
   DEFAULT_COMPARE_LENGTH,
@@ -275,7 +277,11 @@ export default function TvWorkspace() {
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
   const workspaceReadyRef = useRef(false);
+  /** R23 S4: a restored layout is reloading; nothing may write the old arrangement back. */
+  const reloadingRef = useRef(false);
+  const [reloading, setReloading] = useState(false);
   const persistWorkspace = useCallback((ws: Workspace) => {
+    if (reloadingRef.current) return;
     saveWorkspace(Object.entries(paneViewports.current).reduce(
       (next, [paneId, viewport]) => setPaneViewport(next, paneId, viewport), ws));
   }, []);
@@ -691,9 +697,36 @@ export default function TvWorkspace() {
   // ── pane synchronisation ──
   const [sync, setSyncState] = useState<SyncOptions>(DEFAULT_SYNC);
   useEffect(() => { setSyncState(loadSync()); }, []);
+  /*
+   * R23 S5: turning a sync ON takes the FOCUSED chart as its authority. The
+   * symbol and interval switches used to take effect only at the next change,
+   * so a 2×2 with Symbol sync on could keep four different instruments until
+   * something moved. Now the focused pane's instrument (or interval) is put on
+   * every pane the moment the switch goes on, and Time / Date range publish
+   * the focused pane's last settled window. Turning one OFF changes nothing:
+   * every pane keeps what it shows and becomes independent again.
+   */
+  const syncRef = useRef(sync);
+  syncRef.current = sync;
   const setSync = useCallback((next: SyncOptions) => {
+    const was = syncRef.current;
     setSyncState(next);
     saveSync(next);
+    const ws = workspaceRef.current;
+    const lead = focusedPane(ws);
+    if (next.symbol && !was.symbol) setWorkspace((w) => applyPaneSymbol(w, w.activePaneId, focusedPane(w).symbol, next));
+    if (next.interval && !was.interval) {
+      setWorkspace((w) => applyPaneInterval(w, w.activePaneId, focusedPane(w).interval, next));
+    }
+    if ((next.time && !was.time) || (next.dateRange && !was.dateRange)) {
+      const view = paneViewports.current[lead.id];
+      if (view && view.symbol === lead.symbol && view.interval === lead.interval) {
+        // Timestamps, never bar indexes: the window's right edge and width.
+        const step = resolutionMs(lead.interval) / 1000;
+        const to = view.toTime + (view.rightOffset > 0 ? view.rightOffset + 1 : (view.toFraction ?? 1)) * step;
+        setRange({ paneId: lead.id, from: to - view.bars * step, to });
+      }
+    }
   }, []);
 
   /**
@@ -1313,19 +1346,39 @@ export default function TvWorkspace() {
   /*
    * TVP8: a layout carries the arrangement, not just the symbol.
    *
-   * `captureLayoutWorkspace` is called at SAVE time rather than memoised with
-   * the rest: the studies and drawings live in their own stores and change
-   * without this component re-rendering, so a memo keyed on React state would
-   * save a stale arrangement. `useSavedLayouts` reads this object when it
-   * saves, which is the moment the answer has to be current.
+   * R23 S4: and a change to the arrangement is an unsaved change. This was a
+   * getter read only at SAVE time, memoised on the focused pane's fields — so
+   * adding a chart, changing a pane's type or settings, a study or a sync
+   * switch never marked the layout unsaved and autosave never wrote it. It is
+   * now recomputed from the LIVE workspace whenever the workspace, a pane's
+   * studies (`indicatorLists`, `nativeVersions` — bumped after each pane has
+   * stored its list) or the sync choices change. The visible range is left
+   * out on purpose (see `lib/layoutWorkspace`).
    */
   const workspaceState = useMemo<WorkspaceState>(
     () => ({
       symbol, interval, bars, strategyKey, params, properties, movingAverages: maLines,
-      get workspace() { return captureLayoutWorkspace(); },
+      workspace: captureLayoutWorkspace({ panes: workspace, sync }),
     }),
-    [symbol, interval, bars, strategyKey, params, properties, maLines]
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the two study maps are triggers
+    [symbol, interval, bars, strategyKey, params, properties, maLines, workspace, sync, indicatorLists,
+      nativeVersions]
   );
+
+  /**
+   * R23 S4: what "Create new layout…" starts from — one chart on the focused
+   * instrument and interval, its chart type, no studies, default sync.
+   */
+  const freshLayoutState = useCallback((): WorkspaceState => {
+    const lead = focusedPane(workspaceRef.current);
+    const fresh = createWorkspace({ symbol: lead.symbol, interval: lead.interval, chartType: lead.chartType,
+      bars: lead.bars });
+    return {
+      symbol: lead.symbol, interval: lead.interval, bars: lead.bars, strategyKey, params, properties,
+      movingAverages: fresh.panes[0]!.maLines,
+      workspace: { panes: fresh, studies: {}, pine: {}, sync: DEFAULT_SYNC },
+    };
+  }, [strategyKey, params, properties]);
 
   /** A saved layout describes one chart; it is applied to the focused pane. */
   const applyState = useCallback((s: WorkspaceState, how: "open" | "restore" = "open") => {
@@ -1347,6 +1400,24 @@ export default function TvWorkspace() {
      * The chart, the timeframe and the strategy below still restore.
      */
     const panesRestored = how === "open" && restoreLayoutWorkspace(s.workspace);
+    // R23 S5: the layout's sync choices, when it carries them (saved since R23).
+    const heldSync = how === "open" ? layoutSync(s.workspace) : null;
+    if (heldSync) setSyncState(heldSync);
+    /*
+     * R23 S4: when the page must reload to read what was just restored, it
+     * writes NOTHING more on the way out. Applying the chart fields below
+     * re-rendered the page, and its own persist effect wrote the still-mounted
+     * (old) arrangement straight back over the restored record before the
+     * navigation finished — and the hook could autosave that old arrangement
+     * into the layout just opened. The reloaded page reopens this layout from
+     * the record and the hook restores its symbol, interval and strategy.
+     */
+    if (panesRestored) {
+      reloadingRef.current = true;
+      setReloading(true);
+      window.location.reload();
+      return;
+    }
     setWorkspace((ws) => setWorkspaceBars(updatePane(ws, ws.activePaneId, {
       symbol: s.symbol,
       interval: s.interval,
@@ -1356,7 +1427,6 @@ export default function TvWorkspace() {
     setParams(s.params);
     setProperties(s.properties);
     setTrades([]);
-    if (panesRestored) window.location.reload();
   }, []);
 
   /** Opening a layout always backtests 2025-11-01 → today automatically. */
@@ -1380,10 +1450,27 @@ export default function TvWorkspace() {
     onRestored: queueAutoBacktest,
     skipRestore: deepLinkOwnsLoad,
     defaultName: `${displayTicker(symbol)} ${interval}`,
+    ready: workspaceReady && symbolSettled && !reloading,
+    freshState: freshLayoutState,
     onToast: setToast,
     onError: setErr,
   });
+  /**
+   * R23 S4: the focused chart's loaded bars, labelled (`lib/chartDataExport`).
+   * Said when there is nothing to export rather than writing an empty file.
+   */
+  const downloadChartData = useCallback(() => {
+    const file = buildChartDataExport({
+      symbol, interval, candles: visibleCandles, adjustment: activeAdjustment ? equitySeriesLabel(activeAdjustment) : null, replay: replayActive,
+    });
+    if (!file) { setToast(`No ${displayTicker(symbol)} ${interval} bars are loaded yet.`); return; }
+    if (downloadText(file.filename, file.csv)) {
+      setToast(`Downloaded ${file.rows} ${displayTicker(symbol)} ${interval} bars${file.gaps ? ` (${file.gaps} gaps noted)` : ""}.`);
+    }
+  }, [symbol, interval, visibleCandles, activeAdjustment, replayActive]);
   const refreshLayouts = savedLayouts.refresh;
+  /** R23 S4: the function search's `Open layout…` (opens the menu's dialog). */
+  const [layoutBrowseSignal, setLayoutBrowseSignal] = useState(0);
   const setCurrentLayoutId = savedLayouts.setCurrentId;
 
   const applyBestConfig = useCallback(async () => {
@@ -2828,6 +2915,28 @@ export default function TvWorkspace() {
         case "object-tree": setPanel("objects"); return true;
         case "watchlist-panel": setPanel("watchlist"); return true;
         case "alerts-panel": setPanel("alerts"); return true;
+        // R23 S4/S5: the saved-layout menu's rows and the five sync switches.
+        case "layout-save": void savedLayouts.saveNow(); return true;
+        case "layout-copy": savedLayouts.handlers.onCopy(); return true;
+        case "layout-new": savedLayouts.handlers.onCreate(); return true;
+        case "layout-rename":
+          if (!savedLayouts.currentId) { setToast("This workspace is not a saved layout yet. Save layout names it."); return true; }
+          savedLayouts.handlers.onRename();
+          return true;
+        case "layout-open": setLayoutBrowseSignal((n) => n + 1); return true;
+        case "layout-download": downloadChartData(); return true;
+        case "layout-autosave":
+          savedLayouts.handlers.onToggleAutosave();
+          setToast(`Layout autosave ${savedLayouts.autosave ? "off" : "on"}`);
+          return true;
+        case "sync-symbol": case "sync-interval": case "sync-crosshair": case "sync-time": case "sync-date-range": {
+          const key = ({ "sync-symbol": "symbol", "sync-interval": "interval", "sync-crosshair": "crosshair",
+            "sync-time": "time", "sync-date-range": "dateRange" } as const)[action];
+          const label = SYNC_LABELS.find((o) => o.id === key)?.label ?? key;
+          setSync({ ...sync, [key]: !sync[key] });
+          setToast(`${label} sync ${sync[key] ? "off" : "on"}`);
+          return true;
+        }
         default:
           return false;
       }
@@ -3206,21 +3315,11 @@ export default function TvWorkspace() {
           autosave={savedLayouts.autosave}
           layoutDirty={savedLayouts.dirty}
           autosaveError={savedLayouts.autosaveError}
+          layoutSaveState={savedLayouts.saveState}
+          layoutBrowseSignal={layoutBrowseSignal}
           layoutHandlers={{
             ...savedLayouts.handlers,
-            onDownload: () => {
-              if (typeof document === "undefined") return;
-              const rows = ["time,open,high,low,close,volume", ...visibleCandles.map((c) => [
-                new Date(c.openTime).toISOString(), c.open, c.high, c.low, c.close, c.volume,
-              ].join(","))];
-              const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8" });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = `${displayTicker(symbol).toLowerCase()}-chart-data.csv`;
-              link.click();
-              URL.revokeObjectURL(url);
-            },
+            onDownload: downloadChartData,
           }}
           moreOpen={moreOpen}
           onMoreOpen={setMoreOpen}

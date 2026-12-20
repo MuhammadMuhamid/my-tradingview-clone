@@ -50,12 +50,21 @@ export const DEFAULT_SYNC: SyncOptions = {
   dateRange: false,
 };
 
+/*
+ * R23 S5: the two TIME switches are different questions, and the help says
+ * which. "Time" is navigation — scrolling one chart brings the others to the
+ * same moment at their right edge, and each keeps its own zoom, which is what
+ * a 1m chart beside a 1D chart needs. "Date range" is the span — every chart
+ * shows the same from–to dates, so zooming one zooms them all. Both go by
+ * timestamps, never by bar number: a chart with no bar at that moment shows
+ * none, and nothing is filled in.
+ */
 export const SYNC_LABELS: { id: keyof SyncOptions; label: string; help: string }[] = [
-  { id: "symbol", label: "Symbol", help: "Every pane shows the same instrument" },
-  { id: "interval", label: "Interval", help: "Every pane uses the same timeframe" },
-  { id: "crosshair", label: "Crosshair", help: "The crosshair position is mirrored" },
-  { id: "time", label: "Time", help: "Panes stay on the same moment, each keeping its own zoom" },
-  { id: "dateRange", label: "Date range", help: "Every pane shows the same visible span" },
+  { id: "symbol", label: "Symbol", help: "Changing the instrument on one chart changes every chart" },
+  { id: "interval", label: "Interval", help: "Changing the timeframe on one chart changes every chart" },
+  { id: "crosshair", label: "Crosshair", help: "The crosshair marks the same moment on every chart" },
+  { id: "time", label: "Time", help: "Scrolling one chart brings the others to the same moment; each keeps its own zoom" },
+  { id: "dateRange", label: "Date range", help: "Every chart shows the same dates; zooming or picking a range on one sets all" },
 ];
 
 const KEY = "tv.paneSync.v1";

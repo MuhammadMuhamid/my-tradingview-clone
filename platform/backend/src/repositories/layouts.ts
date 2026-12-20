@@ -161,6 +161,45 @@ export async function upsertLayoutByName(
   return toRow(rows[0]!);
 }
 
+/** A layout with this name already exists for the account (case-insensitive). */
+export class LayoutNameTakenError extends Error {
+  constructor(name: string) {
+    super(`You already have a layout named “${name.trim()}”. Choose another name.`);
+  }
+}
+
+/**
+ * R23 S4: create a NEW layout, never touching an existing one.
+ *
+ * `upsertLayoutByName` is right for the deployment sync and the legacy import,
+ * which mean "this coin's layout". It was wrong for "Make a copy…" and
+ * "Create new layout…": a copy named like an existing layout silently replaced
+ * that layout's charts, studies and sync choices.
+ */
+export async function createLayout(userId: string, name: string, state: LayoutState): Promise<LayoutRow> {
+  const cleanName = name.trim() || "Unnamed";
+  try {
+    const { rows } = await query<DbLayout>(
+      `INSERT INTO chart_layouts
+         (name, symbol, timeframe, bars, strategy_key, params, properties, moving_averages,
+          workspace, user_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::jsonb, '[]'::jsonb), $9::jsonb, $10)
+       RETURNING *`,
+      [
+        cleanName, state.symbol, state.timeframe, state.bars, state.strategyKey,
+        JSON.stringify(state.params), JSON.stringify(state.properties),
+        state.movingAverages ? JSON.stringify(state.movingAverages) : null,
+        state.workspace === undefined ? null : JSON.stringify(state.workspace),
+        userId,
+      ]
+    );
+    return toRow(rows[0]!);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw new LayoutNameTakenError(cleanName);
+    throw error;
+  }
+}
+
 /**
  * Change one of the account's layouts. With `baseRevision` the change applies
  * only if the layout is still at that revision; otherwise the answer is

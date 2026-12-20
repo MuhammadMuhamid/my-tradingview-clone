@@ -158,6 +158,17 @@ const ALIASES: Readonly<Record<string, readonly string[]>> = {
   "action:shortcuts-sheet": ["keyboard", "hotkeys", "help"],
   "action:go-to-date": ["go to", "jump to date", "date"],
   "action:object-tree": ["objects", "data window", "drawings list"],
+  "action:layout-save": ["save", "workspace"],
+  "action:layout-copy": ["duplicate", "save as", "workspace"],
+  "action:layout-new": ["new workspace"],
+  "action:layout-open": ["load", "recent", "workspace", "layouts"],
+  "action:layout-download": ["export", "csv", "data", "bars"],
+  "action:layout-autosave": ["autosave", "auto save"],
+  "action:sync-symbol": ["link", "multi chart"],
+  "action:sync-interval": ["timeframe", "link", "multi chart"],
+  "action:sync-crosshair": ["link", "multi chart"],
+  "action:sync-time": ["scroll", "link", "multi chart"],
+  "action:sync-date-range": ["range", "link", "multi chart"],
 };
 
 export function buildCommands(

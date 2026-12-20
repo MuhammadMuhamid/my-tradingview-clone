@@ -117,6 +117,8 @@ export class FixtureServer {
    * the same shape `watchlistRequest` implements, for the same reason.
    */
   readonly layouts = new Map<string, ServerLayout>();
+  /** R23 S4: answer the next N layout writes (POST/PATCH) with a 503, like a server that is down. */
+  failLayoutWrites = 0;
   private layoutSeq = 0;
 
   /**
@@ -226,6 +228,7 @@ export class FixtureServer {
     this.watchlists.clear();
     this.watchlistSeq = 0;
     this.layouts.clear();
+    this.failLayoutWrites = 0;
     this.layoutSeq = 0;
     this.streamConfigs = true;
   }
@@ -475,8 +478,28 @@ export class FixtureServer {
       const row = this.layouts.get(id);
       return row ? json(200, row) : json(404, { error: `no layout ${id}` });
     }
+    if ((method === "POST" || method === "PATCH") && this.failLayoutWrites > 0) {
+      this.failLayoutWrites -= 1;
+      return json(503, { error: "The server is not answering right now." });
+    }
+    // The backend's name rule (R23 S4): names are unique per account, case-
+    // insensitively; a plain POST updates the layout with that name, and a
+    // `createOnly` POST or a rename onto a taken name is a typed 409.
+    const taken = (name: unknown, except?: string): ServerLayout | undefined => [...this.layouts.values()]
+      .find((l) => l.id !== except && l.name.trim().toUpperCase() === String(name ?? "").trim().toUpperCase());
+    const nameTaken = (name: unknown) => json(409, {
+      code: "layout_name_taken", error: `You already have a layout named “${String(name).trim()}”. Choose another name.` });
     if (method === "POST" && !id) {
-      const row = this.layoutRow(patch);
+      const { createOnly, ...fields } = patch as Partial<ServerLayout> & { createOnly?: boolean };
+      const existing = taken(fields.name);
+      if (existing && createOnly) return nameTaken(fields.name);
+      if (existing) {
+        const next = { ...existing, ...fields, id: existing.id, updatedAt: new Date().toISOString(),
+          revision: nextRevision(existing.revision) } as ServerLayout;
+        this.layouts.set(existing.id, next);
+        return json(200, next);
+      }
+      const row = this.layoutRow(fields);
       this.layouts.set(row.id, row);
       return json(200, row);
     }
@@ -487,6 +510,7 @@ export class FixtureServer {
       // revision is a 409 carrying the current copy; every save moves it on.
       const { baseRevision, ...fields } = patch as Partial<ServerLayout> & { baseRevision?: string };
       if (baseRevision !== undefined && baseRevision !== row.revision) return staleRevision(row);
+      if (fields.name !== undefined && taken(fields.name, id)) return nameTaken(fields.name);
       const next = { ...row, ...fields, id, updatedAt: new Date().toISOString(), revision: nextRevision(row.revision) };
       this.layouts.set(id, next);
       return json(200, next);
