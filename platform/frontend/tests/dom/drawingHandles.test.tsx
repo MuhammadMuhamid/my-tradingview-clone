@@ -113,3 +113,56 @@ test("a many-point drawing has a handle per anchor while selected, and none once
   await press("Escape");
   assert.equal(await paintedHandles(0), 0, "deselected: the twelve handles go with the selection");
 });
+
+/*
+ * R22-03 — a freehand stroke (owner screenshot 01: a brush wearing dozens of
+ * rings) shows handles at its two ENDS only. Its stored samples are not
+ * simplified: selecting it, saving it and reopening it keep every one. The
+ * body still moves it whole; an end reshapes it and keeps the other end; each
+ * gesture is one undo step.
+ */
+test("a selected brush shows two end handles and keeps every stored sample", async () => {
+  const chart = await mountChart();
+  await selectTool(chart.container, "Trendline");
+  await drag(chart.plot, FROM, TO);
+  const [line] = drawingStore.get(SYMBOL) as [Drawing];
+  const [a, b] = line.points as [Drawing["points"][number], Drawing["points"][number]];
+  const count = 40;
+  // A dense arc between the trendline's two anchors: forty samples.
+  const samples = Array.from({ length: count }, (_, i) => {
+    const t = i / (count - 1);
+    return { time: Math.round(a.time + (b.time - a.time) * t), price: a.price + (b.price - a.price) * t + Math.sin(Math.PI * t) * Math.abs(b.price - a.price) * 0.3 };
+  });
+  drawingStore.set(SYMBOL, [{ ...line, tool: "brush", points: samples }]);
+  assert.equal(await paintedHandles(2), 2, "selected: two end handles, not forty rings");
+  assert.deepEqual(drawingStore.get(SYMBOL)[0]!.points, samples, "selecting changes no stored sample");
+
+  // The body moves the whole stroke, sample for sample, as one gesture. The
+  // arc's middle is at x = 300 + 220·½, y = 380 − 120·½ − 36 (its bulge).
+  await selectTool(chart.container, "Cross");
+  await drag(chart.plot, [410, 284], [410, 314]);
+  const moved = drawingStore.get(SYMBOL)[0]!.points;
+  assert.equal(moved.length, count);
+  const shift = samples[0]!.price - moved[0]!.price;
+  assert.ok(shift > 0, "dragged down: the stroke is lower");
+  assert.ok(moved.every((p, i) => Math.abs((samples[i]!.price - p.price) - shift) < Math.abs(shift) * 1e-6),
+    "a body drag translates every sample by the same amount");
+  assert.deepEqual(drawingStore.undo(SYMBOL)?.[0]?.points, samples, "the move is one undo step");
+  await advance(50);
+
+  // Grab the stroke at its end handle: the END reshapes it.
+  await drag(chart.plot, TO, [TO[0] + 60, TO[1] - 40]);
+  const reshaped = drawingStore.get(SYMBOL)[0]!;
+  assert.equal(reshaped.points.length, count, "an end drag keeps every sample");
+  assert.deepEqual(reshaped.points[0], samples[0], "the other end stays where it was");
+  assert.notDeepEqual(reshaped.points[count - 1], samples[count - 1], "the dragged end moved");
+  assert.ok(reshaped.points.slice(1, -1).some((p, i) => p.price !== samples[i + 1]!.price),
+    "the stroke reshapes as a whole, not one sample into a spike");
+  // One undo restores every sample exactly.
+  assert.deepEqual(drawingStore.undo(SYMBOL)?.[0]?.points, samples, "one undo step restores the stroke");
+  drawingStore.redo(SYMBOL);
+  assert.equal(drawingStore.get(SYMBOL)[0]!.points.length, count);
+
+  await press("Escape");
+  assert.equal(await paintedHandles(0), 0, "deselected: no handles");
+});

@@ -9,9 +9,9 @@ import { fmtPrice } from "@/lib/format";
 import { isTypingTarget } from "@/lib/shortcuts";
 import {
   DEFAULT_STYLE, EPHEMERAL_TOOLS, FIB_EXT_LEVELS, FIB_LEVELS, FILLABLE_TOOLS, NEW_TEXT_SIZE, TEXT_SIZES,
-  TEXT_TOOLS, TOOL_POINTS,
+  STROKE_TOOLS, TEXT_TOOLS, TOOL_POINTS,
   applyDrawingTemplate, currentIconGlyph, defaultDrawingTemplate, distToEllipse, distToLine, distToRay,
-  distToRect, drawingVisibleOnTimeframe, distToSegment, isCursorMode, loadDrawingTemplates, newId,
+  distToRect, drawingHandleIndices, drawingVisibleOnTimeframe, distToSegment, isCursorMode, stretchStroke, loadDrawingTemplates, newId,
   type Anchor, type Drawing, type DrawingExtend, type DrawingStyle, type DrawingTool, type Pt,
 } from "@/lib/drawings";
 import { DEFAULT_VP_RANGE_STYLE } from "@/lib/volumeProfileDrawing";
@@ -562,7 +562,8 @@ export function DrawingCanvas({
     const ordered = [...list].reverse();
     const sel = list.find((d) => d.id === selectedRef.current);
     if (sel && !sel.locked && !sel.hidden && drawingVisibleOnTimeframe(sel, interval)) {
-      for (let i = 0; i < sel.points.length; i++) {
+      // R22-03: a stroke's handles are its two ends; its body is the move handle.
+      for (const i of drawingHandleIndices(sel)) {
         const h = toPx(sel.points[i]!);
         if (Math.hypot(p.x - h.x, p.y - h.y) <= HIT_PX + 2) return { id: sel.id, handle: i };
       }
@@ -861,7 +862,10 @@ export function DrawingCanvas({
         const list = drawingsRef.current.map((d) => {
           if (d.id !== selectedRef.current) return d;
           if (drag.handle !== null) {
-            const pts = d.points.map((a, i) => (i === drag.handle ? cur : a));
+            // A stroke's end reshapes the whole stroke from where the drag began.
+            const pts = STROKE_TOOLS.has(d.tool)
+              ? stretchStroke(drag.startPoints, drag.handle, cur)
+              : d.points.map((a, i) => (i === drag.handle ? cur : a));
             return { ...d, points: pts };
           }
           const dt = cur.time - drag.startPointer.time;
@@ -2793,10 +2797,10 @@ export function drawOne(
     label(text, x, Math.min(a.y, b.y) - 8);
   }
 
-  // Anchor handles for the selected drawing.
+  // Anchor handles for the selected drawing (a stroke's: its two ends).
   if (selected) {
     ctx.setLineDash([]);
-    for (const p of q) {
+    for (const p of drawingHandleIndices(d).map((i) => q[i]!)) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, HANDLE_PX, 0, Math.PI * 2);
       // The pane's ground, not black: a handle is a coloured RING around a

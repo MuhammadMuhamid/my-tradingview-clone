@@ -516,6 +516,57 @@ export const FIB_EXT_LEVELS = [0, 0.618, 1, 1.618, 2.618, 4.236];
 export const newId = (): string =>
   globalThis.crypto?.randomUUID?.() ?? `d-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+// ── R22-03: a freehand stroke is edited as an object, not point by point ───
+
+/**
+ * Tools whose stored points are a SAMPLED STROKE (one per pointer move while
+ * the button is held), not vertices a user placed. A selected brush used to
+ * wear one handle per sample — dozens of rings along a short curve — and each
+ * of them dragged a single sample into a spike. Path and polyline keep a
+ * handle per vertex: their points were placed one click at a time.
+ */
+export const STROKE_TOOLS: ReadonlySet<DrawingTool> = new Set<DrawingTool>(["brush", "highlighter"]);
+
+/** Which of a drawing's points carry an edit handle while it is selected. */
+export function drawingHandleIndices(drawing: Pick<Drawing, "tool" | "points">): number[] {
+  const n = drawing.points.length;
+  if (!STROKE_TOOLS.has(drawing.tool) || n <= 2) return drawing.points.map((_, i) => i);
+  return [0, n - 1];
+}
+
+/**
+ * A stroke reshaped by dragging one END to `to`, with the other end fixed.
+ *
+ * Every sample is kept (same count, same order) and moved by the same rule:
+ * along an axis the stroke's two ends span widely, the stroke is stretched
+ * about the fixed end; along an axis where the ends nearly coincide (an arc's
+ * price, a vertical stroke's time) a stretch would amplify without bound, so
+ * each sample is shifted by its share of the stroke instead — the fixed end
+ * not at all, the dragged end all the way. Nothing is resampled or dropped.
+ */
+export function stretchStroke(points: readonly Anchor[], handle: number, to: Anchor): Anchor[] {
+  const n = points.length;
+  if (n < 2 || (handle !== 0 && handle !== n - 1)) {
+    return points.map((a, i) => (i === handle ? { ...to } : { ...a }));
+  }
+  const fixed = points[handle === 0 ? n - 1 : 0]!;
+  const from = points[handle]!;
+  const axis = (key: "time" | "price"): ((value: number, index: number) => number) => {
+    const values = points.map((a) => a[key]);
+    const extent = Math.max(...values) - Math.min(...values);
+    const span = from[key] - fixed[key];
+    if (extent > 0 && Math.abs(span) >= extent * 0.5) {
+      const k = (to[key] - fixed[key]) / span;
+      return (value) => fixed[key] + (value - fixed[key]) * k;
+    }
+    const delta = to[key] - from[key];
+    return (value, index) => value + delta * (handle === 0 ? (n - 1 - index) / (n - 1) : index / (n - 1));
+  };
+  const time = axis("time"), price = axis("price");
+  return points.map((a, i) => (i === handle ? { ...to }
+    : { time: Math.round(time(a.time, i)), price: price(a.price, i) }));
+}
+
 // ── geometry helpers (pixel space) ──────────────────────────────────────────
 
 export interface Pt { x: number; y: number }
