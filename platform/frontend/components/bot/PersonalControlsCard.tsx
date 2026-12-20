@@ -171,7 +171,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
               <p className="mt-1 text-xs text-ink-muted">{GLOBAL_HALT_NOTE}</p>
             </div>}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-border p-3" data-switch="pause">
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="mr-auto text-sm font-semibold text-ink">Pause new entries <span className="font-normal text-ink-muted">· exits continue</span></h3>
