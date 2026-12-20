@@ -486,7 +486,7 @@ export const obvStudy: NativeStudyDef = {
 export const adxStudy: NativeStudyDef = {
   id: "adx",
   name: "ADX / DMI",
-  aliases: ["ADX", "DMI", "directional movement", "+DI", "-DI", "average directional index"],
+  aliases: ["directional movement index", "ADX", "DMI", "directional movement", "+DI", "-DI", "average directional index"],
   category: "trend",
   overlay: false,
   description: "Wilder's directional movement: trend strength and its direction.",

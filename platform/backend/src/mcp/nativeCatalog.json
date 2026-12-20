@@ -148,6 +148,7 @@
     "id": "adx",
     "name": "ADX / DMI",
     "aliases": [
+      "directional movement index",
       "ADX",
       "DMI",
       "directional movement",
@@ -337,6 +338,7 @@
     "id": "willr",
     "name": "Williams %R",
     "aliases": [
+      "williams percent range",
       "%R",
       "williams"
     ],
@@ -378,6 +380,7 @@
     "id": "ppo",
     "name": "Percentage Price Oscillator",
     "aliases": [
+      "price oscillator",
       "PPO"
     ],
     "category": "momentum",
@@ -678,6 +681,7 @@
     "id": "pvt",
     "name": "Price Volume Trend",
     "aliases": [
+      "price-volume trend",
       "PVT"
     ],
     "category": "volume",
@@ -1088,6 +1092,7 @@
     "id": "rsi_divergence",
     "name": "RSI Divergence",
     "aliases": [
+      "rsi divergence indicator",
       "rsi divergence",
       "divergence",
       "divergence indicator",
@@ -1285,6 +1290,7 @@
     "id": "ma_cross",
     "name": "MA Cross",
     "aliases": [
+      "moving average crossover",
       "MA cross",
       "moving average cross",
       "MovingAvg Cross",
@@ -2653,5 +2659,102 @@
     "category": "trend",
     "overlay": false,
     "description": "Chande: the gap between a short and a long simple average, in percent. Above 3 the market is trending."
+  },
+  {
+    "id": "technical_ratings",
+    "name": "Technical Ratings",
+    "aliases": [
+      "technical ratings",
+      "ratings",
+      "TR",
+      "technicals",
+      "rating",
+      "technical rating"
+    ],
+    "category": "trend",
+    "overlay": false,
+    "description": "The public 26-input Technical Ratings method (15 moving averages, 11 oscillators): −1 strong sell to +1 strong buy. Describes conditions, not a recommendation."
+  },
+  {
+    "id": "pring_special_k",
+    "name": "Pring's Special K",
+    "aliases": [
+      "special k",
+      "pring special k",
+      "pring's special k",
+      "SPK"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "Pring: twelve weighted, smoothed rates of change from short to long cycles, with a twice-smoothed signal. Needs 725 bars."
+  },
+  {
+    "id": "adr_bars",
+    "name": "Advance/Decline Ratio (Bars)",
+    "aliases": [
+      "advance decline ratio bars",
+      "advance-decline ratio (bars)",
+      "A/D ratio bars",
+      "up down bars"
+    ],
+    "category": "momentum",
+    "overlay": false,
+    "description": "This symbol's up (green) bars divided by its down (red) bars over the last N bars. Above 1, more up bars. Not market breadth."
+  },
+  {
+    "id": "gaps",
+    "name": "Gaps",
+    "aliases": [
+      "gap",
+      "gaps",
+      "price gaps",
+      "gap up",
+      "gap down",
+      "window"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "Price gaps between consecutive bars, boxed until a later bar fills them. Small gaps under a share of the average bar range are ignored."
+  },
+  {
+    "id": "volume_24h",
+    "name": "24-hour Volume",
+    "aliases": [
+      "24h volume",
+      "24 hour volume",
+      "24-hour volume",
+      "rolling 24h volume",
+      "daily rolling volume"
+    ],
+    "category": "volume",
+    "overlay": false,
+    "description": "Rolling volume of the last 24 hours at every bar, from this chart's intraday bars, in the units the venue reports."
+  },
+  {
+    "id": "visible_average_price",
+    "name": "Visible Average Price",
+    "aliases": [
+      "visible average price",
+      "VAP",
+      "average price visible",
+      "visible range average"
+    ],
+    "category": "levels",
+    "overlay": true,
+    "description": "The arithmetic mean of the chosen source over the bars currently on screen; recomputed as you pan and zoom."
+  },
+  {
+    "id": "vwap_auto_anchored",
+    "name": "VWAP Auto Anchored",
+    "aliases": [
+      "vwap auto-anchored",
+      "auto anchored vwap",
+      "auto vwap",
+      "anchored vwap highest high",
+      "anchored vwap lowest low"
+    ],
+    "category": "volume",
+    "overlay": true,
+    "description": "VWAP started at the highest high, lowest low or highest-volume bar of the latest N bars. The anchor moves as new bars arrive, so it describes the current window only."
   }
 ]

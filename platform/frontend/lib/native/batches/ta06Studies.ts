@@ -452,7 +452,7 @@ export const woodiesCciStudy: NativeStudyDef = {
 export const maCrossStudy: NativeStudyDef = {
   id: "ma_cross",
   name: "MA Cross",
-  aliases: ["MA cross", "moving average cross", "MovingAvg Cross", "MovingAvg2Line Cross", "golden cross", "death cross"],
+  aliases: ["moving average crossover", "MA cross", "moving average cross", "MovingAvg Cross", "MovingAvg2Line Cross", "golden cross", "death cross"],
   category: "moving-average",
   overlay: true,
   description: "A short and a long moving average, with a mark on every bar where they cross.",

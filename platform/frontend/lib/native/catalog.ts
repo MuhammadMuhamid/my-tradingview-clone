@@ -38,6 +38,7 @@ import { TA06_STUDIES } from "./batches/ta06Studies";
 import { TA07_STUDIES } from "./batches/ta07Studies";
 import { TA08_STUDIES } from "./batches/ta08Studies";
 import { TA09_STUDIES } from "./batches/ta09Studies";
+import { R23_STUDIES } from "./batches/r23Studies";
 
 /** Every native study this build ships. */
 /**
@@ -69,6 +70,8 @@ export const NATIVE_STUDIES: readonly NativeStudyDef[] = [
   ...TA08_STUDIES,
   // TA-09: candlestick patterns (TA-Lib CDL*) and more TA-Lib/OpenAlgo references.
   ...TA09_STUDIES,
+  // R23 B1: the standard studies the Archive-4 inventory found missing.
+  ...R23_STUDIES,
 ];
 
 const BY_ID = new Map(NATIVE_STUDIES.map((def) => [def.id, def]));
