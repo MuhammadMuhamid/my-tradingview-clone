@@ -463,9 +463,10 @@ test("NAV-02: each feature says what it supports, apart from which of its source
   assert.match(chart.now, /Answers, but serves no price history: Deribit Metadata\.$/);
   assert.equal(chart.status, "Partial");
 
-  // Sources answering do not make the Screener work: it scores one exchange.
+  // The shared starter list scores one exchange; each account's own lists reach any venue the chart reads (R22-05).
   const screener = row("screener");
-  assert.equal(screener.supports, "Binance Spot pairs on one shared list (36 pairs). Other sources answering here are not used by the Screener.");
+  assert.equal(screener.supports, "Shared starter list: Binance Spot, 36 pairs. "
+    + "Your own lists can also hold stocks, ETFs, FX, metals and crypto on any venue the chart reads.");
   assert.equal(screener.now, "Binance refuses this server's location, so no pair can be scored.");
   assert.equal(screener.status, "Not here");
 

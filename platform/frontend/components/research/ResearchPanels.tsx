@@ -10,25 +10,41 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
-import { api, researchApi, type OptimizationProgress, type OptimizationRun } from "@/lib/api";
+import { api, researchApi, type OptimizationProgress, type OptimizationRun, type ResearchMarkets } from "@/lib/api";
+import { useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
 import { fmtAgo, fmtDate } from "@/lib/format";
 import type { Strategy, StressRun } from "@/lib/types";
 
 const linkCls = "text-accent underline-offset-2 hover:underline";
 
+/** "BINANCE" → "Binance"; an acronym-length id stays as it is (the rule `displayVenue` applies). */
+const venueWord = (id: string) => (id.length <= 3 ? id : id[0]! + id.slice(1).toLowerCase());
+
+/**
+ * R22-05: what a Stress run charges, from the server's own venue fee table (never a fixed figure: a
+ * Coinbase run is charged Coinbase's fee). A run started from a backtest reuses that run's fee and slippage.
+ */
+export function stressFeeSentence(markets: Pick<ResearchMarkets, "fees"> | null): string {
+  const charged = Object.values(markets?.fees ?? {}).filter((f) => f.takerPct > 0)
+    .sort((a, b) => a.venueId.localeCompare(b.venueId))
+    .map((f) => `${venueWord(f.venueId)} ${f.takerPct} %`);
+  return `Charges the market's default fee per fill${charged.length ? ` (${charged.join(", ")})` : ""} and 2 ticks of slippage; `
+    + "started from a backtest, it reuses that run's own fee and slippage. Each analysis shows the figures it ran with.";
+}
+
 export function StressPanel({ strategies }: { strategies: Strategy[] }) {
   const [runs, setRuns] = useState<StressRun[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => { api.listStressRuns().then(setRuns).catch(() => setFailed(true)); }, []);
+  const { markets } = useResearchMarketsRead();
   const name = (id: number) => strategies.find((s) => s.id === id)?.name ?? `#${id}`;
   return (
     <div className="space-y-4">
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
-          <p className="text-ink-muted">
-            Uses the defaults of Backtest (fees 0.1 % per order, slippage 2 ticks). Windows are chosen from the
-            market alone, before a strategy is named.
+          <p className="text-ink-muted" data-stress-assumptions>
+            {stressFeeSentence(markets)} Windows are chosen from the market alone, before a strategy is named.
           </p>
           <Link href="/stress" className="tvc-control inline-flex h-[34px] items-center rounded-md border border-control-border px-3 text-sm font-medium text-ink">
             Open Stress

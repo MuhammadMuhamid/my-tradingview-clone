@@ -635,7 +635,8 @@ function overviewFromItems(status: OpsStatus, items: HealthItem[]): OperationsOv
  * A source ANSWERING is the registry's fact: it replied to a request from this
  * server. Whether a FEATURE can use a market is each feature's own contract:
  * the chart reads price history from any source that declares candles; the
- * Screener scores one exchange's Spot pairs from one shared list; Alerts and
+ * Screener's shared starter list scores one exchange's Spot pairs (each account's
+ * own lists reach any venue the chart reads); Alerts and
  * Backtest/Optimize/Stress take crypto spot, U.S. stocks and ETFs, and OANDA
  * FX and metals (backend `ALERT_MARKETS_WORDS` / `BACKTEST_MARKETS_WORDS`);
  * Shariah researches exact spot listings on Binance (USDT pairs) and on every
@@ -707,8 +708,10 @@ function screenerSupport(evidence: ScannerEvidence): FeatureSupportRow {
   const names: Record<string, string> = { binance: "Binance", coinbaseexchange: "Coinbase", coinbase: "Coinbase", kraken: "Kraken" };
   const exchange = value?.exchange
     ? names[value.exchange.toLowerCase()] ?? `${value.exchange.charAt(0).toUpperCase()}${value.exchange.slice(1)}` : "One exchange";
-  const supports = `${exchange} Spot pairs on one shared list${value?.symbols ? ` (${value.symbols} pairs)` : ""}. `
-    + "Other sources answering here are not used by the Screener.";
+  // R22-05: the shared starter list is the service's own (its health counts it); since R20-02 each account's own
+  // lists (watchlists) are scored from the Platform's market path, on any venue the chart reads.
+  const supports = `Shared starter list: ${exchange} Spot${value?.symbols ? `, ${value.symbols} pairs` : ""}. `
+    + "Your own lists can also hold stocks, ETFs, FX, metals and crypto on any venue the chart reads.";
   const row = (now: string, tone: HealthTone, status: string): FeatureSupportRow =>
     ({ id: "screener", feature: "Screener", supports, now, tone, status });
   if (evidence.loading) return row("Reading the Screener's health…", "neutral", "Loading");

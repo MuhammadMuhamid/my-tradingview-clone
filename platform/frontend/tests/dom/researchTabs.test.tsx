@@ -59,7 +59,9 @@ function serve(rows: Backtest[] = []): void {
   server.routes.set("GET /api/optimizer/runs/markets", () => ({
     binance: { provider: "binance-spot", label: "Binance Spot", host: "api.binance.com", state: "reachable", sentence: null, detail: null, checkedAt: "" },
     suggestions: [], defaultMarket: null,
-    fees: { BINANCE: { venueId: "BINANCE", takerPct: 0.1, basis: "Binance Spot regular-user taker", source: "https://www.binance.com/en/fee/schedule", checked: "2026-12-15" } },
+    fees: { BINANCE: { venueId: "BINANCE", takerPct: 0.1, basis: "Binance Spot regular-user taker", source: "https://www.binance.com/en/fee/schedule", checked: "2026-12-15" },
+      COINBASE: { venueId: "COINBASE", takerPct: 0.6, basis: "Coinbase Exchange $0–10K tier taker", source: "https://help.coinbase.com/en/exchange/trading-and-funding/exchange-fees", checked: "2026-12-15" },
+      OANDA: { venueId: "OANDA", takerPct: 0, basis: "OANDA standard account: no commission", source: "https://www.oanda.com/", checked: "2026-12-16" } },
   }));
   server.routes.set("POST /api/optimizer/runs/preview", () => ({
     commissionPct: 0.1,
@@ -92,6 +94,11 @@ test("Research has five task tabs, each with its purpose, and Backtest shows its
   assert.match(text(), /Test in the worst market periods/);
   assert.equal(screen.getByRole("link", { name: "Open Stress" }).getAttribute("href"), "/stress", "/stress keeps working");
   assert.match(window.location.search, /tab=stress/, "the open tab is in the address");
+  // R22-05: the fee is each venue's own default from the server (Coinbase 0.6 %), or the source run's — never a fixed 0.1 %.
+  const assumptions = assertPresent(document.querySelector("[data-stress-assumptions]"), "the Stress assumptions line").textContent ?? "";
+  assert.match(assumptions, /default fee per fill \(Binance 0\.1 %, Coinbase 0\.6 %\) and 2 ticks of slippage/);
+  assert.match(assumptions, /started from a backtest, it reuses that run's own fee and slippage/);
+  assert.doesNotMatch(assumptions, /fees 0\.1 % per order|Oanda 0/);
 });
 
 test("Optimize states the exact count and the plan before running, with the caution in plain words", async () => {
