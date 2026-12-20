@@ -70,6 +70,11 @@ export interface PaneLegendProps {
   ohlcVisible: boolean;
   /** The window for this pane is being replaced right now. */
   loading: boolean;
+  /**
+   * R22-01: the interval being loaded while `interval` — the bars still drawn —
+   * is another one of the same instrument (D→5m). Null when nothing is pending.
+   */
+  pendingInterval?: Resolution | null;
   /** How many bars this pane holds — a readout, not a trading fact. */
   bars: number;
   /**
@@ -339,7 +344,12 @@ export function PaneLegend(props: PaneLegendProps) {
             {fmtPrice(props.lastClose)}
           </span>
         )}
-        {!dense && props.loading && (
+        {props.pendingInterval ? (
+          <span data-legend-pending={props.pendingInterval} className="shrink-0 text-[11px] text-ink-faint"
+            title={`Showing ${props.bars.toLocaleString()} ${interval} bars until ${props.pendingInterval} arrives`}>
+            loading {props.pendingInterval}…
+          </span>
+        ) : !dense && props.loading && (
           <span className="text-[11px] text-ink-faint"
             title={`${props.bars.toLocaleString()} bars loaded`}>
             loading…

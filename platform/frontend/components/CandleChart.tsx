@@ -1919,7 +1919,7 @@ export function CandleChart({
         timeFormatter: crosshairTimeFormatter({
           twentyFourHour: settings.timeFormat24h, timeZone: settings.timeZone,
           dateFormat: settings.dateFormat, dayOfWeek: settings.dayOfWeekOnLabels,
-          intervalMs: crosshairIntervalMs(interval),
+          intervalMs: crosshairIntervalMs(heldInterval),
         }),
         // TVP8: the reference offers five, and a reader who writes dates
         // day-first should not have to read an axis that writes them
@@ -1936,7 +1936,7 @@ export function CandleChart({
     settings.watermark, settings.watermarkMode, settings.watermarkColor, replaying,
     settings.scaleTextColor, settings.scaleLineColor, settings.dayOfWeekOnLabels,
     settings.noOverlappingLabels,
-    settings.dateFormat, settings.timeZone, symbol, chartReady, interval,
+    settings.dateFormat, settings.timeZone, symbol, chartReady, heldInterval,
     /*
      * TVP8 round two: and on a theme change.
      *
@@ -4430,7 +4430,7 @@ export function CandleChart({
    * consults a clock.
    */
   const window_: LoadedWindow | null = useMemo(
-    () => loadedWindow(candles, resolutionMs(interval)), [candles, interval]);
+    () => loadedWindow(candles, resolutionMs(heldInterval)), [candles, heldInterval]);
   /*
    * All nine, every time — the ones this pane cannot fill come back
    * `enabled: false` and are rendered disabled rather than dropped, so the row
@@ -4880,7 +4880,7 @@ export function CandleChart({
               chart={chartRef.current}
               series={seriesRef.current}
               candles={candles}
-              interval={interval}
+              interval={heldInterval}
               tool={drawingTool}
               onToolDone={onDrawingToolDone ?? (() => {})}
               drawings={drawings}
@@ -5013,7 +5013,7 @@ export function CandleChart({
                     : settings.statusTitle === "description" ? displayDescription(symbol)
                       : displayName(symbol)
                 }</span>
-                <span className="text-[16px] text-ink">· {interval} ·</span>
+                <span className="text-[16px] text-ink">· {heldInterval} ·</span>
               </>
             )}
             {/*
@@ -5049,7 +5049,7 @@ export function CandleChart({
                 </span>
                 <span className="hidden lg:inline">
                   from <span className="text-ink">
-                    {fmtChartBarTime(legend.brick.sourceOpenTime, resolutionMs(interval), settings.timeZone)}
+                    {fmtChartBarTime(legend.brick.sourceOpenTime, resolutionMs(heldInterval), settings.timeZone)}
                   </span> {chartTimeZoneLabel(settings.timeZone)}
                 </span>
               </>
@@ -5543,7 +5543,7 @@ export function CandleChart({
                 dateFormat={settings.dateFormat}
                 timeFormat24h={settings.timeFormat24h}
                 timeZone={settings.timeZone}
-                intervalMs={crosshairIntervalMs(interval)}
+                intervalMs={crosshairIntervalMs(heldInterval)}
                 backgroundColor={canvas.ground}
                 backgroundColor2={settings.backgroundColor2}
                 backgroundGradient={settings.backgroundGradient}
@@ -5651,8 +5651,8 @@ export function CandleChart({
                 onClick={() => enabled ? applyRangeShortcut(shortcut.id) : showAllHistory(shortcut.id)}
                 aria-pressed={activeRange === shortcut.id}
                 title={enabled
-                  ? `${shortcut.hint} — the visible range only; the timeframe stays ${interval}`
-                  : `${shortcut.hint} — shows all the ${interval} history this pane has loaded`}
+                  ? `${shortcut.hint} — the visible range only; the timeframe stays ${heldInterval}`
+                  : `${shortcut.hint} — shows all the ${heldInterval} history this pane has loaded`}
                 /* R1c-07/R1c-19: pitch = label + 14, and the 18px line box
                    the toolbar's own chips use — ours inked a pixel high. */
                 className={`tvc-control flex h-[28px] items-center px-[7px] text-[13px] leading-[18px] text-ink ${
