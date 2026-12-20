@@ -222,7 +222,7 @@ test("two runs on the queue's pool overlap in time (real threads, not interleave
   assert.ok(pairMs < soloMs * 1.8, `two runs took ${pairMs.toFixed(0)}ms, one took ${soloMs.toFixed(0)}ms`);
 });
 
-test("a cancel terminates the running thread at once and frees its slot", async () => {
+test("a cancel terminates the running thread at once and frees its slot", async (t) => {
   const controller = new AbortController();
   const started = performance.now();
   const run = runNativeInWorker(HEAVY, controller.signal);
@@ -234,9 +234,11 @@ test("a cancel terminates the running thread at once and frees its slot", async 
   assert.ok(tookMs < inThreadMs, `stopped after ${tookMs.toFixed(0)}ms, a full run takes about ${inThreadMs.toFixed(0)}ms`);
   // R22: by design (CMP-02) the slot is released when the terminated thread has EXITED, not when the
   // caller's promise settles; under machine load that exit lands a few ms later. Bounded wait, same contract.
-  const freeBy = performance.now() + 2_000;
+  const rejectedAt = performance.now();
+  const freeBy = rejectedAt + 2_000;
   while (backtestPoolState().running !== 0 && performance.now() < freeBy) await new Promise((r) => setTimeout(r, 10));
   assert.equal(backtestPoolState().running, 0, "the slot is free again (within 2 s of the cancel)");
+  t.diagnostic(`slot freed ${(performance.now() - rejectedAt).toFixed(0)} ms after the caller's rejection (thread exit)`);
 });
 
 test("a cancel that arrives while the thread is still starting answers at once and never takes the process down", async () => {
