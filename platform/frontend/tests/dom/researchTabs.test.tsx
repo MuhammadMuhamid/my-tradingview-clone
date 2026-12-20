@@ -449,7 +449,7 @@ test("ACCT-A: an ordinary account has the same Research as the owner account: fi
   assertPresent(screen.queryByText("Advanced research recipes"), "the recipes are offered");
   assertPresent(screen.queryByRole("table", { name: "Tested settings, ranked" }), "the run opens");
   assertPresent(screen.queryByRole("link", { name: "Open" }), "a link into the account's own setting's backtest page");
-  assertPresent(screen.queryByText("Searches (Find better settings)"), "the account's own searches are listed");
+  assertPresent(screen.queryByText("Your searches"), "the account's own searches are listed");
 });
 
 test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queues a run", async () => {
@@ -523,7 +523,7 @@ test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon 
   await mount();
   await new Promise((r) => setTimeout(r, 350));
   await settle(4);
-  assert.match(text(), /No search yet\. Start one with Find better settings\./);
+  assert.match(text(), /No search yet\. Start one above\./);
   fireEvent.click(screen.getByRole("button", { name: /^Test \d+ settings?$/ }));
   await settle(6);
   assert.doesNotMatch(text(), /No search yet/, "the list still says there is no search while one runs above it");

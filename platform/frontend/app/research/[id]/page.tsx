@@ -13,7 +13,7 @@ import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
 import { api } from "@/lib/api";
-import { olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
+import { failureLineage, olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
 import { fmtDate, UTC_DATE_NOTE } from "@/lib/format";
@@ -219,7 +219,7 @@ function BacktestDetailView() {
 
       {bt.status !== "done" ? (
         <>
-          {bt.status === "error" ? <FailedRun raw={bt.error} id={bt.id} ending={jobEnding(bt)} /> : (
+          {bt.status === "error" ? <FailedRun raw={bt.error} id={bt.id} ending={jobEnding(bt)} lineage={failureLineage(bt, bt.error)} /> : (
             <Card><div role="status" className="space-y-2 px-4 py-10 text-center text-ink-faint">
               <p>{bt.cancelRequested ? "Cancelling — the run stops at its next step and saves nothing."
                 : bt.status === "queued" ? "Backtest is waiting to start…" : "Backtest is still running…"}</p>
@@ -364,8 +364,10 @@ function BacktestDetailView() {
  * backfill: empty_series`. The engine's words are kept, verbatim and one
  * click away, but the card leads with what happened and what to change.
  */
-function FailedRun({ raw, id, ending = null }: {
+function FailedRun({ raw, id, ending = null, lineage = null }: {
   raw: string | null; id: string;
+  /** R23 D4: why the message names other bars than the run's (`failureLineage`). */
+  lineage?: string | null;
   /** X-11: interrupted or cancelled — said as such, not as an engine failure. */
   ending?: { headline: string; action: string } | null;
 }) {
@@ -374,6 +376,7 @@ function FailedRun({ raw, id, ending = null }: {
     <Card>
       <div role="alert" className="space-y-2 px-4 py-6">
         <p className="font-medium text-down">{ending ? copy.headline : `This backtest did not finish. ${copy.headline}`}</p>
+        {lineage && <p data-failure-lineage className="text-sm text-ink-muted">{lineage}</p>}
         <p className="text-sm text-ink-muted">
           {copy.action}{" "}
           <Link href={`/research?from=${encodeURIComponent(id)}`}

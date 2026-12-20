@@ -615,7 +615,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="Find better settings" />
+        <CardHeader title="New search" />
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Strategy">

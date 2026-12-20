@@ -84,10 +84,10 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
     : strategies.find((s) => s.id === r.strategyId)?.name ?? `#${r.strategyId}`;
   return (
     <Card>
-      <CardHeader title="Searches (Find better settings)" />
+      <CardHeader title="Your searches" />
       {failed ? <Empty>The searches could not be loaded, so this is not a statement that you have none.</Empty>
         : !runs ? <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading…</div>
-        : runs.length === 0 ? <Empty>No search yet. Start one with Find better settings.</Empty> : (
+        : runs.length === 0 ? <Empty>No search yet. Start one above.</Empty> : (
           <ul className="divide-y divide-border/50 text-sm">
             {runs.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
