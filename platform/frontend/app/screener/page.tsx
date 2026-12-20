@@ -8,7 +8,7 @@ import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
 import { COLUMNS, COLUMN_SET_LABELS } from "@/lib/scanner/columns";
-import { api, MINE_LIMITS } from "@/lib/scanner/api";
+import { api, isWarming, MINE_LIMITS } from "@/lib/scanner/api";
 import { fmtAge } from "@/lib/scanner/format";
 import { freshnessOf, isCurrent } from "@/lib/scanner/freshness";
 import {
@@ -102,6 +102,7 @@ export default function ScannerPage() {
   const operator = useIsOperator();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [warming, setWarming] = useState<{ seconds: number; retryMs: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [showFilters, setShowFilters] = useState(false);
@@ -144,12 +145,26 @@ export default function ScannerPage() {
 
   const load = useCallback(async () => {
     try {
-      setSnapshot(await api.screener());
+      const body = await api.screener();
+      if (isWarming(body)) {
+        // R22: the service is building its first table after a restart — say so, and ask again soon.
+        setWarming({ seconds: Math.max(0, Math.round((body.warming.now - body.warming.since) / 1000)),
+          retryMs: Math.min(Math.max(body.warming.retry_after_ms, 1_000), 10_000) });
+        setError(null);
+        return;
+      }
+      setWarming(null);
+      setSnapshot(body);
       setError(null);
     } catch (nextError) {
       setError(message(nextError));
     }
   }, []);
+  useEffect(() => {
+    if (!warming) return;
+    const id = window.setTimeout(() => void load(), warming.retryMs);
+    return () => window.clearTimeout(id);
+  }, [warming, load]);
 
   /*
    * R20-02: what the table shows. On an own list: the shared snapshot's
@@ -957,7 +972,9 @@ export default function ScannerPage() {
             <div className="text-center">
               <p data-screener-wait>{!onStarter
                 ? mineError ? "Your list could not be scored." : ownList ? "Loading the Screener…" : `Scoring ${listName}… ${scoringSeconds} s`
-                : error ? "Screener service unavailable." : "Loading the Screener…"}</p>
+                : error ? "Screener service unavailable." : warming
+                  ? `Preparing the shared table after a restart (${warming.seconds} s so far). This page updates by itself.`
+                  : "Loading the Screener…"}</p>
               {!onStarter && mineError && <button className="scanner-control mt-3" disabled={mineStartedAt !== null}
                 onClick={() => void loadMine(true)}>Try again</button>}
               {(onStarter || ownList) && error && <button className="scanner-control mt-3" onClick={() => void load()}>Retry</button>}

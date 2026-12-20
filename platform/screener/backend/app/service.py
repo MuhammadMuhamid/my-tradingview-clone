@@ -244,6 +244,14 @@ class FrameCache:
         )
 
 
+class SnapshotWarming(Exception):
+    """R22: no shared snapshot exists yet and its first build is running; carries when it started."""
+
+    def __init__(self, since_ms: int) -> None:
+        super().__init__("the shared table is being prepared")
+        self.since_ms = since_ms
+
+
 class ScreenerService:
     def __init__(
         self,
@@ -271,6 +279,7 @@ class ScreenerService:
         self._calibrating: set[str] = set()
         self._snapshot: dict | None = None
         self._snapshot_lock = threading.RLock()
+        self._first_build_since_ms: int | None = None  # R22: set while the FIRST snapshot is being built
         self._snapshot_stale = False
         self._rebuilding = False
         self._snapshot_gen = 0
@@ -398,7 +407,7 @@ class ScreenerService:
         return (f"{summary['failing']} of {summary['total']} series failing on their latest read"
                 f" ({reasons}); their rows show last valid data, marked stale")
 
-    def serve_snapshot(self, force: bool = False) -> dict:
+    def serve_snapshot(self, force: bool = False, wait: bool = True) -> dict:
         """The cached snapshot with freshness evaluated NOW, plus the live refresh state.
 
         The snapshot is rebuilt only when bars advance and readers are served
@@ -409,7 +418,7 @@ class ScreenerService:
         carries the same refresh state /api/health reports, so the page and
         Operations never quote different refreshes.
         """
-        snap = self.snapshot(force)
+        snap = self.snapshot(force, wait=wait)
         at = now_ms()
         rows = []
         current = stale = 0
@@ -695,7 +704,7 @@ class ScreenerService:
     def rows(self) -> list[ScreenerRow]:
         return [self.build_row(s) for s in self.config.doc["symbols"]]
 
-    def snapshot(self, force: bool = False) -> dict:
+    def snapshot(self, force: bool = False, wait: bool = True) -> dict:
         """The cached snapshot, rebuilt on refresh rather than per request.
 
         Building it means the canonical indicators plus a three-timeframe strategy pass
@@ -707,12 +716,23 @@ class ScreenerService:
             if self._snapshot_stale:
                 self._rebuild_in_background()
             return current  # never wait behind a rebuild
+        # R22: a reader that must not queue behind the FIRST build (GET /api/screener) is told so at once.
+        since = self._first_build_since_ms
+        if not wait and not force and current is None and since is not None:
+            raise SnapshotWarming(since)
         with self._snapshot_lock:
             if not force and self._snapshot is not None:
                 return self._snapshot
             self._snapshot_stale = False
             gen = self._snapshot_gen
-            built = self._build_snapshot()
+            first = self._snapshot is None
+            if first:
+                self._first_build_since_ms = now_ms()
+            try:
+                built = self._build_snapshot()
+            finally:
+                if first:
+                    self._first_build_since_ms = None
             if gen == self._snapshot_gen:  # not invalidated while building
                 self._snapshot = built
             return built
@@ -738,6 +758,8 @@ class ScreenerService:
             except Exception:  # the first read builds it instead, as before
                 log.exception("startup snapshot build failed")
 
+        # Marked before the thread runs, so no reader slips into waiting behind it.
+        self._first_build_since_ms = now_ms()
         thread = threading.Thread(target=work, name="screener-snapshot-warm", daemon=True)
         thread.start()
         return thread

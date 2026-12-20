@@ -270,3 +270,41 @@ def test_the_scheduled_app_starts_the_warm_up():
     from app import api
     src = inspect.getsource(api.create_app)
     assert "svc.warm_snapshot()" in src.split("svc.start_scheduler()")[1].split("yield")[0]
+
+
+def test_a_read_during_the_startup_build_is_answered_at_once_as_warming(tmp_path, monkeypatch, isolated_config):
+    """R22 owner check: opening the Screener while the startup snapshot is still building."""
+    svc = _service(tmp_path, monkeypatch, isolated_config)
+    app = create_app(service=svc, schedule=False)
+    _slow(svc, 2.0, monkeypatch)
+
+    async def run() -> tuple[dict, float, dict]:
+        await svc.startup()
+        thread = svc.warm_snapshot()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
+            t0 = time.perf_counter()
+            during = (await c.get("/api/screener")).json()
+            waited = time.perf_counter() - t0
+            await asyncio.to_thread(thread.join, 10)
+            after = (await c.get("/api/screener")).json()
+        return during, waited, after
+
+    during, waited, after = asyncio.run(run())
+    assert waited < 0.5, f"the reader queued behind the build for {waited:.2f}s"
+    assert set(during) == {"warming"} and during["warming"]["since"] <= during["warming"]["now"]
+    assert during["warming"]["retry_after_ms"] > 0
+    assert "warming" not in after and len(after["rows"]) == len(SYMBOLS), "the next read gets the table"
+
+
+def test_once_a_table_exists_a_rebuild_never_answers_warming(tmp_path, monkeypatch, isolated_config):
+    svc = _service(tmp_path, monkeypatch, isolated_config)
+
+    async def run() -> dict:
+        await svc.startup()
+        await asyncio.to_thread(svc.snapshot)
+        svc._snapshot_stale = True
+        _slow(svc, 1.0, monkeypatch)
+        return await asyncio.to_thread(svc.serve_snapshot, False, False)  # rebuild starts in background
+
+    served = asyncio.run(run())
+    assert "rows" in served and "warming" not in served
