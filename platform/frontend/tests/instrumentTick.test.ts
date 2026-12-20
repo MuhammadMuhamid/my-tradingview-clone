@@ -80,3 +80,12 @@ test("tiny prices keep significant digits without a tick; deltas follow the pric
   assert.equal(fmtPriceDelta(0.07, 59.99, true, 2), "+0.07");
   assert.equal(fmtPriceDelta(-0.07, 59.99), "−0.0700", "without digits: the old magnitude rule");
 });
+
+test("R23 G1: the page tick store reads the catalogue with refusal=body, and a refusal body resolves to no tick", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../lib/instrumentTick.ts", import.meta.url), "utf8");
+  assert.match(src, /instrument: \(id\) => api\.instrumentCatalogRow\(id\)/);
+  const apiSrc = readFileSync(new URL("../lib/api.ts", import.meta.url), "utf8");
+  assert.match(apiSrc, /\/api\/market\/v1\/instrument\/\$\{encodeURIComponent\(instrument\)\}\?refusal=body/);
+  assert.equal(tickFromInstrument({ unavailable: { kind: "restricted_location", reason: "Binance is not available from this location" } }), null);
+});

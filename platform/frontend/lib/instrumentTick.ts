@@ -86,7 +86,8 @@ export function createTickStore(sources: TickSources): TickStore {
 
 const store = createTickStore({
   listSymbols: () => api.listSymbols(),
-  instrument: (id) => api.instrumentProvider(id),
+  // R23 G1: a refused venue (Binance from this host) answers 200 {unavailable}: no tick, magnitude rule, no console error.
+  instrument: (id) => api.instrumentCatalogRow(id),
 });
 
 /** The page-wide store (exported for tests and non-React callers). */

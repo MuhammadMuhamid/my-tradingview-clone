@@ -168,6 +168,10 @@ test("a location refusal from Coinbase is typed and reaches the candles route as
   const instrument = await app.inject({ method: "GET", url: `/api/market/v1/instrument/${encodeURIComponent(GOL)}` });
   assert.equal(instrument.statusCode, 422);
   assert.equal(instrument.json().unavailable.kind, "restricted_location");
+  // R23 G1: a display-only caller opts in to the same typed refusal as a 200 (no red network error).
+  const asBody = await app.inject({ method: "GET", url: `/api/market/v1/instrument/${encodeURIComponent(GOL)}?refusal=body` });
+  assert.equal(asBody.statusCode, 200);
+  assert.deepEqual(asBody.json(), { unavailable: instrument.json().unavailable });
   await app.close();
 });
 
