@@ -67,7 +67,11 @@ test("Journal provides bounded filters, period summaries, provenance, and Timeli
 
 test("Journal layout adapts without making the page a wide desktop table", () => {
   assert.match(page, /grid-cols-1/);
-  assert.match(page, /sm:grid-cols-4 lg:grid-cols-8/);
+  // R24 F (intentional): one dense row per record — named columns from lg up (JournalHead), the
+  // same cells wrapping with their labels below it — instead of a card of eight metric tiles per row.
+  assert.match(page, /const JOURNAL_COLUMNS = "lg:grid lg:grid-cols-\[/);
+  assert.match(page, /function JournalHead\(\)/);
+  assert.match(page, /lg:sr-only/, "the per-cell labels give way to the column header on desktop");
   assert.match(page, /sm:grid-cols-2/);
   assert.doesNotMatch(page, /<table/);
   assert.match(page, /min-h-11/);

@@ -54,20 +54,37 @@ export function useResearchTab(
   return [tab, choose];
 }
 
+/**
+ * R24 F: the strip alone, for the page header's `tabs` slot (it sits on the
+ * header's hairline). `ResearchTabs` keeps the strip-with-purpose shape.
+ */
+export function ResearchTabStrip({ value, onChange, className = "" }: {
+  value: ResearchTab; onChange: (t: ResearchTab) => void; className?: string;
+}) {
+  return (
+    <div role="tablist" aria-label="Research tasks" className={`flex flex-wrap gap-0.5 ${className}`}>
+      {RESEARCH_TABS.map((t) => (
+        <button key={t} type="button" role="tab" id={`research-tab-${t}`}
+          aria-selected={value === t} aria-pressed={value === t} aria-controls={`research-panel-${t}`}
+          onClick={() => onChange(t)}
+          className="tvc-control mb-1 flex h-[32px] items-center whitespace-nowrap px-3 text-[14px] text-ink">
+          {TAB_LABEL[t]}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The open task's one-sentence purpose, under the header. */
+export function ResearchTabPurpose({ value }: { value: ResearchTab }) {
+  return <p data-tab-purpose className="text-[13px] text-ink-muted">{TAB_PURPOSE[value]}</p>;
+}
+
 export function ResearchTabs({ value, onChange }: { value: ResearchTab; onChange: (t: ResearchTab) => void }) {
   return (
     <div>
-      <div role="tablist" aria-label="Research tasks" className="flex flex-wrap gap-0.5 border-b border-border">
-        {RESEARCH_TABS.map((t) => (
-          <button key={t} type="button" role="tab" id={`research-tab-${t}`}
-            aria-selected={value === t} aria-pressed={value === t} aria-controls={`research-panel-${t}`}
-            onClick={() => onChange(t)}
-            className="tvc-control flex h-[34px] items-center whitespace-nowrap px-3 text-[14px] text-ink">
-            {TAB_LABEL[t]}
-          </button>
-        ))}
-      </div>
-      <p data-tab-purpose className="mt-2 text-sm text-ink-muted">{TAB_PURPOSE[value]}</p>
+      <ResearchTabStrip value={value} onChange={onChange} className="border-b border-border" />
+      <div className="mt-2"><ResearchTabPurpose value={value} /></div>
     </div>
   );
 }

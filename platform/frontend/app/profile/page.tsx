@@ -9,12 +9,11 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { INSTALLATION_CONTROLS_COPY, OWNER_UNDELETABLE_COPY } from "@/lib/accountCopy";
 import { forgetAccountStorage, isInstallationOwner, refreshSession, signOut, useSession } from "@/lib/session";
-import { PRODUCT_NAME } from "@/lib/navigation";
-import { Avatar, GithubMark, GoogleMark, ProductMark } from "@/components/AuthShell";
+import { Avatar, GithubMark, GoogleMark } from "@/components/AuthShell";
 import {
   EmailVerificationCard, LoginHistoryCard, TwoFactorCard, sendAccountRequest as send,
 } from "@/components/AccountSecurity";
-import { Button, Card as Panel, CardHeader, PageHeader, TextInput } from "@/components/ui";
+import { Button, Card as Panel, CardHeader, PageHeader, PageShell, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { ConnectedApps } from "./ConnectedApps";
 
@@ -66,12 +65,13 @@ export default function ProfilePage() {
 
   useEffect(() => { if (user) setName(user.displayName); }, [user?.id, user?.displayName]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!session) return <div className="ts-app min-h-screen bg-surface" />;
+  if (!session) return <PageShell width="narrow"><PageHeader title="Profile" /></PageShell>;
   if (!user) {
     return (
-      <div className="ts-app flex min-h-screen items-center justify-center bg-surface text-ink-muted">
+      <PageShell width="narrow">
+        <PageHeader title="Profile" />
         <Link href="/login?next=/profile" className="text-accent hover:underline">Sign in to see your profile</Link>
-      </div>
+      </PageShell>
     );
   }
 
@@ -135,46 +135,35 @@ export default function ProfilePage() {
   const since = new Date(user.createdAt).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" });
 
   return (
-    <div className="ts-app min-h-screen shrink-0 bg-surface text-ink">
-      <header className="flex h-12 items-center gap-3 border-b border-border px-4">
-        <Link href="/chart" className="flex items-center gap-2" aria-label={`${PRODUCT_NAME} chart`}>
-          <ProductMark size={22} />
-          <span className="text-[15px] font-semibold">{PRODUCT_NAME}</span>
-        </Link>
-        <span className="flex-1" />
-        <Link href="/chart" className="flex items-center rounded-md px-3 py-1.5 text-[13px] text-ink-muted hover:bg-state-hover hover:text-ink">
-          Back to chart
-        </Link>
-      </header>
+    /*
+     * R24 F: Profile lives in the workstation frame like every other page — the
+     * rail, the account cell and the header band — instead of a separate
+     * website-style page with its own logo bar and "Back to chart". Its four
+     * sections are the page's own tab strip; Sign out is the header action.
+     */
+    <PageShell width="narrow">
+      <PageHeader
+        title="Profile"
+        leading={<Avatar name={user.displayName} url={user.avatarUrl} size={40} />}
+        description={<>{user.displayName}{user.email ? ` · ${user.email}` : ""}</>}
+        actions={<Button variant="ghost" className="text-down hover:bg-down/10" onClick={() => void signOut()}>Sign out</Button>}
+        tabs={
+      <nav className="no-scrollbar flex gap-0.5 overflow-x-auto" aria-label="Profile sections">
+        {SECTIONS.map((s) => (
+          <button key={s.id} type="button" onClick={() => setSection(s.id)}
+            aria-current={section === s.id ? "page" : undefined}
+            aria-pressed={section === s.id}
+            className={`tvc-control mb-1 flex h-[32px] shrink-0 items-center whitespace-nowrap px-3 text-[14px] ${
+              section === s.id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"
+            }`}>
+            {s.label}
+          </button>
+        ))}
+      </nav>
+        }
+      />
 
-      <div className="ts-app mx-auto flex max-w-[1000px] flex-col gap-6 px-4 py-8 md:flex-row">
-        <aside className="md:w-[240px] md:shrink-0">
-          <div className="flex items-center gap-3 px-2">
-            <Avatar name={user.displayName} url={user.avatarUrl} size={48} />
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-semibold">{user.displayName}</div>
-              <div className="truncate text-[12px] text-ink-faint">{user.email ?? ""}</div>
-            </div>
-          </div>
-          <nav className="mt-5 flex gap-1 overflow-x-auto md:flex-col" aria-label="Profile sections">
-            {SECTIONS.map((s) => (
-              <button key={s.id} type="button" onClick={() => setSection(s.id)}
-                aria-current={section === s.id ? "page" : undefined}
-                className={`shrink-0 rounded-md px-3 py-2 text-left text-[14px] ${
-                  section === s.id ? "bg-surface-2 font-medium text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"
-                }`}>
-                {s.label}
-              </button>
-            ))}
-            <button type="button" onClick={() => void signOut()}
-              className="shrink-0 rounded-md px-3 py-2 text-left text-[14px] text-down hover:bg-state-hover md:mt-3">
-              Sign out
-            </button>
-          </nav>
-        </aside>
-
-        <main className="min-w-0 flex-1 space-y-5">
-          <PageHeader title="Profile" />
+      <div className="min-w-0 space-y-4">
           {section === "profile" && (
             <Card title="Public profile">
               <div className="flex items-center gap-4">
@@ -361,8 +350,7 @@ export default function ProfilePage() {
               )}
             </Card>
           )}
-        </main>
       </div>
-    </div>
+    </PageShell>
   );
 }

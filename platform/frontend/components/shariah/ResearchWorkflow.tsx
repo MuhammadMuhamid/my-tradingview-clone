@@ -13,7 +13,7 @@
  * is published until that account approves it here (OWNER17:ACCT-B).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Button, Card, CardHeader, Checkbox, Empty, Notice, Select, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput } from "@/components/ui";
 import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import type { SymbolSearchResult } from "@/lib/api";
@@ -512,12 +512,15 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               )}
             </div>
             {venue.supported ? (
+              /* R24 F: the identity rule is reference, not a step — one click away. */
+              <Disclosure summary="How listings are identified and researched">
               <p className="text-xs text-ink-muted">
                 {venue.classLabel ?? "Crypto assets (spot)"}: each decision is recorded for one exact listing (for example
                 {listingMarket ? ` SOL/USD on ${venue.label}` : " BTC/USDT on Binance Spot"}), identified by its asset number, never by its ticker alone.
                 {listingMarket ? " An asset's pairs on this market (SOL/USD, SOL/EUR, …) are researched once, together, as one research subject; each pair gets its decision only when you approve it, and you can reject any one. A decision never applies to the same coin on another market." : ""} Other
                 markets in the list explain why they are not available yet. The screening policy is {catalog?.policyVersion ?? "TS_SHARIAH_V1"}.
               </p>
+              </Disclosure>
             ) : (
               <Notice tone="info" role="status">
                 <span className="block font-medium text-ink">{venue.label}{venue.classLabel ? ` · ${venue.classLabel}` : ""}</span>
@@ -551,15 +554,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             </>)}
 
             {venue.supported && assets.length > 0 && (<>
-              <div role="group" aria-label="Quick selectors" className="flex flex-wrap gap-1">
-                {SHARIAH_QUICK_FILTERS.map((f) => (
-                  <span key={f.value} data-help={f.help}>
-                    <Button pressed={filter === f.value} onClick={() => setFilter(f.value)}
-                      className="h-7 px-2 text-xs">
-                      {f.label} {counts[f.value]}
-                    </Button>
-                  </span>
-                ))}
+              <div>
+                <Segmented label="Quick selectors" value={filter} onChange={setFilter}
+                  options={SHARIAH_QUICK_FILTERS.map((f) => ({ value: f.value, help: f.help, label: <>{f.label} {counts[f.value]}</> }))} />
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <span className="w-56">
@@ -1122,11 +1119,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               hand); every published decision, however it was made, is in that asset&apos;s Published decision
               history under Screened assets.
             </p>
-            <div className="flex flex-wrap gap-1" role="group" aria-label="History scope">
-              <Button pressed={!historyAll} className="h-7 px-2 text-xs" onClick={() => setHistoryAll(false)}>
-                {activeBatchId ? `This batch (${activeBatchId})` : "This batch"}
-              </Button>
-              <Button pressed={historyAll} className="h-7 px-2 text-xs" onClick={() => setHistoryAll(true)}>All batches</Button>
+            <div>
+              <Segmented label="History scope" value={historyAll ? "all" : "batch"} onChange={(v) => setHistoryAll(v === "all")}
+                options={[{ value: "batch", label: activeBatchId ? `This batch (${activeBatchId})` : "This batch" },
+                  { value: "all", label: "All batches" }]} />
             </div>
             {historyError && <Notice tone="error" role="alert">The decision history could not be read. {historyError}</Notice>}
             {decisions && decisions.length === 0 && !historyError && (

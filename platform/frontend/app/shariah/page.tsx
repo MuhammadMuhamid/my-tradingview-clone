@@ -10,7 +10,7 @@ import {
   type ShariahImportPreview, type ShariahImportPreviewResult, type ShariahMode, type ShariahModeChange, type ShariahModeState, type ShariahSnapshotMeta, type ShariahSyncLevel, type ShariahUniverse, type ShariahUniverseFilter,
 } from "@/lib/shariah";
 import {
-  Button, Card, CardHeader, Dropdown, Empty, Field, Notice, PageShell, Select,
+  Button, Card, CardHeader, Chip, Disclosure, Dropdown, Empty, Field, Notice, PageShell, Select,
   TextInput, Textarea, PageHeader,
 } from "@/components/ui";
 import { fmtUtcStamp } from "@/lib/format";
@@ -150,7 +150,7 @@ function BotFloorPanel({ state, unreadable }: {
   const style = SYNC_STYLE[view.level];
   if (!state && unreadable) {
     return (
-      <div role="alert" className={`mb-3 rounded-md border px-3 py-2 text-xs ${SYNC_STYLE.unknown.box}`}>
+      <div role="alert" className={`rounded-md border px-3 py-2 text-xs ${SYNC_STYLE.unknown.box}`}>
         <span className="block font-semibold">Bot floor: could not be read</span>
         <span className="mt-0.5 block leading-snug opacity-90">
           This Platform could not read the enforcement state, so it cannot tell you whether the
@@ -162,7 +162,7 @@ function BotFloorPanel({ state, unreadable }: {
   return (
     <div
       role={view.level === "drift" ? "alert" : "status"}
-      className={`mb-3 flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs ${style.box}`}
+      className={`flex items-start gap-2.5 rounded-md border px-3 py-2 text-xs ${style.box}`}
     >
       <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
         strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"
@@ -438,72 +438,67 @@ export default function ShariahPage() {
 
   return (
     <PageShell>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <PageHeader
-            title="Shariah"
-            description={canManage
-              ? `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · every classification is published deliberately by you, for your account. Nothing here is decided automatically.`
-              : `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · Screening decisions are published deliberately; nothing here is decided automatically.`}
-          />
-          <p className="mt-2 max-w-3xl text-xs leading-5 text-ink-muted">{canManage ? "You publish evidence-backed screening decisions for your own account"
-            : "Screening decisions are evidence-backed"}; Trading Scene does not issue religious rulings. Mode ON permits new BUY exposure only for ELIGIBLE assets. Mode OFF removes this screening gate. SELL remains available and existing positions are never automatically liquidated.</p>
-          <details className="mt-1 text-xs text-ink-muted"><summary className="cursor-pointer">Understand screening statuses</summary>
-            <p className="mt-1">ELIGIBLE: approved under a published decision. REVIEW: evidence needs further review. EXCLUDED: excluded under the published policy. UNSCREENED: no decision yet. UNKNOWN: registry identity cannot be established. STALE: a prior decision was invalidated and fresh review is required. UNSCREENED and STALE are lifecycle states, not classifications; both count as REVIEW for enforcement. All except ELIGIBLE block new BUY when Mode is ON.</p>
-            <p>Due for re-review is an advisory reminder: the existing decision still stands. It is different from STALE.</p>
-            <a className="text-accent underline" href="/getting-started">Read the screening workflow in the Manual</a>
-          </details>
-          <div role="tablist" aria-label="Shariah views" className="mt-2 flex gap-1">
-            {/* A reader who cannot publish is shown what is there, not offered a workflow. */}
-            {([["research", "Research"], ["screening", "Screened assets"], ["status", "Status"]] as const).map(([id, label]) => (
-              <button
-                key={id}
-                role="tab"
-                aria-selected={view === id}
-                onClick={() => setView(id)}
-                /* `.tvc-control` reads `aria-selected` above, so the chip and
-                   the announced state are the same fact. Selection used to be
-                   `bg-surface-2` and hover `hover:text-ink` — two different
-                   kinds of signal for one choice. */
-                className={`tvc-control flex h-7 items-center rounded-md px-2.5 text-sm ${
-                  view === id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {/*
-          The same controls on both tabs, so nothing moves when the tab
-          changes: the snapshot action that used to appear here on one tab
-          (and push Turn on / Sync ~200px sideways) lives in the Snapshots
-          card. At phone width the mode chip takes its own row instead of
-          wrapping onto three lines beside the buttons.
-        */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="basis-full sm:basis-auto">
-          <span className={`inline-flex items-center whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold ${
-            mode === "enforce" ? "bg-up/15 text-up border-up/30" : "bg-surface-2 text-ink-muted border-border"
-          }`}>
-            {/*
-              This badge is about THIS PLATFORM only, and now says so. It used
-              to be the page's single answer to "are we enforcing", which is a
-              question one installation cannot answer alone — the Bot floor
-              panel below carries the other half.
-            */}
+      {/*
+        R24 F: one header band — the account's Mode as the title's state chip,
+        Turn on/off as the page action, the Mode's meaning as the one visible
+        sentence (it is what the switch does, so it stays in view), and the
+        status glossary one click away. The view tabs sit under the band as the
+        page's own strip.
+      */}
+      <PageHeader
+        title="Shariah screening"
+        meta={<>
+          {/*
+            This chip is about THIS PLATFORM only, and says so. It used to be the
+            page's single answer to "are we enforcing", which is a question one
+            installation cannot answer alone — the Bot floor panel below carries
+            the other half.
+          */}
+          <Chip tone={mode === "enforce" ? "up" : "neutral"}>
             Your Shariah Mode: {mode !== null ? (mode === "enforce" ? "ON" : "OFF")
               : loaded ? "unknown" : "…"}
-          </span>
-          </span>
-          {canManage && (<>
-            <Button onClick={() => (mode === "enforce" ? void toggleMode() : setConfirmingOn(true))}
-              disabled={busy || mode === null}>
-              {mode === "enforce" ? "Turn off" : "Turn on"}
-            </Button>
-          </>)}
-        </div>
+          </Chip>
+          <Chip>Policy {universe?.policyVersion ?? "TS_SHARIAH_V1"}</Chip>
+        </>}
+        description={<>
+          {canManage ? "You publish evidence-backed screening decisions for your own account"
+            : "Screening decisions are evidence-backed"}; Trading Scene does not issue religious rulings. Mode ON permits new BUY exposure only for ELIGIBLE assets. Mode OFF removes this screening gate. SELL remains available and existing positions are never automatically liquidated.
+        </>}
+        about={<>
+          <p>{canManage
+            ? `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · every classification is published deliberately by you, for your account. Nothing here is decided automatically.`
+            : `Policy ${universe?.policyVersion ?? "TS_SHARIAH_V1"} · Screening decisions are published deliberately; nothing here is decided automatically.`}</p>
+          <p>ELIGIBLE: approved under a published decision. REVIEW: evidence needs further review. EXCLUDED: excluded under the published policy. UNSCREENED: no decision yet. UNKNOWN: registry identity cannot be established. STALE: a prior decision was invalidated and fresh review is required. UNSCREENED and STALE are lifecycle states, not classifications; both count as REVIEW for enforcement. All except ELIGIBLE block new BUY when Mode is ON.</p>
+          <p>Due for re-review is an advisory reminder: the existing decision still stands. It is different from STALE.</p>
+          <a className="text-accent underline" href="/getting-started">Read the screening workflow in the Manual</a>
+        </>}
+        aboutLabel="Understand screening statuses"
+        actions={canManage && (
+          <Button onClick={() => (mode === "enforce" ? void toggleMode() : setConfirmingOn(true))}
+            disabled={busy || mode === null}>
+            {mode === "enforce" ? "Turn off" : "Turn on"}
+          </Button>
+        )}
+        tabs={
+      <div role="tablist" aria-label="Shariah views" className="flex flex-wrap gap-0.5">
+        {/* A reader who cannot publish is shown what is there, not offered a workflow. */}
+        {([["research", "Research"], ["screening", "Screened assets"], ["status", "Status"]] as const).map(([id, label]) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={view === id}
+            onClick={() => setView(id)}
+            /* `.tvc-control` reads `aria-selected`, so the chip and the announced state are the same fact. */
+            className={`tvc-control mb-1 flex h-[32px] items-center whitespace-nowrap px-3 text-[14px] ${
+              view === id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
       </div>
+        }
+      />
 
       {canManage && confirmingOn && mode !== "enforce" && (
         <div className="mb-3">
@@ -543,11 +538,8 @@ export default function ShariahPage() {
         governs religious compliance for the whole installation.
       */}
       {modeHistory !== null && modeHistory.length > 0 && (
-        <details className="mb-3 rounded-md border border-border bg-surface-2/40">
-          <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium uppercase tracking-wide text-ink-faint hover:text-ink">
-            Enforcement history — {modeHistory.length} change{modeHistory.length === 1 ? "" : "s"}
-          </summary>
-          <ul className="border-t border-border px-3 py-2 text-xs text-ink-muted">
+        <Disclosure summary={<>Enforcement history — {modeHistory.length} change{modeHistory.length === 1 ? "" : "s"}</>}>
+          <ul className="text-xs text-ink-muted">
             {modeHistory.slice(0, 20).map((change) => (
               <li key={change.id} className="flex flex-wrap items-center gap-x-3 py-0.5">
                 <span className="tabular text-ink-faint">
@@ -572,7 +564,7 @@ export default function ShariahPage() {
               </li>
             ))}
           </ul>
-        </details>
+        </Disclosure>
       )}
 
       {mode === "enforce" && (

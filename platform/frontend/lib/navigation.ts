@@ -101,6 +101,8 @@ export const SECTION_TABS: Readonly<Record<string, readonly NavLink[]>> = {
  */
 export const MENU_PAGE_TITLES: Readonly<Record<string, string>> = {
   "/portfolio": "My packages",
+  // R24 F: Profile is inside the workstation frame now, so the header names it.
+  "/profile": "Profile",
   // R23 §4: opened from a market (chart, watchlist, Screener row), not from the header.
   "/analysis": "Analysis",
 };
