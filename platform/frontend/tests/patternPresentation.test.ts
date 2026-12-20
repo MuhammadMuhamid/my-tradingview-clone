@@ -127,11 +127,11 @@ test("chart-pattern geometry folds into ONE legend row per kind, with no per-plo
   const analysis = { ...candleAnalysis([]), patterns: [hit] } as unknown as Parameters<typeof classicalOverlays>[0];
   const geometry = classicalOverlays(analysis, series, null, true);
   assert.ok(geometry.length >= 3, "anchors, a boundary and a target");
-  const legend = patternLegendOverlays("chart", tallyPatterns([hit]), geometry);
+  const legend = patternLegendOverlays("chart", geometry);
   const rows = new Set(legend.map((overlay) => overlay.instanceId));
   assert.deepEqual([...rows], [patternLegendId("chart")], "one legend row, not one per plot");
   assert.ok(legend.every((overlay) => overlay.instanceTitle === "Chart patterns"));
-  assert.ok(legend.every((overlay) => overlay.instanceParams === "Double Top ×1"));
+  assert.ok(legend.every((overlay) => overlay.instanceParams === ""), "R24 C: no counts on the plot");
   assert.ok(legend.every((overlay) => overlay.statusValueVisible === false));
   assert.deepEqual(legend[0]!.data, [], "the row's carrier draws nothing");
   // The geometry itself is unchanged: same ids, same points.
@@ -276,14 +276,17 @@ test("the presentation module contains no pattern logic and reads no bar prices 
   }
 });
 
-test("R23 A6: no permanent 'none in view' legend row; pending and unavailable keep theirs", async () => {
-  const { patternLegendOverlays, patternCountsText } = await import("../lib/patternPresentation");
-  assert.deepEqual(patternLegendOverlays("chart", [], [], "ready"), [],
-    "an analysis that ran and drew nothing has no legend row (its dock says so)");
-  assert.equal(patternLegendOverlays("chart", [], [], "scanning")[0]?.instanceParams, "scanning…");
-  assert.equal(patternLegendOverlays("candle", [], [], "unavailable")[0]?.instanceParams, "unavailable");
-  assert.equal(patternLegendOverlays("chart", [{ id: "double_top", name: "Double Top", count: 1 }], [], "ready")[0]?.instanceParams,
-    "Double Top ×1");
+test("R24 C: an enabled kind is one plain study row — no counts, no state, no 'none in view'", async () => {
+  const { patternLegendOverlays, patternCountsText, patternKindOfLegend, patternLegendId } =
+    await import("../lib/patternPresentation");
+  const row = patternLegendOverlays("chart");
+  assert.equal(row.length, 1, "the row exists while the study is on, drawing or not");
+  assert.equal(row[0]?.instanceTitle, "Chart patterns");
+  assert.equal(row[0]?.instanceParams, "");
+  assert.equal(patternLegendOverlays("candle")[0]?.instanceTitle, "Candle patterns");
+  assert.equal(patternKindOfLegend(patternLegendId("candle")), "candle");
+  assert.equal(patternKindOfLegend("rsi-1"), null);
+  // The counts remain — in the details panel's text.
   assert.equal(patternCountsText({ total: 23, shown: 0, view: "all", awaiting: 8 }),
     "23 found in the loaded bars · 0 drawn in the All view with the patterns switched on · 8 awaiting a breakout or invalidation");
 });

@@ -223,7 +223,8 @@ export interface HeldWindow {
 }
 
 const STREAM_INTERVALS: Readonly<Record<string, readonly Resolution[]>> = {
-  COINBASE: ["5m"],
+  // R24: none for COINBASE — Coinbase Exchange's public feed has no candle channel
+  // ("candles is not a valid channel"); its bars refresh from the REST tail poll.
   BYBIT: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"],
   OKX: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d"],
   KRAKEN: ["1m", "5m", "15m", "30m", "1h", "4h", "1d"],

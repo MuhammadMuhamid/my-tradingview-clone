@@ -52,14 +52,25 @@ const OANDA_DOCS: readonly ProviderDocumentationSource[] = Object.freeze([
     limits: ["Financing is provider/account/instrument dependent and may include multi-day weekend treatment"] },
 ]);
 
-function fx(providerId: string, symbol: string, base: string, quote: string, pipSize: number): CanonicalInstrument {
+/*
+ * R24 C: an OANDA FX price's TICK is its display precision, not its pip.
+ * OANDA quotes fractional pips — EUR_USD to 0.00001 (displayPrecision 5,
+ * pipLocation -4), USD_JPY to 0.001 — so a 0.0001 tick cut every axis, OHLC
+ * and quote to four places and refused a valid 1.07143 limit. The pip stays
+ * the pip (`fx.pipSize`); without the account's own displayPrecision the
+ * standard one-decimal-finer fractional pip is used.
+ */
+const fractionalPip = (pipSize: number): number => Number((pipSize / 10).toPrecision(1));
+
+function fx(providerId: string, symbol: string, base: string, quote: string, pipSize: number,
+  priceTick = fractionalPip(pipSize)): CanonicalInstrument {
   const identity = { canonicalId: "", venueId: "OANDA", assetClass: "fx" as const,
     instrumentType: "fx_pair" as const, baseAsset: base, quoteAsset: quote, settlementAsset: quote,
     series: { kind: "cash" as const } };
   identity.canonicalId = canonicalInstrumentId(identity);
   return { contractVersion: MARKET_CONTRACT_VERSION, identity,
     listing: { providerId, providerSymbol: symbol, status: "active" }, currency: quote,
-    precision: { ...price(pipSize), quantityLot: knownNumber(1, "one unit"), minimumQuantity: knownNumber(1, "one unit") },
+    precision: { ...price(priceTick), quantityLot: knownNumber(1, "one unit"), minimumQuantity: knownNumber(1, "one unit") },
     derivative: { kind: "none" }, sessions: { kind: "calendar", timezone: "America/New_York",
       calendarId: "OANDA_FX_WEEK", supports24x7: false,
       weeklySessions: [{ days: [0], open: "17:05", close: "24:00" },
@@ -82,8 +93,9 @@ const OANDA_FX = Object.freeze([
 ]);
 
 /** One more OANDA currency pair, as the connected practice account lists it (`oandaV20.ts`). */
-export function oandaFxInstrument(symbol: string, base: string, quote: string, pipSize: number): CanonicalInstrument {
-  return fx(OANDA_ID, symbol, base, quote, pipSize);
+export function oandaFxInstrument(symbol: string, base: string, quote: string, pipSize: number,
+  priceTick?: number): CanonicalInstrument {
+  return fx(OANDA_ID, symbol, base, quote, pipSize, priceTick);
 }
 
 /**

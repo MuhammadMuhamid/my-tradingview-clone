@@ -182,6 +182,7 @@ export function CommandPalette({
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Drawings, indicators, chart actions, pages…"
             aria-label="Search tool or function"
+            data-dialog-search=""
             role="combobox"
             aria-expanded
             aria-autocomplete="list"

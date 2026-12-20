@@ -73,8 +73,9 @@ import { useAlertEvents } from "@/lib/useAlertEvents";
 import { overlayNotice, patternMarker, placePatterns } from "@/lib/candleOverlay";
 import {
   candlePatternsInView, chartPatternEventTime, chartPatternsInView, chartStatusRequest,
-  groupPatternMarks, labelClearsHeader, measuredBarSpacing, patternLegendOverlays,
-  recentFloorTime, tallyPatterns, type PatternLegendState, type PatternMark,
+  groupPatternMarks, labelClearsHeader, measuredBarSpacing, PATTERN_KIND_TITLE, patternKindOfLegend,
+  patternLegendId, patternLegendOverlays, recentFloorTime, tallyPatterns, type PatternKind,
+  type PatternMark,
 } from "@/lib/patternPresentation";
 import { usePatternAnalysis, type CandleOverlayState } from "@/lib/useCandleOverlay";
 import { PatternOverlayControls } from "@/components/tv/PatternOverlayControls";
@@ -619,6 +620,11 @@ function ChartPaneImpl(props: ChartPaneProps) {
 
   const nativeRef = useRef(nativeStudies);
   nativeRef.current = nativeStudies;
+  // R24 C: the pattern studies' owners, for the legend row's stable verbs.
+  const candleOverlayRef = useRef(props.candleOverlay);
+  candleOverlayRef.current = props.candleOverlay;
+  const classicalOverlayRef = useRef(props.classicalOverlay);
+  classicalOverlayRef.current = props.classicalOverlay;
   // The MA lines, read by the legend's stable callbacks (W2A-04).
   const maLinesRef = useRef(pane.maLines);
   maLinesRef.current = pane.maLines;
@@ -689,6 +695,14 @@ function ChartPaneImpl(props: ChartPaneProps) {
   compareRef.current = compare;
   const compareRequested = props.comparePaneId === pane.id;
   const [compareSettingsOpen, setCompareSettingsOpen] = useState(false);
+  /*
+   * R24 C: the pattern studies' details panel, opened on demand from the
+   * legend row's settings — never a permanent chip on the plot — and which
+   * kinds the legend's eye has hidden (detection keeps running; nothing of
+   * that kind is drawn until the eye is opened again).
+   */
+  const [patternPanel, setPatternPanel] = useState<PatternKind | null>(null);
+  const [patternHidden, setPatternHidden] = useState<ReadonlySet<PatternKind>>(() => new Set());
   const compareSeries = useCompareSeries(
     visibleCandles, compare?.symbol ?? "", pane.interval, pane.bars,
     { enabled: compare !== null, adjustment: paneEquityAdjustment(pane) });
@@ -925,6 +939,20 @@ function ChartPaneImpl(props: ChartPaneProps) {
    */
   const paneAction = useCallback((subPaneId: string, action: PaneAction, target?: string) => {
     const key = subPaneId.replace(/^indicator:/, "");
+    /* R24 C: a pattern study's legend row — details on demand, eye, remove. */
+    const patternKind = patternKindOfLegend(key);
+    if (patternKind) {
+      const overlay = patternKind === "candle" ? candleOverlayRef.current : classicalOverlayRef.current;
+      if (action === "settings") setPatternPanel((open) => (open === patternKind ? null : patternKind));
+      else if (action === "hide") {
+        setPatternHidden((hidden) => {
+          const next = new Set(hidden);
+          if (!next.delete(patternKind)) next.add(patternKind);
+          return next;
+        });
+      } else if (action === "remove") { overlay?.setEnabled(false); setPatternPanel(null); }
+      return;
+    }
     /*
      * The comparison's pane carries the same Hide/Settings/Remove row as a
      * study's, but it is pane state, not a study: neither API below knows its
@@ -999,7 +1027,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
    */
   const hasMaAction = props.onMaAction !== undefined;
   const studyActionable = useCallback((key: string) =>
-    (key === MA_INSTANCE_ID && hasMaAction)
+    (patternKindOfLegend(key) === "candle" && candleOverlayRef.current !== undefined)
+    || (patternKindOfLegend(key) === "chart" && classicalOverlayRef.current !== undefined)
+    || (key === MA_INSTANCE_ID && hasMaAction)
     || (isCompareInstance(key) && compareRef.current !== null)
     || nativeRef.current.list.some((study) => study.key === key)
     || indicatorsRef.current.list.some((study) => study.key === key), [hasMaAction]);
@@ -1048,8 +1078,12 @@ function ChartPaneImpl(props: ChartPaneProps) {
     ...(compareHidden && comparedAll.overlays[0]?.instanceId
       ? [{ id: comparedAll.overlays[0].instanceId,
         title: comparedAll.overlays[0].instanceTitle ?? comparedAll.overlays[0].title }] : []),
+    ...(["candle", "chart"] as const).filter((kind) => patternHidden.has(kind)
+      && (kind === "candle" ? props.candleOverlay?.enabled : props.classicalOverlay?.enabled))
+      .map((kind) => ({ id: patternLegendId(kind), title: PATTERN_KIND_TITLE[kind] })),
   ], [nativeStudies.rows, indicators.list, pane.maHiddenSet, pane.maLines, hasMaAction,
-    compareHidden, comparedAll.overlays]);
+    compareHidden, comparedAll.overlays, patternHidden, props.candleOverlay?.enabled,
+    props.classicalOverlay?.enabled]);
 
   const { onCrosshairMove, onVisibleRangeChange, onViewportChange } = props;
   const emitCrosshair = useMemo(
@@ -1183,8 +1217,16 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const locatedOccurrence = useRef<PatternOccurrenceTarget | null>(null);
   const plotBoxRef = useRef<HTMLDivElement | null>(null);
   const dockRef = useRef<HTMLDivElement | null>(null);
-  const dockTopPx = useDockClearance(plotBoxRef, dockRef, !replayActive && active
-    && !!(props.candleOverlay?.enabled || props.classicalOverlay?.enabled));
+  /*
+   * R24 C: the top-right dock exists only for something asked for — a
+   * Screener occurrence being located, or a pattern panel opened from its
+   * legend row (or the Indicators dialog). Nothing is parked there by default.
+   */
+  const panelKindOn = patternPanel === "candle" ? !!props.candleOverlay?.enabled
+    : patternPanel === "chart" ? !!props.classicalOverlay?.enabled : false;
+  const dockOpen = active && (occurrence !== null && occurrence !== undefined || panelKindOn);
+  const closePatternPanel = useCallback(() => setPatternPanel(null), []);
+  const dockTopPx = useDockClearance(plotBoxRef, dockRef, !replayActive && dockOpen);
   const onLocateOccurrence = props.onLocateScannerOccurrence;
   useEffect(() => {
     if (!occurrence) { locatedOccurrence.current = null; return; }
@@ -1261,28 +1303,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * every boundary, anchor path and target of every chart pattern.
    */
   /*
-   * Review L3: "none in view" only about an analysis that ran. Scanning while
-   * it runs; unavailable where it cannot (an error, a calendar interval, an
-   * instrument the detectors do not serve, a located occurrence not found).
+   * R24 C: one legend row per ENABLED kind — its title and its verbs (eye,
+   * settings, remove), like any study. No counts, no "none in view", no
+   * scanning/unavailable text on the plot: that state is the details panel's.
+   * A hidden kind draws nothing and its row is the dimmed hidden-study row.
    */
-  const legendState = (request: { loading: boolean; error: string | null },
-    analysis: unknown, located: boolean): PatternLegendState =>
-    analysis ? "ready"
-      : request.loading ? "scanning"
-        : request.error || patternTicker === null || located ? "unavailable" : "scanning";
-  const candleLegendState = legendState(
-    patternAnalysis, exactCandleAnalysis, occurrence?.kind === "candles");
-  const chartLegendState = legendState(
-    classicalAnalysis, exactClassicalAnalysis, occurrence?.kind === "classical");
+  const candleDrawn = !replayActive && !!props.candleOverlay?.enabled && !patternHidden.has("candle");
+  const chartDrawn = !replayActive && !!props.classicalOverlay?.enabled && !patternHidden.has("chart");
   const patternLegend = useMemo(() => [
-    ...(!replayActive && props.candleOverlay?.enabled
-      ? patternLegendOverlays("candle", tallyPatterns(candlesShown.map((item) => item.pattern)), [],
-        candleLegendState) : []),
-    ...(!replayActive && props.classicalOverlay?.enabled
-      ? patternLegendOverlays("chart", tallyPatterns(shownClassicalAnalysis?.patterns ?? []),
-        classicalDrawingOverlays, chartLegendState) : []),
-  ], [replayActive, props.candleOverlay?.enabled, props.classicalOverlay?.enabled, candlesShown,
-    shownClassicalAnalysis, classicalDrawingOverlays, candleLegendState, chartLegendState]);
+    ...(candleDrawn ? patternLegendOverlays("candle") : []),
+    ...(chartDrawn ? patternLegendOverlays("chart", classicalDrawingOverlays) : []),
+  ], [candleDrawn, chartDrawn, classicalDrawingOverlays]);
   const overlays = useMemo(
     () => (patternLegend.length > 0 ? [...baseOverlays, ...patternLegend] : baseOverlays),
     [baseOverlays, patternLegend]);
@@ -1354,10 +1385,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
     };
   }, [visibleCandles, visibleHigh, visibleLow, size.height, marginTop, marginBottom]);
   const patternMarks = useMemo(() => {
-    const marks: PatternMark[] = candlesShown.map((item) => ({
+    const marks: PatternMark[] = (patternHidden.has("candle") ? [] : candlesShown).map((item) => ({
       kind: "candle", index: item.index, name: item.pattern.name, marker: patternMarker(item),
     }));
-    if (shownClassicalAnalysis && shownClassicalAnalysis.patterns.length > 0) {
+    if (!patternHidden.has("chart") && shownClassicalAnalysis && shownClassicalAnalysis.patterns.length > 0) {
       const indexOf = new Map(visibleCandles.map((bar, index) => [bar.openTime, index]));
       const markers = classicalMarkers(shownClassicalAnalysis, null);
       shownClassicalAnalysis.patterns.forEach((pattern, i) => {
@@ -1368,7 +1399,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
       });
     }
     return marks.length === 0 ? NO_FIRED : groupPatternMarks(marks, barSpacing, labelAllowed);
-  }, [candlesShown, shownClassicalAnalysis, visibleCandles, barSpacing, labelAllowed]);
+  }, [candlesShown, shownClassicalAnalysis, visibleCandles, barSpacing, labelAllowed, patternHidden]);
 
   /*
    * Everything drawn ON a bar, in one list.
@@ -1574,8 +1605,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             </Notice>
           </div>
         )}
-        {!replayActive && active
-          && (props.candleOverlay?.enabled || props.classicalOverlay?.enabled) && (
+        {!replayActive && dockOpen && (
           /*
             R20-10: the dock starts below whatever it would cover — the legend's
             OHLC readout, the relay chip — measured by `useDockClearance`; it is
@@ -1589,9 +1619,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 <Notice role="status" onDismiss={props.onDismissScannerOccurrence}>{occurrenceMessage}</Notice>
               </div>
             )}
-            {props.candleOverlay?.enabled && (
+            {props.candleOverlay?.enabled && patternPanel === "candle" && (
               <>
-                <PatternOverlayControls overlay={props.candleOverlay}
+                <PatternOverlayControls overlay={props.candleOverlay} onClose={closePatternPanel}
                   result={occurrence?.kind === "candles"
                     ? { ...patternAnalysis, analysis: exactCandleAnalysis } : patternAnalysis}
                   tally={candleTallyInView} shown={candlesShown.length}
@@ -1602,9 +1632,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 </span>
               </>
             )}
-            {props.classicalOverlay?.enabled && (
+            {props.classicalOverlay?.enabled && patternPanel === "chart" && (
               <>
-                <ClassicalPatternControls overlay={props.classicalOverlay}
+                <ClassicalPatternControls overlay={props.classicalOverlay} onClose={closePatternPanel}
                   result={occurrence?.kind === "classical"
                     ? { ...classicalAnalysis, analysis: exactClassicalAnalysis } : classicalAnalysis}
                   tally={chartTallyInView} shown={shownClassicalAnalysis?.patterns.length ?? 0}

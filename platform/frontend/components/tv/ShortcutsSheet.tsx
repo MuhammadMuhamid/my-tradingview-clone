@@ -105,7 +105,7 @@ export function ShortcutsSheet({ open, onClose }: { open: boolean; onClose: () =
           className="shrink-0 text-ink-faint" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
         <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus
           aria-label="Search shortcuts" placeholder="Search shortcuts"
-          className="h-8 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint" />
+          data-dialog-search="" className="h-8 min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint" />
       </div>
       <div className="max-h-[min(60dvh,520px)] space-y-1 overflow-y-auto pr-1">
         {groups.map(({ group, rows: groupRows }) => {
