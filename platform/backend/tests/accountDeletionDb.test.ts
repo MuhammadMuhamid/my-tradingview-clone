@@ -53,6 +53,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "ledger_entries.recorded_by": "n",
   "login_events.user_id": "c",
   "ma_alerts.user_id": "c",
+  // R20-Q1 (096): an account's manual PAPER orders are its own simulated book and go with it.
+  "manual_paper_orders.user_id": "c",
   // OWNER17:SHARE-01 (085): results an account adopted from a shared research file go with it.
   "imported_research_results.owner_user_id": "c",
   // OWNER17:INVITE-01 (090): a used invitation stays used; only its link to the deleted account goes.
@@ -276,6 +278,13 @@ test("account deletion", async (t) => {
     // R20-02 (091): the account's own Screener list choice and view.
     await query(`WITH w AS (INSERT INTO watchlists (user_id, name, symbols) VALUES ($1, 'Deletion screener list', '{}') RETURNING id)
       INSERT INTO screener_preferences (user_id, watchlist_id, column_set) SELECT $1, id, 'checklist' FROM w`, [full.id]);
+    // R20-Q1 (096): one of the account's own manual PAPER orders.
+    await query(`INSERT INTO manual_paper_orders (user_id, idempotency_key, terms_hash, instrument_id, instrument_type,
+        provider_id, side, order_type, quantity, reference_price, reference_basis, reference_bar_open_at,
+        reference_bar_close_at, reference_age_ms, reference_source, fee_rate_pct, status, fill_price, fill_quantity,
+        quote_amount, fee, position_qty_after, cost_basis_after, entry_price_after)
+      VALUES ($1, 'deletion-paper-0000001', 'h', 'instrument:v1:COINBASE:spot:BTC:USD:USD:spot', 'spot', 'coinbase',
+        'BUY', 'MARKET', 1, 10, 'last_close', now(), now(), 0, 'Fixture', 0.1, 'filled', 10, 1, 10, 0.01, 1, 10.01, 10)`, [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);

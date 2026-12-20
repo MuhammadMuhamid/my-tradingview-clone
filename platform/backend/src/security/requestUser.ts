@@ -208,6 +208,10 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["*", /^\/api\/bot\/manage(\/|$)/],
   ["*", /^\/api\/bot\/account\/(status|halt|entries|risk-limits)$/],
   ["*", /^\/api\/manual-trading(\/|$)/],
+  // R20-Q1: the account's OWN manual PAPER book (routes/paperTrading.ts, `userIdOf`):
+  // simulated by the Platform paper engine, never sent to an exchange or the Bot.
+  ["GET", /^\/api\/paper-trading\/(state|quote)$/],
+  ["POST", /^\/api\/paper-trading\/orders$/],
   ["GET", /^\/api\/journal$/],
   ["GET", /^\/api\/trading-overlays$/],
   ["GET", /^\/api\/trading-timeline\//],

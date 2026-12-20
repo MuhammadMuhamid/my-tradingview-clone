@@ -34,6 +34,7 @@ import { shariahRoutes } from "./routes/shariah";
 import { marketCatalogRoutes } from "./routes/marketCatalog";
 import { marketLiveRoutes } from "./routes/marketLive";
 import { spotExecutionRoutes } from "./routes/spotExecution";
+import { paperTradingRoutes } from "./routes/paperTrading";
 import { derivativeExecutionRoutes } from "./routes/derivativeExecution";
 import { equityExecutionRoutes } from "./routes/equityExecution";
 import { traditionalExecutionRoutes } from "./routes/traditionalExecution";
@@ -221,6 +222,8 @@ export function buildServer(getRunner: () => LiveRunner): FastifyInstance {
   app.register(scannerRoutes);
   app.register(tradingTimelineRoutes);
   app.register(journalRoutes);
+  // R20-Q1: manual PAPER orders — Platform-only simulation, never an exchange/Bot path.
+  app.register(paperTradingRoutes);
   app.register(tradingOverlayRoutes);
   app.register(realizationEventRoutes);
   app.register(shariahRoutes);

@@ -2,12 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { config } from "../../config";
 import { manualBotRequest } from "../../manualTrading/client";
 import {
-  automatedActivityRows, automatedRealizationRows, manualActivityRows, paperFillRows,
+  automatedActivityRows, automatedRealizationRows, manualActivityRows, manualPaperRows, paperFillRows,
   summarizeJournal, type ManualActivityEvidence,
 } from "../../journal/projection";
 import type { ManualAccountEnvironmentEvidence } from "../../journal/environment";
 import type { JournalPeriod, JournalResponse, JournalSource } from "../../journal/types";
 import * as journalRepo from "../../repositories/journal";
+import * as manualPaperRepo from "../../repositories/manualPaperOrders";
 import * as users from "../../repositories/users";
 import { userIdOf } from "../../security/requestUser";
 
@@ -178,6 +179,20 @@ function readManualState(
     .catch(() => ({ state: {}, unavailable: true, disabled: false }));
 }
 
+/** Shown whenever manual PAPER rows are read. */
+export const MANUAL_PAPER_LIMITATION =
+  "Manual paper orders are simulated by the Platform paper engine from the chart ticket: filled at a closed 1-minute bar's price with a 0.1% fee per side and no slippage; a paper limit fills only if crossed when submitted. They are PAPER, never sent to an exchange, and never counted as real money.";
+
+/**
+ * A canonical id's ticker as the Journal shows it (frontend `displayTicker`):
+ * a stock or fund is its root alone, a pair is BASE+QUOTE. The symbol filter
+ * matches a manual paper row by it.
+ */
+function paperTicker(instrumentId: string): string {
+  const [, , , type, base, quote] = instrumentId.split(":");
+  return (type === "stock" || type === "etf" ? base ?? "" : `${base ?? ""}${quote ?? ""}`).toUpperCase();
+}
+
 /** How every row's environment is decided; shown with the Journal's evidence limits. */
 export const ENVIRONMENT_LIMITATION =
   "Each row's environment comes from that row's own evidence. A manual row is REAL only when its own Bot account is explicitly mainnet and the exchange acknowledged it with a non-simulated order id; a dry- order id is DRY RUN and a testnet account is TESTNET. Automated rows store no environment today, so they are UNKNOWN unless a dry- order id marks a dry run. The Bot's current mode is never applied to past rows. TESTNET, DRY RUN and UNKNOWN rows are never counted as real money.";
@@ -203,22 +218,30 @@ export async function journalRoutes(
     const filter = { from: q.from, toExclusive: q.toExclusive, symbol: q.symbol,
       deploymentId: q.deploymentId, strategyId: q.strategyId, limit: scanLimit,
       ownerUserId: account, ownsLegacy: await users.isInstallationOwner(account) };
-    const [realizations, activity, paper, manual] = await Promise.all([
+    // R20-Q1: the account's manual PAPER orders; they belong to no automation.
+    const wantsManualPaper = q.sources.includes("PAPER") && !q.deploymentId && q.strategyId === null;
+    const [realizations, activity, paper, manual, manualPaperRead] = await Promise.all([
       q.sources.includes("AUTOMATED") ? journalRepo.listAutomatedRealizations(filter) : Promise.resolve([]),
       q.sources.includes("AUTOMATED") ? journalRepo.listAutomatedActivity(filter) : Promise.resolve([]),
       q.sources.includes("PAPER") ? journalRepo.listPaperFills(filter) : Promise.resolve([]),
       q.sources.includes("MANUAL") && !q.deploymentId && q.strategyId === null
         ? readManualState(q.symbol, stateRequest, account)
         : Promise.resolve<ManualRead>({ state: {}, unavailable: false, disabled: false }),
+      wantsManualPaper ? manualPaperRepo.listForJournal({ userId: account, from: q.from,
+        toExclusive: q.toExclusive, limit: scanLimit }) : Promise.resolve([]),
     ]);
+    const manualPaper = q.symbol
+      ? manualPaperRead.filter((row) => paperTicker(row.instrumentId) === q.symbol) : manualPaperRead;
     const sourceTruncated = realizations.length > JOURNAL_SUMMARY_SCAN_LIMIT
-      || activity.length > JOURNAL_SUMMARY_SCAN_LIMIT || paper.length > JOURNAL_SUMMARY_SCAN_LIMIT;
+      || activity.length > JOURNAL_SUMMARY_SCAN_LIMIT || paper.length > JOURNAL_SUMMARY_SCAN_LIMIT
+      || manualPaperRead.length > JOURNAL_SUMMARY_SCAN_LIMIT;
     const manualRows = manualEvidence(manual.state, q);
     const manualTruncated = manualRows.length > JOURNAL_SUMMARY_SCAN_LIMIT;
     const allRows = [
       ...automatedRealizationRows(realizations.slice(0, JOURNAL_SUMMARY_SCAN_LIMIT)),
       ...automatedActivityRows(activity.slice(0, JOURNAL_SUMMARY_SCAN_LIMIT)),
       ...paperFillRows(paper.slice(0, JOURNAL_SUMMARY_SCAN_LIMIT)),
+      ...manualPaperRows(manualPaper.slice(0, JOURNAL_SUMMARY_SCAN_LIMIT)),
       ...manualActivityRows(manualRows.slice(0, JOURNAL_SUMMARY_SCAN_LIMIT), manualAccounts(manual.state)),
     ].sort((a, b) => b.occurredAt.localeCompare(a.occurredAt) || b.id.localeCompare(a.id));
     const offset = (q.page - 1) * q.limit;
@@ -234,6 +257,7 @@ export async function journalRoutes(
         ENVIRONMENT_LIMITATION,
         "Manual rows come from one current bounded state read and remain activity with unknown economics; manual BUY and SELL orders are never paired.",
         "Exchange fill and commission history that is not persisted remains unavailable rather than estimated.",
+        ...(wantsManualPaper ? [MANUAL_PAPER_LIMITATION] : []),
         ...(manual.disabled ? [MANUAL_DISABLED_LIMITATION] : []),
         ...(manual.unavailable ? ["Manual activity is unavailable because the current ManualOrder state read failed."] : []),
         ...(truncated ? [`Summary evidence exceeded the hard scan bound of ${JOURNAL_SUMMARY_SCAN_LIMIT} rows per source and is explicitly truncated.`] : []),
