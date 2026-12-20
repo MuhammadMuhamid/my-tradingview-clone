@@ -31,7 +31,7 @@ import { BINDINGS, type Binding, type ShortcutAction } from "./shortcuts";
 import type { DrawingTool } from "./drawings";
 import { CANDLESTICK_PATTERNS, CHART_PATTERNS, type PatternKind } from "./patternLibrary";
 
-export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action";
+export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action" | "navigate";
 
 export interface Command {
   /** Stable across sessions: it is the favourites key. */
@@ -57,6 +57,8 @@ export interface Command {
   keywords?: readonly string[];
   /** Rendered right-aligned, as the reference does. */
   shortcut?: string;
+  /** R23 S3: the rail's own glyph name, for a drawing tool. */
+  icon?: string;
 }
 
 export interface CommandContext {
@@ -77,6 +79,8 @@ export interface CommandHandlers {
   pattern?: (kind: PatternKind, patternId: string) => void;
   chartType: (type: ChartType) => void;
   action: (action: ShortcutAction) => void;
+  /** R23 S3: open another page of the product (its own route guards apply there). */
+  navigate?: (href: string) => void;
 }
 
 /** How one binding is written on a key cap. Mirrors `ShortcutsSheet`. */
@@ -93,6 +97,8 @@ function keyCap(binding: Binding, mac: boolean): string {
 export interface CommandToolLike {
   tool: string;
   label: string;
+  /** The rail's glyph name. */
+  icon?: string;
   /** "Click points, double-click to finish" — searchable, never the name. */
   hint?: string;
 }
@@ -123,14 +129,57 @@ const toolsOf = (group: CommandGroupLike): readonly CommandToolLike[] =>
  * React — `DrawingToolbar` owns the rail's taxonomy and exports it, and a
  * module that imported a `.tsx` could not be unit-tested without a DOM.
  */
+/**
+ * R23 S3: other words people type for a tool or an action — the reference's
+ * names and common shorthand — so "crosshair", "hline", "fibonacci" or
+ * "screenshot" find the real thing. Only words that name the SAME action.
+ */
+const ALIASES: Readonly<Record<string, readonly string[]>> = {
+  "drawing:cursor": ["crosshair", "cross cursor", "pointer"],
+  "drawing:arrowCursor": ["arrow cursor", "pointer", "select"],
+  "drawing:dot": ["dot cursor"],
+  "drawing:eraser": ["erase", "delete drawing", "remove drawing"],
+  "drawing:trend": ["trend line", "line"],
+  "drawing:hline": ["hline", "horizontal level", "support", "resistance", "level"],
+  "drawing:hray": ["hray", "horizontal ray"],
+  "drawing:vline": ["vline", "vertical"],
+  "drawing:crossline": ["cross line", "crosshair line"],
+  "drawing:trendAngle": ["angle"],
+  "drawing:fib": ["fibonacci", "retracement"],
+  "drawing:rect": ["box", "rectangle", "zone"],
+  "drawing:text": ["label", "annotation"],
+  "drawing:ruler": ["ruler", "measure", "distance"],
+  "action:snapshot-save": ["screenshot", "image", "export picture"],
+  "action:snapshot-copy": ["screenshot", "image", "clipboard"],
+  "action:fullscreen": ["full screen", "maximize"],
+  "action:toggle-log": ["log", "log scale"],
+  "action:replay-toggle": ["replay", "bar replay", "playback"],
+  "action:chart-settings": ["settings", "preferences", "properties", "status line", "appearance"],
+  "action:shortcuts-sheet": ["keyboard", "hotkeys", "help"],
+  "action:go-to-date": ["go to", "jump to date", "date"],
+  "action:object-tree": ["objects", "data window", "drawings list"],
+};
+
 export function buildCommands(
   drawingGroups: readonly CommandGroupLike[],
   mac: boolean,
   context: CommandContext = { replayActive: false, drawingSelected: false },
+  /** R23 S3: the product's pages, for the "Pages" group (omit to leave it out). */
+  pages: readonly { href: string; label: string; help?: string }[] = [],
 ): Command[] {
   const commands: Command[] = [];
   let order = 0;
 
+  /*
+   * The keyboard table names some tools by their action rather than their
+   * drawing id (`tool:horizontal` selects `hline`). The rail prints those caps;
+   * the palette must too, or Horizontal line reads chordless here.
+   */
+  const TOOL_ACTION: Readonly<Record<string, string>> = {
+    hline: "tool:horizontal", vline: "tool:vertical", hray: "tool:horizontal-ray", rect: "tool:rectangle",
+  };
+  const shortcutForTool = (tool: string): string | undefined =>
+    TOOL_ACTION[tool] ? shortcutFor(TOOL_ACTION[tool]!) : undefined;
   const shortcutFor = (action: string): string | undefined => {
     const binding = BINDINGS.find((b) => b.action === action);
     if (!binding || binding.chordless) return undefined;
@@ -149,8 +198,10 @@ export function buildCommands(
         // stays searchable either way.
         label: tool.label.split(" — ")[0]!,
         group: "Drawings",
-        keywords: [group.id.replace(/-/g, " "), tool.label, ...(tool.hint ? [tool.hint] : [])],
-        shortcut: shortcutFor(`tool:${tool.tool}`),
+        keywords: [group.id.replace(/-/g, " "), tool.label, ...(tool.hint ? [tool.hint] : []),
+          ...(ALIASES[`drawing:${tool.tool}`] ?? [])],
+        shortcut: shortcutFor(`tool:${tool.tool}`) ?? shortcutForTool(tool.tool),
+        ...(tool.icon ? { icon: tool.icon } : {}),
       });
     }
   }
@@ -231,8 +282,19 @@ export function buildCommands(
       kind: "action",
       label: binding.label,
       group: binding.group,
-      keywords: [binding.action.replace(/[:-]/g, " ")],
+      keywords: [binding.action.replace(/[:-]/g, " "), ...(ALIASES[`action:${binding.action}`] ?? [])],
       shortcut: binding.chordless ? undefined : keyCap(binding, mac),
+    });
+  }
+
+  for (const page of pages) {
+    commands.push({
+      id: `navigate:${page.href}`,
+      order: order++,
+      kind: "navigate",
+      label: page.label,
+      group: "Pages",
+      keywords: ["go to", "open", "page", page.href.replace(/\//g, " "), ...(page.help ? [page.help] : [])],
     });
   }
 
@@ -265,6 +327,18 @@ export function scoreCommand(command: Command, query: string): number | null {
   if (label.split(/[\s—·/-]+/).some((word) => word.startsWith(q))) return 2;
   if (label.includes(q)) return 1;
   if ((command.keywords ?? []).some((k) => k.toLowerCase().includes(q))) return 0;
+  /*
+   * R23 S3: several partial words, in any order — "horiz ray", "fib ext".
+   * Every word must start a word of the label (2), or appear somewhere in the
+   * label or the keywords (0).
+   */
+  const tokens = q.split(/\s+/).filter(Boolean);
+  if (tokens.length > 1) {
+    const words = label.split(/[\s—·/-]+/);
+    if (tokens.every((t) => words.some((w) => w.startsWith(t)))) return 2;
+    const text = `${label} ${(command.keywords ?? []).join(" ").toLowerCase()}`;
+    if (tokens.every((t) => text.includes(t))) return 0;
+  }
   return null;
 }
 
@@ -291,6 +365,54 @@ export function rankCommands(
   return ranked.sort((a, b) => b.score - a.score || a.order - b.order);
 }
 
+export interface CommandSection { group: string; rows: RankedCommand[] }
+
+/**
+ * R23 S3: the result list as SECTIONS — each group once, under its heading.
+ *
+ * The ranked list interleaved groups whenever scores did, so a search printed
+ * `DRAWINGS … INDICATORS … DRAWINGS` with the same heading twice. Now: with no
+ * query, the user's favourites first (in the order they starred them), then
+ * every group in registry order; with a query, the group holding the best
+ * match first, each group's rows best first. `limit` bounds the rows drawn.
+ */
+export function sectionCommands(
+  ranked: readonly RankedCommand[], query: string, favourites: readonly string[] = [], limit = 80,
+): CommandSection[] {
+  const sections: CommandSection[] = [];
+  let budget = limit;
+  const take = (group: string, rows: RankedCommand[]) => {
+    if (budget <= 0 || rows.length === 0) return;
+    const kept = rows.slice(0, budget);
+    budget -= kept.length;
+    sections.push({ group, rows: kept });
+  };
+  const blank = query.trim() === "";
+  const favourite = new Set(favourites);
+  if (blank && favourite.size > 0) {
+    const byId = new Map(ranked.map((row) => [row.id, row]));
+    take("Favourites", favourites.map((id) => byId.get(id)).filter((row): row is RankedCommand => Boolean(row)));
+  }
+  const groups = new Map<string, RankedCommand[]>();
+  for (const row of ranked) {
+    if (blank && favourite.has(row.id)) continue;
+    const list = groups.get(row.group) ?? [];
+    list.push(row);
+    groups.set(row.group, list);
+  }
+  const ordered = [...groups.entries()].map(([group, rows]) => ({
+    group,
+    rows: [...rows].sort((a, b) => b.score - a.score || a.order - b.order),
+  }));
+  if (!blank) {
+    ordered.sort((a, b) => b.rows[0]!.score - a.rows[0]!.score || a.rows[0]!.order - b.rows[0]!.order);
+  } else {
+    ordered.sort((a, b) => Math.min(...a.rows.map((r) => r.order)) - Math.min(...b.rows.map((r) => r.order)));
+  }
+  for (const { group, rows } of ordered) take(group, rows);
+  return sections;
+}
+
 /** Dispatch a command to the handler for its kind. */
 export function runCommand(command: Command, handlers: CommandHandlers): void {
   const value = command.id.slice(command.id.indexOf(":") + 1);
@@ -302,5 +424,6 @@ export function runCommand(command: Command, handlers: CommandHandlers): void {
     else handlers.action("indicators");
   }
   else if (command.kind === "chartType") handlers.chartType(value as ChartType);
+  else if (command.kind === "navigate") handlers.navigate?.(value);
   else handlers.action(value as ShortcutAction);
 }

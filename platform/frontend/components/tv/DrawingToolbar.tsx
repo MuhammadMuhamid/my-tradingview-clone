@@ -8,7 +8,9 @@ import {
   armIconGlyph, EMOJI_CATEGORIES, OUTLINE_CATEGORIES, type DrawingTool,
 } from "@/lib/drawings";
 
-const DRAWING_FAVOURITES_KEY = "tv.drawing-tools.favourites.v1";
+import {
+  DRAWING_FAVOURITES_EVENT, readDrawingFavourites, writeDrawingFavourites,
+} from "@/lib/drawingFavourites";
 /**
  * Where the floating favourites bar sits, and whether it is showing (R2c-06).
  *
@@ -432,7 +434,8 @@ const ICONS: Record<string, JSX.Element> = {
  * ellipse opt in to 1.4. `tests/drawingRail.test.ts` lints both halves of that
  * rule over the whole set, so a new glyph cannot quietly pick the wrong one.
  */
-const Icon = ({ name, size = 28 }: { name: string; size?: number }) => (
+/** The rail's own glyph for a tool — exported so the function search shows the same icon (R23 S3). */
+export const Icon = ({ name, size = 28 }: { name: string; size?: number }) => (
   <svg width={size} height={size} viewBox="0 0 28 28" fill="none" stroke="currentColor"
     strokeWidth="1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {ICONS[name] ?? ICONS.trend}
@@ -1122,25 +1125,20 @@ export function DrawingToolbar({
   // same muscle-memory affordance locally without coupling it to drawings or
   // server state (favourites are a device preference, not chart data).
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(DRAWING_FAVOURITES_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
-        const known = new Set(GROUPS.flatMap((g) => g.sections.flatMap((s) => s.tools.map((t) => t.tool))));
-        setFavourites(parsed.filter((v): v is DrawingTool => typeof v === "string" && known.has(v as DrawingTool)));
-      }
-    } catch { /* unavailable storage is a valid first-run state */ }
+    // R23 S3: one list shared with "Search tool or function" (`lib/drawingFavourites`).
+    const known = new Set<string>(GROUPS.flatMap((g) => g.sections.flatMap((s) => s.tools.map((t) => t.tool))));
+    const load = () => setFavourites(readDrawingFavourites(known) as DrawingTool[]);
+    load();
+    window.addEventListener(DRAWING_FAVOURITES_EVENT, load);
+    return () => window.removeEventListener(DRAWING_FAVOURITES_EVENT, load);
   }, []);
 
   const toggleFavourite = useCallback((candidate: DrawingTool) => {
-    setFavourites((current) => {
-      const next = current.includes(candidate)
-        ? current.filter((t) => t !== candidate)
-        : [...current, candidate];
-      try { window.localStorage.setItem(DRAWING_FAVOURITES_KEY, JSON.stringify(next)); } catch { /* best effort */ }
-      return next;
-    });
+    const current = readDrawingFavourites();
+    const next = current.includes(candidate)
+      ? current.filter((t) => t !== candidate) : [...current, candidate];
+    writeDrawingFavourites(next);
+    setFavourites(next as DrawingTool[]);
   }, []);
 
   /*

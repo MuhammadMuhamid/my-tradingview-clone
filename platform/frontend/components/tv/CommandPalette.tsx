@@ -1,12 +1,16 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/Modal";
-import { GROUPS } from "./DrawingToolbar";
+import { GROUPS, Icon } from "./DrawingToolbar";
 import {
-  buildCommands, rankCommands, runCommand,
-  type Command, type CommandContext, type CommandHandlers,
+  buildCommands, rankCommands, runCommand, sectionCommands,
+  type Command, type CommandContext, type CommandHandlers, type CommandKind,
 } from "@/lib/commandPalette";
 import { isMacPlatform } from "@/lib/shortcuts";
+import { allNavLinks } from "@/lib/navigation";
+import {
+  DRAWING_FAVOURITES_EVENT, readDrawingFavourites, toggleDrawingFavourite,
+} from "@/lib/drawingFavourites";
 
 /**
  * "Search tool or function" — the workstation's command palette.
@@ -24,12 +28,40 @@ import { isMacPlatform } from "@/lib/shortcuts";
 
 const FAVOURITES_KEY = "tv.commandFavourites.v1";
 
-function readFavourites(): string[] {
+/*
+ * R23 S3: favourites in the account's own scope. Both keys are `tv.` keys,
+ * which `lib/accountStorage` keeps per account on this device. A DRAWING's
+ * star is the rail's own list (`lib/drawingFavourites`), so starring a tool
+ * here puts it on the rail's favourites bar and the other way round; every
+ * other command's star is this palette's list.
+ */
+function readCommandFavourites(): string[] {
   try {
     const raw = window.localStorage.getItem(FAVOURITES_KEY);
     const parsed: unknown = raw === null ? [] : JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : [];
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === "string" && !v.startsWith("drawing:")) : [];
   } catch { return []; }
+}
+const readFavourites = (): string[] => [
+  ...readDrawingFavourites().map((tool) => `drawing:${tool}`), ...readCommandFavourites(),
+];
+
+/** A small glyph for the commands that are not drawing tools (theirs is the rail's own). */
+function KindGlyph({ kind }: { kind: CommandKind }) {
+  const path: Record<Exclude<CommandKind, "drawing">, React.ReactNode> = {
+    indicator: <path d="M4 18l5-6 4 3 7-9" />,
+    pattern: <><path d="M8 5v14M16 7v10" /><rect x="6" y="8" width="4" height="7" /><rect x="14" y="9" width="4" height="5" /></>,
+    chartType: <><path d="M6 5v14M12 8v11M18 4v15" /></>,
+    action: <path d="M13 3L5 14h6l-1 7 8-11h-6z" />,
+    navigate: <path d="M5 12h13M13 6l6 6-6 6" />,
+  };
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
+      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {kind === "drawing" ? null : path[kind]}
+    </svg>
+  );
 }
 
 export function CommandPalette({
@@ -54,12 +86,16 @@ export function CommandPalette({
    * of the chart page.
    */
   const { replayActive, drawingSelected } = context;
+  const canNavigate = handlers.navigate !== undefined;
   const commands = useMemo(
-    () => buildCommands(GROUPS, mac, { replayActive, drawingSelected }),
-    [mac, replayActive, drawingSelected]);
-  const results = useMemo(
-    () => rankCommands(commands, query, favourites).slice(0, 60),
+    () => buildCommands(GROUPS, mac, { replayActive, drawingSelected },
+      canNavigate ? allNavLinks().filter((link) => link.href !== "/chart") : []),
+    [mac, replayActive, drawingSelected, canNavigate]);
+  const sections = useMemo(
+    () => sectionCommands(rankCommands(commands, query, favourites), query, favourites),
     [commands, query, favourites]);
+  /** The rows in the order the cursor walks them — section by section, as drawn. */
+  const results = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
 
   useEffect(() => {
     if (!open) return;
@@ -68,7 +104,10 @@ export function CommandPalette({
     setFavourites(readFavourites());
     // The field, not the first row: a palette exists to be typed into.
     const id = window.setTimeout(() => inputRef.current?.focus(), 0);
-    return () => window.clearTimeout(id);
+    // The rail's star changes the same drawing list while this is open.
+    const reload = () => setFavourites(readFavourites());
+    window.addEventListener(DRAWING_FAVOURITES_EVENT, reload);
+    return () => { window.clearTimeout(id); window.removeEventListener(DRAWING_FAVOURITES_EVENT, reload); };
   }, [open]);
 
   // A new query invalidates the cursor's position, not its intent.
@@ -77,23 +116,29 @@ export function CommandPalette({
   // Keep the cursor row in view when it moves past the fold.
   useEffect(() => {
     const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${cursor}"]`);
-    row?.scrollIntoView({ block: "nearest" });
+    row?.scrollIntoView?.({ block: "nearest" });
   }, [cursor]);
 
-  const toggleFavourite = (id: string): void => {
-    setFavourites((current) => {
-      const next = current.includes(id)
-        ? current.filter((f) => f !== id)
-        : [...current, id];
-      try { window.localStorage.setItem(FAVOURITES_KEY, JSON.stringify(next)); }
-      catch { /* private window: the palette still works, it just forgets */ }
-      return next;
-    });
+  const toggleFavourite = (command: Command): void => {
+    if (command.kind === "drawing") {
+      toggleDrawingFavourite(command.id.slice("drawing:".length));
+      setFavourites(readFavourites());
+      return;
+    }
+    const current = readCommandFavourites();
+    const next = current.includes(command.id)
+      ? current.filter((f) => f !== command.id)
+      : [...current, command.id];
+    try { window.localStorage.setItem(FAVOURITES_KEY, JSON.stringify(next)); }
+    catch { /* private window: the palette still works, it just forgets */ }
+    setFavourites(readFavourites());
   };
 
   const choose = (command: Command): void => {
-    runCommand(command, handlers);
+    // Close first, so the dialog's focus restoration lands before the action
+    // opens its own dialog or moves focus (a page, a panel, the ticket).
     onClose();
+    runCommand(command, handlers);
   };
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
@@ -103,6 +148,10 @@ export function CommandPalette({
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setCursor((c) => Math.max(c - 1, 0));
+    } else if (e.key === "Home" && results.length > 0 && e.target !== inputRef.current) {
+      e.preventDefault(); setCursor(0);
+    } else if (e.key === "End" && results.length > 0 && e.target !== inputRef.current) {
+      e.preventDefault(); setCursor(results.length - 1);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const command = results[cursor];
@@ -110,16 +159,15 @@ export function CommandPalette({
     }
   };
 
-  /* Section headings, as the reference draws them: the group changes and a
-     small uppercase label announces the new one. */
-  let lastGroup: string | null = null;
+  const activeId = results[cursor] ? `command-${results[cursor]!.id}` : undefined;
+  let index = -1;
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Search tool or function"
-      panelClassName="w-[min(680px,calc(100vw-32px))]"
+      panelClassName="w-[min(560px,calc(100vw-32px))]"
       contentClassName="p-0"
     >
       <div onKeyDown={onKeyDown}>
@@ -132,11 +180,13 @@ export function CommandPalette({
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Type to search for drawings, indicators, chart types and settings"
+            placeholder="Drawings, indicators, chart actions, pages…"
             aria-label="Search tool or function"
             role="combobox"
             aria-expanded
+            aria-autocomplete="list"
             aria-controls="command-palette-results"
+            aria-activedescendant={activeId}
             className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
           />
         </div>
@@ -146,58 +196,66 @@ export function CommandPalette({
           id="command-palette-results"
           role="listbox"
           aria-label="Results"
-          className="max-h-[420px] overflow-y-auto py-1"
+          className="max-h-[min(440px,60dvh)] overflow-y-auto py-1"
         >
           {results.length === 0 && (
-            <p className="px-3 py-6 text-center text-sm text-ink-muted">
-              Nothing matches “{query}”.
+            <p role="status" className="px-3 py-6 text-center text-sm text-ink-muted">
+              Nothing matches “{query}”. Try a tool, a study or an action — “trend”, “rsi”, “replay”.
             </p>
           )}
-          {results.map((command, index) => {
-            const heading = command.group !== lastGroup ? command.group : null;
-            lastGroup = command.group;
-            const isFavourite = favourites.includes(command.id);
-            return (
-              <div key={command.id}>
-                {heading && (
-                  <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
-                    {heading}
-                  </div>
-                )}
-                <div
-                  data-index={index}
-                  role="option"
-                  aria-selected={index === cursor}
-                  onMouseEnter={() => setCursor(index)}
-                  onClick={() => choose(command)}
-                  className={`tvc-menu-row flex cursor-pointer items-center gap-2 px-3 text-sm ${
-                    index === cursor ? "bg-state-active text-ink" : "text-ink-muted"}`}
-                >
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); toggleFavourite(command.id); }}
-                    aria-label={isFavourite
-                      ? `Remove ${command.label} from favourites`
-                      : `Add ${command.label} to favourites`}
-                    aria-pressed={isFavourite}
-                    className="shrink-0 text-ink-faint hover:text-ink"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" strokeWidth="1.7"
-                      fill={isFavourite ? "currentColor" : "none"} stroke="currentColor"
-                      aria-hidden="true">
-                      <path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6.1L12 16.8 6.7 19.7l1.1-6.1L3.4 9.4l6-.8z" />
-                    </svg>
-                  </button>
-                  <span className="min-w-0 flex-1 truncate">{command.label}</span>
-                  {command.shortcut && (
-                    <span className="shrink-0 text-[11px] tabular text-ink-faint">
-                      {command.shortcut}
-                    </span>
-                  )}
-                </div>
+          {sections.map((section) => (
+            <div key={section.group} role="group" aria-label={section.group}>
+              <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+                {section.group}
               </div>
-            );
-          })}
+              {section.rows.map((command) => {
+                index += 1;
+                const at = index;
+                const isFavourite = favourites.includes(command.id);
+                return (
+                  <div
+                    key={command.id}
+                    id={`command-${command.id}`}
+                    data-index={at}
+                    data-command={command.id}
+                    role="option"
+                    aria-selected={at === cursor}
+                    onMouseMove={() => { if (at !== cursor) setCursor(at); }}
+                    onClick={() => choose(command)}
+                    className={`tvc-menu-row flex cursor-pointer items-center gap-2 px-3 text-sm ${
+                      at === cursor ? "bg-state-active text-ink" : "text-ink-muted"}`}
+                  >
+                    <button
+                      type="button"
+                      tabIndex={-1}
+                      onClick={(e) => { e.stopPropagation(); toggleFavourite(command); }}
+                      aria-label={isFavourite
+                        ? `Remove ${command.label} from favourites`
+                        : `Add ${command.label} to favourites`}
+                      aria-pressed={isFavourite}
+                      className={`shrink-0 hover:text-ink ${isFavourite ? "text-warn" : "text-ink-faint"}`}
+                    >
+                      <svg width="13" height="13" viewBox="0 0 24 24" strokeWidth="1.7"
+                        fill={isFavourite ? "currentColor" : "none"} stroke="currentColor"
+                        aria-hidden="true">
+                        <path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6.1L12 16.8 6.7 19.7l1.1-6.1L3.4 9.4l6-.8z" />
+                      </svg>
+                    </button>
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center text-ink" data-command-icon>
+                      {command.kind === "drawing" && command.icon
+                        ? <Icon name={command.icon} size={22} /> : <KindGlyph kind={command.kind} />}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{command.label}</span>
+                    {command.shortcut && (
+                      <kbd className="shrink-0 font-sans text-[11px] tabular text-ink-faint">
+                        {command.shortcut}
+                      </kbd>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          ))}
         </div>
       </div>
     </Modal>

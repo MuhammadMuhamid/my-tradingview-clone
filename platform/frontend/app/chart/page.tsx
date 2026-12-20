@@ -2681,6 +2681,8 @@ export default function TvWorkspace() {
     // The keyboard's own dispatcher, through a ref: it is declared below (it
     // closes over half this component) and the palette must reach the same one.
     action: (action: ShortcutAction) => { shortcutActionRef.current?.(action); },
+    // R23 S3: "Pages" in the function search — the destination's own guards apply there.
+    navigate: (href: string) => { window.location.assign(href); },
     pattern: (kind: PatternKind, id: string) => {
       const entry = findPattern(kind, id);
       if (!entry) return;
@@ -2820,6 +2822,11 @@ export default function TvWorkspace() {
           setPaneScale(paneId, togglePriceScaleAuto(paneScale(paneId)));
           return true;
         }
+        // R23 S3: the same panels the time menu and the right rail open.
+        case "go-to-date": setGoToOpen(true); return true;
+        case "object-tree": setPanel("objects"); return true;
+        case "watchlist-panel": setPanel("watchlist"); return true;
+        case "alerts-panel": setPanel("alerts"); return true;
         default:
           return false;
       }
