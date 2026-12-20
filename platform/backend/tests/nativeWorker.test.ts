@@ -232,7 +232,11 @@ test("a cancel terminates the running thread at once and frees its slot", async 
   const tookMs = performance.now() - started;
   assert.ok(tookMs < 300 + 150, `stopped ${(tookMs - 300).toFixed(0)}ms after the cancel`);
   assert.ok(tookMs < inThreadMs, `stopped after ${tookMs.toFixed(0)}ms, a full run takes about ${inThreadMs.toFixed(0)}ms`);
-  assert.equal(backtestPoolState().running, 0, "the slot is free again");
+  // R22: by design (CMP-02) the slot is released when the terminated thread has EXITED, not when the
+  // caller's promise settles; under machine load that exit lands a few ms later. Bounded wait, same contract.
+  const freeBy = performance.now() + 2_000;
+  while (backtestPoolState().running !== 0 && performance.now() < freeBy) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(backtestPoolState().running, 0, "the slot is free again (within 2 s of the cancel)");
 });
 
 test("a cancel that arrives while the thread is still starting answers at once and never takes the process down", async () => {
