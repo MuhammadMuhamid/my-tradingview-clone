@@ -2,7 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Card, CardHeader, Button, Field, TextInput, Select, Notice } from "@/components/ui";
 import { ParamForm } from "@/components/ParamForm";
-import { ApiError, api } from "@/lib/api";
+import { ApiError, api, isBuiltinScript, type PineScript } from "@/lib/api";
 import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor } from "@/lib/paramSchema";
 import {
@@ -96,6 +96,21 @@ export function BacktestForm({
   const [sizingMode, setSizingMode] = useState<"cash" | "equity">(
     Number((preset?.params ?? defaultParamsFor("ma_rr_v9")).qty_pct_equity ?? 0) > 0 ? "equity" : "cash");
   const [busy, setBusy] = useState(false);
+  /*
+   * R24 E: the Pine strategies (built-in and the account's own) are listed
+   * here too, under their own heading. A stored Pine run is made by Optimize
+   * (a settings search over the saved script) or on the chart's tester, so
+   * choosing one says where it runs instead of queuing a request this form
+   * cannot make.
+   */
+  const [pineStrategies, setPineStrategies] = useState<PineScript[]>([]);
+  const [pinePick, setPinePick] = useState<PineScript | null>(null);
+  useEffect(() => {
+    let live = true;
+    api.listPineScripts().then((all) => { if (live) setPineStrategies(all.filter((x) => x.kind === "strategy")); })
+      .catch(() => { /* the engine's strategies still run; Pine ones are listed when the library answers */ });
+    return () => { live = false; };
+  }, []);
   const [err, setErr] = useState<FailureCopy | null>(null);
   /*
    * RESBT-01: the markets this server can read, and its default. On a server
@@ -263,9 +278,11 @@ export function BacktestForm({
               `app/chart/page.tsx` already switches this way.
             */}
             <Select
-              value={strategyKey}
+              value={pinePick ? `pine:${pinePick.id}` : strategyKey}
               onChange={(e) => {
                 const next = e.target.value;
+                if (next.startsWith("pine:")) { setPinePick(pineStrategies.find((x) => x.id === next.slice(5)) ?? null); return; }
+                setPinePick(null);
                 setStrategyKey(next);
                 setParams(defaultParamsFor(next));
                 setSizingMode(Number(defaultParamsFor(next).qty_pct_equity ?? ENGINE_ORDER_SIZE[next]?.qty_pct_equity ?? 0) > 0 ? "equity" : "cash");
@@ -273,7 +290,15 @@ export function BacktestForm({
             >
               {strategies.length === 0
                 ? <option value={strategyKey}>Loading…</option>
-                : strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+                : <optgroup label="Strategy engine">
+                    {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+                  </optgroup>}
+              {pineStrategies.length > 0 && (
+                <optgroup label="Pine strategies (run in Optimize or the chart's tester)">
+                  {[...pineStrategies].sort((a, b) => Number(isBuiltinScript(b)) - Number(isBuiltinScript(a)) || a.name.localeCompare(b.name))
+                    .map((x) => <option key={x.id} value={`pine:${x.id}`}>{x.name}</option>)}
+                </optgroup>
+              )}
             </Select>
           </Field>
           {!several && <Field label="Symbol" help={refusal ?? (markets?.defaultMarket?.symbol === symbol ? markets.defaultMarket.reason : marketNote(symbol) ?? undefined)}>
@@ -295,7 +320,7 @@ export function BacktestForm({
           <Field label="End date">
             <TextInput type="date" value={end} max={isoDaysAgo(0)} onChange={(e) => setEnd(e.target.value)} />
           </Field>
-          <Field label="Validation window" help="The last part of the range, scored on its own.">
+          <Field label="Validation window">
             <Select value={String(validation)} onChange={(e) => setValidation(Number(e.target.value))}
               data-help="Also called the holdout: the last part of your dates, scored on its own as well. It is a fair check only if you did not tune the settings on it.">
               {!VALIDATION_FRACTIONS.some((f) => f === validation) && (
@@ -316,8 +341,9 @@ export function BacktestForm({
               data-help="The simulated account balance the run starts with."
               onChange={(e) => setCapital(num(e.target.value))} />
           </Field>
-          <Field label="Position size" help="Fixed cash requests the same amount each entry; percentage sizing changes with equity and compounds.">
-            <Select value={byEquity ? "equity" : "cash"} onChange={(e) => { setSizingMode(e.target.value as "cash" | "equity"); setParams({ ...params,
+          <Field label="Position size">
+            <Select value={byEquity ? "equity" : "cash"}
+              data-help="Fixed cash requests the same amount each entry; percentage sizing changes with equity and compounds." onChange={(e) => { setSizingMode(e.target.value as "cash" | "equity"); setParams({ ...params,
               qty_cash: Number.isFinite(cashSize) && cashSize > 0 ? cashSize : sizingDefault?.qty_cash ?? 1000,
               qty_pct_equity: e.target.value === "equity" ? 25 : 0,
             }); }}>
@@ -325,9 +351,9 @@ export function BacktestForm({
               <option value="equity">Percentage of current equity</option>
             </Select>
           </Field>
-          <Field label={byEquity ? "Equity per entry (%)" : `Cash per entry${currencySuffix}`}
-            help={byEquity ? "Uses the current account equity, including prior gains and losses." : "Fees also need available cash. After losses, entries may become unaffordable and be skipped."}>
+          <Field label={byEquity ? "Equity per entry (%)" : `Cash per entry${currencySuffix}`}>
             <TextInput type="number" min={0.01} max={byEquity ? 100 : 1e12} step={0.01}
+              data-help={byEquity ? "Uses the current account equity, including prior gains and losses." : "Fees also need available cash. After losses, entries may become unaffordable and be skipped."}
               value={Number.isFinite(byEquity ? equityPct : cashSize) ? (byEquity ? equityPct : cashSize) : ""}
               onChange={(e) => setParams({ ...params, [byEquity ? "qty_pct_equity" : "qty_cash"]: num(e.target.value) })} />
           </Field>
@@ -372,17 +398,39 @@ export function BacktestForm({
           </div>
         </details>
 
-        <section aria-label="Research assumptions" className="rounded-md border border-border bg-surface-2/40 px-3 py-2">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-ink-muted">Run assumptions</p>
-          {several ? [...new Set(batch.map((s) => researchAssumptions(s).join(" · ")))].map((line) => (
-            <p key={line} className="mt-1 text-xs leading-5 text-ink">{line}</p>
-          )) : (
-            <p className="mt-1 text-xs leading-5 text-ink">
-              {researchAssumptions(symbol).join(" · ")}
-            </p>
-          )}
-          <p className="mt-1 text-[11px] text-ink-faint">Unsupported session, adjustment, funding, roll or execution semantics fail before a run is queued.</p>
-        </section>
+        {/*
+          R24 F: the engine and data assumptions are the same for every run on a
+          market, so they are one disclosure (summary line visible), not a
+          second box repeating what the planned-run line below already says.
+        */}
+        <details aria-label="Research assumptions" className="group rounded-md border border-border/70" data-run-assumptions-detail>
+          <summary className="cursor-pointer select-none px-3 py-2 text-xs text-ink-muted hover:text-ink">
+            <span className="font-medium uppercase tracking-wide text-ink-faint">Engine and data</span>{" "}
+            {(several ? researchAssumptions(batch[0] ?? symbol) : researchAssumptions(symbol)).slice(0, 2).join(" · ")}
+          </summary>
+          <div className="space-y-1 border-t border-border/70 px-3 py-2 text-xs leading-5 text-ink">
+            {several ? [...new Set(batch.map((s) => researchAssumptions(s).join(" · ")))].map((line) => (
+              <p key={line}>{line}</p>
+            )) : <p>{researchAssumptions(symbol).join(" · ")}</p>}
+            <p className="text-ink-faint">Unsupported session, adjustment, funding, roll or execution semantics fail before a run is queued.
+              Provider data is fetched through the instrument contract when supported; a new range may take a moment.</p>
+          </div>
+        </details>
+
+        {pinePick && (
+          <Notice>
+            <span data-pine-pick>
+              {pinePick.name} is a Pine strategy. Its stored runs are made in Optimize — a settings search over the saved
+              script, with the same validation split, fees and data checks — and the chart&apos;s Strategy Tester runs it on
+              the chart&apos;s market.{" "}
+              {/* accent-is-meaning: a link to another tab, not a selection */}
+              <a className="text-accent underline-offset-2 hover:underline"
+                href={`/research?${new URLSearchParams({ tab: "optimize", pine: pinePick.id, ...(symbol ? { symbol } : {}), timeframe }).toString()}`}>
+                Open it in Optimize
+              </a>
+            </span>
+          </Notice>
+        )}
 
         {/* C-09: affordable once, perhaps not after a loss — said before running. */}
         {hint && (
@@ -400,7 +448,7 @@ export function BacktestForm({
           R23 D4: the run about to be queued, in one line, read from the same
           state the request is built from — so what is said is what is sent.
         */}
-        <p data-planned-run className="text-xs text-ink-muted">
+        <p data-planned-run hidden={pinePick !== null} className="rounded-md bg-surface-2 px-3 py-2 text-xs text-ink-muted">
           <span className="font-semibold text-ink">Planned run:</span>{" "}
           {strategies.find((x) => x.key === strategyKey)?.name ?? strategyKey}
           {" · "}{several ? `${batch.length} market${batch.length === 1 ? "" : "s"}` : symbol ? runSymbolLabel(symbol) : "no market chosen"}
@@ -412,12 +460,9 @@ export function BacktestForm({
         </p>
 
         <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={submit} disabled={busy || (!several && marketPending)}>
+          <Button variant="primary" onClick={submit} disabled={busy || pinePick !== null || (!several && marketPending)}>
             {busy ? "Queuing…" : !several && marketPending ? "Finding a market this server can read…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
           </Button>
-          <span className="text-xs text-ink-faint">
-            Provider data is fetched through the instrument contract when supported; a new range may take a moment.
-          </span>
         </div>
       </div>
     </Card>

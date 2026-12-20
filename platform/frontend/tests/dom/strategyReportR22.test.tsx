@@ -147,7 +147,10 @@ test("the tester's list of trades exports the same CSV as Research", async () =>
         params={{}} requestedRange={null} onTrades={() => {}} onOpenTrade={() => {}} height={480} />,
     );
     await settle(6);
-    assertPresent(document.querySelector("[data-all-metrics]"), "setup: the run's report is shown");
+    assertPresent(document.querySelector("[data-tester-report]"), "setup: the run's report is shown");
+    // R24 F: every figure is under the dock's Performance view.
+    fireEvent.click(screen.getByRole("tab", { name: "Performance" }));
+    assertPresent(document.querySelector("[data-all-metrics]"), "the run's full figures");
     assert.deepEqual(reactErrors.filter((e) => /same key/.test(e)), [], "no two siblings share a key");
     fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
     fireEvent.click(screen.getByRole("button", { name: "Export trades (CSV)" }));

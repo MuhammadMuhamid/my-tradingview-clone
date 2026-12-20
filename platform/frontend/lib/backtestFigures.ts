@@ -13,6 +13,7 @@
  *
  * Every surface now asks this file, so a rule is fixed once.
  */
+import { isChartPineRun } from "@/lib/pineTesterRun";
 import {
   EQUITY_ADJUSTMENT_LABEL, EQUITY_ADJUSTMENT_MEANING, isEquityAdjustment, strategySeriesNote, type EquityAdjustment,
 } from "./equityAdjustment";
@@ -553,11 +554,13 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
     { label: "Window requested (UTC)", value: `${utcDay(bt.startTime)} → ${utcDay(bt.endTime)}`, title: `${bt.startTime} → ${bt.endTime}` },
     {
       label: "Validation split",
-      value: `${validationLabel(fraction)}${stated ? "" : " (engine default)"}`,
+      // R24 F: a Pine run made for the chart's tester is one window; nothing was held out.
+      value: isChartPineRun(bt) ? "None: a chart run is one window, not split"
+        : `${validationLabel(fraction)}${stated ? "" : " (engine default)"}`,
     },
     { label: "Initial capital", value: `${bt.initialCapital.toLocaleString()}${amountWords(prov.accountCurrency)}` },
     {
-      label: "Commission", value: `${bt.commissionPct}% per fill${feeWords}`,
+      label: "Commission", value: Number.isFinite(bt.commissionPct) ? `${bt.commissionPct}% per fill${feeWords}` : "As the script's strategy() declares",
       ...(feeDefault ? { title: `${String(feeDefault.basis)} · ${String(feeDefault.source)}` } : {}),
     },
     {

@@ -62,7 +62,7 @@ test("the Pine editor offers 'Optimize this script' for a saved strategy, on the
   fireEvent.change(document.querySelector("textarea")!, { target: { value: `${SOURCE}// edited\n` } });
   await settle(2);
   assert.equal(screen.queryByRole("link", { name: "Optimize this script" }), null);
-  assert.match(text(), /Save the script first: a search runs the saved version\./);
+  assert.match(text(), /Save the script first: a search and the tester run the saved version\./);
 });
 
 const ROUTER = { push: () => {}, replace: () => {}, prefetch: () => {}, back: () => {}, forward: () => {}, refresh: () => {}, hmrRefresh: () => {} };

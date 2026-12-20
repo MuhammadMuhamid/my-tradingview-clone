@@ -125,6 +125,7 @@ import {
   type PatternKind, type PatternOccurrenceTarget,
 } from "@/lib/patternLibrary";
 import type { IndicatorBrowserKind } from "@/components/tv/IndicatorBrowser";
+import type { TesterPick } from "@/lib/scriptCatalogue";
 import { sameSymbol } from "@/lib/manualTicket";
 import { resolveTradingTarget, tradingTargetNotice, type TradingTarget } from "@/lib/tradingTarget";
 import { datasetKey } from "@/lib/liveDataset";
@@ -468,6 +469,13 @@ export default function TvWorkspace() {
   // ── strategy tester (workspace-wide: one tester, on the focused chart) ──
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [strategyKey, setStrategyKey] = useState("ma_rr_v9");
+  /*
+   * R24 E: a strategy picked in the Indicators dialog, for the Strategy Tester
+   * (a Pine strategy is the tester's own selection, never the layout's key),
+   * and the Pine strategy whose properties the settings dialog is editing.
+   */
+  const [testerRequest, setTesterRequest] = useState<{ pick: TesterPick; nonce: number } | null>(null);
+  const [settingsPine, setSettingsPine] = useState<string | null>(null);
   const strategy = useMemo(
     () => strategies.find((s) => s.key === strategyKey) ?? null,
     [strategies, strategyKey]
@@ -1579,6 +1587,13 @@ export default function TvWorkspace() {
   useEffect(() => {
     refreshSymbols();
   }, [refreshSymbols]);
+  const testStrategy = useCallback((pick: TesterPick) => {
+    if (pick.kind === "native" && pick.key !== strategyKey) {
+      setStrategyKey(pick.key); setParams(defaultParamsFor(pick.key)); setTrades([]); setOpenTrade(null);
+    }
+    setTesterRequest({ pick, nonce: Date.now() });
+  }, [strategyKey]);
+
   // The strategies feed the tester, which every account has (OWNER17:ACCT-A: the catalog is read-only, global).
   useEffect(() => {
     api.listStrategies().then((s) => {
@@ -3328,7 +3343,7 @@ export default function TvWorkspace() {
           onOpenPriceAlert={openPriceAlert}
           onOpenAutomation={openAutomation}
           onOpenManual={() => setPanel((p) => p === "manual" ? null : "manual")}
-          onOpenStrategy={() => setSettingsOpen(true)}
+          onOpenStrategy={() => { setSettingsPine(null); setSettingsOpen(true); }}
           onApplyBest={() => void applyBestConfig()}
           loadingBest={loadingBest}
           ownerResearch={ownerResearch}
@@ -3491,7 +3506,8 @@ export default function TvWorkspace() {
           onStrategyChange={(k) => {
             setStrategyKey(k); setParams(defaultParamsFor(k)); setTrades([]); setOpenTrade(null);
           }}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={(pine) => { setSettingsPine(pine?.name ?? null); setSettingsOpen(true); }}
+          testerRequest={testerRequest}
           properties={properties}
           params={params}
           requestedRange={bestRange}
@@ -3731,6 +3747,8 @@ export default function TvWorkspace() {
         strategy={strategy}
         strategyKey={strategyKey}
         strategies={strategies}
+        settingsPineName={settingsPine}
+        onTestStrategy={testStrategy}
         params={params}
         properties={properties}
         onApplyStrategy={(p, props) => { setParams(p); setProperties(props); }}

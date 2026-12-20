@@ -56,9 +56,12 @@ export function uniqueCopyName(name: string, scripts: readonly PineScript[]): st
 export function PineEditor({
   symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount, chartAdjustment,
   openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false, onDirtyChange,
+  onTestInTester,
 }: {
   /** R23 V4: told whenever the source starts or stops differing from what was saved or opened. */
   onDirtyChange?: (dirty: boolean) => void;
+  /** R24 F: report this saved strategy in the chart's Strategy Tester (selects it; nothing runs until Run). */
+  onTestInTester?: (scriptId: string) => void;
   symbol: string;
   timeframe: Resolution;
   startTime: string;
@@ -538,8 +541,9 @@ export function PineEditor({
   // One height for every control on the editor's toolbar. They were a mix of
   // py-1 and py-1.5 across selects, inputs and buttons, so the row's baseline
   // stepped across it.
-  const btn = "flex h-7 shrink-0 items-center rounded-md border border-border bg-surface-2 " +
-    "px-2 text-xs text-ink transition-colors hover:border-accent hover:bg-border";
+  // R24 F: a neutral control on the shared tokens (hover is a state, never accent).
+  const btn = "flex h-7 shrink-0 items-center rounded-md border border-control-border bg-transparent " +
+    "px-2 text-xs text-ink transition-colors hover:bg-state-hover";
 
   return (
     <div className="flex h-full min-h-0">
@@ -550,11 +554,20 @@ export function PineEditor({
             value={scriptId ?? ""}
             onChange={(e) => void open(e.target.value)}
             aria-label="Saved Pine script"
-            className="h-7 shrink-0 rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
+            className="h-7 w-[220px] min-w-0 shrink truncate rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
           >
             <option value="">+ New script</option>
-            {scripts.map((s) => (
-              <option key={s.id} value={s.id}>{s.name} — {s.kind}{isBuiltinScript(s) ? " (built-in)" : ""}</option>
+            {/* R24 F: grouped as the Indicators dialog files them — the account's own first. */}
+            {([
+              ["My scripts", scripts.filter((s) => !isBuiltinScript(s))],
+              ["Built-in strategies (read-only)", scripts.filter((s) => isBuiltinScript(s) && s.kind === "strategy")],
+              ["Built-in indicators (read-only)", scripts.filter((s) => isBuiltinScript(s) && s.kind !== "strategy")],
+            ] as const).filter(([, group]) => group.length > 0).map(([label, group]) => (
+              <optgroup key={label} label={label}>
+                {group.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}{isBuiltinScript(s) ? "" : ` (${s.kind})`}</option>
+                ))}
+              </optgroup>
             ))}
           </select>
           <input
@@ -655,7 +668,8 @@ export function PineEditor({
               onSelect={trackCaret}
               aria-label={`Script source, ${name}`}
               spellCheck={false}
-              className="absolute inset-0 resize-none overflow-auto whitespace-pre bg-transparent px-3 py-2 text-transparent caret-ink outline-none"
+              // R24 F: a textarea always matches :focus-visible; the caret and the current-line number are its focus.
+              className="absolute inset-0 resize-none overflow-auto whitespace-pre bg-transparent px-3 py-2 text-transparent caret-ink outline-none focus-visible:outline-none"
             />
           </div>
         </div>
@@ -690,10 +704,8 @@ export function PineEditor({
               {runNotice && <div className="text-warn">{runNotice}</div>}
               {!runFault && !checkNote && errors.length === 0 && (
                 <div className="text-ink-faint">
-                  Script compiled. Unsupported visual constructs are listed
-                  explicitly below and are never replaced with a fake series.
-                  This editor runs a documented subset of Pine v5 (bounded multi-timeframe, no maps):
-                  it checks as you type, and runs only when you press Compile or Add to chart.
+                  Compiled. A documented Pine v5 subset (bounded multi-timeframe, no maps): checked as you type,
+                  run only on Compile or Add to chart. Unsupported constructs are listed here, never faked.
                 </div>
               )}
               {(result?.meta.warnings ?? []).map((warning) => (
@@ -742,13 +754,13 @@ export function PineEditor({
                   type="checkbox"
                   checked={Boolean(value)}
                   onChange={(e) => setParam(inp.key, e.target.checked)}
-                  className="h-3.5 w-3.5 accent-[#4f8cff]"
+                  className="h-3.5 w-3.5 accent-accent"
                 />
               ) : inp.options ? (
                 <select
                   value={String(value)}
                   onChange={(e) => setParam(inp.key, e.target.value)}
-                  className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs text-ink outline-none"
+                  className="w-full rounded border border-control-border bg-transparent px-2 py-1 text-xs text-ink outline-none focus:border-accent"
                 >
                   {inp.options.map((o) => <option key={String(o)} value={String(o)}>{String(o)}</option>)}
                 </select>
@@ -763,7 +775,7 @@ export function PineEditor({
                     inp.key,
                     inp.type === "int" || inp.type === "float" ? Number(e.target.value) : e.target.value
                   )}
-                  className="w-full rounded border border-border bg-surface-2 px-2 py-1 text-xs tabular text-ink outline-none focus:border-accent"
+                  className="w-full rounded border border-control-border bg-transparent px-2 py-1 text-xs tabular text-ink outline-none focus:border-accent"
                 />
               )}
             </label>
@@ -829,8 +841,15 @@ export function PineEditor({
               <button type="button" disabled className={`${btn} w-full justify-center opacity-40`}
                 title="A search runs the saved script">Optimize this script</button>
             )}
+            {scriptId && savedSource === source && onTestInTester && (
+              <button type="button" className={`${btn} mt-1.5 w-full justify-center`} data-test-in-tester=""
+                title="Select this saved strategy in the Strategy Tester; it runs when you press Run backtest"
+                onClick={() => onTestInTester(scriptId)}>
+                Report in Strategy Tester
+              </button>
+            )}
             {!(scriptId && savedSource === source) && (
-              <p className="mt-1 text-[11px] text-ink-faint">Save the script first: a search runs the saved version.</p>
+              <p className="mt-1 text-[11px] text-ink-faint">Save the script first: a search and the tester run the saved version.</p>
             )}
             {/* accent-is-meaning: a link to the account's run history (OWNER17:CMP-07), where this script's searches are listed */}
             <a className="mt-1 block text-[11px] text-accent underline-offset-2 hover:underline" href="/research?tab=results">

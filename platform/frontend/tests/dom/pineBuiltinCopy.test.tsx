@@ -53,7 +53,8 @@ test("an ordinary account opening a built-in gets 'Save a copy' (a new script of
   await openPineEditor();
   const picker = screen.getByRole("combobox", { name: "Saved Pine script" }) as HTMLSelectElement;
   const option = [...picker.options].find((o) => o.value === BUILTIN);
-  assert.match(option?.textContent ?? "", /\(built-in\)$/, "the built-in is labelled as such");
+  // R24 F: the picker files built-ins under their own read-only heading (as the Indicators dialog does).
+  assert.match(option?.closest("optgroup")?.getAttribute("label") ?? "", /^Built-in .*\(read-only\)$/, "the built-in is labelled as such");
   fireEvent.change(picker, { target: { value: BUILTIN } });
   await settle(4);
 

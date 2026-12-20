@@ -191,7 +191,8 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
   assertPresent(document.querySelector("[data-settings-differ]"), "rrRatio 3 on the chart, 2 on the run: said, not re-run");
   assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing was queued");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Analysis" }));
+  // R24 F: the dock's report navigation (Overview · Performance · Trades analysis · List of trades · Assumptions).
+  fireEvent.click(screen.getByRole("tab", { name: "Trades analysis" }));
   assertPresent(screen.queryByRole("tablist", { name: "Trade analysis" }), "the same analysis as Research");
 
   fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));

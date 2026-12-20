@@ -7,10 +7,15 @@ import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution"
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { TradeList } from "@/components/TradeList";
 import {
-  AllMetrics, ReportAnalysis, ReportCurves, RunReportHead, useReportModel,
+  ReportAnalysis, ReportCurves, ReportPerformance, RunReportHead, RunSettingsList, useReportModel,
 } from "@/components/report/StrategyReport";
+import { RunWindows } from "@/components/RunWindows";
 import { Separator, StatusBadge } from "@/components/ui";
-import { api, researchApi } from "@/lib/api";
+import { ApiError, api, isBuiltinScript, researchApi, type PineScript } from "@/lib/api";
+import { recall, remember } from "@/lib/browserStorage";
+import { pineRunRange, pineRunSymbol } from "@/lib/indicators";
+import { isChartPineRun, pineRunAsBacktest } from "@/lib/pineTesterRun";
+import type { TesterPick } from "@/lib/scriptCatalogue";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
 import { fmtUtcStamp } from "@/lib/format";
@@ -40,6 +45,16 @@ const DEFAULT_START = "2025-07-01";
  */
 let autoRanNonce = 0;
 
+/** R24 F: the tester's Pine strategy selection survives a reload (the native one is the layout's). */
+const PINE_PICK_KEY = "tv.testerPine";
+
+/** The report's views (R24 F: per the O23-TESTER analytics families). */
+type ReportTab = "overview" | "performance" | "analysis" | "trades" | "assumptions";
+const REPORT_TABS: readonly [ReportTab, string, string][] = [
+  ["overview", "Overview", "Overview"], ["performance", "Performance", "Performance"],
+  ["analysis", "Trades analysis", "Analysis"], ["trades", "List of trades", "Trades"], ["assumptions", "Assumptions", "Settings"],
+];
+
 /** Two runs' parameters, as stored (JSON: no undefined keys, any key order). */
 function sameParams(a: StrategyParams, b: StrategyParams): boolean {
   const x = JSON.parse(JSON.stringify(a)) as StrategyParams;
@@ -56,7 +71,7 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
  */
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
-  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo,
+  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest,
 }: {
   symbol: string;
   /** OWNER17 CH-01: the series the chart draws for a stock/ETF (undefined elsewhere). */
@@ -65,7 +80,10 @@ export function StrategyTester({
   strategies: Strategy[];
   strategy: Strategy | null;
   onStrategyChange: (key: string) => void;
-  onOpenSettings: () => void;
+  /** Opens the strategy's settings; a Pine selection passes its name (its inputs are the script's). */
+  onOpenSettings: (pine?: { name: string }) => void;
+  /** R24 E: the Indicators dialog asked for this strategy (a new nonce per ask). Selects; never runs. */
+  pickRequest?: { pick: TesterPick; nonce: number } | null;
   properties: StrategyProperties;
   params: StrategyParams;
   requestedRange?: { start: string; end: string; nonce: number; run?: boolean } | null;
@@ -77,7 +95,14 @@ export function StrategyTester({
   /** R20-03A: scroll the focused chart to a time (a trade row's "Chart"). */
   onJumpTo?: (timeMs: number) => void;
 }) {
-  const [tab, setTab] = useState<"overview" | "analysis" | "trades">("overview");
+  const [tab, setTab] = useState<ReportTab>("overview");
+  /*
+   * R24 F: a Pine strategy (built-in or the account's own) can be the tester's
+   * selection. Null: the layout's server-engine strategy (`strategy`).
+   */
+  const [pineId, setPineId] = useState<string | null>(null);
+  const [pineScripts, setPineScripts] = useState<PineScript[] | null>(null);
+  const [pineBusy, setPineBusy] = useState(false);
   /** The last export's acknowledgement, for the run it was made from only (review LOW). */
   const [exportNote, setExportNote] = useState<{ runId: string; text: string } | null>(null);
   const [start, setStart] = useState(DEFAULT_START);
@@ -94,6 +119,32 @@ export function StrategyTester({
   const attachSeq = useRef(0);
   const requestedRangeRef = useRef(requestedRange);
   requestedRangeRef.current = requestedRange;
+
+  // The Pine strategies this account can test: the shared built-ins and its own.
+  useEffect(() => {
+    let live = true;
+    api.listPineScripts()
+      .then((all) => { if (live) setPineScripts(all.filter((x) => x.kind === "strategy")); })
+      .catch(() => { if (live) setPineScripts([]); });
+    const stored = recall(PINE_PICK_KEY);
+    if (stored) setPineId(stored);
+    return () => { live = false; };
+  }, []);
+  const choosePine = (id: string | null): void => {
+    setPineId(id);
+    remember(PINE_PICK_KEY, id ?? "");
+  };
+  // R24 E: a strategy picked in the Indicators dialog becomes the selection here.
+  const pickNonce = pickRequest?.nonce;
+  useEffect(() => {
+    if (!pickRequest) return;
+    choosePine(pickRequest.pick.kind === "pine" ? pickRequest.pick.id : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pickNonce]);
+  /** The selected Pine strategy, once the list has it (a deleted script falls back to the layout's). */
+  const pineScript = pineId && pineScripts ? pineScripts.find((x) => x.id === pineId) ?? null : null;
+  const pineMode = pineScript !== null;
+  const pineSymbol = pineRunSymbol(symbol);
 
   useEffect(() => {
     if (!requestedRange) return;
@@ -154,8 +205,9 @@ export function StrategyTester({
    * or running one resumes polling, a finished one brings its trades back to
    * the chart. Another market's run is never shown here.
    */
-  const attachKey = strategy && backtestSymbol !== null && backtestTimeframe !== null
-    ? `${backtestSymbol}|${backtestTimeframe}|${strategy.id}` : null;
+  const attachKey = pineMode ? ["pine", pineScript.id, pineSymbol ?? "", timeframe].join("|")
+    : strategy && backtestSymbol !== null && backtestTimeframe !== null
+      ? `${backtestSymbol}|${backtestTimeframe}|${strategy.id}` : null;
   const attachedOnce = useRef(false);
   // Unmounted: nothing still in flight (history read, poll) reaches the chart.
   useEffect(() => () => { attachSeq.current += 1; }, []);
@@ -188,10 +240,12 @@ export function StrategyTester({
     setRun(null);
     setTrades([]);
     setErr(null);
+    setPineBusy(false);
     // A change, not the mount: the chart's markers are the previous run's.
     if (attachedOnce.current) { onTrades([]); onOpenTrade?.(null); }
     attachedOnce.current = true;
-    if (!strategy || backtestSymbol === null || backtestTimeframe === null) return;
+    // A Pine chart run is not stored: there is nothing on the server to reattach.
+    if (pineMode || !strategy || backtestSymbol === null || backtestTimeframe === null) return;
     const strategyId = strategy.id;
     void (async () => {
       try {
@@ -233,7 +287,65 @@ export function StrategyTester({
     slippageTicks: properties.slippageTicks,
   });
 
+  /*
+   * R24 F: a Pine strategy runs on the Pine engine (`POST /api/pine/run`, the
+   * editor's and the settings search's entry point) over the dates above with
+   * the chart's strategy properties; the answer is read by the same report.
+   * The commission is sent only when the reader changed it, so the venue's
+   * default (or the script's own declaration) applies otherwise, as for a
+   * server run.
+   */
+  const launchPine = async () => {
+    if (!pineScript || pineSymbol === null) return;
+    const token = ++attachSeq.current;
+    setErr(null);
+    setTrades([]);
+    setRun(null);
+    onTrades([]);
+    onOpenTrade?.(null);
+    setPineBusy(true);
+    const range = pineRunRange({
+      startTime: new Date(start).toISOString(), endTime: new Date(end + "T23:59:59Z").toISOString(),
+    }, timeframe);
+    try {
+      const full = await api.getPineScript(pineScript.id);
+      const percent = properties.qtyType === "percent_of_equity";
+      const result = await api.runPine({
+        source: full.source, symbol: pineSymbol, timeframe, ...range, params: {},
+        initialCapital: properties.initialCapital, slippageTicks: properties.slippageTicks,
+        ...(percent ? { qtyPctEquity: properties.qtyValue ?? 100 } : { qtyCash: properties.qtyValue ?? properties.qtyCash }),
+        ...(properties.commissionPct !== DEFAULT_PROPERTIES.commissionPct ? { commissionPct: properties.commissionPct } : {}),
+      });
+      if (attachSeq.current !== token) return;
+      if (!result.ok) {
+        const first = result.errors[0];
+        setErr({ headline: first ? `The script stopped at line ${first.line}: ${first.message}` : "The script could not be run.", detail: "" });
+        return;
+      }
+      const bt = pineRunAsBacktest(result, {
+        scriptId: full.id, scriptName: full.name, symbol: pineSymbol, timeframe: timeframe as Interval,
+        startTime: range.startTime, endTime: range.endTime, at: Date.now(),
+      });
+      if (!bt) {
+        setErr({ headline: "This script returned no strategy result: it declares no strategy() trades.", detail: "" });
+        return;
+      }
+      const rows = result.trades ?? [];
+      setRun(bt);
+      setTrades(rows);
+      onTrades(rows);
+      setTab("overview");
+    } catch (e) {
+      if (attachSeq.current !== token) return;
+      setErr(e instanceof ApiError && e.detail && (e.code === "pine_strategy_market" || e.status === 400 || e.status === 422)
+        ? { headline: e.detail, detail: e.detail } : describeAction(e, "run the strategy"));
+    } finally {
+      if (attachSeq.current === token) setPineBusy(false);
+    }
+  };
+
   const launch = async (startDate = start, endDate = end) => {
+    if (pineMode) { void launchPine(); return; }
     if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
     const token = ++attachSeq.current;
     setErr(null);
@@ -274,7 +386,7 @@ export function StrategyTester({
   };
 
   const autoRun = async (startDate: string, endDate: string) => {
-    if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
+    if (pineMode || !strategy || backtestTimeframe === null || backtestSymbol === null) return;
     const token = ++attachSeq.current;
     const wanted = requestFor(strategy.key, backtestSymbol, backtestTimeframe, startDate, endDate);
     let reuse: Backtest | null = null;
@@ -321,8 +433,9 @@ export function StrategyTester({
    * the deliberate way to test the new ones (a new run, a new identity).
    */
   const model = useReportModel(run?.status === "done" ? run : null, trades);
+  const chartRun = run !== null && isChartPineRun(run);
   const settingsDiffer = (() => {
-    if (!run || run.status !== "done" || !strategy || backtestTimeframe === null || backtestSymbol === null) return false;
+    if (!run || chartRun || run.status !== "done" || !strategy || backtestTimeframe === null || backtestSymbol === null) return false;
     const wanted = requestFor(strategy.key, backtestSymbol, backtestTimeframe, start, end);
     return !sameParams(run.params, wanted.params) || run.initialCapital !== wanted.initialCapital
       || run.slippageTicks !== wanted.slippageTicks
@@ -335,39 +448,68 @@ export function StrategyTester({
     isEquityAdjustment(readAdjustmentOf(run)) ? readAdjustmentOf(run) as EquityAdjustment : "raw") : undefined;
   const readAdjustment = run ? readAdjustmentOf(run) : undefined;
   const series = isEquityAdjustment(readAdjustment) ? strategySeriesNote(readAdjustment, chartAdjustment) : null;
-  const running = run !== null && (run.status === "queued" || run.status === "running");
+  const running = pineBusy || (run !== null && (run.status === "queued" || run.status === "running"));
   /* FC2-M3: `.ts-date` is the design-system date field; see app/globals.css. */
   const inputBox = "ts-date shrink-0";
+  const selectedName = pineMode ? pineScript.name : strategy?.name ?? "No strategy";
+  const runRefusal = pineMode
+    ? (pineSymbol === null ? "The Pine engine cannot address this instrument. Chart studies remain available." : null)
+    : backtestNotice;
+  const runTitle = runRefusal ?? (pineMode ? "Run this Pine strategy over the dates shown (not stored)" : "Queue a stored run over the dates shown");
+  const runState = running ? "running" : run?.status ?? "idle";
+  const canRun = !running && (pineMode ? pineSymbol !== null : Boolean(strategy) && backtestTimeframe !== null && backtestSymbol !== null);
+  const builtinPine = (pineScripts ?? []).filter(isBuiltinScript);
+  const ownPine = (pineScripts ?? []).filter((x) => !isBuiltinScript(x));
+  /** What the next run will use, said before it runs (the empty state) — the chart's properties. */
+  const planned = `${start} → ${end} UTC · capital ${properties.initialCapital.toLocaleString()} · `
+    + `${properties.qtyType === "percent_of_equity" ? `${properties.qtyValue ?? 100}% of equity per entry` : `${(properties.qtyValue ?? properties.qtyCash).toLocaleString()} cash per entry`} · `
+    + `${properties.commissionPct === DEFAULT_PROPERTIES.commissionPct && legacyTicker === null ? "the venue's default fee" : `${properties.commissionPct}% fee per fill`} · `
+    + `${properties.slippageTicks} ticks slippage`;
+  const tradesLabel = `List of trades${trades.length ? ` (${trades.length})` : ""}`;
 
   /*
-   * R23 D6: with a height from the dock, the tester fills it — the header,
-   * then a body that scrolls — and a finished run's curve takes the first
-   * screen's remaining height (the plot resizes with the dock). The empty
-   * placeholder still follows its content, so a never-run tester does not
-   * hold the dock's full height for one sentence.
+   * R24 F: the tester always fills the dock's height — setup row, report
+   * navigation, then a body that scrolls — so an empty, running or failed
+   * tester says so in the space the report will take, and the report's curve
+   * takes what the head leaves (the plot resizes with the dock).
    */
-  const fills = Boolean(height) && !(tab === "overview" && !m);
   return (
-    <div className={`bg-surface ${fills ? "flex flex-col" : "shrink-0"}`} style={fills ? { height } : undefined}
-      data-strategy-tester="">
-      {/* header bar */}
-      {/*
-        No collapse control here. The panel this renders inside already has
-        one, in its tab strip, and two chevrons a row apart that collapse
-        overlapping amounts of the same panel is a coin toss for the user —
-        one hid the tester and left the tab strip, the other hid both.
-      */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
+    <div className="flex flex-col bg-surface" style={height ? { height } : undefined} data-strategy-tester="">
+      {/* ── setup: what will run, and Run ── */}
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b border-border px-3 py-1.5" data-tester-setup="">
         <select
-          value={strategy?.key ?? ""}
-          onChange={(e) => onStrategyChange(e.target.value)}
+          value={pineMode ? `pine:${pineScript.id}` : strategy?.key ?? ""}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v.startsWith("pine:")) { choosePine(v.slice(5)); return; }
+            choosePine(null);
+            if (v !== strategy?.key) onStrategyChange(v);
+          }}
           aria-label="Strategy"
-          className="h-7 rounded-md border border-control-border bg-transparent px-2 text-sm font-medium text-ink outline-none focus:border-accent"
+          title={selectedName}
+          className="h-7 max-w-[260px] min-w-[160px] truncate rounded-md border border-control-border bg-transparent px-2 text-sm font-medium text-ink outline-none focus:border-accent"
         >
-          {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+          {/*
+            R24 E/F: one picker for every strategy this account can test. The
+            groups name the engine: server strategies store their runs (they
+            reopen in Research); Pine strategies run on the Pine engine here.
+          */}
+          <optgroup label="Strategy engine (runs stored in Research)">
+            {strategies.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}
+          </optgroup>
+          {builtinPine.length > 0 && (
+            <optgroup label="Pine library (built-in)">
+              {builtinPine.map((x) => <option key={x.id} value={`pine:${x.id}`}>{x.name}</option>)}
+            </optgroup>
+          )}
+          {ownPine.length > 0 && (
+            <optgroup label="My Pine strategies">
+              {ownPine.map((x) => <option key={x.id} value={`pine:${x.id}`}>{x.name}</option>)}
+            </optgroup>
+          )}
         </select>
         <button
-          onClick={onOpenSettings}
+          onClick={() => onOpenSettings(pineMode ? { name: pineScript.name } : undefined)}
           aria-label="Strategy settings"
           title="Strategy settings"
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-state-hover hover:text-ink"
@@ -378,159 +520,209 @@ export function StrategyTester({
           </svg>
         </button>
         <Separator />
-        {/*
-          The ticker, not the URN. This line printed
-          `instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot 15m` across the
-          tester's toolbar — the canonical id as primary copy, which is the
-          one thing the symbol display policy exists to prevent. The
-          qualified identity is the tooltip, as it is everywhere else.
-        */}
-        <span className="text-xs text-ink-faint" title={displaySymbol(symbol)}>
-          {displayTicker(symbol)} {timeframe}
+        {/* The ticker, not the URN: the qualified identity is the tooltip, as everywhere. */}
+        <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-xs text-ink-muted" title={displaySymbol(symbol)} data-tester-market="">
+          {displayTicker(symbol)} · {timeframe}
         </span>
-        <input type="date" value={start} aria-label="Backtest start date"
-          onChange={(e) => setStart(e.target.value)} className={inputBox} />
-        <span aria-hidden="true" className="text-xs text-ink-faint">&rarr;</span>
-        <input type="date" value={end} aria-label="Backtest end date"
-          onChange={(e) => setEnd(e.target.value)} className={inputBox} />
-        {/*
-          R20-03A: date presets for the NEXT run. They only fill the two
-          fields; nothing runs until Run backtest, and a shown result keeps
-          its own dates (said below when they differ).
-        */}
-        <div role="group" aria-label="Backtest range presets" className="flex">
-          {([[7, "7D"], [30, "30D"], [90, "90D"], [365, "1Y"]] as const).map(([days, label]) => (
-            <button key={label} type="button" title={`Last ${days} days, to today (UTC)`}
-              onClick={() => { setStart(isoDaysAgo(days)); setEnd(isoDaysAgo(0)); }}
-              data-active={start === isoDaysAgo(days) && end === isoDaysAgo(0) ? "true" : undefined}
-              className="tvc-control flex h-7 items-center rounded px-1.5 text-xs text-ink-muted hover:text-ink">
-              {label}
-            </button>
-          ))}
+        <div role="group" aria-label="Backtest range" className="flex shrink-0 items-center gap-1">
+          <input type="date" value={start} aria-label="Backtest start date"
+            onChange={(e) => setStart(e.target.value)} className={inputBox} />
+          <span aria-hidden="true" className="text-xs text-ink-faint">&rarr;</span>
+          <input type="date" value={end} aria-label="Backtest end date"
+            onChange={(e) => setEnd(e.target.value)} className={inputBox} />
+          {/*
+            R20-03A: date presets for the NEXT run. They only fill the two
+            fields; nothing runs until Run backtest, and a shown result keeps
+            its own dates (said below when they differ).
+          */}
+          <div role="group" aria-label="Backtest range presets" className="flex">
+            {([[7, "7D"], [30, "30D"], [90, "90D"], [365, "1Y"]] as const).map(([days, label]) => (
+              <button key={label} type="button" title={`Last ${days} days, to today (UTC)`}
+                onClick={() => { setStart(isoDaysAgo(days)); setEnd(isoDaysAgo(0)); }}
+                data-active={start === isoDaysAgo(days) && end === isoDaysAgo(0) ? "true" : undefined}
+                className="tvc-control flex h-7 items-center rounded px-1.5 text-xs text-ink-muted hover:text-ink">
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <button
           onClick={() => void launch()}
-          disabled={running || !strategy || backtestTimeframe === null || backtestSymbol === null}
-          title={backtestNotice ?? undefined}
-          className="flex h-7 shrink-0 items-center rounded-md bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+          disabled={!canRun}
+          title={runTitle}
+          data-run-state={runState}
+          className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
         >
+          {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
           {running ? "Running…" : "Run backtest"}
         </button>
-        {backtestNotice !== null && (
-          <span role="status" className="text-xs text-warn">{backtestNotice}</span>
-        )}
-        {run && <StatusBadge status={run.status} />}
-        {run && (
-          /* accent-is-meaning: a link to this run in Research, not a selection state */
-          <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research`}
-            className="text-xs tabular text-accent underline-offset-2 hover:underline">
-            Run {run.id.slice(0, 8)}
-          </Link>
-        )}
-        {/* accent-is-meaning: a link to the account's run history (OWNER17:CMP-07), not a selection state */}
-        <Link href="/research?tab=results" title="Every run you started, from the chart or Research, on any device"
-          className="text-xs text-accent underline-offset-2 hover:underline">
-          All runs
-        </Link>
-        {run?.finishedAt && (() => {
-          // When this result was computed: a run reattached later may predate bars on the chart.
-          const stamp = fmtUtcStamp(run.finishedAt);
-          const today = stamp.startsWith(new Date().toISOString().slice(0, 10));
-          return (
-            <span className="text-xs tabular text-ink-faint" title={`Result computed ${stamp}`}>
-              computed {today ? stamp.slice(11) : stamp}
+        {runRefusal !== null && <span role="status" className="text-xs text-warn">{runRefusal}</span>}
+        {err && <span role="alert" className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
+        <div className="ml-auto flex shrink-0 items-center gap-3">
+          {run && !chartRun && <StatusBadge status={run.status} />}
+          {chartRun && (
+            <span className="rounded border border-border px-1.5 py-0.5 text-[11px] text-ink-muted" data-chart-run=""
+              title="A Pine strategy run on the Pine engine for this chart. It is not stored: Research → Optimize stores Pine runs.">
+              Pine run · not stored
             </span>
-          );
-        })()}
-        {err && <span className="text-xs text-down" title={err.detail || undefined}>{err.headline}</span>}
-        <div className="ml-auto flex gap-1" role="tablist" aria-label="Strategy tester results">
-          {(["overview", "analysis", "trades"] as const).map((t) => (
-            <button
-              key={t}
-              role="tab"
-              aria-selected={tab === t}
-              onClick={() => setTab(t)}
-              className={`tvc-control flex h-7 items-center rounded px-2 text-xs font-medium capitalize ${
-                tab === t ? "text-ink" : "text-ink-muted hover:text-ink"
-              }`}
-            >
-              {t === "trades" ? `List of trades${trades.length ? ` (${trades.length})` : ""}` : t === "analysis" ? "Analysis" : "Overview"}
-            </button>
-          ))}
+          )}
+          {run && !chartRun && (
+            /* accent-is-meaning: a link to this run in Research, not a selection state */
+            <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research — the same stored result, full page`}
+              className="text-xs tabular text-accent underline-offset-2 hover:underline" data-open-in-research="">
+              Run {run.id.slice(0, 8)}
+            </Link>
+          )}
+          {/* accent-is-meaning: a link to the account's run history (OWNER17:CMP-07), not a selection state */}
+          <Link href="/research?tab=results" title="Every run you started, from the chart or Research, on any device"
+            className="text-xs text-accent underline-offset-2 hover:underline">
+            All runs
+          </Link>
         </div>
       </div>
 
-      {/*
-        body
-
-        Height follows the content. A fixed 300px reserved the tester's full
-        height for the one-line "run a backtest" placeholder, so a workspace
-        that had never run one gave a third of the screen to an empty box
-        while the candles above it were squeezed into what was left.
-      */}
-      <div className={`overflow-y-auto ${tab === "overview" && !m ? "py-6" : fills ? "min-h-0 flex-1" : "h-[220px] sm:h-[280px]"}`}>
-          {tab === "overview" ? (
-            m && run ? (
-              <div className="flex min-h-full flex-col gap-2 px-4 py-2" data-tester-report="">
-                <RunReportHead bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model} compact>
-                  {settingsDiffer && (
-                    <p className="text-xs text-warn" data-settings-differ>
-                      Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
-                    </p>
-                  )}
-                  {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
-                  {series && (
-                    <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
-                      title={series.differs ?? undefined}>
-                      Prices: <span className="text-ink">{series.value}</span>, regular session
-                      {series.differs && <span className="text-warn"> · {series.differs}</span>}
-                    </p>
-                  )}
-                </RunReportHead>
-                {/*
-                  R23 D6: the curve dominates the first screen — it takes the
-                  height the head leaves (never under 180px) and resizes with
-                  the dock; All metrics follows below the fold.
-                */}
-                {model && (
-                  <div className="relative min-h-[180px] flex-1">
-                    <div className="absolute inset-0">
-                      <ReportCurves key={`curves-${run.id}`} bt={run} model={model} loadCandles={loadRunCandles} fill />
-                    </div>
-                  </div>
-                )}
-                {model && <AllMetrics key={`metrics-${run.id}`} bt={{ ...run, metrics: m }} model={model} />}
-              </div>
-            ) : (
-              <div className="flex items-center justify-center px-4 text-center text-sm text-ink-faint">
-                {running ? "Backtest running — fetching data and simulating…"
-                  : run?.status === "error" ? <span className="text-down">{run.error}</span>
-                  : "Configure the date range and hit “Run backtest” to see results here."}
-              </div>
-            )
-          ) : tab === "analysis" ? (
-            model ? <div className="px-4 py-3"><ReportAnalysis key={run!.id} model={model} trades={trades} /></div>
-              : <div className="px-4 py-6 text-center text-sm text-ink-faint">
-                  {running ? "Backtest running — the analysis appears when it finishes." : "Run a backtest to analyse its trades."}
-                </div>
-          ) : (<>
-            {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
-            {run && trades.length > 0 && (
-              <div className="flex items-center justify-end gap-2 px-3 pt-1.5">
-                {exportNote?.runId === run.id && <span role="status" className="text-xs text-ink-faint">{exportNote.text}</span>}
-                <button type="button" title="Download every trade as a CSV file"
-                  onClick={() => setExportNote({ runId: run.id, text: downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
-                    ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file." })}
-                  className="tvc-control flex h-7 items-center rounded px-2 text-xs text-ink-muted hover:text-ink">
-                  Export trades (CSV)
-                </button>
-              </div>
-            )}
-            <TradeList trades={trades} commissionPct={run?.commissionPct ?? null}
-              excursionAllowance={run ? excursionAllowanceOf(run) : null}
-              {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})} />
-          </>)}
+      {/* ── report navigation ── */}
+      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2" data-tester-nav="">
+        <div role="tablist" aria-label="Strategy tester results" className="flex items-center gap-0.5">
+          {REPORT_TABS.map(([id, label, short]) => (
+            /* A narrow window shows the short word; the accessible name is always the full one. */
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+              aria-label={id === "trades" ? tradesLabel : label}
+              className={`tvc-control flex h-8 shrink-0 items-center whitespace-nowrap rounded px-2 text-xs font-medium ${
+                tab === id ? "text-ink" : "text-ink-muted hover:text-ink"}`}>
+              <span className="lg:hidden">{id === "trades" && trades.length ? `${short} (${trades.length})` : short}</span>
+              <span className="hidden lg:inline">{id === "trades" ? tradesLabel : label}</span>
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+          {tab === "trades" && run && trades.length > 0 && (
+            <>
+              {exportNote?.runId === run.id && <span role="status" className="text-xs text-ink-faint">{exportNote.text}</span>}
+              {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
+              <button type="button" title="Download every trade as a CSV file"
+                onClick={() => setExportNote({ runId: run.id, text: downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
+                  ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file." })}
+                className="tvc-control flex h-7 items-center rounded px-2 text-xs text-ink-muted hover:text-ink">
+                Export trades (CSV)
+              </button>
+            </>
+          )}
+          {run?.finishedAt && (() => {
+            // When this result was computed: a run reattached later may predate bars on the chart.
+            const stamp = fmtUtcStamp(run.finishedAt);
+            const today = stamp.startsWith(new Date().toISOString().slice(0, 10));
+            return (
+              <span className="whitespace-nowrap text-xs tabular text-ink-faint" title={`Result computed ${stamp}`}>
+                computed {today ? stamp.slice(11) : stamp}
+              </span>
+            );
+          })()}
+        </div>
       </div>
+
+      {/* ── body ── */}
+      <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
+        {!(m && run && model) ? (
+          <TesterState running={running} run={run} err={err} name={selectedName}
+            market={`${displayTicker(symbol)} ${timeframe}`} planned={planned} pine={pineMode} />
+        ) : tab === "overview" ? (
+          <div className="flex min-h-full flex-col gap-2 px-4 py-2" data-tester-report="">
+            <RunReportHead bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model} compact>
+              {settingsDiffer && (
+                <p className="text-xs text-warn" data-settings-differ>
+                  Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
+                </p>
+              )}
+              {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
+              {series && (
+                <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
+                  title={series.differs ?? undefined}>
+                  Prices: <span className="text-ink">{series.value}</span>, regular session
+                  {series.differs && <span className="text-warn"> · {series.differs}</span>}
+                </p>
+              )}
+            </RunReportHead>
+            {/* R23 D6: the curve dominates the first screen and resizes with the dock. */}
+            <div className="relative min-h-[200px] flex-1">
+              <div className="absolute inset-0">
+                <ReportCurves key={`curves-${run.id}`} bt={run} model={model} loadCandles={loadRunCandles} fill />
+              </div>
+            </div>
+          </div>
+        ) : tab === "performance" ? (
+          <div className="px-4 py-3">
+            <ReportPerformance key={`perf-${run.id}`} bt={{ ...run, metrics: m }} model={model} trades={trades} />
+          </div>
+        ) : tab === "analysis" ? (
+          <div className="px-4 py-3">
+            <ReportAnalysis key={run.id} model={model} trades={trades}
+              only={["distribution", "streaks", "time", "excursions", "growth", "exposure"]} />
+          </div>
+        ) : tab === "trades" ? (
+          <TradeList trades={trades} commissionPct={Number.isFinite(run.commissionPct) ? run.commissionPct : null}
+            excursionAllowance={excursionAllowanceOf(run)}
+            {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})} />
+        ) : (
+          <div className="space-y-4 px-4 py-3" data-tester-assumptions="">
+            <RunSettingsList bt={run} strategies={strategies} />
+            {!chartRun && (
+              <RunWindows segments={run.segments} execution={run.executionTruth}
+                initialCapital={run.initialCapital} stressRunId={run.stressRunId} />
+            )}
+            <p className="text-xs text-ink-faint">
+              Cash account, long only, no leverage, margin, funding or borrowing.{" "}
+              {chartRun
+                ? "This Pine run was computed for this chart and is not stored; the Pine engine runs a documented subset of Pine v5."
+                : "The stored run, its trades and its settings are the same on the Research page."}
+            </p>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * R24 F: what the tester body says before there is a report — never a blank
+ * box. Running says what is happening; a failure says what happened and
+ * keeps the engine's words one hover away; with no run yet, the planned run
+ * is spelled out so Run is not a leap.
+ */
+function TesterState({ running, run, err, name, market, planned, pine }: {
+  running: boolean; run: Backtest | null; err: FailureCopy | null;
+  name: string; market: string; planned: string; pine: boolean;
+}) {
+  if (running) {
+    return (
+      <div role="status" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-6 text-center" data-tester-state="running">
+        <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-accent" />
+        <p className="text-sm text-ink">
+          {run?.status === "queued" ? "Waiting for a backtest worker…" : pine ? "Running the Pine strategy…" : "Backtest running — reading bars and simulating…"}
+        </p>
+        <p className="text-xs text-ink-muted">{name} · {market}</p>
+      </div>
+    );
+  }
+  if (run?.status === "error" || err) {
+    return (
+      <div role="alert" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="error">
+        <p className="text-sm font-medium text-down">The last run did not finish.</p>
+        <p className="max-w-[720px] text-xs text-ink-muted" title={err?.detail || run?.error || undefined}>
+          {err?.headline ?? run?.error}
+        </p>
+        <p className="text-xs text-ink-faint">Change the dates, market or settings and press Run backtest again.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="empty">
+      <p className="text-sm text-ink">No result yet for <span className="font-medium">{name}</span> on {market}.</p>
+      <p className="max-w-[760px] text-xs text-ink-muted" data-planned-run="">Planned: {planned}.</p>
+      <p className="text-xs text-ink-faint">
+        {pine ? "A Pine strategy runs on the Pine engine for this chart; its result is not stored."
+          : "Run backtest queues a stored run; the report opens here and in Research."}
+      </p>
     </div>
   );
 }
