@@ -118,3 +118,49 @@ test("the upstream reader asks the configured host for the batch form and drops 
     [{ symbol: "BTCUSDT", last: 65000.1, open: 64000, at: 5, quoteVolume: 812501.25 }]);
   assert.deepEqual(await fetch24hTickers([], async () => { throw new Error("must not be called"); }), []);
 });
+
+/*
+ * R22-01: a RECOGNISED provider refusal (Binance refusing this location) is an
+ * answer about every row of the batch, not a failure of the request. A caller
+ * that opts in (`refusal=body`, the watchlist) gets it as a 200 with the typed
+ * reason, so an expected refusal is not a red network error on every page
+ * load; other callers keep the typed 422. A refusal the server already holds
+ * is answered without asking Binance again. Genuine failures are unchanged.
+ */
+test("R22-01: an opted-in caller gets a recognised refusal as a typed 200, without a second upstream call", async (t) => {
+  const { ProviderUnavailableError } = await import("../src/market/retry");
+  let calls = 0;
+  let known: string | null = null;
+  const app = Fastify({ logger: false });
+  await app.register(symbolRoutes({
+    binanceRefusal: () => known,
+    tickers: async () => {
+      calls += 1;
+      known = "Binance is not available from this location";
+      throw new ProviderUnavailableError(known, "restricted_location");
+    },
+  }));
+  t.after(() => app.close());
+
+  const opted = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=BTCUSDT,ETHUSDT&refusal=body" });
+  assert.equal(opted.statusCode, 200);
+  assert.deepEqual(opted.json(), { rows: [], unavailable: {
+    kind: "restricted_location", reason: "Binance is not available from this location" } });
+  assert.equal(calls, 1);
+
+  const again = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=SOLUSDT&refusal=body" });
+  assert.equal(again.statusCode, 200);
+  assert.equal(again.json().unavailable.reason, "Binance is not available from this location");
+  assert.equal(calls, 1, "a refusal the server already holds is not asked of Binance again");
+
+  const legacy = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=SOLUSDT" });
+  assert.equal(legacy.statusCode, 422, "a caller that did not opt in keeps the typed 422");
+  assert.equal(legacy.json().unavailable.kind, "restricted_location");
+});
+
+test("R22-01: an unrecognised upstream failure stays a 502 even for an opted-in caller", async (t) => {
+  const app = await server({ tickers: async () => { throw new Error("socket hang up"); } });
+  t.after(() => app.close());
+  const res = await app.inject({ method: "GET", url: "/api/symbols/tickers?symbols=BTCUSDT&refusal=body" });
+  assert.equal(res.statusCode, 502);
+});

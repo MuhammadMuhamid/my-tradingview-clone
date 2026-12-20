@@ -2094,10 +2094,19 @@ export const api = {
    * browser's own market stream.
    */
   tickers: (symbols: readonly string[], signal?: AbortSignal) =>
-    req<Ticker24h[]>(
-      `/api/symbols/tickers?symbols=${encodeURIComponent(symbols.join(","))}`,
+    req<Ticker24h[] | { rows: Ticker24h[]; unavailable: { kind: string; reason: string } }>(
+      `/api/symbols/tickers?symbols=${encodeURIComponent(symbols.join(","))}&refusal=body`,
       signal ? { signal } : undefined
-    ),
+    ).then((body) => {
+      /*
+       * R22-01: a recognised provider refusal (Binance refusing this location)
+       * arrives as a 200 with its typed reason, so an expected answer is not a
+       * red network error on every page load. It is still a refusal to every
+       * caller: the same `ApiError(422, reason)` the typed 422 produced.
+       */
+      if (Array.isArray(body)) return body;
+      throw new ApiError(422, body.unavailable.reason, { code: body.unavailable.kind });
+    }),
   marketTickers: (instruments: readonly string[], signal?: AbortSignal) =>
     req<MarketTickerResponse>(
       `/api/market/v1/tickers?instruments=${encodeURIComponent(instruments.join(","))}`,
