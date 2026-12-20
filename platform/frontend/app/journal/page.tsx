@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { fmtDateTime, fmtNum, fmtPrice, signClass, LOCAL_TIME_NOTE } from "@/lib/format";
 import { EXECUTION_ENVIRONMENT_LABEL, EXECUTION_ENVIRONMENT_TONE } from "@/lib/executionEnvironment";
+import { displayTicker } from "@/lib/instrument";
 
 const dateOnly = (date: Date) => date.toISOString().slice(0, 10);
 const today = () => {
@@ -45,6 +46,9 @@ const sourceStyle: Record<JournalSource, string> = {
 const SOURCE_LABEL: Record<JournalSource, string> = {
   MANUAL: "Manual order", AUTOMATED: "Automation", PAPER: "Paper automation",
 };
+/** R20-Q1: a PAPER row with no automation is a manual paper order from the chart ticket. */
+const sourceLabel = (row: JournalRow): string =>
+  row.source === "PAPER" && row.identifiers.paperOrderId ? "Manual paper order" : SOURCE_LABEL[row.source];
 const KIND_LABEL: Record<JournalRow["kind"], string> = {
   ACTIVITY: "Activity", REALIZATION: "Realization", CLOSED_TRADE: "Closed trade",
 };
@@ -163,7 +167,7 @@ function JournalItem({ row }: { row: JournalRow }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sourceStyle[row.source]}`}>
-              {SOURCE_LABEL[row.source]}
+              {sourceLabel(row)}
             </span>
             <EnvironmentBadge environment={row.environment} />
             <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">
@@ -174,7 +178,7 @@ function JournalItem({ row }: { row: JournalRow }) {
             </span>}
           </div>
           <h3 id={`${row.id}-title`} className="mt-1.5 text-sm font-semibold text-ink">
-            {row.symbol} · {row.title}
+            {displayTicker(row.symbol)} · {row.title}
           </h3>
           <p className="mt-0.5 text-xs text-ink-faint">{fmtDateTime(row.occurredAt)}{row.side ? ` · ${row.side}` : ""}</p>
         </div>
@@ -274,7 +278,7 @@ function JournalView() {
           <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
           <Field label="Source"><Select className="min-h-11 min-w-0 w-full" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
             <option value="">All sources</option><option value="MANUAL">Manual orders</option>
-            <option value="AUTOMATED">Automations</option><option value="PAPER">Paper automations</option>
+            <option value="AUTOMATED">Automations</option><option value="PAPER">Paper (automations and manual)</option>
           </Select></Field>
           <Field label="Symbol"><TextInput className="min-h-11 min-w-0 w-full" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="All symbols" maxLength={20} /></Field>
           <Field label="Summary"><Select className="min-h-11 min-w-0 w-full" value={period} onChange={(event) => setPeriod(event.target.value as typeof period)}>
