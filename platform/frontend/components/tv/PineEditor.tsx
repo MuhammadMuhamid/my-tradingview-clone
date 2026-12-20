@@ -164,30 +164,40 @@ export function PineEditor({
   useEffect(() => { void refresh(); }, [refresh]);
 
   // The Indicators panel can hand a library script over for editing.
+  /*
+   * R23 V4 (review M): the hand-over may wait on a discard question, so it
+   * reads the latest companion props through a ref and is asked ONCE per
+   * handed-over script — a page re-render (a live tick) while the question is
+   * open neither re-asks nor drops the answer.
+   */
+  const handover = useRef({ openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied });
+  handover.current = { openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied };
+  const askingFor = useRef<PineScript | null>(null);
   useEffect(() => {
-    if (!openScript) return;
-    let live = true;
+    if (!openScript || askingFor.current === openScript) return;
+    askingFor.current = openScript;
     void (async () => {
-    // R23 V4: a script handed over from elsewhere does not silently replace unsaved work.
-    if (!await confirmDiscard(`“${openScript.name}”`)) { if (live) onOpenScriptConsumed?.(); return; }
-    if (!live) return;
-    setScriptId(openScript.id);
-    setBuiltin(isBuiltinScript(openScript));
-    setName(openScript.name);
-    setSource(openScript.source);
-    setSavedSource(openScript.id ? openScript.source : null);
-    setParams(openParams ?? {});
-    pendingRun.current = openRun ? { source: openScript.source, with: openRunWith ?? {} } : null;
-    // A fault belongs to the script that produced it. Carrying it across an
-    // open leaves "run failed" attributed to a script that was never run, and
-    // it outranks the compile summary — so a clean recompile stays masked.
-    setRunFault(null);
-    setFromSearch(Boolean(openParams && Object.keys(openParams).length > 0 && !editingApplied));
-    setStatus(`Opened “${openScript.name}”`);
-    onOpenScriptConsumed?.();
+      const keep = await confirmDiscard(`“${openScript.name}”`);
+      askingFor.current = null;
+      const h = handover.current;
+      if (!keep) { h.onOpenScriptConsumed?.(); return; }
+      setScriptId(openScript.id);
+      setBuiltin(isBuiltinScript(openScript));
+      setName(openScript.name);
+      setSource(openScript.source);
+      setSavedSource(openScript.id ? openScript.source : null);
+      setCaret({ line: 1, col: 1 });
+      setParams(h.openParams ?? {});
+      pendingRun.current = h.openRun ? { source: openScript.source, with: h.openRunWith ?? {} } : null;
+      // A fault belongs to the script that produced it. Carrying it across an
+      // open leaves "run failed" attributed to a script that was never run, and
+      // it outranks the compile summary — so a clean recompile stays masked.
+      setRunFault(null);
+      setFromSearch(Boolean(h.openParams && Object.keys(h.openParams).length > 0 && !h.editingApplied));
+      setStatus(`Opened “${openScript.name}”`);
+      h.onOpenScriptConsumed?.();
     })();
-    return () => { live = false; };
-  }, [openScript, openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied, confirmDiscard]);
+  }, [openScript, confirmDiscard]);
 
   const errors = useMemo(() => result?.errors ?? [], [result?.errors]);
   const errorLines = useMemo(() => new Set(errors.map((e) => e.line)), [errors]);
@@ -380,6 +390,7 @@ export function PineEditor({
       setName("My Strategy");
       setSource(PINE_TEMPLATE);
       setSavedSource(null);
+      setCaret({ line: 1, col: 1 });
       return;
     }
     try {
@@ -389,6 +400,7 @@ export function PineEditor({
       setName(s.name);
       setSource(s.source);
       setSavedSource(s.source);
+      setCaret({ line: 1, col: 1 });
       setParams({});
       setFromSearch(false);
       setStatus(`Opened “${s.name}”`);

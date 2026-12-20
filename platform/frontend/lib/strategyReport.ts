@@ -782,7 +782,7 @@ export interface DeclineSummary {
 }
 
 /**
- * Growth and decline periods of the STORED curve: a decline starts at the
+ * Growth and decline periods of the STORED curve (in time order, as stored): a decline starts at the
  * first point that closes below the running high and ends at the first point
  * back at or above it. Its depth is the deepest stored drawdown inside it (the
  * marked basis the headline uses). Null without at least two points.
@@ -857,9 +857,11 @@ export function exposure(
   if (to > from) held += to - from;
   const shares: number[] = [];
   if (curve && curve.length > 0) {
-    for (const e of entries) {
-      let at: EquityPoint | null = null;
-      for (const p of curve) { if (p.t <= e.entryTime) at = p; else break; }
+    // The stored curve is in time order; entries are walked in entry order with one moving pointer.
+    let i = -1;
+    for (const e of [...entries].sort((a, b) => a.entryTime - b.entryTime)) {
+      while (i + 1 < curve.length && curve[i + 1]!.t <= e.entryTime) i += 1;
+      const at = i >= 0 ? curve[i]! : null;
       if (at && at.equity > 0) shares.push((e.notional / at.equity) * 100);
     }
   }
