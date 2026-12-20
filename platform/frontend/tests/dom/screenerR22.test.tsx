@@ -253,6 +253,8 @@ test("R22: opened while the shared table's first build is running, the page says
   assert.match(wait, /^Preparing the shared table after a restart \(12 s so far\)\. This page updates by itself\.$/);
   assert.equal(screen.queryAllByRole("alert").filter((el) => /unavailable/i.test(el.textContent ?? "")).length, 0,
     "warming is not an outage");
+  assert.match(document.body.textContent ?? "", /Preparing after a restart…/, "the header status agrees");
+  assert.doesNotMatch(document.body.textContent ?? "", /Loading cached snapshot/);
   await advance(3_100); await settle(10);   // second answer: still warming
   await advance(3_100); await settle(10);   // third: the table — no reload, no click
   assert.ok(screen.getByRole("row", { name: /^BTC/ }), "the table appeared by itself");

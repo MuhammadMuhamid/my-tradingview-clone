@@ -706,7 +706,7 @@ export default function ScannerPage() {
                       ? " — first reads of a market are slow; this stops within two minutes" : ""}`
                 : snapshot
                   ? `${snapshot.rows.length} symbols · refreshed ${fmtAge(snapshot.last_refresh_at)}`
-                  : error ? "No snapshot loaded" : "Loading cached snapshot…"}
+                  : error ? "No snapshot loaded" : warming ? "Preparing after a restart…" : "Loading cached snapshot…"}
             </span>
             {state.partial > 0 && <span className="text-warn">Partial/no data {state.partial}</span>}
             {state.unresolved > 0 && <span className="text-warn">Unresolved {state.unresolved}</span>}
