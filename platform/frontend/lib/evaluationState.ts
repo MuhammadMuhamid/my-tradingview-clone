@@ -111,8 +111,9 @@ export function automationsHeadline(activeCount: number, runner: StrategyRunnerS
 }
 
 /** R23 D3: the strategy runner in one short phrase, for the Automations status line. */
-export function runnerPhrase(runner: StrategyRunnerStatus | null | undefined): string {
-  if (!runner) return "not readable from your account";
+export function runnerPhrase(runner: StrategyRunnerStatus | null | undefined, operator = false): string {
+  // The operator can read it, so an unanswered read is "not read yet"; an ordinary account never can.
+  if (!runner) return operator ? "not read yet" : "not readable from your account";
   switch (runner.state) {
     case "off": return "off on this installation";
     case "halted": return "trading halted";

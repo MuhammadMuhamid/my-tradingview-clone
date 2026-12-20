@@ -99,7 +99,7 @@ test("R22-05: own state, then Pause (exits continue) and Halt (entries and exits
   const details = installation.querySelector("details[data-installation-details]") as HTMLDetailsElement;
   assert.ok(details, "the installation scope is condensed for an ordinary account");
   assert.equal(details.open, false, "nothing needs attention, so it is closed");
-  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot not halted · Platform not halted · dry run/);
+  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot not halted · Platform not halted (· new-entry pause unknown )?· dry run/);
   assert.ok((details.textContent ?? "").includes(HALT_SCOPE_TEXT), "the halt scope is still there");
 });
 
@@ -128,7 +128,7 @@ test("R23 D3: the operator's emergency Halt Bot is never behind a disclosure; th
   const details = document.querySelector("details[data-installation-details]") as HTMLDetailsElement;
   assert.ok(details, "status, halt scope, pause and limits are one disclosure");
   assert.equal(details.open, false, "nothing needs attention");
-  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot not halted · Platform not halted · dry run/);
+  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot not halted · Platform not halted (· new-entry pause unknown )?· dry run/);
   // Every operator control is still there, one click away.
   assert.ok(details.contains(screen.getByRole("button", { name: "Pause new entries…" })));
   assert.ok(details.contains(screen.getByRole("button", { name: "Edit limits…" })));
@@ -170,4 +170,14 @@ test("R23 D3: an empty account's summary is one line with where to start; dry ru
   assert.equal(screen.queryByText("Open P&L"), null, "no row of zeros");
   const summaryCard = screen.getByRole("heading", { name: "Summary" }).closest("section, div")!.parentElement!;
   assert.match(summaryCard.textContent ?? "", /Dry run \(simulated\)/);
+});
+
+// (The shared fixture's facts carry no `entries` — an older Bot — so its summary also says the pause is unknown.)
+test("R23 D3 review: an unread new-entry pause is said in the folded summary, never read as 'not paused'", async () => {
+  account("admin");
+  botFixtures({ panel: panel({ platformEntries: null }) });
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  const summary = document.querySelector("details[data-installation-details] summary")!;
+  assert.match(summary.textContent ?? "", /new-entry pause unknown/);
 });

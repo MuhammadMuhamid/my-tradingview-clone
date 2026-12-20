@@ -9,7 +9,7 @@ import { EditAlertModal } from "@/components/tv/EditAlertModal";
 import { StaleNotice } from "@/components/StaleNotice";
 import { TradeOrderTimeline } from "@/components/TradeOrderTimeline";
 import { api, type PaperResult } from "@/lib/api";
-import { useIsInstallationOwner } from "@/lib/session";
+import { useIsInstallationOwner, useIsOperator } from "@/lib/session";
 import { describeAction, describeFailure, type FailureCopy } from "@/lib/errorCopy";
 import { freshAt, type Freshness } from "@/lib/freshness";
 import { deliversLiveOrders } from "@/lib/types";
@@ -186,6 +186,8 @@ function AutomationsView() {
   const activeCount = deps.filter((d) => d.status === "active").length;
   const activePaper = deps.filter((d) => d.status === "active" && d.delivery === "paper").length;
   const activeLive = deps.filter((d) => d.status === "active" && deliversLiveOrders(d.delivery)).length;
+  const activeOff = activeCount - activePaper - activeLive;
+  const isOperator = useIsOperator();
   const loaded = freshness.lastOkAt !== null;
   /** R23 D3: nothing saved and nothing signalled — one empty state, not two empty cards. */
   const nothingYet = loaded && deps.length === 0 && alerts.length === 0;
@@ -214,10 +216,10 @@ function AutomationsView() {
         <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
           <span data-automations-count><span className="text-ink-muted">Yours: {deps.length} saved · </span>
             <span className="font-medium text-ink">{automationsHeadline(activeCount, runner)}</span>
-            {activeCount > 0 && <span className="text-ink-muted">{` · ${activePaper} paper, ${activeLive} live`}</span>}</span>
+            {activeCount > 0 && <span className="text-ink-muted">{` · ${activePaper} paper, ${activeLive} live${activeOff > 0 ? `, ${activeOff} signals only` : ""}`}</span>}</span>
           {/* Off and halted are already in the count's own words ("· runner off", "· trading halted"). */}
           {!runnerOff(runner) && runner?.state !== "halted" && <span data-runner-state={runner?.state ?? "unknown"}>
-            <span className="text-ink-muted">Strategy runner: </span><span className="font-medium text-ink">{runnerPhrase(runner)}</span></span>}
+            <span className="text-ink-muted">Strategy runner: </span><span className="font-medium text-ink">{runnerPhrase(runner, isOperator)}</span></span>}
           <span className="text-xs text-ink-faint">Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only</span>
         </div>
         {runnerOff(runner) && <p data-runner-off className="text-xs text-ink-muted">{RUNNER_OFF_NOTICE}</p>}

@@ -12,8 +12,10 @@ import { fireEvent, screen } from "@testing-library/react";
 import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import DeploymentsPage from "@/app/trading/page";
 import type { Deployment } from "@/lib/types";
+import { resetSessionForTests } from "@/lib/session";
+import { account } from "./botFixtures";
 
-beforeEach(resetBrowser);
+beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
 
 const body = () => document.body.textContent ?? "";
@@ -63,6 +65,7 @@ test("R23 D3: '+ New automation' opens the form and says it starts nothing", asy
 });
 
 test("R23 D3: an account that cannot read the runner is told so, and its active automations are 'active', never 'running'", async () => {
+  account("user");
   serve([dep("d1"), dep("d2", { delivery: "custom", status: "paused" })], "forbidden");
   render(<DeploymentsPage />);
   await settle(6);
@@ -77,10 +80,10 @@ test("R23 D3: an account that cannot read the runner is told so, and its active 
 });
 
 test("R23 D3: with the runner live, active paper and live automations are counted separately", async () => {
-  serve([dep("d1"), dep("d2", { delivery: "3commas" }), dep("d3", { delivery: "off", status: "paused" })], "live");
+  serve([dep("d1"), dep("d2", { delivery: "3commas" }), dep("d3", { delivery: "off", status: "paused" }), dep("d4", { delivery: "off" })], "live");
   render(<DeploymentsPage />);
   await settle(6);
   const status = document.querySelector("[data-automations-status]")!;
-  assert.match(status.textContent ?? "", /Yours: 3 saved · 2 running · 1 paper, 1 live/);
+  assert.match(status.textContent ?? "", /Yours: 4 saved · 3 running · 1 paper, 1 live, 1 signals only/);
   assert.match(status.textContent ?? "", /Strategy runner: evaluating closed bars/);
 });

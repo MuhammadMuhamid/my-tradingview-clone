@@ -390,7 +390,8 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
       </div>
       <InstallationScope operator={isOperator} attention={!!panelError || halted === true || panel?.platformHalt?.halted === true
         || panel?.platformEntries?.paused === true || facts?.entries?.paused === true || facts?.risk.latched === true}
-        summary={`Bot ${halted === null ? "halt unknown" : halted ? "halted" : "not halted"} · Platform ${panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "halt unknown"}${panel?.platformEntries?.paused || facts?.entries?.paused ? " · new entries paused" : ""}${facts ? ` · ${facts.dryRun ? "dry run" : "live orders"}` : ""}`}>
+        summary={`Bot ${halted === null ? "halt unknown" : halted ? "halted" : "not halted"} · Platform ${panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "halt unknown"}${panel?.platformEntries?.paused || facts?.entries?.paused ? " · new entries paused"
+          : panel && (panel.platformEntries === null || (facts && !facts.entries)) ? " · new-entry pause unknown" : ""}${facts ? ` · ${facts.dryRun ? "dry run" : "live orders"}` : ""}`}>
       {/* ── status ───────────────────────────────────────────────────────── */}
       <Card>
         <CardHeader title="Bot status" right={panel ? <span className="text-xs text-ink-faint">Read {new Date(panel.readAt).toLocaleTimeString()}</span> : undefined} />
