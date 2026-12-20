@@ -99,6 +99,8 @@ export interface ChartSidePanelProps {
   onManualSellTargetUsed?: () => void;
   /** R22-02: a side chosen on a chart's status line; applied only to a ticket for that same instrument. */
   ticketSide?: TicketSideRequest | null;
+  /** The ticket applied request `seq`: it is consumed (one-shot). */
+  onTicketSideUsed?: (seq: number) => void;
 
   maLines: { type: MaType; length: number; visible: boolean }[];
   maValues: Record<string, number | null>;
@@ -311,7 +313,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           )}
           {props.panel === "manual" && !props.replayActive && (isCanonicalInstrumentId(props.tradingSymbol)
             && !canonicalBinanceSpot
-            ? <WorkstationOrderTicket instrument={props.tradingSymbol} requestedSide={requestedSide} />
+            ? <WorkstationOrderTicket instrument={props.tradingSymbol} requestedSide={requestedSide}
+              onSideUsed={props.onTicketSideUsed} />
             : <ManualTradingPanel symbol={tradingIdentity
                 ? `${tradingIdentity.base}${tradingIdentity.quote}`
                 : props.tradingSymbol}
@@ -321,6 +324,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
                 onClose={props.onClosePanel}
                 initialSell={props.manualSellTarget ?? null}
                 requestedSide={requestedSide}
+                onSideUsed={props.onTicketSideUsed}
                 onInitialSellUsed={props.onManualSellTargetUsed}
                 onStateChange={props.onManualState} />)}
           {props.panel === "ma" && (

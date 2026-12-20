@@ -69,42 +69,64 @@ export function useChartQuote(symbol: string, options: {
   }, [enabled, route, binance.quote, binanceStatus, binanceRefused, relayQuote, relayStatus, ticker]);
 }
 
-/** A crypto venue's public ticker stream, when its frames carry both sides. */
+const WAITING: ChartQuoteState = { quote: null, reason: "Waiting for the venue's first quote…" };
+
+/**
+ * A crypto venue's public ticker stream, when its frames carry both sides.
+ *
+ * Held WITH the instrument it belongs to and returned only for that one
+ * (review LOW-1): on a symbol change the very first render already shows no
+ * quote, rather than the last market's prices until an effect resets them.
+ * A frame without both sides never wipes a valid quote (review LOW-2): the
+ * last full quote stays, aged by `QUOTE_STALE_MS` like any other, and "carries
+ * no bid and ask" is said only while no full quote has been seen.
+ */
 function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
-  const [state, setState] = useState<ChartQuoteState>(OFF);
+  const [held, setHeld] = useState<{ instrument: string; state: ChartQuoteState } | null>(null);
   useEffect(() => {
-    // A new instrument invalidates the previous quote at once: never this
-    // market's name over the last market's prices.
-    setState(OFF);
+    // Another market's quote is never kept for a later return to it.
+    setHeld((current) => (current?.instrument === instrument ? current : null));
     if (!instrument || typeof window === "undefined") return;
-    setState({ quote: null, reason: "Waiting for the venue's first quote…" });
+    const set = (next: ChartQuoteState | ((current: ChartQuoteState) => ChartQuoteState)) =>
+      setHeld((current) => {
+        const mine = current?.instrument === instrument ? current.state : WAITING;
+        return { instrument, state: typeof next === "function" ? next(mine) : next };
+      });
     let stopped = false;
     let release: (() => void) | null = null;
     const controller = new AbortController();
     void api.marketStream(instrument, "ticker", "1m", controller.signal).then((config) => {
       if (stopped) return;
-      if (isRelayDescriptor(config)) { setState({ quote: null, reason: "This market's quote is not streamed here." }); return; }
+      if (isRelayDescriptor(config)) { set({ quote: null, reason: "This market's quote is not streamed here." }); return; }
       const source = providerQuoteLabel(config.providerId);
       release = subscribeCanonicalMarket(config, "ticker", "1m", {
         onState: (stream) => {
           if (stream.status === "reconnecting" || stream.status === "stale") {
-            setState({ quote: null, reason: `${source}'s stream is not live right now.` });
+            set({ quote: null, reason: `${source}'s stream is not live right now.` });
           }
         },
         onEvent: (event) => {
-          if (event.kind !== "ticker") return;
+          if (event.kind !== "ticker" || stopped) return;
           const pair = validQuote(event.bid, event.ask);
-          const received = Date.now();
-          setState(pair
-            ? { quote: { ...pair, at: Math.min(event.observedAt, received), source }, reason: null }
+          if (pair) {
+            set({ quote: { ...pair, at: Math.min(event.observedAt, Date.now()), source }, reason: null });
+            return;
+          }
+          // Both sides present but unusable (crossed, zero): the venue's book has moved, so no quote.
+          if (event.bid !== undefined && event.ask !== undefined) {
+            set({ quote: null, reason: `${source} sent a bid/ask that is not a valid quote (crossed or empty).` });
+            return;
+          }
+          set((current) => current.quote ? current
             : { quote: null, reason: `${source}'s stream for this market carries no bid and ask.` });
         },
       });
     }).catch(() => {
       if (stopped || controller.signal.aborted) return;
-      setState({ quote: null, reason: "This venue offers no quote stream for this market here." });
+      set({ quote: null, reason: "This venue offers no quote stream for this market here." });
     });
     return () => { stopped = true; controller.abort(); release?.(); };
   }, [instrument]);
-  return state;
+  if (!instrument) return OFF;
+  return held?.instrument === instrument ? held.state : WAITING;
 }

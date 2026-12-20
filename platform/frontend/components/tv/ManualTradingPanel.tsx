@@ -124,7 +124,7 @@ function UnitField({
 
 export function ManualTradingPanel({
   symbol, lastPrice = null, targetNotice = null, onClose, onStateChange, onStagedChange,
-  initialSell = null, onInitialSellUsed, requestedSide = null,
+  initialSell = null, onInitialSellUsed, requestedSide = null, onSideUsed,
 }: {
   symbol: string;
   /** Latest close from the chart. Presentational context only — never submitted. */
@@ -164,6 +164,8 @@ export function ManualTradingPanel({
    * check below (account, Shariah, halt, step-up, sizing) still applies.
    */
   requestedSide?: TicketSideRequest | null;
+  /** Called once the request is applied, so it is consumed and never replayed on a later open. */
+  onSideUsed?: (seq: number) => void;
 }) {
   const [state, setState] = useState<ManualTradingState | null>(null);
   const [accountId, setAccountId] = useState("");
@@ -469,6 +471,7 @@ export function ManualTradingPanel({
     if (requestedSide.side === "SELL" && !state) { setSide("SELL"); return; }
     appliedSide.current = requestedSide.seq;
     if (requestedSide.side === "SELL") chooseSell(); else chooseBuy();
+    onSideUsed?.(requestedSide.seq);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedSide, state]);
 

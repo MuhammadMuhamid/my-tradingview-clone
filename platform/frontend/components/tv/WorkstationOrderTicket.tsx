@@ -22,8 +22,9 @@ const PAPER_TYPES = new Set(["spot", "stock", "etf", "fx_pair", "commodity"]);
  * an exchange, broker or the Bot (`PaperOrderTicket`). The provider's own
  * sandbox list stays a fact beside it, never the ticket's mode.
  */
-export function WorkstationOrderTicket({ instrument, requestedSide = null }: {
+export function WorkstationOrderTicket({ instrument, requestedSide = null, onSideUsed }: {
   instrument: string;
+  onSideUsed?: (seq: number) => void;
   /** R22-02: a side chosen on the chart's status line, for this instrument. Preselects; never submits. */
   requestedSide?: TicketSideRequest | null;
 }) {
@@ -102,7 +103,7 @@ export function WorkstationOrderTicket({ instrument, requestedSide = null }: {
     </dl>
     <div className="mt-3 empty:hidden"><ShariahBuyNotice status={shariah}
       href={shariah?.shariah.assetId ? `/shariah?asset=${encodeURIComponent(shariah.shariah.assetId)}` : "/shariah?view=screening"} /></div>
-    {paper && <PaperOrderTicket instrument={instrument} requestedSide={requestedSide} />}
+    {paper && <PaperOrderTicket instrument={instrument} requestedSide={requestedSide} onSideUsed={onSideUsed} />}
     {blocker ? <p role="alert" className="mt-3 rounded border border-warn/40 bg-warn/10 p-2 text-xs leading-5 text-warn">{blocker} No request was sent to Bot.</p>
       : item && sandbox && <details className="mt-3 rounded border border-border bg-surface-2/50 p-2 text-xs leading-5 text-ink-muted">
         <summary className="cursor-pointer font-medium text-ink">The provider lists a sandbox; this ticket does not use it.</summary>

@@ -32,7 +32,7 @@ const BASIS: Record<PaperQuote["reference"]["basis"], string> = {
   last_close: "close", ask_close: "ask close", bid_close: "bid close",
 };
 
-export function PaperOrderTicket({ instrument, requestedSide = null }: {
+export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed }: {
   instrument: string;
   /**
    * R22-02: the chart's Buy/Sell. Each new request (`seq`) selects its side,
@@ -41,6 +41,8 @@ export function PaperOrderTicket({ instrument, requestedSide = null }: {
    * nothing: the order is placed only by `Place paper buy/sell` below.
    */
   requestedSide?: TicketSideRequest | null;
+  /** Called once the request is applied, so it is consumed and never replayed on a later open. */
+  onSideUsed?: (seq: number) => void;
 }) {
   const identity = canonicalDisplayParts(instrument);
   const [side, setSide] = useState<"BUY" | "SELL">(() => requestedSide?.side ?? "BUY");
@@ -93,9 +95,14 @@ export function PaperOrderTicket({ instrument, requestedSide = null }: {
 
   const appliedSide = useRef<number | null>(requestedSide?.seq ?? null);
   useEffect(() => {
-    if (!requestedSide || appliedSide.current === requestedSide.seq) return;
-    appliedSide.current = requestedSide.seq;
-    terms(() => setSide(requestedSide.side))();
+    if (!requestedSide) return;
+    // Applied by the initial state on mount, or here when the ticket is already open.
+    if (appliedSide.current !== requestedSide.seq) {
+      appliedSide.current = requestedSide.seq;
+      terms(() => setSide(requestedSide.side))();
+    }
+    onSideUsed?.(requestedSide.seq);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedSide]);
 
   async function submit(event: React.FormEvent) {

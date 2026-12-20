@@ -112,6 +112,17 @@ export interface TicketSideRequest { side: TradeSide; symbol: string; seq: numbe
  * same instrument. A ticket held on a staged order for another market keeps
  * its own side (and already says why it is not on the chart's market).
  */
+/**
+ * Whether a side request can never apply and must be DROPPED (review
+ * MEDIUM-1): the ticket is held on a staged order for another market. It is
+ * not kept for later — clearing that order must not flip a side nobody chose
+ * at that moment.
+ */
+export function sideRequestBlocked(request: TicketSideRequest,
+  target: { symbol: string; pinned: boolean } | null): boolean {
+  return target !== null && target.pinned && !sameSymbol(request.symbol, target.symbol);
+}
+
 export function sideForTicket(request: TicketSideRequest | null | undefined, ticketSymbol: string): TicketSideRequest | null {
   return request && sameSymbol(request.symbol, ticketSymbol) ? request : null;
 }

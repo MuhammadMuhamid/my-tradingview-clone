@@ -135,6 +135,39 @@ test("Coinbase: the venue's own ticker bid/ask, one shared socket for two reader
   assert.equal(readout().getAttribute("data-bid-ask"), "none", "a crossed book is not shown as a spread");
 });
 
+test("review LOW-2: a frame without both sides never wipes a valid quote; LOW-1: a new market never shows the last one's", async () => {
+  const seen: { symbol: string; bid: number | null }[] = [];
+  function Recorder({ symbol }: { symbol: string }) {
+    const state = useChartQuote(symbol, { enabled: true });
+    seen.push({ symbol, bid: state.quote?.bid ?? null });
+    return <BidAskReadout quote={state.quote} reason={state.reason} format={fmt} />;
+  }
+  // Its own Coinbase product (fixture), so this file's earlier BTC-USD socket cannot be reused.
+  const ETH_CB = "instrument:v1:COINBASE:spot:ETH:USD:USD:spot";
+  server.routes.set(`GET /api/market/v1/stream/${encodeURIComponent(ETH_CB)}`, () => ({
+    contractVersion: "market.v1", canonicalId: ETH_CB, providerId: "coinbase-spot", providerSymbol: "ETH-USD", interval: "1m",
+    request: { origins: ["wss://fixture.invalid"], path: "", requiresBootstrapToken: false,
+      subscribeMessage: JSON.stringify({ type: "subscribe", product_ids: ["ETH-USD"], channels: ["ticker"] }) } }));
+  const view = render(<Recorder symbol={ETH_CB} />);
+  await settle(6);
+  const socket = venueSockets()[0]!;
+  act(() => socket.open());
+  act(() => socket.deliver({ type: "ticker", product_id: "ETH-USD", price: "77010.50", best_bid: "77010.00", best_ask: "77011.00",
+    time: new Date().toISOString() }));
+  await settle(2);
+  assert.equal(readout().getAttribute("data-bid-ask"), "live");
+  act(() => socket.deliver({ type: "ticker", product_id: "ETH-USD", price: "77012.00", time: new Date().toISOString() }));
+  await settle(2);
+  assert.equal(readout().getAttribute("data-bid-ask"), "live", "a last-only frame keeps the last full quote");
+  assert.equal(readout().textContent, "Bid 77010.00 · 1.00 · Ask 77011.00");
+  const OTHER = "instrument:v1:KRAKEN:spot:ETH:USD:USD:spot";
+  view.rerender(<Recorder symbol={OTHER} />);
+  await settle(4);
+  assert.deepEqual(seen.filter((row) => row.symbol === OTHER && row.bid !== null), [],
+    "no render ever paired the new market with the previous market's bid");
+  assert.equal(readout().getAttribute("data-bid-ask"), "none");
+});
+
 test("a venue whose stream has no bid/ask says so; a U.S. stock has no quote feed and asks for none", async () => {
   const view = render(<Probe symbol={BTC_PERP} />);
   await settle(6);
@@ -330,4 +363,47 @@ test("Settings → Status line offers `Buy/sell buttons` only to an account that
   fireEvent.click(row);
   await settle();
   assert.equal(changes.at(-1)?.statusBuySell, false);
+});
+
+test("review MEDIUM-1: a chart side is one-shot — reopening the Trade panel later opens on the default side, unprefilled", async () => {
+  botFixtures([position("pos-a", 0.375)]);
+  server.routes.set("GET /api/auth/me", () => ({
+    authenticated: true, authEnabled: true, providers: { google: false, signups: true },
+    user: { id: "22222222-2222-4222-8222-222222222222", email: "user@example.test", displayName: "user", avatarUrl: null,
+      role: "user", onboarded: true, hasPassword: true, passwordManagedByServer: false, googleLinked: false,
+      createdAt: "2026-10-16T00:00:00.000Z" },
+  }));
+  await loadSession();
+  const chart = await mountChart();
+  await settle(6);
+  fireEvent.click(chart.pane(0).querySelector<HTMLElement>("[data-chart-trade] [data-trade-side=SELL]")!);
+  await settle(8);
+  assert.equal(sideTab("SELL").getAttribute("aria-pressed"), "true");
+  assert.equal((screen.getByLabelText(/Position to sell/) as HTMLSelectElement).value, "pos-a", "setup: the Sell click prefilled");
+  const rail = () => document.querySelector<HTMLElement>('button[aria-label="Manual order"][aria-pressed]')!;
+  fireEvent.click(rail()); // close the Trade panel
+  await settle(4);
+  assert.equal(document.querySelector('[aria-label="Order side"]'), null, "setup: the ticket closed");
+  fireEvent.click(rail()); // reopen it from the rail: nobody chose a side this time
+  await settle(8);
+  assert.equal(sideTab("BUY").getAttribute("aria-pressed"), "true", "the old Sell is not replayed");
+  assert.equal(screen.queryByLabelText(/Position to sell/), null, "no whole-position sell is prefilled unprompted");
+  fireEvent.click(chart.pane(0).querySelector<HTMLElement>("[data-chart-trade] [data-trade-side=SELL]")!);
+  await settle(6);
+  assert.equal(sideTab("SELL").getAttribute("aria-pressed"), "true", "a new click is still honoured");
+  assert.equal(server.calls.filter((c) => c.method === "POST" && c.path.includes("orders")).length, 0);
+});
+
+test("review MEDIUM-1: each ticket reports the request it applied, so the workspace can consume it", async () => {
+  paperFixtures(() => ({}));
+  const used: number[] = [];
+  const view = render(<WorkstationOrderTicket instrument={BTC_CB} requestedSide={{ side: "SELL", symbol: BTC_CB, seq: 7 }}
+    onSideUsed={(seq) => used.push(seq)} />);
+  await settle(4);
+  assert.deepEqual(used, [7], "applied by the initial state, still consumed");
+  view.rerender(<WorkstationOrderTicket instrument={BTC_CB} requestedSide={{ side: "BUY", symbol: BTC_CB, seq: 8 }}
+    onSideUsed={(seq) => used.push(seq)} />);
+  await settle(4);
+  assert.deepEqual(used, [7, 8]);
+  assert.ok(pressed("BUY"));
 });

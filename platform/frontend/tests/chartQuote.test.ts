@@ -5,7 +5,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  QUOTE_STALE_MS, quoteAgeSeconds, quoteIsStale, quoteRoute, quoteSupported, sideForTicket, ticketRoute, validQuote,
+  QUOTE_STALE_MS, quoteAgeSeconds, quoteIsStale, quoteRoute, quoteSupported, sideForTicket, sideRequestBlocked, ticketRoute,
+  validQuote,
 } from "../lib/chartQuote";
 
 const id = (venue: string, type: string, base: string, quote: string, series = type === "spot" ? "spot"
@@ -63,4 +64,12 @@ test("a chart side reaches only a ticket for that same instrument", () => {
   assert.equal(sideForTicket(request, id("KRAKEN", "spot", "BTC", "USD")), null, "another venue's ticket");
   assert.equal(sideForTicket(request, "SOLUSDT"), null, "a ticket pinned to a staged order elsewhere");
   assert.equal(sideForTicket(null, "SOLUSDT"), null);
+});
+
+test("review MEDIUM-1: a side for a market other than a ticket held on a staged order is dropped, not kept", () => {
+  const request = { side: "BUY" as const, symbol: "ETHUSDT", seq: 1 };
+  assert.equal(sideRequestBlocked(request, { symbol: "BTCUSDT", pinned: true }), true);
+  assert.equal(sideRequestBlocked(request, { symbol: "BTCUSDT", pinned: false }), false, "focus has not moved the target yet");
+  assert.equal(sideRequestBlocked(request, { symbol: "ETHUSDT", pinned: true }), false, "the staged ticket IS this market");
+  assert.equal(sideRequestBlocked(request, null), false);
 });

@@ -130,7 +130,7 @@ import { useCandleHistory } from "@/lib/useCandleHistory";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker, volumeIsTickCount } from "@/lib/instrument";
-import { quoteSupported, type TicketSideRequest, type TradeSide } from "@/lib/chartQuote";
+import { quoteSupported, sideRequestBlocked, type TicketSideRequest, type TradeSide } from "@/lib/chartQuote";
 import { alertCapability } from "@/lib/workstation";
 import { paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
 import type { ChartSettings } from "@/lib/chartSettings";
@@ -566,11 +566,27 @@ export default function TvWorkspace() {
    * same side chosen twice news. Nothing is ever submitted from here.
    */
   const [ticketSide, setTicketSide] = useState<TicketSideRequest | null>(null);
+  // Never reused, even after a request is consumed: a mounted ticket remembers the last seq it applied.
+  const ticketSideSeq = useRef(0);
   const openTicketSide = useCallback((paneId: string, paneSymbol: string, side: TradeSide) => {
     setWorkspace((ws) => setActivePane(ws, paneId));
-    setTicketSide((previous) => ({ side, symbol: paneSymbol, seq: (previous?.seq ?? 0) + 1 }));
+    ticketSideSeq.current += 1;
+    setTicketSide({ side, symbol: paneSymbol, seq: ticketSideSeq.current });
     setPanel("manual");
   }, []);
+  /* One-shot (review MEDIUM-1): consumed by the ticket that applied it, never replayed on a later open. */
+  const ticketSideUsed = useCallback((seq: number) => {
+    setTicketSide((current) => (current?.seq === seq ? null : current));
+  }, []);
+  /*
+   * Dropped, not kept, when it can no longer be applied: the ticket was closed
+   * or switched away, a Replay began, or the ticket is held on a staged order
+   * for another market (`sideRequestBlocked`).
+   */
+  useEffect(() => {
+    if (!ticketSide) return;
+    if (sidePanel !== "manual" || replayActive || sideRequestBlocked(ticketSide, tradingTarget)) setTicketSide(null);
+  }, [ticketSide, sidePanel, replayActive, tradingTarget]);
   /**
    * Why the latest read failed, for the bottom strip; the ticket has its own.
    * Set beside a retained `manualState` it means "what you see is from
@@ -3433,6 +3449,7 @@ export default function TvWorkspace() {
         onManualState={recordManualState}
         manualSellTarget={manualSellTarget}
         ticketSide={ticketSide}
+        onTicketSideUsed={ticketSideUsed}
         onManualSellTargetUsed={() => setManualSellTarget(null)}
         maLines={maLines}
         maValues={maValues}
