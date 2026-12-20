@@ -14,9 +14,9 @@ import { closeBrowser, render, resetBrowser, server, settle } from "./harness/en
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";
 import { resetSessionForTests } from "@/lib/session";
-import { ACCOUNT_STATUS, account, botFixtures } from "./botFixtures";
+import { ACCOUNT_STATUS, account, botFixtures, panel } from "./botFixtures";
 import { HALT_SCOPE_TEXT, PLATFORM_HALT_BLOCKS } from "@/components/bot/botCopy";
-import { PERSONAL_HALT_DELIVERIES, PERSONAL_HALT_POLICY } from "@/components/bot/PersonalControlsCard";
+import { PERSONAL_HALT_DELIVERIES, PERSONAL_HALT_POLICY, PERSONAL_PAUSE_POLICY } from "@/components/bot/PersonalControlsCard";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); });
 after(closeBrowser);
@@ -72,4 +72,52 @@ test("an installation halt is stated with its TP/SL consequence beside the perso
   assert.ok(notice);
   assert.match(notice!.textContent ?? "", /TP\/SL protection is NOT being checked/);
   assert.ok(!(document.querySelector("[data-bot-installation]")!.contains(notice!)), "it sits with the personal controls");
+});
+
+// ── R22-05: state first, each switch beside what it does, own trades before the installation ──
+test("R22-05: own state, then Pause (exits continue) and Halt (entries and exits) each beside its effect; own trades before the installation", async () => {
+  account("user");
+  botFixtures();
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  const state = document.querySelector("[data-control='personal']")!;
+  const pause = document.querySelector("[data-switch='pause']")!;
+  const halt = document.querySelector("[data-switch='halt']")!;
+  assert.ok(state && pause && halt);
+  assert.ok(before(state, pause) && before(state, halt), "the account's actual state comes before its switches");
+  assert.ok(pause.contains(screen.getByRole("button", { name: "Pause my new entries…" })));
+  assert.match(pause.textContent ?? "", /exits continue/);
+  assert.ok((pause.textContent ?? "").includes(PERSONAL_PAUSE_POLICY));
+  assert.ok(halt.contains(screen.getByRole("button", { name: "Halt all my automation…" })));
+  assert.ok((halt.textContent ?? "").includes(PERSONAL_HALT_POLICY) && (halt.textContent ?? "").includes(PERSONAL_HALT_DELIVERIES));
+  // The account's own trades are its activity: before the installation section, and shown once.
+  const trades = screen.getByRole("group", { name: "Trades" });
+  const installation = document.querySelector("[data-bot-installation]")!;
+  assert.ok(before(trades, installation));
+  assert.equal(screen.getAllByRole("group", { name: "Trades" }).length, 1);
+  // Read-only for this account: one line of state, the detail one click away (nothing removed).
+  const details = installation.querySelector("details[data-installation-details]") as HTMLDetailsElement;
+  assert.ok(details, "the installation scope is condensed for an ordinary account");
+  assert.equal(details.open, false, "nothing needs attention, so it is closed");
+  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot not halted · Platform not halted · dry run/);
+  assert.ok((details.textContent ?? "").includes(HALT_SCOPE_TEXT), "the halt scope is still there");
+});
+
+test("R22-05: a Bot halt opens the installation section for an ordinary account without a click", async () => {
+  account("user");
+  botFixtures({ panel: panel({}, { halted: true }) });
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  const details = document.querySelector("details[data-installation-details]") as HTMLDetailsElement;
+  assert.equal(details.open, true, "a halt is shown without a click");
+  assert.match(details.querySelector("summary")!.textContent ?? "", /Bot halted/);
+});
+
+test("R22-05: the operator's installation switches are not behind a disclosure", async () => {
+  account("admin");
+  botFixtures();
+  render(<AppRoute path="/bot"><BotPage /></AppRoute>);
+  await settle(6);
+  assert.equal(document.querySelector("details[data-installation-details]"), null);
+  assert.equal(screen.getByRole("button", { name: "Halt Bot…" }).closest("details"), null);
 });

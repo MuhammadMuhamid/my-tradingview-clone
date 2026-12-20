@@ -29,10 +29,10 @@ import { OutcomeNotices } from "./OutcomeNotices";
 
 /** What the button does (each half's actual state is shown separately below — review LOW-3). */
 export const PERSONAL_HALT_POLICY =
-  "“Halt all my automation” sets two halves for your account only. At the Bot: your bots' signals are refused, "
-  + "your manual BUYs are refused and TP/SL protection is NOT checked; your own SELL, Close and Partial still work. "
-  + "For your automations on Trading Scene (3Commas, custom-webhook, and paper or off automations): nothing is sent "
-  + "or simulated, neither entries nor exits. It does not touch anyone else's bots or automations.";
+  "Stops all automation for your account only. At the Bot: your bots' signals and your manual BUYs are refused "
+  + "and TP/SL protection is NOT checked; your own SELL, Close and Partial still work. On Trading Scene: your "
+  + "3Commas, custom-webhook, and paper or off automations send or simulate nothing, neither entries nor exits. "
+  + "Nobody else's bots or automations are touched.";
 /** R21 item 8: what Trading Scene cannot do at an external provider, stated at the control. */
 export const PERSONAL_HALT_DELIVERIES =
   "Trading Scene cannot close or change a position held at 3Commas or behind your own webhook: halting closes "
@@ -41,9 +41,9 @@ export const PERSONAL_HALT_DELIVERIES =
   + "if you need to. Reaching your daily-loss limit halts your Bot trading only, not these deliveries: Trading "
   + "Scene does not see the results of trades placed at those providers.";
 export const PERSONAL_PAUSE_POLICY =
-  "“Pause my new entries” stops your new entries only: your BUYs at the Bot and the entry signals of your "
-  + "automations on Trading Scene (3Commas, custom-webhook, paper and off). Exits keep working everywhere: your "
-  + "automations' exit signals are still sent, and TP/SL, Close and Partial keep working at the Bot.";
+  "Stops your new entries only: your BUYs at the Bot and your automations' entry signals (3Commas, custom-webhook, "
+  + "paper and off). Exits keep working everywhere: your automations' exit signals are still sent, and TP/SL, Close "
+  + "and Partial keep working at the Bot.";
 /** Review LOW-3: said whenever the two halves disagree, so no sentence above reads as the current state. */
 export const SPLIT_STATE_NOTE =
   "Your two halves differ right now. A daily-loss latch or a halt set on the Bot's own server holds the Bot only, "
@@ -145,12 +145,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
 
   return (
     <Card>
-      <CardHeader title="Your trading" right={status || deliveries ? <div className="flex flex-wrap gap-2">
-        {anyHalted && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my automation…</Button>}
-        {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
-        {anyPaused && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", false)}>Resume my entries…</Button>}
-        {anyEntering && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", true)}>Pause my new entries…</Button>}
-      </div> : undefined} />
+      <CardHeader title="Your trading" />
       <div className="space-y-3 px-4 py-3">
         {deliveryNote && <Notice tone="success" role="status">{deliveryNote}</Notice>}
         <OutcomeNotices outcomes={commands.outcomes} onRecheck={commands.recheck} onDismiss={commands.dismiss} />
@@ -159,9 +154,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         {error && <Notice tone="warn"><span title={error}>Your own halt and pause could not be read from the Bot.{deliveries ? " Your automations' deliveries below are read from Trading Scene and can still be halted, paused or resumed." : " Reload to try again."}</span></Notice>}
         {split && <Notice tone="warn" role="status">{SPLIT_STATE_NOTE}</Notice>}
         {(status || deliveries) && <>
-          <p className="text-sm text-ink">{PERSONAL_HALT_POLICY}</p>
-          <p className="text-sm text-ink">{PERSONAL_PAUSE_POLICY}</p>
-          <p className="text-xs text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
+          {/* R22-05: the account's actual state first, then each switch beside exactly what it does. */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="rounded-md border border-border p-3" data-control="personal">
               <h3 className="text-sm font-semibold text-ink">Your Bot halt <span className="font-normal text-ink-muted">· {botWord(personal?.halted, "halted", "not halted")}</span></h3>
@@ -177,6 +170,25 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
               <h3 className="mt-1 text-sm font-semibold text-ink">Global new entries <span className="font-normal text-ink-muted">· {global?.entriesPaused ? "paused" : "not paused"}</span></h3>
               <p className="mt-1 text-xs text-ink-muted">{GLOBAL_HALT_NOTE}</p>
             </div>}
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="rounded-md border border-border p-3" data-switch="pause">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="mr-auto text-sm font-semibold text-ink">Pause new entries <span className="font-normal text-ink-muted">· exits continue</span></h3>
+                {anyPaused && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", false)}>Resume my entries…</Button>}
+                {anyEntering && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", true)}>Pause my new entries…</Button>}
+              </div>
+              <p className="mt-2 text-xs text-ink-muted">{PERSONAL_PAUSE_POLICY}</p>
+            </div>
+            <div className="rounded-md border border-border p-3" data-switch="halt">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="mr-auto text-sm font-semibold text-ink">Halt all automation <span className="font-normal text-ink-muted">· entries and exits</span></h3>
+                {anyHalted && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my automation…</Button>}
+                {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
+              </div>
+              <p className="mt-2 text-xs text-ink-muted">{PERSONAL_HALT_POLICY}</p>
+              <p className="mt-1 text-xs text-ink-faint">{PERSONAL_HALT_DELIVERIES}</p>
+            </div>
           </div>
           {risk && <div className="rounded-md border border-border p-3" data-control="personal-limits">
             <div className="flex flex-wrap items-center justify-between gap-2">
