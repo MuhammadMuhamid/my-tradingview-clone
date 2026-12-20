@@ -38,6 +38,8 @@ import { pineEngineFingerprint } from "../pine/pineIdentity";
 import { decodeNativeInput, decodePineInput, encodeWire } from "./wire";
 import { runnerWords, sampler } from "./deviceSample";
 import { InputCache, type InputPart } from "./inputCache";
+import { runRecipeLane } from "./recipeRunner";
+import type { ControllerAt } from "../research/controllerClient";
 
 export interface DeviceRunnerOptions {
   url: string;
@@ -53,6 +55,13 @@ export interface DeviceRunnerOptions {
   inputCacheMb?: number;
   /** CMP-11 (tests): the sampler to use; by default this computer's own. */
   measure?: ReturnType<typeof sampler>;
+  /**
+   * OWNER17:D1: follow recipe runs on this computer's own Research service
+   * (one at a time, beside the backtest lanes). Off unless set: `true` (the
+   * `npm run compute-device` entry point, unless COMPUTE_DEVICE_RECIPES=0) uses
+   * RESEARCH_CONTROLLER_URL/TOKEN; an object names the service (tests).
+   */
+  recipes?: boolean | ControllerAt;
   log?: (event: string, fields?: Record<string, unknown>) => void;
 }
 
@@ -309,8 +318,23 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     }
   };
 
-  log("computer started", { url: opts.url, lanes });
-  const done = Promise.all(Array.from({ length: lanes }, (_, i) => lane(i + 1))).then(() => {
+  /** OWNER17:D1: the recipe lane (`recipeRunner.ts`); a refused key stops the whole runner, as on a backtest lane. */
+  const recipeLane = async (): Promise<void> => {
+    if (!opts.recipes) return;
+    try {
+      await runRecipeLane({
+        call, isFatal: (e) => e instanceof Fatal, engine: runnerEngine, report, stopping: stopping.signal, log,
+        ...(typeof opts.recipes === "object" ? { controller: opts.recipes } : {}),
+        ...(opts.pollMs !== undefined ? { pollMs: opts.pollMs } : {}), heartbeatMs, uploadPatienceMs: patience,
+      });
+    } catch (e) {
+      if (e instanceof Fatal) { fatal = e.message; stopping.abort(); return; }
+      log("recipe lane stopped", { error: (e as Error).message });
+    }
+  };
+
+  log("computer started", { url: opts.url, lanes, recipes: !!opts.recipes });
+  const done = Promise.all([...Array.from({ length: lanes }, (_, i) => lane(i + 1)), recipeLane()]).then(() => {
     const why = fatal ?? "stopped";
     log("computer stopped", { why });
     return why;

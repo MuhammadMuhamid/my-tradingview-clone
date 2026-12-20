@@ -1142,3 +1142,35 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   const row = within(results as HTMLElement).getByText("BTCUSDT").closest("tr")!;
   assert.match(row.textContent ?? "", /12\.50.*8\.20%.*3\.10%.*61.*Fast length 20/);
 });
+
+// ── OWNER17:D1: recipes on the account's own computers (a hosted site) ──
+
+test("D1: a hosted site's recipes run on your own computers: it says so, a waiting run says why, results say where they were computed", async () => {
+  serve();
+  const WAITING = "Waiting for one of your computers. Recipes run on the Research service of a computer you connected to this account, "
+    + "with its compute runner on; none has taken this run yet. It starts as soon as one does.";
+  const QUEUED = "bt-20261219T120000Z-00000000d1d1";
+  server.routes.set("GET /api/research/optimize/recipes", () => ({ ...OWN_RECIPES, controller: null, resources: null, helpers: null,
+    runsOn: { sentence: "Recipes run on the Research service of one of your own connected computers.", computers: [{ name: "Ada's Mac", reportedAt: "" }] } }));
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [
+    { id: QUEUED, name: "Optimize ma_rr_v9 15m · quick", treeId: "optimizer1y15m", createdAt: "2026-12-19T12:00:00Z", state: "created",
+      startedAt: null, endedAt: null, stopReason: null, symbolCount: 1, kind: "search", resultsScope: "run", computer: null, waiting: WAITING, note: null },
+    { id: OWN_SEARCH, name: "Optimize ma_rr_v9 15m · quick", treeId: "optimizer1y15m", createdAt: "2026-12-18T12:00:00Z", state: "completed",
+      startedAt: null, endedAt: null, stopReason: null, symbolCount: 1, kind: "search", resultsScope: "run", computer: "Ada's Mac", waiting: null, note: null }] }));
+  server.routes.set(`GET /api/research/optimize/runs/${QUEUED}/results`, () => ({ id: QUEUED, scope: "run", state: "created", results: null }));
+  server.routes.set(`GET /api/research/optimize/runs/${OWN_SEARCH}/results`, () => ({
+    id: OWN_SEARCH, scope: "run", state: "completed", kind: "search", fromRun: null,
+    results: { kind: "search", provisional: false, readAt: "2026-12-18T13:00:00Z", computedOn: { where: "device", deviceName: "Ada's Mac" },
+      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, inputs: {} }] },
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${QUEUED}`);
+  await mount();
+  await settle(8);
+  assert.match(document.querySelector("[data-recipes-on-computers]")?.textContent ?? "", /your own connected computers\. Offered by: Ada's Mac\./);
+  assert.equal(document.querySelector("[data-technical-monitor]"), null, "no Research service address on a hosted site");
+  assert.equal(document.querySelector("[data-recipe-progress]")?.textContent?.startsWith(WAITING), true, "the waiting run says why, in words");
+  fireEvent.click(screen.getByRole("button", { name: `Show Optimize ma_rr_v9 15m · quick` }));
+  await settle(8);
+  assert.match(document.querySelector("[data-recipe-results-computed-on]")?.textContent ?? "",
+    /Computed on your computer .Ada's Mac. by its own Research service/);
+});

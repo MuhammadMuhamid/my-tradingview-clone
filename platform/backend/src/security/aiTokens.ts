@@ -167,6 +167,10 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["POST /api/compute/jobs/:id/result", "compute:device"],
   // OWNER17:CMP-08: a computer that is being stopped hands back what it holds.
   ["POST /api/compute/jobs/:id/release", "compute:device"],
+  // OWNER17:D1: the same computer follows a recipe run on its own Research service.
+  ["POST /api/compute/recipes/:id/heartbeat", "compute:device"],
+  ["POST /api/compute/recipes/:id/result", "compute:device"],
+  ["POST /api/compute/recipes/:id/release", "compute:device"],
 ]);
 
 /** The scope a token needs for this request, `null` for any token, `undefined` if no token may make it. */

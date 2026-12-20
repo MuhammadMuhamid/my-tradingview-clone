@@ -286,6 +286,8 @@ test("AI connection tokens", async (t) => {
       "POST /api/compute/claim", "POST /api/compute/jobs/:id/heartbeat", "POST /api/compute/jobs/:id/result",
       // OWNER17:CMP-08: a computer being stopped hands back what it holds.
       "POST /api/compute/jobs/:id/release",
+      // OWNER17:D1: the same computer follows a recipe run on its own Research service.
+      "POST /api/compute/recipes/:id/heartbeat", "POST /api/compute/recipes/:id/result", "POST /api/compute/recipes/:id/release",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {

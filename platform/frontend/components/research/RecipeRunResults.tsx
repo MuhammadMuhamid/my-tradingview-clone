@@ -64,7 +64,13 @@ export function RecipeRunResults({ runId }: { runId: string }) {
   }
   const r = data.results;
   if (!r) {
-    return <p data-recipe-results-waiting role="status" className="text-xs text-ink-muted">Nothing written yet: the run has not started.</p>;
+    return (
+      <p data-recipe-results-waiting role="status" className="text-xs text-ink-muted">
+        {data.state === "running" || data.state === "stop_requested"
+          ? "Running on your computer: its results are kept here when it ends there."
+          : "Nothing written yet: the run has not started."}
+      </p>
+    );
   }
   const empty = (r.search?.length ?? 0) + (r.folds?.length ?? 0) + (r.retests?.length ?? 0) === 0;
   return (
@@ -74,6 +80,12 @@ export function RecipeRunResults({ runId }: { runId: string }) {
         These results are yours only: no other account sees them, and they are not ranked against anyone.
         {data.fromRun ? " They re-test settings found by your own search run." : ""}
       </p>
+      {r.computedOn && (
+        <p data-recipe-results-computed-on className="text-ink-muted">
+          Computed on your computer &ldquo;{r.computedOn.deviceName}&rdquo; by its own Research service, from the prices saved on or read
+          by that computer; this site kept the results and did not re-run them.
+        </p>
+      )}
       {r.incomplete && <p data-recipe-results-incomplete className="text-warn">{r.incomplete}</p>}
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (

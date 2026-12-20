@@ -15,6 +15,11 @@
  *   COMPUTE_DEVICE_INPUT_CACHE_MB     memory for market data columns kept between runs, so
  *                                     the next setting of a search is not sent them again
  *                                     (default 64; 0 keeps none; at most 1024; CMP-11)
+ *   COMPUTE_DEVICE_RECIPES            OWNER17:D1: "0" stops this computer taking research
+ *                                     recipe runs; otherwise, while this computer's own Research
+ *                                     service answers (RESEARCH_CONTROLLER_URL, loopback only,
+ *                                     default http://127.0.0.1:8765; RESEARCH_CONTROLLER_TOKEN), it
+ *                                     runs the account's queued recipes there, one at a time
  *
  * To keep it running without any browser page or open Terminal, install it as
  * a user service: platform/scripts/compute-device-service.sh (CMP-08).
@@ -48,7 +53,8 @@ function main(): void {
   const stopGraceMs = Number.isFinite(grace) && grace >= 0 ? Math.min(grace, 120_000) : 10_000;
   const cacheMb = Number(process.env.COMPUTE_DEVICE_INPUT_CACHE_MB ?? 64);
   const inputCacheMb = Number.isFinite(cacheMb) && cacheMb >= 0 ? Math.min(cacheMb, 1024) : 64;
-  const runner = startDeviceRunner({ url, token, lanes, stopGraceMs, inputCacheMb });
+  const recipes = (process.env.COMPUTE_DEVICE_RECIPES ?? "").trim() !== "0";
+  const runner = startDeviceRunner({ url, token, lanes, stopGraceMs, inputCacheMb, recipes });
   // CMP-08: the first signal stops gracefully (finish or hand back); a second, or a stop that hangs, exits.
   let signalled = false;
   const stop = (): void => {
