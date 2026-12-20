@@ -99,7 +99,11 @@ const tone = (n: number | null | undefined): string => (n === 0 ? "text-ink" : s
  * its summary and the full wording one click away. The same component in the
  * chart's dock and on the Research page, so a reopened run reads the same.
  */
-export function RunAssumptions({ bt, strategies }: { bt: Backtest; strategies: readonly Strategy[] }) {
+export function RunAssumptions({ bt, strategies, compact = false }: {
+  bt: Backtest; strategies: readonly Strategy[];
+  /** R24 F: the dock keeps the identity to one line (its full text on hover; every row is under Assumptions). */
+  compact?: boolean;
+}) {
   const rows = runSettings(bt, strategies);
   const currency = runCurrency(bt);
   const find = (label: string) => rows.find((r) => r.label === label);
@@ -119,14 +123,18 @@ export function RunAssumptions({ bt, strategies }: { bt: Backtest; strategies: r
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-0.5 text-xs text-ink-muted" data-run-assumptions>
-      <p data-run-identity>
-        {line(identity)}
-        <span aria-hidden="true" className="px-1.5 text-ink-faint">·</span>
+      <p data-run-identity className={compact ? "flex min-w-0 items-baseline" : undefined}>
+        <span className={compact ? "min-w-0 truncate" : undefined}
+          title={compact ? identity.map(find).filter((r) => r !== undefined).map((r) => `${short[r.label] ?? r.label} ${r.value}`).join(" · ") : undefined}>
+          {line(identity)}
+        </span>
+        <span aria-hidden="true" className="shrink-0 px-1.5 text-ink-faint">·</span>
         <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-run-execution-toggle
           title="The run's capital, sizing, fees, slippage and fills"
-          className="rounded text-ink-faint underline-offset-2 hover:text-ink hover:underline">
+          className="shrink-0 rounded text-ink-faint underline-offset-2 hover:text-ink hover:underline">
           Assumptions: {capital ? `${capital.value}${currency && !capital.value.includes(currency) ? ` ${currency}` : ""}` : "—"}
-          {" · "}{bt.commissionPct}% per fill · {slip ? slip.value.replace(/ per fill$/, "") : "—"} slippage {open ? "‹" : "›"}
+          {" · "}{Number.isFinite(bt.commissionPct) ? `${bt.commissionPct}% per fill` : "fee as the script declares"}
+          {" · "}{slip ? slip.value.replace(/ per fill$/, "") : "—"} slippage {open ? "‹" : "›"}
         </button>
       </p>
       {/* In the DOM either way (a reader's find-in-page, a test), shown on request. */}
@@ -176,7 +184,7 @@ export function RunReportHead({ bt, trades, strategies, model, compact = false, 
 }) {
   return (
     <div className="space-y-2" data-run-report-head>
-      <RunAssumptions bt={bt} strategies={strategies} />
+      <RunAssumptions bt={bt} strategies={strategies} compact={compact} />
       {children}
       <Metrics m={bt.metrics} initialCapital={bt.initialCapital} compact={compact}
         currency={model?.currency ?? null} drawdown={model?.marked ?? null}
@@ -325,7 +333,11 @@ function Row({ label, value, note, valueClass = "text-ink" }: { label: string; v
 }
 
 /** Every figure the run recorded or the report derives, one disclosure away. */
-export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel }) {
+export function AllMetrics({ bt, model, defaultOpen = false }: {
+  bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel;
+  /** R24 F: the dock's Performance view opens on the table rather than on a disclosure. */
+  defaultOpen?: boolean;
+}) {
   const m = bt.metrics;
   const s = model.stats;
   const cur = model.currency;
@@ -335,7 +347,7 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
   const rdd = model.realizedDrawdown;
   const none = s.entries === 0;
   return (
-    <details className="rounded-md border border-border" data-all-metrics>
+    <details className="rounded-md border border-border" data-all-metrics open={defaultOpen || undefined}>
       <summary className="cursor-pointer select-none px-4 py-2 text-xs font-medium text-ink-muted hover:text-ink">All metrics</summary>
       <div className="overflow-x-auto px-4 pb-3">
         <table className="w-full min-w-[520px] text-sm">
@@ -390,8 +402,8 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
 
 // ── Analysis ────────────────────────────────────────────────────────────────
 
-type AnalysisTab = "distribution" | "streaks" | "periodic" | "time" | "breakdown" | "excursions" | "growth" | "exposure";
-const TABS: readonly [AnalysisTab, string][] = [
+export type AnalysisTab = "distribution" | "streaks" | "periodic" | "time" | "breakdown" | "excursions" | "growth" | "exposure";
+const ALL_TABS: readonly [AnalysisTab, string][] = [
   ["distribution", "Distribution"], ["streaks", "Streaks"], ["periodic", "Periodic"], ["time", "Time patterns"], ["breakdown", "Breakdown"],
   ["excursions", "Excursions"], ["growth", "Growth & decline"], ["exposure", "Exposure"],
 ];
@@ -723,8 +735,13 @@ function ExposureView({ model }: { model: ReportModel }) {
  * patterns and the breakdown by exit signal / side. Each says when the sample
  * is too small to read rather than drawing a figure from it.
  */
-export function ReportAnalysis({ model, trades }: { model: ReportModel; trades: readonly Trade[] }) {
-  const [tab, setTab] = useState<AnalysisTab>("distribution");
+export function ReportAnalysis({ model, trades, only }: {
+  model: ReportModel; trades: readonly Trade[];
+  /** R24 F: the families this view shows (the dock files periodic and breakdown under Performance). */
+  only?: readonly AnalysisTab[];
+}) {
+  const TABS = only ? ALL_TABS.filter(([id]) => only.includes(id)) : ALL_TABS;
+  const [tab, setTab] = useState<AnalysisTab>(TABS[0]![0]);
   const n = model.stats.entries;
   return (
     <section aria-label="Trade analysis" className="space-y-2">
@@ -754,5 +771,52 @@ export function ReportAnalysis({ model, trades }: { model: ReportModel; trades: 
                       : <Breakdown model={model} trades={trades} />}
       </div>
     </section>
+  );
+}
+
+// ── R24 F: the dock's Performance and Assumptions views ─────────────────────
+
+/**
+ * Performance: every recorded and derived figure, then P&L by period and by
+ * exit reason / side — the same tables the Research page shows under Trade
+ * analysis, filed where a reader of the chart's dock looks for them.
+ */
+export function ReportPerformance({ bt, model, trades }: {
+  bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; trades: readonly Trade[];
+}) {
+  return (
+    <div className="grid gap-4 2xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]" data-report-performance>
+      <AllMetrics bt={bt} model={model} defaultOpen />
+      <div className="space-y-4">
+        <section aria-label="Periodic P&L" className="space-y-1">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-ink-faint">P&amp;L by period</h3>
+          <Periodic model={model} />
+        </section>
+        <section aria-label="Performance breakdown" className="space-y-1">
+          <h3 className="text-xs font-medium uppercase tracking-wide text-ink-faint">Breakdown</h3>
+          <Breakdown model={model} trades={trades} />
+        </section>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Every setting the run recorded (`runSettings`): strategy, market and venue,
+ * window, validation, capital, sizing, fees, slippage, fills, engine and data
+ * source — the Research page's "Run settings" list without its re-run
+ * controls, which belong to that page.
+ */
+export function RunSettingsList({ bt, strategies }: { bt: Backtest; strategies: readonly Strategy[] }) {
+  const rows = runSettings(bt, strategies);
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" data-run-settings-list>
+      {rows.map((r) => (
+        <div key={r.label} className="min-w-0">
+          <dt className="text-xs text-ink-muted">{r.label}</dt>
+          <dd className="break-words text-ink tabular" title={r.title}>{r.value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }

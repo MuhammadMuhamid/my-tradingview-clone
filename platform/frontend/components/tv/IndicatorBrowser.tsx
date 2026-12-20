@@ -66,8 +66,13 @@ import type { AppliedIndicator } from "@/lib/indicators";
 import type { IndicatorsApi } from "@/lib/useIndicators";
 import type { NativeStudiesApi } from "@/lib/useNativeStudies";
 import {
-  CATEGORY_LABELS, loadFavourites, loadRecents, searchStudies, toggleFavourite,
+  CATEGORY_LABELS, NATIVE_STUDIES, loadFavourites, loadRecents, searchStudies, toggleFavourite,
 } from "@/lib/native/catalog";
+import {
+  loadScriptFavourites, partitionScripts, scriptFavId, scriptMatches, strategyFavId, toggleScriptFavourite,
+  type TesterPick,
+} from "@/lib/scriptCatalogue";
+import type { Strategy } from "@/lib/types";
 import type { NativeStudyDef } from "@/lib/native/registry";
 import { api as scannerApi } from "@/lib/scanner/api";
 import type { PatternCatalog } from "@/lib/candleOverlay";
@@ -134,7 +139,17 @@ export interface IndicatorBrowserProps {
   replayActive?: boolean;
   /** Which tab to open on. The docked panels' "Manage in Indicators" asks for Patterns. */
   initialKind?: Kind;
+  /**
+   * R24 E: the installation's server-engine strategies (`/api/strategies`) —
+   * the ones whose runs are stored and reopen in Research.
+   */
+  serverStrategies?: readonly Strategy[];
+  /** R24 E: select a strategy in the chart's Strategy Tester and show it. Never runs anything. */
+  onTestStrategy?: (pick: TesterPick) => void;
 }
+
+/** Whether the script library request has answered (R24 E: explicit loading / error / empty). */
+type LibraryStatus = "loading" | "ready" | "error";
 
 /** What the dialog knows about the pattern service, from its own catalog request. */
 type CatalogStatus = "idle" | "loading" | "ready" | "unavailable" | "error";
@@ -163,7 +178,10 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
   const [library, setLibrary] = useState<Library>("technicals");
   const [kind, setKind] = useState<Kind>("indicator");
   const [scripts, setScripts] = useState<PineScript[]>([]);
+  const [libraryStatus, setLibraryStatus] = useState<LibraryStatus>("loading");
   const [favourites, setFavourites] = useState<string[]>([]);
+  /** R24 E: starred scripts and server strategies (`script:<id>`, `strategy:<key>`). */
+  const [scriptFavs, setScriptFavs] = useState<string[]>([]);
   const [recents, setRecents] = useState<string[]>([]);
   const [q, setQ] = useState("");
   const [libraryError, setLibraryError] = useState<string | null>(null);
@@ -181,7 +199,9 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     try {
       setScripts(await api.listPineScripts());
       setLibraryError(null);
+      setLibraryStatus("ready");
     } catch (e) {
+      setLibraryStatus((current) => (current === "ready" ? "ready" : "error"));
       // The library is the whole point of this dialog, so its absence is said
       // rather than rendered as "no scripts yet" — which would read as an
       // empty library and invite the user to import what they already have.
@@ -195,7 +215,9 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     if (!open) return;
     setQ("");
     setFavourites(loadFavourites());
+    setScriptFavs(loadScriptFavourites());
     setRecents(loadRecents());
+    setLibraryStatus("loading");
     setLibrary("technicals");
     setKind(initialKind ?? "indicator");
     catalogRequest.current += 1;
@@ -279,29 +301,42 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
    */
   const nativeList = useMemo<NativeStudyDef[]>(() => {
     const matched = searchStudies(q);
-    /*
-     * The native catalogue is a catalogue of INDICATORS. There is no built-in
-     * strategy in this build, so the Strategies tab over Technicals is honestly
-     * empty rather than quietly showing the indicators again.
-     */
+    // The native registry holds INDICATORS only; strategies are the Pine library's and the server's.
     const kinded = searching || kind === "indicator" ? matched : [];
     return searching ? kinded : [...kinded].sort((a, b) => a.name.localeCompare(b.name));
   }, [q, searching, kind]);
 
-  /** Every Pine script this view is showing. */
+  /*
+   * R24 E: the Pine library, filed by owner and kind (`lib/scriptCatalogue`).
+   * Built-ins belong to BUILT-IN; "My scripts" is the account's own scripts.
+   */
+  const catalogue = useMemo(() => partitionScripts(scripts, NATIVE_STUDIES), [scripts]);
+  const pineIndicators = useMemo(() => catalogue.builtinIndicators.filter((s) => scriptMatches(s.name, q)),
+    [catalogue, q]);
+  const pineStrategies = useMemo(() => catalogue.builtinStrategies.filter((s) => scriptMatches(s.name, q)),
+    [catalogue, q]);
+  const engineStrategies = useMemo(() => [...(props.serverStrategies ?? [])]
+    .filter((s) => scriptMatches(s.name, q)).sort((a, b) => a.name.localeCompare(b.name)),
+  [props.serverStrategies, q]);
+
+  /** The account's own scripts this view is showing. */
   const scriptList = useMemo<PineScript[]>(() => {
-    const needle = q.trim().toLowerCase();
-    const matches = (s: PineScript): boolean =>
-      needle.length === 0 || s.name.toLowerCase().includes(needle);
-    const kinded = searching ? scripts : scripts.filter((s) => s.kind === kind);
-    return kinded.filter(matches).sort((a, b) => a.name.localeCompare(b.name));
-  }, [scripts, q, searching, kind]);
+    const kinded = searching ? catalogue.own : catalogue.own.filter((s) => s.kind === kind);
+    return kinded.filter((s) => scriptMatches(s.name, q));
+  }, [catalogue, q, searching, kind]);
 
   /** The built-ins a FAVORITES group would hold, in the list's own order. */
   const favouriteList = useMemo<NativeStudyDef[]>(() => {
     const wanted = new Set(favourites);
     return nativeList.filter((d) => wanted.has(d.id));
   }, [nativeList, favourites]);
+  const favouriteScripts = useMemo(() => {
+    const wanted = new Set(scriptFavs);
+    return [...catalogue.builtinIndicators, ...catalogue.builtinStrategies, ...catalogue.own]
+      .filter((s) => wanted.has(scriptFavId(s))).sort((a, b) => a.name.localeCompare(b.name));
+  }, [catalogue, scriptFavs]);
+  const favouriteEngine = useMemo(() => (props.serverStrategies ?? [])
+    .filter((s) => scriptFavs.includes(strategyFavId(s.key))), [props.serverStrategies, scriptFavs]);
 
   /** The built-ins a RECENTS group would hold, most recent first. */
   const recentList = useMemo<NativeStudyDef[]>(() => {
@@ -327,12 +362,29 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
       // in another tab is applied as it stands now.
       const full = await api.getPineScript(s.id);
       indicators.add({ scriptId: full.id, name: full.name, source: full.source });
+      /*
+       * R24 E: a strategy also becomes the Strategy Tester's selection, and the
+       * dialog closes onto it: the chart marks its trades on the bars it shows,
+       * and the tester reports it over the range the user chooses — on Run,
+       * never by itself.
+       */
+      if (full.kind === "strategy" && props.onTestStrategy) {
+        props.onTestStrategy({ kind: "pine", id: full.id });
+        onClose();
+      }
     } catch (e) {
       setLibraryError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, [indicators]);
+  }, [indicators, props, onClose]);
+
+  /** R24 E: a server-engine strategy is selected in the tester (its runs are stored). */
+  const testEngine = useCallback((key: string): void => {
+    if (!props.onTestStrategy) return;
+    props.onTestStrategy({ kind: "native", key });
+    onClose();
+  }, [props, onClose]);
 
   const removeScript = async (s: PineScript): Promise<void> => {
     if (!await ask.confirm({
@@ -385,12 +437,15 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     if (kind === "pattern" && patternHits[0]) { switchPattern(patternHits[0], true); return; }
     const first = nativeList[0];
     if (first && props.nativeStudies) { addNative(first); return; }
-    const script = scriptList[0];
+    const script = pineIndicators[0] ?? pineStrategies[0] ?? scriptList[0];
     if (script) { void addScript(script); return; }
+    const engine = engineStrategies[0];
+    if (engine) { testEngine(engine.key); return; }
     // Only ever ON: Enter adds, and a pattern already shown stays shown.
     const pattern = patternHits[0];
     if (pattern) switchPattern(pattern, true);
-  }, [kind, nativeList, scriptList, patternHits, props.nativeStudies, addNative, addScript, switchPattern]);
+  }, [kind, nativeList, pineIndicators, pineStrategies, scriptList, engineStrategies, patternHits,
+    props.nativeStudies, addNative, addScript, testEngine, switchPattern]);
 
   /** The `?` tooltip: what the row's second line used to say, on demand. */
   const nativeInfo = useCallback((def: NativeStudyDef): string => {
@@ -402,7 +457,9 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
   const scriptInfo = useCallback((s: PineScript): string => {
     const count = appliedCount(s);
     if (isBuiltinScript(s)) {
-      return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · built-in, read-only (open it in the editor to save your own copy)`
+      return `${s.kind === "strategy"
+        ? "Strategy · built-in Pine script. Click to mark its trades on this chart and select it in the Strategy Tester"
+        : "Indicator · built-in Pine script, computed by the server's Pine engine"} · read-only (open it in the editor to save your own copy)`
         + (count > 0 ? `\nOn this chart · ${count} instance${count === 1 ? "" : "s"}` : "");
     }
     return `${s.kind === "strategy" ? "Strategy" : "Indicator"} · ${s.importedFrom ? `imported from ${s.importedFrom}, ` : ""}saved `
@@ -423,11 +480,28 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
     />
   );
 
+  const engineRow = (st: Strategy): React.ReactNode => (
+    <BrowserRow
+      key={`strategy:${st.key}`}
+      name={st.name}
+      query={q}
+      info={`Strategy · strategy engine${st.description ? ` · ${st.description}` : ""}`
+        + "\nClick to select it in the Strategy Tester. Its runs are stored and reopen in Research."}
+      starred={scriptFavs.includes(strategyFavId(st.key))}
+      onToggleStar={() => setScriptFavs(toggleScriptFavourite(strategyFavId(st.key)))}
+      onAdd={() => testEngine(st.key)}
+      disabled={!props.onTestStrategy}
+      strategy
+    />
+  );
+
   const scriptRow = (s: PineScript): React.ReactNode => (
     <BrowserRow
       key={s.id}
       name={s.name}
       query={q}
+      starred={scriptFavs.includes(scriptFavId(s))}
+      onToggleStar={() => setScriptFavs(toggleScriptFavourite(scriptFavId(s)))}
       info={scriptInfo(s)}
       onAdd={() => void addScript(s)}
       disabled={busy || !indicators}
@@ -622,9 +696,10 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
             </div>
           )}
 
-          {libraryError && (
+          {libraryError && libraryStatus !== "error" && (
             <p role="alert" className="mt-2 shrink-0 rounded border border-down/30 bg-down/10 px-3 py-2 text-[12px] text-down">
-              The script library could not be read: {libraryError}. Nothing on the chart changed.
+              The script library could not be read: {libraryError}. Nothing on the chart changed.{" "}
+              <button type="button" onClick={() => void refresh()} className="underline underline-offset-2 hover:text-ink">Retry</button>
             </p>
           )}
 
@@ -667,17 +742,16 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
             {searching ? (
               <>
                 {/*
-                  ── R3-05: results are grouped by library, and the match is lit ─
-
-                  A flat five-row list under a chip row said nothing about WHERE
-                  a result came from, and nothing about why it matched — an
-                  alias hit ("BB" → Bollinger Bands) looked like a mistake.
-                  accent-is-meaning: the accent here is DATA — which characters
-                  of this name the query matched — not a decoration and not a
-                  selection.
+                  ── R3-05 / R24 E: results grouped by library, the match lit ──
+                  accent-is-meaning: the accent is DATA — which characters of
+                  the name the query matched — not a selection.
                 */}
-                {nativeList.length > 0 && <GroupHeader>Technicals</GroupHeader>}
+                {nativeList.length + pineIndicators.length > 0 && <GroupHeader>Technicals</GroupHeader>}
                 {nativeList.map(nativeRow)}
+                {pineIndicators.map(scriptRow)}
+                {engineStrategies.length + pineStrategies.length > 0 && <GroupHeader>Strategies</GroupHeader>}
+                {engineStrategies.map(engineRow)}
+                {pineStrategies.map(scriptRow)}
                 {scriptList.length > 0 && <GroupHeader>My scripts</GroupHeader>}
                 {scriptList.map(scriptRow)}
                 {patternHits.length > 0 && (
@@ -689,7 +763,9 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                     ))}
                   </>
                 )}
-                {nativeList.length === 0 && scriptList.length === 0 && patternHits.length === 0 && (
+                <LibraryState status={libraryStatus} what="scripts" />
+                {nativeList.length + pineIndicators.length + engineStrategies.length + pineStrategies.length
+                  + scriptList.length + patternHits.length === 0 && libraryStatus !== "loading" && (
                   <p className="py-6 pl-[30px] text-center text-[12px] text-ink-faint">
                     Nothing in the libraries or the pattern catalogs matches that search.
                   </p>
@@ -700,11 +776,34 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
             ) : library === "favorites" ? (
               <>
                 <GroupHeader>Script name</GroupHeader>
-                {favouriteList.map(nativeRow)}
-                {favouriteList.length === 0 && (
-                  <p className="py-6 pl-[30px] text-center text-sm text-ink-faint">No favorites yet.</p>
+                {kind === "indicator" ? favouriteList.map(nativeRow) : favouriteEngine.map(engineRow)}
+                {favouriteScripts.filter((s) => s.kind === kind).map(scriptRow)}
+                {(kind === "indicator" ? favouriteList.length : favouriteEngine.length)
+                  + favouriteScripts.filter((s) => s.kind === kind).length === 0 && (
+                  <p className="py-6 pl-[30px] text-center text-sm text-ink-faint">
+                    {kind === "strategy" ? "No favorite strategies yet. Star one to keep it here." : "No favorites yet."}
+                  </p>
                 )}
               </>
+            ) : library === "technicals" && kind === "strategy" ? (
+              <div data-strategy-catalogue="">
+                {/*
+                  R24 E: the built-in strategies. Two engines, said once each in
+                  the group heading: the server's strategy engine (runs stored,
+                  reopen in Research) and the Pine library (a documented Pine v5
+                  subset; trades marked on the chart, reported in the tester).
+                */}
+                {engineStrategies.length > 0 && <GroupHeader>Strategy engine</GroupHeader>}
+                {engineStrategies.map(engineRow)}
+                {(pineStrategies.length > 0 || libraryStatus !== "ready") && <GroupHeader>Pine library</GroupHeader>}
+                {pineStrategies.map(scriptRow)}
+                <LibraryState status={libraryStatus} what="strategies" onRetry={() => void refresh()} />
+                {libraryStatus === "ready" && engineStrategies.length + pineStrategies.length === 0 && (
+                  <p data-catalogue-empty className="py-6 pl-[30px] text-center text-[12px] text-ink-faint">
+                    No strategies are installed on this server.
+                  </p>
+                )}
+              </div>
             ) : library === "technicals" ? (
               <>
                 {recentList.length > 0 && (
@@ -714,17 +813,11 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                   </>
                 )}
                 <GroupHeader>Script name</GroupHeader>
-                {/*
-                  R3b-09: `Strategies` over Technicals is EMPTY, and says so by
-                  being empty.
-
-                  It printed two sentences explaining the product's own build
-                  ("This build ships no built-in strategies…") in the middle of
-                  a library list. The reference never prints a sentence about
-                  itself in this dialog; an empty section is an empty section,
-                  and the tab is still there to be switched back.
-                */}
-                {nativeList.map(nativeRow)}
+                {/* R24 E: native studies and the built-in Pine indicators, one alphabetical list. */}
+                {[...nativeList.map((d) => ({ name: d.name, row: () => nativeRow(d) })),
+                  ...pineIndicators.map((s) => ({ name: s.name, row: () => scriptRow(s) }))]
+                  .sort((a, b) => a.name.localeCompare(b.name)).map((item) => item.row())}
+                <LibraryState status={libraryStatus} what="built-in Pine indicators" onRetry={() => void refresh()} />
               </>
             ) : (
               <>
@@ -738,13 +831,14 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
                 <ImportRow disabled={busy} onClick={() => fileRef.current?.click()} />
                 <ShareRow />
                 {scriptList.map(scriptRow)}
-                {scriptList.length === 0 && !libraryError && (
+                <LibraryState status={libraryStatus} what="your scripts" onRetry={() => void refresh()} />
+                {scriptList.length === 0 && libraryStatus === "ready" && (
                   <p className="py-6 text-center text-[12px] text-ink-faint">
-                    {scripts.length === 0
-                      ? "No scripts saved yet. Import a .pine file, or write one in the Pine Editor."
+                    {catalogue.own.length === 0
+                      ? "No scripts of your own yet. Import a .pine file, or write one in the Pine Editor."
                       : kind === "strategy"
-                        ? "No strategy saved yet."
-                        : "No script matches that search."}
+                        ? "No strategy of your own yet. The built-in ones are under Technicals → Strategies."
+                        : "No indicator of your own yet."}
                   </p>
                 )}
               </>
@@ -762,6 +856,25 @@ export function IndicatorBrowser(props: IndicatorBrowserProps) {
         onChange={(e) => void onFiles(e.target.files)}
       />
     </Modal>
+  );
+}
+
+/**
+ * R24 E: the script library's own state, in the list it would fill. Loading is
+ * said (never an empty list that reads as "none installed"); a failure has a
+ * retry; a ready library says nothing here.
+ */
+function LibraryState({ status, what, onRetry }: { status: LibraryStatus; what: string; onRetry?: () => void }) {
+  if (status === "ready") return null;
+  return status === "loading" ? (
+    <p role="status" data-library-state="loading" className="py-3 pl-[31px] text-[12px] text-ink-faint">
+      Loading {what}…
+    </p>
+  ) : (
+    <p role="alert" data-library-state="error" className="py-3 pl-[31px] text-[12px] text-down">
+      The {what} could not be loaded.{" "}
+      {onRetry && <button type="button" onClick={onRetry} className="underline underline-offset-2 hover:text-ink">Retry</button>}
+    </p>
   );
 }
 

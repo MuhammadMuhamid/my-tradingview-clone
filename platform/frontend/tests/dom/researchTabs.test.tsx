@@ -83,7 +83,8 @@ test("Research has five task tabs, each with its purpose, and Backtest shows its
   assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
-  assert.match(defaults.textContent ?? "", /^Using defaults: last 30 days · 5m · the market's own venue fee per order · slippage 2 ticks · last 20 % also scored on its own \(validation window\) · 1,000 starting balance in the market's quote currency\. Change$/);
+  // R24 F: the defaults are the capital-and-execution disclosure's summary, read from the form's own state.
+  assert.match(defaults.textContent ?? "", /^1,000( [A-Z]{3,5})? starting balance · .* · 2 ticks slippage$/);
   // R20-03: each kind of research has one place inside Research; no loopback link on the Backtest tab.
   const map = assertPresent(document.querySelector("[data-research-map]"), "where each kind of research lives");
   assert.equal(map.querySelector("a"), null, "no link out of Trading Scene here");

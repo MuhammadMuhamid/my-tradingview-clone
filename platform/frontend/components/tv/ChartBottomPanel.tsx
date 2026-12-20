@@ -34,6 +34,7 @@ import type { PineParams } from "@/lib/indicators";
 import type { ManualTradingState, PineScript } from "@/lib/api";
 import type { OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import type { PineRunSettings } from "@/lib/pineSearch";
+import type { TesterPick } from "@/lib/scriptCatalogue";
 
 /**
  * Bottom-panel preference key. Phones and desktops store it separately so one
@@ -80,12 +81,23 @@ const DEFAULT_HEIGHT = 380;
 /** Never take the whole window: the chart must stay legible behind it. */
 const MAX_HEIGHT_FRACTION = 0.8;
 
+/**
+ * R24 F: a first open (no height the user dragged to) gives the dock about
+ * half the window — the owner read the tester at 380px as a cramped form
+ * under the chart — never under the old 380 nor over 600, so the chart keeps
+ * the other half. A dragged height is the user's and is kept as before.
+ */
+function defaultHeight(): number {
+  if (typeof window === "undefined") return DEFAULT_HEIGHT;
+  return Math.max(DEFAULT_HEIGHT, Math.min(600, Math.round(window.innerHeight * 0.48)));
+}
+
 function storedHeight(): number {
   try {
     const raw = recall(HEIGHT_KEY);
     const parsed = raw === null ? NaN : Number(raw);
-    return Number.isFinite(parsed) && parsed >= MIN_HEIGHT ? parsed : DEFAULT_HEIGHT;
-  } catch { return DEFAULT_HEIGHT; }
+    return Number.isFinite(parsed) && parsed >= MIN_HEIGHT ? parsed : defaultHeight();
+  } catch { return defaultHeight(); }
 }
 
 export interface ChartBottomPanelProps {
@@ -99,7 +111,12 @@ export interface ChartBottomPanelProps {
   strategies: Strategy[];
   strategy: Strategy | null;
   onStrategyChange: (key: string) => void;
-  onOpenSettings: () => void;
+  onOpenSettings: (pine?: { name: string }) => void;
+  /**
+   * R24 E: a strategy picked in the Indicators dialog. A new nonce opens the
+   * Strategy Tester on it (it selects; nothing runs until Run backtest).
+   */
+  testerRequest?: { pick: TesterPick; nonce: number } | null;
   properties: StrategyProperties;
   params: StrategyParams;
   requestedRange: { start: string; end: string; nonce: number; run?: boolean } | null;
@@ -303,6 +320,21 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * the panel itself at both call sites, which is one place too many for a
    * rule about this drawer.
    */
+  /*
+   * R24 F: the editor's "Report in Strategy Tester" asks the same way the
+   * Indicators dialog does; the newer of the two asks is the tester's.
+   */
+  const [editorPick, setEditorPick] = useState<{ pick: TesterPick; nonce: number } | null>(null);
+  const testerRequest = [props.testerRequest ?? null, editorPick]
+    .reduce<{ pick: TesterPick; nonce: number } | null>((a, b) => (b && (!a || b.nonce > a.nonce) ? b : a), null);
+  useEffect(() => {
+    if (!testerRequest) return;
+    userChoseTab.current = true;
+    setTab("tester");
+    setCollapsed(false);
+    remember(bottomKey(), "0");
+  }, [testerRequest]);
+
   const { openScript } = props;
   useEffect(() => {
     if (!openScript) return;
@@ -364,6 +396,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
         onApplyToChart={props.onApplyToChart}
         editingApplied={props.editingApplied}
         onDirtyChange={setPineDirty}
+        onTestInTester={(id) => setEditorPick({ pick: { kind: "pine", id }, nonce: Date.now() })}
       />
     </div>
   );
@@ -474,10 +507,11 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             // 22px measured on a phone. The tab strip is also the handle
             // that brings a collapsed panel back, so it has to be pressable
             // with a thumb, not only clickable with a pointer.
-            className={`tvc-control flex min-h-[32px] items-center px-2 text-[13px] font-medium ${
+            className={`tvc-control flex min-h-[32px] shrink-0 items-center whitespace-nowrap px-2 text-[13px] font-medium ${
               shown === id && !collapsed ? "text-ink" : "text-ink-muted hover:text-ink"
             }`}
           >
+            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. */}
             {label}
             {/* R23 V4: unsaved work in the editor is marked where the user leaves it. */}
             {id === "pine" && pineDirty && (
@@ -489,10 +523,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           {props.indicatorCount > 0 && (
             <button
               onClick={props.onOpenIndicators}
-              className="flex items-center gap-2 text-[11px] text-ink-faint hover:text-ink"
+              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-              {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"} on this chart
+              {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"}<span className="hidden lg:inline"> on this chart</span>
             </button>
           )}
           {/* TVP8: maximize, beside collapse, as the reference pairs them. */}
@@ -550,6 +584,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           strategy={props.strategy}
           onStrategyChange={props.onStrategyChange}
           onOpenSettings={props.onOpenSettings}
+          pickRequest={testerRequest}
           properties={props.properties}
           params={props.params}
           requestedRange={props.requestedRange}

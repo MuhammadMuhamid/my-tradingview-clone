@@ -30,6 +30,7 @@ import type { NativeStudiesApi } from "@/lib/useNativeStudies";
 import type { CandleOverlayState } from "@/lib/useCandleOverlay";
 import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
 import type { Interval, Strategy, StrategyParams } from "@/lib/types";
+import type { TesterPick } from "@/lib/scriptCatalogue";
 import { alertIntervalFor, nativeOnlyNotice, storedFallbackFor } from "@/lib/timeframes";
 import { editsInPriceDialog } from "@/lib/alertEditing";
 import { canonicalDisplayParts, displayTicker } from "@/lib/instrument";
@@ -44,6 +45,10 @@ export interface ChartDialogsProps {
   strategy: Strategy | null;
   strategyKey: string;
   strategies: Strategy[];
+  /** R24 F: the settings dialog is editing a Pine strategy's properties (its inputs are the script's). */
+  settingsPineName?: string | null;
+  /** R24 E: a strategy picked in the Indicators dialog, for the Strategy Tester. */
+  onTestStrategy?: (pick: TesterPick) => void;
   params: StrategyParams;
   properties: StrategyProperties;
   onApplyStrategy: (params: StrategyParams, properties: StrategyProperties) => void;
@@ -134,8 +139,9 @@ export function ChartDialogs(props: ChartDialogsProps) {
     <StrategySettingsModal
       open={props.settingsOpen}
       onClose={props.onCloseSettings}
-      strategyName={strategy?.name ?? strategyKey}
+      strategyName={props.settingsPineName ?? strategy?.name ?? strategyKey}
       strategyKey={strategyKey}
+      pineName={props.settingsPineName ?? null}
       params={params}
       properties={properties}
       currency={canonicalDisplayParts(symbol)?.quote ?? "USDT"}
@@ -153,6 +159,8 @@ export function ChartDialogs(props: ChartDialogsProps) {
       classicalOverlay={props.classicalOverlay}
       replayActive={props.replayActive}
       initialKind={props.indicatorBrowserKind}
+      serverStrategies={props.strategies}
+      {...(props.onTestStrategy ? { onTestStrategy: props.onTestStrategy } : {})}
     />
     <SymbolSearch
       open={props.searchPaneId !== null}

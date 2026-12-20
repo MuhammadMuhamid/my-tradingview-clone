@@ -39,8 +39,14 @@ export const DEFAULT_PROPERTIES: StrategyProperties = {
  * Defaults reset, Cancel/Ok. Edits are local until Ok, exactly like TV.
  */
 export function StrategySettingsModal({
-  open, onClose, strategyName, strategyKey, params, properties, onApply, currency = "USDT",
+  open, onClose, strategyName, strategyKey, params, properties, onApply, currency = "USDT", pineName = null,
 }: {
+  /**
+   * R24 F: the Strategy Tester's selection is a Pine strategy. Its inputs are
+   * its script's own (edited in the Pine Editor); this dialog sets only the
+   * properties the tester sends with its run.
+   */
+  pineName?: string | null;
   open: boolean;
   /** Review L2: the chart market's quote currency, which capital and cash order size are in. */
   currency?: string;
@@ -73,13 +79,14 @@ export function StrategySettingsModal({
       setProps(properties);
       setJsonDraft(JSON.stringify(params, null, 2));
       setJsonErr(null);
-      setTab("inputs");
+      setTab(pineName ? "properties" : "inputs");
     }
     // Captured on opening, deliberately: see above.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const ok = () => {
+    if (pineName) { onApply(params, props); onClose(); return; }
     if (!groups) {
       try {
         onApply(JSON.parse(jsonDraft) as StrategyParams, props);
@@ -94,6 +101,7 @@ export function StrategySettingsModal({
   };
 
   const resetDefaults = () => {
+    if (pineName) { setProps(DEFAULT_PROPERTIES); return; }
     const d = defaultParamsFor(strategyKey);
     setDraft(d);
     setJsonDraft(JSON.stringify(d, null, 2));
@@ -131,7 +139,14 @@ export function StrategySettingsModal({
       </div>
 
       {tab === "inputs" ? (
-        groups ? (
+        pineName ? (
+          <p className="text-sm text-ink-muted" data-pine-inputs-note>
+            {pineName} runs with its script&apos;s own input defaults. Change them in the Pine Editor
+            (a built-in script is read-only: Save a copy there to make your own). On the Properties tab, a value
+            you change from the default replaces the script&apos;s own strategy() declaration in the Strategy
+            Tester; values left at the default keep the script&apos;s.
+          </p>
+        ) : groups ? (
           <ParamForm strategyKey={strategyKey} value={draft} onChange={setDraft} />
         ) : (
           <div className="space-y-2">

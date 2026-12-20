@@ -170,25 +170,33 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null, expla
   const [error, setError] = useState("");
   const current = trees?.find((t) => t.id === selected) ?? null;
 
+  /*
+   * R24: the tree list is read ONCE per mount. It was re-read whenever the
+   * `?tree=` preselection changed — which the Research page sets right after
+   * mounting from its address — so every visit to Results asked twice, and an
+   * ordinary account's console showed the owner-only refusal (a deliberate
+   * typed 404, `owner_research`) twice. A change of preselection only
+   * reselects from the list already read.
+   */
   useEffect(() => {
     let live = true;
     api.optimizerTrees()
-      .then((res) => {
-        if (!live) return;
-        setTrees(res.trees);
-        // Default to a tree that is actually current, not simply the first one.
-        const first = res.trees.find((t) => t.id === initialTree)
-          ?? res.trees.find((t) => t.kind === "search" && t.status === "current")
-          ?? res.trees[0];
-        setSelected(first?.id ?? "");
-      })
+      .then((res) => { if (live) setTrees(res.trees); })
       .catch((e: Error) => {
         if (!live) return;
         if (e instanceof ApiError && e.code === "owner_research") setNotOwner(e.detail);
         else setTreesError(e.message);
       });
     return () => { live = false; };
-  }, [initialTree]);
+  }, []);
+  useEffect(() => {
+    if (!trees) return;
+    // Default to a tree that is actually current, not simply the first one.
+    const first = trees.find((t) => t.id === initialTree)
+      ?? trees.find((t) => t.kind === "search" && t.status === "current")
+      ?? trees[0];
+    setSelected(first?.id ?? "");
+  }, [trees, initialTree]);
 
   useEffect(() => {
     if (!selected) return;
