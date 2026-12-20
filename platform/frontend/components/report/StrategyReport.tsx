@@ -16,9 +16,9 @@ import { fmtNum, fmtPct, signClass } from "@/lib/format";
 import { LOW_SAMPLE_WINDOW, runSettings } from "@/lib/backtestFigures";
 import {
   annualizedReturnPct, buyAndHold, defaultPeriod, durationText, entriesOf, markedDrawdown, MIN_ANNUALIZE_DAYS,
-  MAX_PERIOD_ROWS, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
+  MAX_PERIOD_ROWS, openAtEnd, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
   reconcile, reportWindow, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
-  type Benchmark, type GroupRow, type MarkedDrawdown, type Period, type ReconcileCheck, type ReportEntry,
+  type Benchmark, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period, type ReconcileCheck, type ReportEntry,
   type SeriesPoint, type TimeBucket, type TradeStats,
 } from "@/lib/strategyReport";
 import type { Backtest, BacktestMetrics, Candle, SegmentWindow, Strategy, Trade } from "@/lib/types";
@@ -31,6 +31,8 @@ export interface ReportModel {
   realized: SeriesPoint[];
   realizedDrawdown: ReturnType<typeof realizedDrawdown>;
   marked: MarkedDrawdown | null;
+  /** R22-06: a position open at the end that the curve marks but the run did not record (Pine). */
+  openAtEnd: OpenAtEnd | null;
   checks: ReconcileCheck[];
   startMs: number;
   endMs: number;
@@ -50,6 +52,8 @@ export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): R
       realized,
       realizedDrawdown: realizedDrawdown(realized, bt.initialCapital),
       marked: markedDrawdown(bt.equityCurve, bt.metrics.maxDrawdownPct),
+      // Null until a run with closed trades has its rows (it needs the last exit).
+      openAtEnd: openAtEnd({ ...bt, metrics: bt.metrics }, trades),
       // A run whose trades have not loaded (or that has none) is not reconciled against nothing.
       checks: trades.length > 0 ? reconcile({ ...bt, metrics: bt.metrics }, trades) : [],
       startMs,
@@ -61,6 +65,8 @@ export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): R
 const money = (n: number | null | undefined, currency: string | null): string =>
   n === null || n === undefined || !Number.isFinite(n) ? "—" : `${fmtNum(n)}${currency ? ` ${currency}` : ""}`;
 const day = (ms: number | null): string => (ms === null ? "—" : new Date(ms).toISOString().slice(0, 10));
+/** R22-06: an exact zero (a run with no trades) is neither a gain nor a loss — drawn in ink, not green. */
+const tone = (n: number | null | undefined): string => (n === 0 ? "text-ink" : signClass(n));
 
 // ── Context: what this run is ───────────────────────────────────────────────
 
@@ -71,7 +77,9 @@ const day = (ms: number | null): string => (ms === null ? "—" : new Date(ms).t
  */
 export function RunAssumptions({ bt, strategies }: { bt: Backtest; strategies: readonly Strategy[] }) {
   const rows = runSettings(bt, strategies);
-  const pick = ["Strategy", "Window requested (UTC)", "Initial capital", "Position size", "Commission", "Slippage", "Entry fills"];
+  // R22-06: the validation split too — except on a stress window, which has none.
+  const pick = ["Strategy", "Window requested (UTC)", "Initial capital", "Position size", "Commission", "Slippage", "Entry fills",
+    ...(bt.stressRunId ? [] : ["Validation split"])];
   const shown = pick.map((label) => rows.find((r) => r.label === label)).filter((r) => r !== undefined);
   const currency = runCurrency(bt);
   return (
@@ -79,7 +87,7 @@ export function RunAssumptions({ bt, strategies }: { bt: Backtest; strategies: r
       {shown.map((r, i) => (
         <span key={r.label} title={r.title}>
           {i > 0 && <span aria-hidden="true" className="px-1.5 text-ink-faint">·</span>}
-          <span className="text-ink-faint">{r.label === "Window requested (UTC)" ? "Window (UTC)" : r.label}</span>{" "}
+          <span className="text-ink-faint">{r.label === "Window requested (UTC)" ? "Window (UTC)" : r.label === "Validation split" ? "Validation" : r.label}</span>{" "}
           <span className="text-ink">{r.value}{r.label === "Initial capital" && currency && !r.value.includes(currency) ? ` ${currency}` : ""}</span>
         </span>
       ))}
@@ -143,6 +151,7 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
       // Recheck LOW-5: said only when the stored curve demonstrably misses depth the run measured
       // (an older run stored every Nth point; newer runs keep each bucket's peak and trough).
       + (m && m.sampled ? ` The stored curve holds ${curve.length.toLocaleString()} points, not every bar; its deepest point is shallower than the headline drawdown, which was measured on every bar.` : "")
+      + (model.openAtEnd ? ` It ends ${money(Math.abs(model.openAtEnd.unrealized), cur)} ${model.openAtEnd.unrealized >= 0 ? "above" : "below"} capital + closed net: a position still open at the last close.` : "")
     : view === "realized"
       ? `Cumulative realized P&L in ${cur ?? "the quote currency"}: closed legs, net of costs, a step at each exit. Open positions are not included.`
       : m && m.sampled
@@ -197,7 +206,7 @@ function Row({ label, value, note, valueClass = "text-ink" }: { label: string; v
   return (
     <tr className="border-b border-border/50">
       <th scope="row" className="py-1 pr-4 text-left font-normal text-ink-muted">{label}</th>
-      <td className={`py-1 pr-4 text-right tabular ${valueClass}`}>{value}</td>
+      <td className={`whitespace-nowrap py-1 pr-4 text-right tabular ${valueClass}`}>{value}</td>
       <td className="py-1 text-xs text-ink-faint">{note ?? ""}</td>
     </tr>
   );
@@ -219,29 +228,34 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
       <div className="overflow-x-auto px-4 pb-3">
         <table className="w-full min-w-[520px] text-sm">
           <tbody>
-            <Row label="Net P&L (closed)" value={`${money(m.netProfit, cur)} · ${fmtPct(m.netProfitPct)}`} valueClass={signClass(m.netProfit)}
+            <Row label="Net P&L (closed)" value={`${money(m.netProfit, cur)} · ${fmtPct(m.netProfitPct)}`} valueClass={tone(m.netProfit)}
               note="net of commission, slippage and spread" />
             <Row label="Gross profit" value={money(m.grossProfit, cur)} note="winning legs, net" />
-            <Row label="Gross loss" value={money(-Math.abs(m.grossLoss), cur)} note="losing legs, net" />
+            <Row label="Gross loss" value={money(m.grossLoss === 0 ? 0 : -Math.abs(m.grossLoss), cur)} note="losing legs, net" />
             <Row label="Commission paid" value={money(m.commissionPaid, cur)} note={`${bt.commissionPct}% per fill`} />
             {m.openTrade && (
               <Row label="Open position (unrealized)" value={`${money(m.openTrade.unrealizedPnl, cur)} · ${fmtPct(m.openTrade.unrealizedPnlPct)}`}
                 valueClass={signClass(m.openTrade.unrealizedPnl)} note="marked at the last close; not in the net P&L" />
             )}
-            <Row label="Max drawdown (marked)" value={`−${fmtNum(m.maxDrawdownPct)}%${dd && !dd.sampled && dd.amount !== null && dd.amount > 0 ? ` · ${money(dd.amount, cur)}` : ""}`}
+            {!m.openTrade && model.openAtEnd && (
+              <Row label="Open position at the end (unrealized)" value={money(model.openAtEnd.unrealized, cur)}
+                valueClass={tone(model.openAtEnd.unrealized)}
+                note={`the curve's last mark (${day(model.openAtEnd.at)}) minus capital + closed net; this run did not record the position itself; not in the net P&L`} />
+            )}
+            <Row label="Max drawdown (equity, incl. open)" value={m.maxDrawdownPct > 0 ? `−${fmtNum(m.maxDrawdownPct)}%${dd && !dd.sampled && dd.amount !== null && dd.amount > 0 ? ` · ${money(dd.amount, cur)}` : ""}` : "none"}
               note={dd && dd.troughTime !== null
                 ? dd.peakTime === null
                   // Recheck: no intrabar lows on record for this run — the peak and any recovery are unknown, not absent.
                   ? `deepest stored point ${day(dd.troughTime)}; peak and recovery not on record for this run`
                   : `${dd.sampled ? "deepest stored point " : ""}${day(dd.peakTime)} → ${day(dd.troughTime)}, ${dd.recoveredTime !== null ? `recovered ${day(dd.recoveredTime)}` : "not recovered by the end"}`
-                : "peak-to-trough of marked equity, % of the peak"} />
-            <Row label="Max drawdown (closed trades)" value={rdd.amount !== null && rdd.amount > 0 ? `−${fmtNum(rdd.pct)}% · ${money(rdd.amount, cur)}` : "none"}
+                : "peak-to-trough of marked equity (capital + realized + open position at each bar's low), % of the peak"} />
+            <Row label="Max drawdown (closed trades only)" value={rdd.amount !== null && rdd.amount > 0 ? `−${fmtNum(rdd.pct)}% · ${money(rdd.amount, cur)}` : "none"}
               note={rdd.troughTime !== null ? `realized equity, ${day(rdd.peakTime)} → ${day(rdd.troughTime)}` : "realized equity never fell below a previous peak"} />
             <Row label="Entries / exit legs" value={`${s.entries} / ${bt.metrics.totalTrades}`} />
             <Row label="Wins / losses / breakevens" value={none ? "—" : `${s.wins} / ${s.losses} / ${s.breakevens}`}
               note="per entry; breakeven = exactly zero net P&L" />
-            <Row label="Average win" value={s.avgWin === null ? "—" : `${money(s.avgWin, cur)} · ${fmtPct(s.avgWinPct)}`} valueClass="text-up" />
-            <Row label="Average loss" value={s.avgLoss === null ? "—" : `${money(s.avgLoss, cur)} · ${fmtPct(s.avgLossPct)}`} valueClass="text-down" />
+            <Row label="Average win" value={s.avgWin === null ? "—" : `${money(s.avgWin, cur)} · ${fmtPct(s.avgWinPct)}`} valueClass={s.avgWin === null ? "text-ink-muted" : "text-up"} />
+            <Row label="Average loss" value={s.avgLoss === null ? "—" : `${money(s.avgLoss, cur)} · ${fmtPct(s.avgLossPct)}`} valueClass={s.avgLoss === null ? "text-ink-muted" : "text-down"} />
             <Row label="Avg win ÷ avg loss" value={s.winLossRatio === null ? "—" : fmtNum(s.winLossRatio)}
               note={s.winLossRatio === null && !none ? "needs at least one win and one loss" : undefined} />
             <Row label="Largest win" value={money(s.largestWin, cur)} />

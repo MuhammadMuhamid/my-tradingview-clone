@@ -9,7 +9,7 @@ import {
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
 import { breakevensAmongLosses } from "@/lib/strategyReport";
-import { AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, useReportModel } from "@/components/report/StrategyReport";
+import { AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, RunAssumptions, useReportModel } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
@@ -244,8 +244,11 @@ function BacktestDetailView() {
             </>
           ) : (
             <>
+              {/* R22-06: what was tested, with what, read before the figures (the full record is under Run settings). */}
+              <RunAssumptions bt={bt} strategies={strategies} />
               {bt.metrics && <Metrics m={bt.metrics} initialCapital={bt.initialCapital}
                 currency={model?.currency ?? null} drawdown={model?.marked ?? null}
+                openUnrealized={model?.openAtEnd?.unrealized ?? null}
                 breakevens={trades.length > 0 && model ? breakevensAmongLosses(bt.metrics, model.stats) : null} />}
               {/* R20-03A: every recorded and derived figure, one disclosure away; a mismatch is said. */}
               {bt.metrics && model && <AllMetrics key={bt.id} bt={{ ...bt, metrics: bt.metrics }} model={model} />}

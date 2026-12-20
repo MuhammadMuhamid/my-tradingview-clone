@@ -942,6 +942,14 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
           {active && run.status === "running" && (
             <Button variant="ghost" label="Cancel this search" onClick={onCancel}>Cancel</Button>
           )}
+          {/* R22-06: how much of the space this search covers — the actual count against the possible and the ceiling. */}
+          <span data-optimize-search-size className="text-xs text-ink-faint">
+            {/* Planned, as recorded; what actually finished is the count beside it (review LOW: a cancelled search). */}
+            {run.status === "done" ? "" : "planned: "}
+            {run.sampled
+              ? `${run.total.toLocaleString("en-US")} of ${run.gridSize.toLocaleString("en-US")} combinations, chosen at random${run.seed !== null ? ` (seed ${run.seed})` : ""}; limit ${run.budget.toLocaleString("en-US")}`
+              : `all ${run.gridSize.toLocaleString("en-US")} combination${run.gridSize === 1 ? "" : "s"}; limit ${run.budget.toLocaleString("en-US")}`}
+          </span>
           {!detail.activity && active && progress.finished === 0 && progress.running === 0 && (
             <span className="text-xs text-ink-faint">Waiting for the backtest worker.</span>
           )}
@@ -1011,6 +1019,13 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
                           params: { ...(detail.inputs?.config.baseParams ?? {}), ...r.settings } as Record<string, OptimizationValue> })}
                         aria-label={`Backtest ${settingsText(r, ", ")} on the chart`}>Backtest these</Link>
                     </>)}
+                    {/* R22-06: a Pine setting's result is a stored run too — its full report, as recorded. */}
+                    {pine && r.inSample.netPct !== null && (<>
+                      {pine.scriptId && isInterval(run.timeframe) && " · "}
+                      {/* accent-is-meaning: a link to this row's stored run in the shared report */}
+                      <Link className="text-accent underline-offset-2 hover:underline" data-pine-open href={`/research/${r.backtestId}`}
+                        aria-label={`Open the report for ${settingsText(r, ", ")}`}>Open</Link>
+                    </>)}
                     {!pine && r.inSample.netPct !== null && (<>
                       {/* accent-is-meaning: links to this row's run and to the prefilled Backtest form */}
                       <Link className="text-accent underline-offset-2 hover:underline" href={`/research/${r.backtestId}`}>Open</Link>
@@ -1028,6 +1043,11 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
         {holdout && <p data-optimize-holdout className="text-sm text-ink"
           data-help="The holdout: the last part of your dates, kept out of the search and scored once, for rank 1 only.">
           Final check for rank 1 · {pct(holdout.netPct)} · {holdout.trades ?? "—"} trades
+          {/* R22-06: the selected setting's stored run, in the shared report (its validation window is this holdout). */}
+          {/* accent-is-meaning: a link to that run's report, not a selection state */}
+          {holdout.backtestId && <>{" · "}<Link className="text-accent underline-offset-2 hover:underline" data-optimize-holdout-open
+            href={`/research/${holdout.backtestId}`}
+            title="Rank 1's whole-window run; this final check is its validation window">Open its full run</Link></>}
         </p>}
         {dataset?.warning && <Notice tone="warn"><span data-optimize-dataset-warning>{dataset.warning}</span></Notice>}
         {engine?.warning && <Notice tone="warn">{engine.warning}</Notice>}
