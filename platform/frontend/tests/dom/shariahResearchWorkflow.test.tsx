@@ -802,9 +802,12 @@ test("R23 D5: the step the reader is on is marked, and an open batch reads as on
   await mount();
   const current = () => screen.getByRole("list", { name: "Research steps" }).querySelector("[aria-current='step']")?.textContent?.replace(/^\d/, "");
   assert.equal(current(), "Choose market and assets", "nothing started: step 1");
+  assert.ok(document.querySelector("[data-shariah-step2-waiting]"), "step 2 says what it waits for");
+  assertAbsent(button("Create research files"), "the export form before anything is selected");
   fireEvent.click(screen.getByRole("checkbox", { name: "Select T000" }));
   await settle();
   assert.equal(current(), "Set up and export research files", "a selection is being made: step 2");
+  assert.ok(button("Create research files"), "the export form once something is selected");
 
   // An open batch of 21 files, none back yet: step 3, one progress line, the file table folded.
   resetBrowser(); resetSessionForTests(); seed(true); me("admin");

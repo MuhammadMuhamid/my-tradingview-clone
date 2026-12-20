@@ -39,7 +39,8 @@ test("R23 D3: an empty account sees one status line and one empty state; the sig
   await settle(6);
   const status = document.querySelector("[data-automations-status]")!;
   assert.match(status.textContent ?? "", /Yours: 0 saved · 0 active · runner off/);
-  assert.match(status.textContent ?? "", /Strategy runner: off on this installation/);
+  assert.doesNotMatch(status.textContent ?? "", /Strategy runner:/, "runner off is said once, in the count and its sentence");
+  assert.match(status.textContent ?? "", /The strategy runner is off on this installation — an installation setting, not a fault/);
   assert.match(status.textContent ?? "", /Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only/);
   assert.ok(status.querySelector("[data-runner-off]"), "the runner-off sentence is inside the one status line");
   assert.match(body(), /Nothing is automated yet\. Start with Paper.*Its buy and sell signals are listed here once it is active\./);

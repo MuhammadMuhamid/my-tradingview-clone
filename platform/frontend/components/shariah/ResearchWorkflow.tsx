@@ -685,6 +685,11 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 One file holds at most {MAX_ASSETS_PER_FILE} {listingMarket ? "research subjects" : "assets"}.
                 Exporting changes no status; it records which assets went out, so they are not handed out twice by accident.
               </p>
+              {/* R23 D5: progressive — the split, the research fields and Create appear once something is selected. */}
+              {selected.size === 0 && (
+                <p className="text-xs text-ink-faint" data-shariah-step2-waiting>Select listings in step ① first; the file split, research fields and Create research files appear here.</p>
+              )}
+              {selected.size > 0 && (<>
               <div className="flex flex-wrap items-center gap-3">
                 <label className="flex items-center gap-1.5">
                   <input type="radio" name="shariah-split" checked={splitBy === "files"} onChange={() => setSplitBy("files")} />
@@ -757,6 +762,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                   {exporting ? "Creating…" : "Create research files"}
                 </Button>
               </span>
+              </>)}
               {exportError && <Notice tone="error" role="alert">No files were created. {exportError}</Notice>}
             </>)}
 

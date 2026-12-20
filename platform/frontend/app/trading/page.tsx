@@ -215,8 +215,9 @@ function AutomationsView() {
           <span data-automations-count><span className="text-ink-muted">Yours: {deps.length} saved · </span>
             <span className="font-medium text-ink">{automationsHeadline(activeCount, runner)}</span>
             {activeCount > 0 && <span className="text-ink-muted">{` · ${activePaper} paper, ${activeLive} live`}</span>}</span>
-          <span data-runner-state={runner?.state ?? "unknown"}><span className="text-ink-muted">Strategy runner: </span>
-            <span className={runnerOff(runner) || runner?.state === "halted" ? "font-medium text-warn" : "font-medium text-ink"}>{runnerPhrase(runner)}</span></span>
+          {/* Off and halted are already in the count's own words ("· runner off", "· trading halted"). */}
+          {!runnerOff(runner) && runner?.state !== "halted" && <span data-runner-state={runner?.state ?? "unknown"}>
+            <span className="text-ink-muted">Strategy runner: </span><span className="font-medium text-ink">{runnerPhrase(runner)}</span></span>}
           <span className="text-xs text-ink-faint">Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only</span>
         </div>
         {runnerOff(runner) && <p data-runner-off className="text-xs text-ink-muted">{RUNNER_OFF_NOTICE}</p>}
