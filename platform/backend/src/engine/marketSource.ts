@@ -42,7 +42,7 @@ import {
   canonicalCandleSource, providerResolutionPlan, readCanonicalBars, resolveCanonical,
 } from "../api/routes/marketCatalog";
 import { completedAtOrBefore } from "../pine/horizon";
-import { foldBars } from "../data/resolution";
+import { foldBars, shortOfSourceBars } from "../data/resolution";
 import type { BidAskBar, EquityAdjustmentMode, MarketCalendarDay } from "../market/provider";
 import { equityCalendarDate, EquitySemanticError, incompleteSplitMessage } from "../market/usEquities";
 import type { SessionModel } from "../market/model";
@@ -604,7 +604,7 @@ async function readCryptoFeed(registry: ProviderRegistry, market: ResolvedSpotMa
   let first = 0;
   let droppedLeadingBucket: SpotFeedSource["droppedLeadingBucket"];
   const lead = closed[0];
-  if (lead && lead.complete === false && !plan.native) {
+  if (lead && shortOfSourceBars(lead) && !plan.native) {
     const nativePlan = providerResolutionPlan(native, provider.candles.resolutions)!;
     const { rows: inside } = await readCanonicalBars(registry, {
       canonicalId: market.canonicalId,
@@ -622,7 +622,7 @@ async function readCryptoFeed(registry: ProviderRegistry, market: ResolvedSpotMa
           + `at ${new Date(inside[0]!.openTime).toISOString().slice(0, 16)} UTC, so the bar is left out rather than built from part of its ${native} bars.` };
     }
   }
-  const short = closed.slice(first).find((row) => row.complete === false);
+  const short = closed.slice(first).find((row) => shortOfSourceBars(row));
   if (short) {
     throw new BacktestMarketError(`${label}: the bar at ${new Date(short.openTime).toISOString().slice(0, 16)} UTC `
       + `would be built from fewer ${native} bars than it spans, because ${market.venueLabel} published no bar for part of it. `

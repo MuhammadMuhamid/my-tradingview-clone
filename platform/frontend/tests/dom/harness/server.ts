@@ -633,8 +633,11 @@ export class FixtureServer {
     }
     if (path === "/api/symbols/tickers") {
       if (this.legacyTickerRefusal) {
-        return json(422, { error: this.legacyTickerRefusal,
-          unavailable: { kind: "not_available_here", reason: this.legacyTickerRefusal } });
+        // R22-01: the backend's own shape — a typed 200 for a caller that opts in.
+        const unavailable = { kind: "not_available_here", reason: this.legacyTickerRefusal };
+        return url.searchParams.get("refusal") === "body"
+          ? json(200, { rows: [], unavailable })
+          : json(422, { error: this.legacyTickerRefusal, unavailable });
       }
       const symbols = (url.searchParams.get("symbols") ?? "").split(",").map((v) => v.trim()).filter(Boolean);
       return json(200, legacyTickers(symbols));

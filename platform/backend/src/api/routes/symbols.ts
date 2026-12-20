@@ -179,7 +179,7 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
    * while the stream connects — or forever, where the stream host is fenced.
    */
   app.get("/api/symbols/tickers", async (req, reply) => {
-    const q = req.query as { symbols?: string };
+    const q = req.query as { symbols?: string; refusal?: string };
     const wanted = [...new Set((q.symbols ?? "").split(",").map((s) => s.trim().toUpperCase()).filter(Boolean))];
     if (wanted.length === 0) return reply.code(400).send({ error: "symbols is required (comma-separated)" });
     if (wanted.length > TICKER_BATCH_LIMIT) {
@@ -188,6 +188,17 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
     if (!wanted.every((s) => /^[A-Z0-9]{2,24}$/.test(s))) {
       return reply.code(400).send({ error: "symbols must be Binance tickers" });
     }
+    /*
+     * R22-01: a RECOGNISED provider refusal is an answer about every row of
+     * the batch, not a failure of this request. The watchlist opts in
+     * (`refusal=body`) to receive it as a 200 with the same typed reason, so
+     * an expected refusal is not a red network error on every page load;
+     * any other caller keeps the typed 422 (DATA-06). Unrecognised upstream
+     * failures are unchanged (502).
+     */
+    const refused = (kind: string, reason: string) => q.refusal === "body"
+      ? reply.code(200).send({ rows: [], unavailable: { kind, reason } })
+      : reply.code(422).send({ error: reason, unavailable: { kind, reason } });
     const key = [...wanted].sort().join(",");
     const cached = ctx.tickerCache.get(key);
     if (cached && ctx.now() - cached.at <= TICKER_CACHE_TTL_MS) return cached.rows;
@@ -196,9 +207,7 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
       rows = await ctx.loadTickers(wanted);
     } catch (err) {
       req.log.warn({ err }, "ticker seed unavailable");
-      if (err instanceof ProviderUnavailableError) {
-        return reply.code(422).send({ error: err.reason, unavailable: { kind: err.kind, reason: err.reason } });
-      }
+      if (err instanceof ProviderUnavailableError) return refused(err.kind, err.reason);
       return reply.code(502).send({ error: "market-data host did not answer the ticker request" });
     }
     ctx.tickerCache.set(key, { at: ctx.now(), rows });

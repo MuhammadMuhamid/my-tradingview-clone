@@ -355,3 +355,17 @@ test("DATA-06: an FX/metal window that ends at Friday's close is a closed market
   // A 24x7 market two days behind IS stale.
   assert.equal(heldWindow(bars, { symbol: "instrument:v1:COINBASE:spot:BTC:USD:USD:spot", interval: "15m", bars: 300 }).stale, true);
 });
+
+test("R22-01: missingSlots counts slots with no bar, and never a zero-volume flat bar", async () => {
+  const { missingSlots } = await import("../lib/historyFreshness");
+  const step = 5 * 60_000;
+  const bar = (i: number, volume = 1): Candle => ({
+    symbol: "SOLUSDT", interval: "5m", openTime: i * step, closeTime: (i + 1) * step - 1,
+    open: 60, high: 60, low: 60, close: 60, volume,
+  } as Candle);
+  assert.equal(missingSlots([bar(0), bar(1, 0), bar(2, 0), bar(3)], "5m"), 0,
+    "zero-volume flats are bars the venue sent, not holes");
+  assert.equal(missingSlots([bar(0), bar(1), bar(5), bar(6), bar(8)], "5m"), 4);
+  assert.equal(missingSlots([], "5m"), 0);
+  assert.equal(missingSlots([bar(0)], "5m"), 0);
+});

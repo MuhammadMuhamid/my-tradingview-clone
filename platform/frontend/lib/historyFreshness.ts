@@ -263,3 +263,27 @@ export function releaseTailRepair(key: string): void {
 export function resetTailRepairs(): void {
   repairAttempts.clear();
 }
+
+/**
+ * R22-01: interval slots INSIDE a window that hold no bar at all.
+ *
+ * A zero-volume flat bar is the venue saying "no trades, price carried": it is
+ * drawn, and it is real. A slot with no bar is different — the provider sent
+ * nothing for it — and on an index-based time axis it simply vanishes: the
+ * bars either side of it are drawn touching, and nothing on screen says a
+ * stretch is absent. This counts those slots, so the pane can say so. Only
+ * meaningful on a continuous (24/7) market at a fixed-length interval; a
+ * session market's nights and weekends are closures, not holes, and the caller
+ * must not ask.
+ */
+export function missingSlots(candles: readonly Candle[], interval: Resolution): number {
+  let step: number;
+  try { step = resolutionMs(interval); } catch { return 0; }
+  if (!(step > 0)) return 0;
+  let missing = 0;
+  for (let i = 1; i < candles.length; i += 1) {
+    const gap = Math.round((candles[i]!.openTime - candles[i - 1]!.openTime) / step) - 1;
+    if (gap > 0) missing += gap;
+  }
+  return missing;
+}

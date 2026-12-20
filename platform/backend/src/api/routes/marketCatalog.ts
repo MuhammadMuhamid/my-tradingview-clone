@@ -9,7 +9,7 @@ import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
 import {
-  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
+  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type ResolutionPlan, type TradingDays,
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
@@ -276,7 +276,7 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
   now: number = Date.now()): CandleCompleteness {
   const closedEnd = Math.min(endMs, now - stepMs);
   const opens = [...new Set(rows.filter((row) => row.openTime >= startMs && row.openTime <= closedEnd &&
-      (row as Candle & { complete?: boolean }).complete !== false)
+      !shortOfSourceBars(row))
     .map((row) => row.openTime))].sort((a, b) => a - b);
   const present = opens.length;
   let missingBars: number;

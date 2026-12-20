@@ -28,7 +28,7 @@
  */
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { resolutionMs, type Resolution } from "@/lib/resolution";
+import { isCalendarResolution, resolutionMs, type Resolution } from "@/lib/resolution";
 import { CandleChart, type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import type { PaneAction } from "@/components/tv/IndicatorPane";
 import { useIndicators, type IndicatorsApi } from "@/lib/useIndicators";
@@ -121,8 +121,9 @@ import type { LegendStudyAlert } from "@/lib/menuPayloads";
 import { type Candle, type Trade } from "@/lib/types";
 import { useVolumeProfileRefinement } from "@/lib/useVolumeProfileRefinement";
 import {
-  displaySymbol, displayTicker, isCanonicalInstrumentId,
+  canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId,
 } from "@/lib/instrument";
+import { missingSlots } from "@/lib/historyFreshness";
 import { resolvePriceTick } from "@/lib/priceTick";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
@@ -465,6 +466,37 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const holdingRequested =
     datasetKey(history.dataset) === datasetKey({ symbol: pane.symbol, interval: pane.interval });
   const last = holdingRequested ? visibleCandles[visibleCandles.length - 1] : undefined;
+  /*
+   * R22-01: the interval the DRAWN bars are.
+   *
+   * While D→5m loads, the daily bars stay on screen as a labelled preview —
+   * and the legend said `5m · loading…` over the daily OHLC, so the status
+   * line named one series and read out another. The legend now names the
+   * series it is reading (`1d`) and the pending one beside it (`loading
+   * 5m…`); when the 5m bars land, title, bars, axis and OHLC change together.
+   * A held window of another INSTRUMENT is never drawn (B-03), so there the
+   * requested interval is the only honest name.
+   */
+  const shownInterval: Resolution = heldForeign ? pane.interval : history.dataset.interval;
+  const pendingInterval: Resolution | null = shownInterval !== pane.interval ? pane.interval : null;
+  /*
+   * R22-01: a load that SUCCEEDED with no bars drew an empty plot and said
+   * nothing — indistinguishable from a chart that failed to paint.
+   */
+  const emptyWindow = !history.loading && history.errorLevel !== "error" && holdingRequested
+    && !replayActive && history.candles.length === 0;
+  /*
+   * R22-01: slots with NO bar inside a continuous (24/7 crypto) window. On an
+   * index time axis they vanish without a trace, so a hole in the provider's
+   * data looked like a quiet market; a zero-volume flat bar (the venue's own
+   * "no trades") is a bar and is not counted. Session markets' closures are
+   * not holes and are not asked about.
+   */
+  const continuousMarket = ((parts) => !parts || parts.type === "spot" || parts.type === "perpetual")(
+    canonicalDisplayParts(pane.symbol));
+  const gapSlots = useMemo(() => (holdingRequested && continuousMarket && !isCalendarResolution(pane.interval)
+    ? missingSlots(visibleCandles, pane.interval) : 0),
+  [holdingRequested, continuousMarket, pane.interval, visibleCandles]);
 
   /*
    * ── this pane's own BUILT-IN studies ──
@@ -1384,6 +1416,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
             {history.errorDetail && <span aria-hidden="true" className="opacity-60">&#9432;</span>}
           </div>
           {/*
+            R22-01: a failed load can be retried where it is reported. The
+            R20-01 note above promised "the failure and its Try again"; only
+            the way to another symbol existed, so a transient provider error
+            left a blank plot until the page was reloaded.
+          */}
+          <button type="button" data-chart-failure-action="retry"
+            onClick={history.reload}
+            className="shrink-0 rounded px-1 font-medium text-ink underline underline-offset-2 hover:bg-state-hover">
+            Try again
+          </button>
+          {/*
             JOURNEYS-A: a chart with no data says what to do next. A new
             account opens on a Binance pair; where Binance refuses this
             location the band was the whole page, and the way out (the symbol
@@ -1552,6 +1595,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
           (`ChartOverlay.instanceNote`, set by `compareOverlays`): an info
           glyph whose tooltip and accessible name are the sentence.
         */}
+        {emptyWindow && (
+          <div role="status" data-chart-empty-window=""
+            className="absolute left-1/2 top-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 items-center gap-2
+              rounded-sm border border-border bg-surface/90 px-2 py-1 text-[11px] text-ink-muted">
+            <span>No {displayTicker(pane.symbol)} {pane.interval} bars were returned for this window.</span>
+            <button type="button" data-chart-failure-action="retry" onClick={history.reload}
+              className="shrink-0 rounded px-1 font-medium text-ink underline underline-offset-2 hover:bg-state-hover">
+              Try again
+            </button>
+          </div>
+        )}
         {history.loading && history.candles.length === 0 ? (
           <div className="flex h-full items-center justify-center text-xs text-ink-faint">
             Loading {displayTicker(pane.symbol)} {pane.interval}…
@@ -1600,7 +1654,9 @@ function ChartPaneImpl(props: ChartPaneProps) {
               <PaneLegend
                 paneId={paneId}
                 symbol={pane.symbol}
-                interval={pane.interval}
+                interval={shownInterval}
+                pendingInterval={history.loading ? pendingInterval : null}
+                missingBars={gapSlots}
                 equityAdjustment={paneEquityAdjustment(pane)}
                 onEquityAdjustment={props.onEquityAdjustment}
                 drawingSeriesMismatch={drawingMismatch}
