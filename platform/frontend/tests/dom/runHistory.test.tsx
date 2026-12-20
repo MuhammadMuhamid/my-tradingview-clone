@@ -224,3 +224,29 @@ test("ACCT-A: /optimizers, opened by another account, says the leaderboards are 
   assert.equal(server.callsTo("/api/optimizer/leaderboard").length, 0, "no leaderboard is asked for");
   assert.doesNotMatch(document.body.textContent ?? "", /administrator/);
 });
+
+test("R23 D4: the history filters by kind, status and text over the rows read, and a failed backtest's reason is the reader's sentence", async () => {
+  const RAW = 'Binance 451: { "code": 0, "msg": "Service unavailable from a restricted location" }';
+  serve([...RUNS, item({ id: "b7b7b7b7-0000-4000-8000-000000000002", symbol: "SOLUSDT", timeframe: "5m", state: "failed", reason: RAW })]);
+  await mount();
+  const rows = () => document.querySelectorAll("table[aria-label='Run history'] tbody tr").length;
+  assert.equal(rows(), 5);
+  const failedRow = document.querySelector<HTMLElement>("[data-run-ref='backtest:b7b7b7b7-0000-4000-8000-000000000002']")!;
+  assert.doesNotMatch(failedRow.textContent ?? "", /"code": 0/, "a provider's raw response is never the row's copy");
+  assert.ok(failedRow.querySelector(`[title='${RAW.replace(/'/g, "\\'")}']`), "the engine's own words stay on hover");
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Kind" }), { target: { value: "backtest" } });
+  await settle();
+  assert.equal(rows(), 2, "backtests only");
+  fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "failed" } });
+  await settle();
+  assert.equal(rows(), 2, "failed and interrupted backtests");
+  fireEvent.change(screen.getByRole("textbox", { name: "Filter runs" }), { target: { value: "5m" } });
+  await settle();
+  assert.equal(rows(), 1);
+  assert.match(document.body.textContent ?? "", /1 of the 5 loaded runs match/);
+  fireEvent.change(screen.getByRole("textbox", { name: "Filter runs" }), { target: { value: "no such run" } });
+  await settle();
+  assert.ok(document.querySelector("[data-history-no-match]"), "an empty result says so in the table");
+  assert.equal(server.calls.filter((c) => c.method !== "GET").length, 0, "filtering deletes or re-queries nothing");
+});

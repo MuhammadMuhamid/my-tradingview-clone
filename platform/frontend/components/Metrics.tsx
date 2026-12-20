@@ -6,13 +6,17 @@ import {
   LOW_SAMPLE_RUN, avgIsLegMean, profitFactorText, profitFactorTone, tradeFigures, unitOf, winRateText,
 } from "@/lib/backtestFigures";
 
-function Tile({ label, value, valueClass = "text-ink", sub, title, compact = false }: {
+function Tile({ label, value, valueClass = "text-ink", sub, title, compact = false, aside }: {
   label: string; value: string; valueClass?: string; sub?: string; title?: string; compact?: boolean;
+  /** R23 D6: a muted figure beside the value (the win rate's wins / denominator). */
+  aside?: string;
 }) {
   return (
-    <div className={compact ? "shrink-0" : "rounded-md border border-border bg-surface px-4 py-3"} title={title}>
+    <div className={compact ? "shrink-0" : "rounded-md border border-border bg-surface px-4 py-3"} title={title} data-metric-tile="">
       <div className="text-xs text-ink-muted">{label}</div>
-      <div className={`${compact ? "mt-0.5 text-[15px] leading-5" : "mt-1 text-xl"} font-semibold tabular ${valueClass}`}>{value}</div>
+      <div className={`${compact ? "mt-0.5 text-[15px] leading-5" : "mt-1 text-xl"} font-semibold tabular ${valueClass}`}>
+        {value}{aside && <span className="ml-1.5 text-xs font-normal text-ink-muted">{aside}</span>}
+      </div>
       {sub && <div className="mt-0.5 text-xs text-ink-faint tabular">{sub}</div>}
     </div>
   );
@@ -80,7 +84,7 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
     <>
       <Tile
         compact={compact}
-        label={compact ? "Total P&L" : "Net profit"}
+        label="Net P&L"
         value={fmtPct(m.netProfitPct)}
         valueClass={zeroTone(m.netProfitPct)}
         sub={`${fmtNum(m.netProfit)}${cur} / ${fmtNum(initialCapital, 0)}${open !== null && open !== undefined && open !== 0 ? ` · open ${open > 0 ? "+" : ""}${fmtNum(open)}` : ""}`}
@@ -98,6 +102,7 @@ export function Metrics({ m, initialCapital, currency = null, drawdown = null, b
         compact={compact}
         label="Win rate"
         value={winRateText(f)}
+        {...(f.count > 0 ? { aside: `${f.wins}/${f.count}` } : {})}
         sub={be > 0 ? `${f.wins}W / ${f.losses - be}L / ${be}BE ${unit}` : `${f.wins}W / ${f.losses}L ${unit}`}
         {...(be > 0 ? { title: `${be} ${be === 1 ? "entry" : "entries"} closed at exactly zero net P&L — neither won nor lost; the win rate counts them in its denominator.` } : {})}
       />

@@ -3,7 +3,7 @@ import { Empty } from "@/components/ui";
 import { fmtPrice, fmtPct, fmtNum, fmtDateTime, fmtQty, signClass } from "@/lib/format";
 import { tradeNetPct } from "@/lib/backtestFigures";
 import { tradeFees } from "@/lib/tradeExport";
-import { durationText } from "@/lib/strategyReport";
+import { durationText, unreliableExcursionLegs, type ExcursionAllowance } from "@/lib/strategyReport";
 
 /**
  * One row per exit LEG, the run's own records.
@@ -15,7 +15,9 @@ import { durationText } from "@/lib/strategyReport";
  * excursions are the engine's own: the highest high / lowest low of the bars
  * held, as % of entry, so a within-bar order is not known (said on hover).
  */
-export function TradeList({ trades, commissionPct = null, onJump }: {
+export function TradeList({ trades, commissionPct = null, onJump, excursionAllowance = null }: {
+  /** The run's slippage, tick and spread (`excursionAllowanceOf`), so a correct leg is not taken for a defect. */
+  excursionAllowance?: ExcursionAllowance | null;
   trades: Trade[];
   /** The run's commission % per fill, for the per-leg commission column. */
   commissionPct?: number | null;
@@ -26,6 +28,9 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
     return <Empty>No trades in this backtest.</Empty>;
   }
   const hasShort = trades.some((t) => t.direction === "short");
+  /* Review HIGH / recheck M: a leg that stored an impossible excursion (exit bar left out) shows "—", said on hover. */
+  const withheld = unreliableExcursionLegs(trades, excursionAllowance);
+  const unreliable = "Not reliably recorded for this trade (computed before the engine counted the exit bar)";
   return (
     <div className="overflow-x-auto">
       {/*
@@ -59,9 +64,9 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
             )}
             <th className="px-3 py-2 font-medium text-right">Held</th>
             <th className="px-3 py-2 font-medium text-right"
-              title="Bar-based: the best high while held, % above entry. Within a bar the order of high and low is not known.">Run-up</th>
+              title={`Bar-based: the best price reached while held, up to the exit, % above entry. Within a bar the order of high and low is the engine's assumption.${withheld.size ? ` ${withheld.size} trade${withheld.size === 1 ? "" : "s"}: not reliably recorded (—).` : ""}`}>Run-up</th>
             <th className="px-3 py-2 font-medium text-right"
-              title="Bar-based: the worst low while held, % below entry. Within a bar the order of high and low is not known.">Adverse</th>
+              title={`Bar-based: the worst price reached while held, up to the exit, % below entry. Within a bar the order of high and low is the engine's assumption.${withheld.size ? ` ${withheld.size} trade${withheld.size === 1 ? "" : "s"}: not reliably recorded (—).` : ""}`}>Adverse</th>
             {hasShort && <th className="px-3 py-2 font-medium">Side</th>}
             {onJump && <th className="px-3 py-2 font-medium"><span className="sr-only">Chart</span></th>}
           </tr>
@@ -94,8 +99,10 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
                 <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>
               )}
               <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : durationText(t.exitTime! - t.entryTime)}</td>
-              <td className="px-3 py-1.5 text-right text-ink-muted">{t.runUpPct === null ? "—" : `${fmtNum(t.runUpPct)}%`}</td>
-              <td className="px-3 py-1.5 text-right text-ink-muted">{t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell title={withheld.has(t.tradeNo) ? unreliable : undefined}>
+                {withheld.has(t.tradeNo) || t.runUpPct === null ? "—" : `${fmtNum(t.runUpPct)}%`}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell title={withheld.has(t.tradeNo) ? unreliable : undefined}>
+                {withheld.has(t.tradeNo) || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
               {hasShort && <td className="px-3 py-1.5 capitalize text-ink-muted">{t.direction}</td>}
               {onJump && (
                 <td className="px-3 py-1.5">

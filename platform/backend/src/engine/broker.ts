@@ -191,6 +191,21 @@ export class Broker {
   private entryCommission = 0;
   private maxHighSinceEntry = NaN;
   private minLowSinceEntry = NaN;
+  /*
+   * R23 (review HIGH): the price path walked on the CURRENT bar up to an exit
+   * fill, on the engine's own OHLC assumption (green open → low → high, red
+   * open → high → low, a gap at the open). A leg closed on its exit bar used
+   * to record its excursion without that bar — a +5% target could store a
+   * 0% run-up. The Pine engine already tracks the path to each fill
+   * (`pine/strategy.ts`). Excursion fields only: no fill, price or P&L reads it.
+   */
+  private pathHigh = NaN;
+  private pathLow = NaN;
+  private visit(price: number): void {
+    if (!Number.isFinite(price)) return;
+    if (Number.isNaN(this.pathHigh) || price > this.pathHigh) this.pathHigh = price;
+    if (Number.isNaN(this.pathLow) || price < this.pathLow) this.pathLow = price;
+  }
 
   realizedNet = 0;
   commissionPaid = 0;
@@ -409,6 +424,9 @@ export class Broker {
       this.maxHighSinceEntry = this.opts.fillOnBarClose ? fillPx : bars.high[i]!;
       this.minLowSinceEntry = this.opts.fillOnBarClose ? fillPx : bars.low[i]!;
     } else if (order.action === "close" && this.positionQty > 0) {
+      this.pathHigh = NaN; this.pathLow = NaN;
+      // An open fill reached this bar's open; a close fill's bar was already walked (processIntrabar).
+      if (!this.opts.fillOnBarClose) this.visit(px);
       this.fillExit(this.positionQty, px - this.slip, bars.time[i]!, i, order.reason);
       this.legs = [];
     }
@@ -437,12 +455,20 @@ export class Broker {
       ? bars.closeTime[i]! + 1
       : bars.time[i]!;
     const green = close >= open;
+    this.pathHigh = NaN; this.pathLow = NaN;
+    this.visit(open);
 
     const fillLeg = (
       leg: ExitLeg, legacyFillPx: number, reason: string,
-      intendedTriggerPx = legacyFillPx
+      intendedTriggerPx = legacyFillPx,
+      /** Where the walked path was when this leg filled (the trigger; the open for a gap). */
+      reached = intendedTriggerPx,
     ): void => {
       if (this.positionQty <= 0) return;
+      // The path reached the trigger (or, at the open, the open) before this fill; a close
+      // fill under the executable model comes after the whole candle.
+      if (this.corrections.executableCloseFills) { this.visit(high); this.visit(low); }
+      else this.visit(reached);
       const requested = Math.min(leg.qty ?? this.positionQty, this.positionQty);
       if (requested <= 0) return;
 
@@ -475,8 +501,8 @@ export class Broker {
     // 1. Gap fills at the open (open beyond the trigger fills at open).
     for (const leg of [...active]) {
       if (this.positionQty <= 0) break;
-      if (open <= leg.stop) fillLeg(leg, open - this.slip, exitReasons.sl, leg.stop);
-      else if (open >= leg.limit) fillLeg(leg, open, exitReasons.tp[leg.id] ?? "TP", leg.limit);
+      if (open <= leg.stop) fillLeg(leg, open - this.slip, exitReasons.sl, leg.stop, open);
+      else if (open >= leg.limit) fillLeg(leg, open, exitReasons.tp[leg.id] ?? "TP", leg.limit, open);
     }
 
     // 2. Intrabar path.
@@ -525,7 +551,9 @@ export class Broker {
             leg, leg.limit, exitReasons.tp[leg.id] ?? "TP", leg.limit);
         }
       };
-      if (rising) { stops(); limits(); } else { limits(); stops(); }
+      // The path between phases: a rising walk reaches its low before the limits, a falling one its high before the stops.
+      if (rising) { stops(); this.visit(l); limits(); } else { limits(); this.visit(h); stops(); }
+      this.visit(h); this.visit(l);
     };
 
     const subBars = this.corrections.barMagnifier
@@ -538,9 +566,11 @@ export class Broker {
       }
     } else if (green) {
       runStops();   // open → low first
+      this.visit(low);
       runLimits();  // then low → high
     } else {
       runLimits();  // open → high first
+      this.visit(high);
       runStops();   // then high → low
     }
 
@@ -576,6 +606,9 @@ export class Broker {
     this.realizedNet += (px - this.avgPrice) * qty - exitCommission;
     this.tradeNo += 1;
     const entryPx = this.avgPrice;
+    // R23: the bars held before this one, and this bar's path up to the fill.
+    const maxHigh = Number.isFinite(this.pathHigh) ? Math.max(this.maxHighSinceEntry, this.pathHigh) : this.maxHighSinceEntry;
+    const minLow = Number.isFinite(this.pathLow) ? Math.min(this.minLowSinceEntry, this.pathLow) : this.minLowSinceEntry;
     this.closed.push({
       tradeNo: this.tradeNo,
       direction: "long",
@@ -587,8 +620,8 @@ export class Broker {
       pnl,
       pnlPct: entryPx !== 0 ? ((px - entryPx) / entryPx) * 100 : null,
       exitReason: reason,
-      runUpPct: entryPx !== 0 ? ((this.maxHighSinceEntry - entryPx) / entryPx) * 100 : null,
-      drawdownPct: entryPx !== 0 ? ((entryPx - this.minLowSinceEntry) / entryPx) * 100 : null,
+      runUpPct: entryPx !== 0 ? ((maxHigh - entryPx) / entryPx) * 100 : null,
+      drawdownPct: entryPx !== 0 ? ((entryPx - minLow) / entryPx) * 100 : null,
       cumProfit: null, // filled by the backtester at the end
       entryBar: this.entryBar,
       exitBar: bar,

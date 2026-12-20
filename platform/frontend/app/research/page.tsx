@@ -13,7 +13,7 @@ import type { Backtest, Strategy, SymbolInfo } from "@/lib/types";
 import { fmtPct, fmtDate, fmtAgo, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
   runSymbolLabel, runSymbolTitle,
-  deleteBlocked, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
+  deleteBlocked, failureLineage, olderEngineTitle, profitFactorText, profitFactorTone, refusedSettingsNotice, runFailure,
   runMatches, strategyFor, tradeFigures, winRateText,
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
@@ -310,7 +310,9 @@ function BacktestsView() {
                           empty_series`) were this cell's body. They are the
                           tooltip now; the cell says what happened.
                         */}
-                        {failure && <div className="mt-1 max-w-[260px] text-xs text-down" title={failure.detail}>{failure.headline}</div>}
+                        {/* R23 D4: three lines at most in the table; the full sentence (and why it names other bars) on hover and on the run's page. */}
+                        {failure && <div data-run-failure className={`mt-1 line-clamp-3 max-w-[260px] text-xs ${r.endReason === "cancelled" ? "text-ink-muted" : "text-down"}`}
+                          title={[failure.detail, failureLineage(r, r.error)].filter(Boolean).join(" — ")}>{failure.headline}</div>}
                       </td>
                       <td className={`px-4 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
                       <td className={`px-4 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""}`}>

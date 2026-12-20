@@ -1011,3 +1011,34 @@ export function compareRuns(a: Backtest, b: Backtest, strategies: readonly Strat
   ];
   return { settings, headline: figureRows("", a.metrics, b.metrics), windows };
 }
+
+/**
+ * R23 D4: where a refused run's missing-bar message points OUTSIDE what the
+ * reader asked for — a finer interval than the run's, or a time before its
+ * start — say why, from the run's own fields. A U.S. stock's daily (and
+ * 1h/4h) regular-session bars are built from 15-minute bars, and a strategy
+ * reads warm-up history before the start date for its indicators; both are
+ * judged for gaps (`backend/src/engine/marketSource.ts`). Null when the
+ * message names the run's own interval inside its window.
+ */
+export function failureLineage(bt: Pick<Backtest, "timeframe" | "startTime" | "symbol">, detail: string | null | undefined): string | null {
+  const m = /\s(\d+[mhdwM]): there is no bar from (\d{4}-\d\d-\d\dT\d\d:\d\d) UTC/.exec(String(detail ?? ""));
+  if (!m) return null;
+  const [, native, from] = m;
+  const parts: string[] = [];
+  // Review LOW: only a U.S. stock/ETF folds its regular-session bars from 15m; elsewhere the run READS other bars.
+  const equity = /^instrument:v1:[^:]+:(stock|etf):/i.test(bt.symbol);
+  if (native !== bt.timeframe) {
+    parts.push(equity
+      ? `this run's ${bt.timeframe} bars are built from ${native} bars, which are checked for gaps`
+      : `this run also reads ${native} bars, which are checked for gaps`);
+  }
+  const holeMs = Date.parse(`${from}:00Z`);
+  const startMs = Date.parse(bt.startTime);
+  if (Number.isFinite(holeMs) && Number.isFinite(startMs) && holeMs < startMs) {
+    parts.push(`the gap is in the warm-up history read before your start date (${bt.startTime.slice(0, 10)}) for the strategy's indicators`);
+  }
+  if (parts.length === 0) return null;
+  const text = parts.join("; ");
+  return `${text[0]!.toUpperCase()}${text.slice(1)}.`;
+}

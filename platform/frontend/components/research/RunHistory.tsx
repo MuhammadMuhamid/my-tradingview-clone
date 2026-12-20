@@ -16,7 +16,8 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Button, Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, Select, StatusBadge, TextInput } from "@/components/ui";
+import { runFailure } from "@/lib/backtestFigures";
 import { researchApi, type RunHistoryItem, type RunState } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import { fmtAgo, fmtDate, UTC_DATE_NOTE } from "@/lib/format";
@@ -39,6 +40,28 @@ export const STATE_WORDS: Record<RunState, { label: string; badge: string }> = {
 };
 
 const ACTIVE: ReadonlySet<RunState> = new Set(["waiting", "running", "cancelling"]);
+
+/** R23 D4: the history's filters, over the rows already read (nothing is re-queried or deleted). */
+type KindFilter = "all" | RunHistoryItem["kind"];
+type StateFilter = "all" | "active" | "done" | "failed" | "cancelled";
+export function matchesHistoryFilter(r: RunHistoryItem, kind: KindFilter, state: StateFilter, text: string): boolean {
+  if (kind !== "all" && r.kind !== kind) return false;
+  if (state === "active" && !ACTIVE.has(r.state)) return false;
+  if (state === "done" && r.state !== "done") return false;
+  if (state === "failed" && !(r.state === "failed" || r.state === "interrupted" || r.state === "stopped")) return false;
+  if (state === "cancelled" && r.state !== "cancelled") return false;
+  const q = text.trim().toLowerCase();
+  if (!q) return true;
+  return [kindWords(r), whatRan(r), marketWords(r), r.timeframe ?? "", r.id].join(" ").toLowerCase().includes(q);
+}
+
+/**
+ * A failed backtest's reason in the reader's words (`runFailure`), never a
+ * provider's raw response; the engine's own text stays on hover.
+ */
+function reasonWords(r: RunHistoryItem): string {
+  return r.kind === "backtest" && r.state === "failed" && r.reason ? runFailure(r.reason).headline : r.reason ?? "";
+}
 
 export function kindWords(r: RunHistoryItem): string {
   if (r.kind === "backtest") return "Backtest";
@@ -103,6 +126,9 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
   const [note, setNote] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [more, setMore] = useState(false);
+  const [kind, setKind] = useState<KindFilter>("all");
+  const [stateFilter, setStateFilter] = useState<StateFilter>("all");
+  const [text, setText] = useState("");
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -172,7 +198,31 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
         <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading your runs…</div>
       ) : runs.length === 0 ? (
         <Empty>No runs yet. Backtests, searches and analyses you start appear here, wherever you start them.</Empty>
-      ) : (
+      ) : (<>
+        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="group" aria-label="Filter run history">
+          <TextInput aria-label="Filter runs" placeholder="Filter by strategy, market or id" value={text}
+            onChange={(e) => setText(e.target.value)} className="max-w-xs" />
+          <Select aria-label="Kind" className="max-w-[11rem]" value={kind} onChange={(e) => setKind(e.target.value as KindFilter)}>
+            <option value="all">All kinds</option>
+            <option value="backtest">Backtests</option>
+            <option value="search">Searches</option>
+            <option value="stress">Stress</option>
+            <option value="recipe">Recipes</option>
+          </Select>
+          <Select aria-label="Status" className="max-w-[13rem]" value={stateFilter} onChange={(e) => setStateFilter(e.target.value as StateFilter)}>
+            <option value="all">All statuses</option>
+            <option value="active">Waiting or running</option>
+            <option value="done">Finished</option>
+            <option value="failed">Failed or interrupted</option>
+            <option value="cancelled">Cancelled</option>
+          </Select>
+          {(kind !== "all" || stateFilter !== "all" || text.trim()) && (
+            <span className="text-xs text-ink-faint" role="status" data-history-filter-count>
+              {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).length} of the {runs.length} loaded runs match
+              {next ? " · older runs are not searched until loaded" : ""}
+            </span>
+          )}
+        </div>
         <div className="relative overflow-x-auto">
           <table className="w-full min-w-[980px] text-sm tabular" aria-label="Run history">
             <thead>
@@ -189,7 +239,12 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
               </tr>
             </thead>
             <tbody>
-              {runs.map((r) => {
+              {runs.length > 0 && !runs.some((r) => matchesHistoryFilter(r, kind, stateFilter, text)) && (
+                <tr data-history-no-match><td colSpan={9} className="px-4 py-4 text-sm text-ink-faint">
+                  No loaded run matches these filters.{next ? " Older runs may — load them below." : ""}
+                </td></tr>
+              )}
+              {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).map((r) => {
                 const words = STATE_WORDS[r.state] ?? STATE_WORDS.unknown;
                 const progress = progressWords(r);
                 const label = `${kindWords(r)} ${whatRan(r)} ${marketWords(r)} ${r.timeframe ?? ""} from ${fmtDate(r.createdAt)}`;
@@ -206,7 +261,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                       <StatusBadge status={words.badge} label={words.label} />
                       {progress && <div className="mt-1 text-xs text-ink-faint">{progress}</div>}
                       {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
-                        <div className="mt-1 max-w-[260px] truncate text-xs text-ink-muted" title={r.reason}>{r.reason}</div>
+                        <div className="mt-1 line-clamp-2 max-w-[260px] text-xs text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
                       )}
                     </td>
                     <td className="px-4 py-2 text-ink-faint" title={r.updatedAt ?? undefined}>
@@ -239,7 +294,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
             </div>
           )}
         </div>
-      )}
+      </>)}
     </Card>
   );
 }

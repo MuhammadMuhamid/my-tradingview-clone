@@ -6,7 +6,7 @@ import { ApiError, api } from "@/lib/api";
 import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 import { ENGINE_ORDER_SIZE, defaultParamsFor } from "@/lib/paramSchema";
 import {
-  DEFAULT_VALIDATION_FRACTION, RUN_LIMITS, VALIDATION_FRACTIONS, orderSizeHint, runFormProblem, strategyFor,
+  DEFAULT_VALIDATION_FRACTION, RUN_LIMITS, VALIDATION_FRACTIONS, orderSizeHint, runFormProblem, runSymbolLabel, strategyFor,
 } from "@/lib/backtestFigures";
 import { INTERVAL_VALUES, type Backtest, type Interval, type Strategy, type StrategyParams, type SymbolInfo } from "@/lib/types";
 import { researchAssumptions } from "@/lib/workstation";
@@ -24,6 +24,20 @@ const INTERVALS = INTERVAL_VALUES;
  * types one, the server charges the chosen venue's own default fee.
  */
 const DEFAULT_SLIPPAGE_TICKS = 2;
+
+/**
+ * R23 D4: one labelled group of the form. A fieldset with its legend, so the
+ * groups read the same to a screen reader as they look; the fields inside are
+ * unchanged (labels, defaults and semantics).
+ */
+function Group({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
+  return (
+    <fieldset className={`min-w-0 space-y-2 ${className}`}>
+      <legend className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{title}</legend>
+      {children}
+    </fieldset>
+  );
+}
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
@@ -231,7 +245,15 @@ export function BacktestForm({
             </>)}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {/*
+          R23 D4: the same fields, defaults and requests, in four groups that
+          read in the order a test is thought about: what and where, when and
+          how it is checked, with how much and at what cost. The strategy's
+          own parameters stay one disclosure away below.
+        */}
+        <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Group title="Strategy and market">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Strategy">
             {/*
               Re-seed the draft when the strategy changes. Carrying the previous
@@ -263,16 +285,51 @@ export function BacktestForm({
               {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
             </Select>
           </Field>
+        </div>
+        </Group>
+        <Group title="Dates and validation">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Field label="Start date">
             <TextInput type="date" value={start} max={isoDaysAgo(1)} onChange={(e) => setStart(e.target.value)} />
           </Field>
           <Field label="End date">
             <TextInput type="date" value={end} max={isoDaysAgo(0)} onChange={(e) => setEnd(e.target.value)} />
           </Field>
+          <Field label="Validation window" help="The last part of the range, scored on its own.">
+            <Select value={String(validation)} onChange={(e) => setValidation(Number(e.target.value))}
+              data-help="Also called the holdout: the last part of your dates, scored on its own as well. It is a fair check only if you did not tune the settings on it.">
+              {!VALIDATION_FRACTIONS.some((f) => f === validation) && (
+                <option value={String(validation)}>Last {Math.round(validation * 100)}%</option>
+              )}
+              {VALIDATION_FRACTIONS.map((f) => (
+                <option key={f} value={String(f)}>Last {Math.round(f * 100)}%</option>
+              ))}
+            </Select>
+          </Field>
+        </div>
+        </Group>
+        </div>
+        <Group title="Capital and execution">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label={`Initial capital${currencySuffix}`}>
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
               data-help="The simulated account balance the run starts with."
               onChange={(e) => setCapital(num(e.target.value))} />
+          </Field>
+          <Field label="Position size" help="Fixed cash requests the same amount each entry; percentage sizing changes with equity and compounds.">
+            <Select value={byEquity ? "equity" : "cash"} onChange={(e) => { setSizingMode(e.target.value as "cash" | "equity"); setParams({ ...params,
+              qty_cash: Number.isFinite(cashSize) && cashSize > 0 ? cashSize : sizingDefault?.qty_cash ?? 1000,
+              qty_pct_equity: e.target.value === "equity" ? 25 : 0,
+            }); }}>
+              <option value="cash">Fixed cash per entry</option>
+              <option value="equity">Percentage of current equity</option>
+            </Select>
+          </Field>
+          <Field label={byEquity ? "Equity per entry (%)" : `Cash per entry${currencySuffix}`}
+            help={byEquity ? "Uses the current account equity, including prior gains and losses." : "Fees also need available cash. After losses, entries may become unaffordable and be skipped."}>
+            <TextInput type="number" min={0.01} max={byEquity ? 100 : 1e12} step={0.01}
+              value={Number.isFinite(byEquity ? equityPct : cashSize) ? (byEquity ? equityPct : cashSize) : ""}
+              onChange={(e) => setParams({ ...params, [byEquity ? "qty_pct_equity" : "qty_cash"]: num(e.target.value) })} />
           </Field>
           {/* The note sits beside the label, not in it: it is the field's description, not its name. */}
           <div className="flex flex-col gap-1">
@@ -295,36 +352,8 @@ export function BacktestForm({
               data-help="Each fill is assumed this many price ticks worse than the signal price, to allow for a moving market."
               onChange={(e) => setSlippageTicks(num(e.target.value))} />
           </Field>
-          <Field label="Validation window" help="The last part of the range, scored on its own.">
-            <Select value={String(validation)} onChange={(e) => setValidation(Number(e.target.value))}
-              data-help="Also called the holdout: the last part of your dates, scored on its own as well. It is a fair check only if you did not tune the settings on it.">
-              {!VALIDATION_FRACTIONS.some((f) => f === validation) && (
-                <option value={String(validation)}>Last {Math.round(validation * 100)}%</option>
-              )}
-              {VALIDATION_FRACTIONS.map((f) => (
-                <option key={f} value={String(f)}>Last {Math.round(f * 100)}%</option>
-              ))}
-            </Select>
-          </Field>
         </div>
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Position size" help="Fixed cash requests the same amount each entry; percentage sizing changes with equity and compounds.">
-            <Select value={byEquity ? "equity" : "cash"} onChange={(e) => { setSizingMode(e.target.value as "cash" | "equity"); setParams({ ...params,
-              qty_cash: Number.isFinite(cashSize) && cashSize > 0 ? cashSize : sizingDefault?.qty_cash ?? 1000,
-              qty_pct_equity: e.target.value === "equity" ? 25 : 0,
-            }); }}>
-              <option value="cash">Fixed cash per entry</option>
-              <option value="equity">Percentage of current equity</option>
-            </Select>
-          </Field>
-          <Field label={byEquity ? "Equity per entry (%)" : `Cash per entry${currencySuffix}`}
-            help={byEquity ? "Uses the current account equity, including prior gains and losses." : "Fees also need available cash. After losses, entries may become unaffordable and be skipped."}>
-            <TextInput type="number" min={0.01} max={byEquity ? 100 : 1e12} step={0.01}
-              value={Number.isFinite(byEquity ? equityPct : cashSize) ? (byEquity ? equityPct : cashSize) : ""}
-              onChange={(e) => setParams({ ...params, [byEquity ? "qty_pct_equity" : "qty_cash"]: num(e.target.value) })} />
-          </Field>
-        </div>
+        </Group>
         {timeframe === "1s" && <Notice>One-second history can be a large job. Start with a short date range; available history depends on the provider and instrument.</Notice>}
 
         {/*
@@ -366,6 +395,21 @@ export function BacktestForm({
         {err && <div role="alert" title={err.detail || undefined} className="rounded-md border border-down/30 bg-down/10 px-3 py-2 text-sm text-down">
           {err.headline}
         </div>}
+
+        {/*
+          R23 D4: the run about to be queued, in one line, read from the same
+          state the request is built from — so what is said is what is sent.
+        */}
+        <p data-planned-run className="text-xs text-ink-muted">
+          <span className="font-semibold text-ink">Planned run:</span>{" "}
+          {strategies.find((x) => x.key === strategyKey)?.name ?? strategyKey}
+          {" · "}{several ? `${batch.length} market${batch.length === 1 ? "" : "s"}` : symbol ? runSymbolLabel(symbol) : "no market chosen"}
+          {" · "}{timeframe} · {start} → {end} (UTC) · validation last {Math.round(validation * 100)}%
+          {" · "}capital {Number.isFinite(capital) ? capital.toLocaleString() : "—"}{currency && !several ? ` ${currency}` : ""}
+          {" · "}{byEquity ? `${Number.isFinite(equityPct) ? equityPct : "—"}% of equity per entry` : `${Number.isFinite(cashSize) ? cashSize.toLocaleString() : "—"} per entry`}
+          {" · "}{several && !feeEdited ? "each venue's fee" : charged.pct !== null && Number.isFinite(charged.pct) ? `${charged.pct}% per fill` : "venue fee"}
+          {" · "}{Number.isFinite(slippageTicks) ? slippageTicks : "—"} ticks slippage
+        </p>
 
         <div className="flex items-center gap-3">
           <Button variant="primary" onClick={submit} disabled={busy || (!several && marketPending)}>

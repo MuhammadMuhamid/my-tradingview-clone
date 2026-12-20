@@ -757,3 +757,206 @@ export function breakevensAmongLosses(m: BacktestMetrics, stats: TradeStats): nu
   const storedAsWins = Math.max(0, f.wins - stats.wins);
   return Math.max(0, Math.min(f.losses, stats.breakevens - storedAsWins));
 }
+
+// ── R23 D6: growth & decline, exposure, excursions ──────────────────────────
+
+/** One stretch when marked equity closed below its previous high. */
+export interface DeclinePeriod {
+  /** The high it fell from (the last point at that high). */
+  peakTime: number;
+  /** The deepest point, on the headline's basis (the curve's drawdown at each bar's low). */
+  troughTime: number;
+  depthPct: number;
+  /** The first point back at or above the high; null when the run ended below it. */
+  recoveredTime: number | null;
+}
+
+export interface DeclineSummary {
+  /** Deepest first. */
+  periods: DeclinePeriod[];
+  /** Share of the curve's span spent closed below a previous high, %. */
+  belowHighPct: number;
+  endsInDecline: boolean;
+  /** The deepest stored drawdown at any bar's low (the headline's basis), which a period may not contain. */
+  worstDip: { pct: number; time: number } | null;
+  /** Points on the stored curve (an older run stored a sample, not every bar). */
+  points: number;
+}
+
+/**
+ * Growth and decline periods of the STORED curve (in time order, as stored): a decline starts at the
+ * first point that closes below the running high and ends at the first point
+ * back at or above it. Its depth is the deepest stored drawdown inside it (the
+ * marked basis the headline uses). Null without at least two points.
+ */
+export function declinePeriods(curve: readonly EquityPoint[] | null): DeclineSummary | null {
+  if (!curve || curve.length < 2) return null;
+  const periods: DeclinePeriod[] = [];
+  let peak = curve[0]!.equity;
+  let peakTime = curve[0]!.t;
+  let open: (DeclinePeriod & { startTime: number }) | null = null;
+  let below = 0;
+  /** Depth on the headline's basis: the stored drawdown (marked at the bar's low), else the close's. */
+  const depthAt = (p: EquityPoint): number =>
+    finite(p.drawdownPct) ? Math.abs(p.drawdownPct) : peak > 0 ? Math.max(0, ((peak - p.equity) / peak) * 100) : 0;
+  let worstDip: DeclineSummary["worstDip"] = null;
+  for (let i = 0; i < curve.length; i++) {
+    const p = curve[i]!;
+    const eps = Math.abs(peak) * 1e-9;
+    const dd = depthAt(p);
+    // Recheck HIGH: the headline basis (each bar's low) is its own figure. A bar making a new closing
+    // high with a position open has a low under its own close; that is not a period below a high.
+    if (dd > 1e-9 && (worstDip === null || dd > worstDip.pct)) worstDip = { pct: dd, time: p.t };
+    if (p.equity < peak - eps) {
+      if (!open) open = { peakTime, troughTime: p.t, depthPct: dd, recoveredTime: null, startTime: p.t };
+      else if (dd > open.depthPct) { open.depthPct = dd; open.troughTime = p.t; }
+      continue;
+    }
+    if (open) {
+      // Review M: the bar that restores the high may itself have dipped deeper on its low.
+      if (dd > open.depthPct) { open.depthPct = dd; open.troughTime = p.t; }
+      below += p.t - open.startTime;
+      const { startTime: _s, ...done } = open;
+      periods.push({ ...done, recoveredTime: p.t });
+      open = null;
+    }
+    peak = p.equity;
+    peakTime = p.t;
+  }
+  const last = curve[curve.length - 1]!.t;
+  const endsInDecline = open !== null;
+  if (open) {
+    below += last - open.startTime;
+    const { startTime: _s, ...done } = open;
+    periods.push(done);
+  }
+  const span = last - curve[0]!.t;
+  return {
+    periods: periods.sort((a, b) => b.depthPct - a.depthPct),
+    belowHighPct: span > 0 ? (below / span) * 100 : 0,
+    endsInDecline,
+    points: curve.length,
+    worstDip,
+  };
+}
+
+export interface Exposure {
+  /** Share of the window with a position held (union of entry → exit, open trades to the end), %. */
+  timeInMarketPct: number;
+  /** Entry notional over the marked equity at the close before its bar, %, across closed entries; null without a curve. */
+  avgCommittedPct: number | null;
+  maxCommittedPct: number | null;
+}
+
+/**
+ * How much of the time and of the capital the strategy used. Cash only: the
+ * engine has no margin or leverage, so this is never a margin figure.
+ */
+export function exposure(
+  trades: readonly Trade[], entries: readonly ReportEntry[], curve: readonly EquityPoint[] | null, startMs: number, endMs: number,
+): Exposure | null {
+  const span = endMs - startMs;
+  if (trades.length === 0 || !(span > 0)) return null;
+  const spans = trades
+    .map((t) => [Math.max(startMs, t.entryTime), Math.min(endMs, t.exitTime ?? endMs)] as const)
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  let held = 0;
+  let from = -Infinity;
+  let to = -Infinity;
+  for (const [a, b] of spans) {
+    if (a > to) { if (to > from) held += to - from; from = a; to = b; } else to = Math.max(to, b);
+  }
+  if (to > from) held += to - from;
+  const shares: number[] = [];
+  if (curve && curve.length > 0) {
+    // The stored curve is in time order; entries are walked in entry order with one moving pointer.
+    let i = -1;
+    for (const e of [...entries].sort((a, b) => a.entryTime - b.entryTime)) {
+      // Review M: strictly before — the point stamped at the entry bar is that bar's close, which already
+      // marks the new position (its fee and the bar's move).
+      while (i + 1 < curve.length && curve[i + 1]!.t < e.entryTime) i += 1;
+      const at = i >= 0 ? curve[i]! : null;
+      if (at && at.equity > 0) shares.push((e.notional / at.equity) * 100);
+    }
+  }
+  return {
+    timeInMarketPct: (held / span) * 100,
+    avgCommittedPct: shares.length ? shares.reduce((a, b) => a + b, 0) / shares.length : null,
+    maxCommittedPct: shares.length ? Math.max(...shares) : null,
+  };
+}
+
+/** The run's own costs that put a fill past its trigger (`excursionAllowanceOf`); null when unknown. */
+export interface ExcursionAllowance { slippageTicks: number; tickSize: number | null; halfSpread: number | null }
+
+/**
+ * Review HIGH / recheck M: the legs whose stored excursions cannot be right.
+ * Native runs recorded before R23 left the exit bar out of a leg's run-up /
+ * adverse move, so a +5% target could store a 1% run-up. A long leg whose
+ * run-up is below its own price move, or whose adverse move is below its own
+ * loss, beyond what the run's own slippage, tick rounding and half-spread can
+ * explain (the adverse move is measured to the trigger, the move after those
+ * costs), is returned by trade number. Those legs are withheld — never clamped.
+ */
+export function unreliableExcursionLegs(trades: readonly Trade[], allowance: ExcursionAllowance | null): Set<number> {
+  const out = new Set<number>();
+  for (const t of trades) {
+    // Long legs only: the native engine is long-only, and a short's stored signs are the Pine engine's own.
+    if (t.direction !== "long" || t.exitTime === null || !finite(t.pnlPct) || !finite(t.runUpPct) || !finite(t.drawdownPct)) continue;
+    const move = t.pnlPct;
+    const costs = allowance && t.entryPrice > 0
+      ? (((allowance.slippageTicks + 1) * (allowance.tickSize ?? 0) + (allowance.halfSpread ?? 0)) / t.entryPrice) * 100 : 0;
+    const tol = Math.max(0.05, Math.abs(move) * 0.1) + costs;
+    if (t.runUpPct < move - tol || Math.abs(t.drawdownPct) < -move - tol) out.add(t.tradeNo);
+  }
+  return out;
+}
+
+/** The allowance a stored run's own record gives (`resultProvenance.costs`); tick and spread may be absent on older runs. */
+export function excursionAllowanceOf(bt: Pick<Backtest, "slippageTicks" | "resultProvenance">): ExcursionAllowance {
+  const costs = (bt.resultProvenance as { costs?: { tickSize?: unknown; spread?: { meanHalfSpread?: unknown } } } | null | undefined)?.costs;
+  return {
+    slippageTicks: Number.isFinite(bt.slippageTicks) ? bt.slippageTicks : 0,
+    tickSize: typeof costs?.tickSize === "number" && costs.tickSize > 0 ? costs.tickSize : null,
+    halfSpread: typeof costs?.spread?.meanHalfSpread === "number" && costs.spread.meanHalfSpread >= 0 ? costs.spread.meanHalfSpread : null,
+  };
+}
+
+/** The entries (by side and entry time, as `entriesOf` groups legs) with any withheld leg. */
+export function entryKeysOf(trades: readonly Trade[], legs: ReadonlySet<number>): Set<string> {
+  return new Set(trades.filter((t) => legs.has(t.tradeNo)).map((t) => `${t.direction}|${t.entryTime}`));
+}
+
+export interface ExcursionRow { entryTime: number; returnPct: number; runUpPct: number; adversePct: number; outcome: Outcome }
+export interface ExcursionSummary {
+  rows: ExcursionRow[];
+  /** Mean bar-based run-up of the winners, %; null without a winner. */
+  avgWinRunUpPct: number | null;
+  /** Mean bar-based adverse move of the losers, %; null without a loser. */
+  avgLossAdversePct: number | null;
+  /** How much of their run-up the winners kept: mean of net return ÷ run-up, %. */
+  winCapturePct: number | null;
+}
+
+
+/**
+ * The engine's bar-based excursions per entry, beside its net return. Null
+ * when no entry recorded them (older runs); the order of high and low inside a
+ * bar is not known, which the report says.
+ */
+export function excursionSummary(entries: readonly ReportEntry[], withheld: ReadonlySet<string> = new Set()): ExcursionSummary | null {
+  const rows: ExcursionRow[] = entries
+    .filter((e) => !withheld.has(`${e.side}|${e.entryTime}`))
+    .filter((e) => e.runUpPct !== null && e.adversePct !== null && e.returnPct !== null)
+    .map((e) => ({ entryTime: e.entryTime, returnPct: e.returnPct!, runUpPct: e.runUpPct!, adversePct: Math.abs(e.adversePct!), outcome: e.outcome }));
+  if (rows.length === 0) return null;
+  const wins = rows.filter((r) => r.outcome === "win");
+  const losses = rows.filter((r) => r.outcome === "loss");
+  return {
+    rows,
+    avgWinRunUpPct: mean(wins.map((r) => r.runUpPct)),
+    avgLossAdversePct: mean(losses.map((r) => r.adversePct)),
+    winCapturePct: mean(wins.filter((r) => r.runUpPct > 0).map((r) => (r.returnPct / r.runUpPct) * 100)),
+  };
+}

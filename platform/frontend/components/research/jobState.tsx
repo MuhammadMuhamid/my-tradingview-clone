@@ -36,7 +36,8 @@ export function jobEnding(r: Run): { headline: string; action: string } | null {
     };
   }
   if (r.endReason === "cancelled") {
-    return { headline: "Cancelled. Nothing was saved.", action: "Run it again whenever you like." };
+    // R23 D4 (owner): the run's record is kept in this list; what was not kept is a result.
+    return { headline: "Cancelled. No result was saved; the run's record stays here.", action: "Run it again whenever you like." };
   }
   return null;
 }

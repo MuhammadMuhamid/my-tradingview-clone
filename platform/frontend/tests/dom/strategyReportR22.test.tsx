@@ -96,7 +96,7 @@ test("a Pine run: named by its script, its open-at-end position said, not report
   assert.doesNotMatch(document.body.textContent ?? "", /Strategy #null/);
   assertAbsent(document.querySelector("[data-reconcile-failed]"), "realized P&L reconciles; the rest is the open position");
   assert.match(metricRow("Open position at the end (unrealized)"), /26\.20 USD/);
-  assert.match(tile("Net profit"), /-6\.00 USD \/ 1,000 · open \+26\.20/);
+  assert.match(tile("Net P&L"), /-6\.00 USD \/ 1,000 · open \+26\.20/);
   assert.match(tile("Max drawdown"), /equity incl\. open/, "the basis is on the tile");
   assert.match(document.querySelector("[data-curve-basis]")!.textContent ?? "",
     /ends 26\.20 USD above capital \+ closed net: a position still open at the last close/);
@@ -115,7 +115,7 @@ test("a run with no trades: no gain, no loss, no −0, no drawdown", async () =>
   const bt: Backtest = { ...pineRun(), strategyId: 3, resultProvenance: { accountCurrency: "USD" }, metrics: metrics(),
     equityCurve: [pt(T0, 1000), pt(T0 + H, 1000), pt(T0 + 2 * H, 1000)] };
   await openPage(bt, []);
-  const net = screen.getByText("Net profit").nextElementSibling!;
+  const net = screen.getByText("Net P&L").nextElementSibling!;
   assert.equal(net.className.includes("text-up"), false, "zero is not drawn as a gain");
   assert.match(tile("Avg trade"), /^Avg trade—/, "no trades: no average");
   assert.match(tile("Max drawdown"), /0\.00%none/);

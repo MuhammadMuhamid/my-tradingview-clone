@@ -2,6 +2,7 @@
 import { equitySeriesLabel, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
+import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 import { type Resolution } from "@/lib/resolution";
 import { ApiError, api, isBuiltinScript, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
@@ -14,6 +15,13 @@ import {
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isInterval } from "@/lib/types";
 import { changedInputs, inputValueList, writePineDefaults, type PineRunSettings } from "@/lib/pineSearch";
+
+/** Review M: this tab's unsaved editor work, kept across in-app navigation (session storage). */
+const PINE_DRAFT_KEY = "tv.pineDraft";
+interface PineDraft {
+  scriptId: string | null; builtin: boolean; name: string; source: string;
+  savedSource: string | null; baseline: { source: string; name: string };
+}
 
 /** What the editor hands the chart when you press "Add to chart". */
 export interface PineChartPayload {
@@ -47,8 +55,10 @@ export function uniqueCopyName(name: string, scripts: readonly PineScript[]): st
 
 export function PineEditor({
   symbol, timeframe, startTime, endTime, onApplyToChart, appliedCount, chartAdjustment,
-  openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false,
+  openScript, openParams, openRun = false, openRunWith, onOpenScriptConsumed, editingApplied = false, onDirtyChange,
 }: {
+  /** R23 V4: told whenever the source starts or stops differing from what was saved or opened. */
+  onDirtyChange?: (dirty: boolean) => void;
   symbol: string;
   timeframe: Resolution;
   startTime: string;
@@ -83,6 +93,8 @@ export function PineEditor({
   /** The open script is a shared built-in: Save makes this account's own copy; it cannot be deleted. */
   const [builtin, setBuiltin] = useState(false);
   const [name, setName] = useState("My Strategy");
+  const nameRef = useRef(name);
+  nameRef.current = name;
   const [source, setSource] = useState(PINE_TEMPLATE);
   /** The source as last saved or opened: a search runs the SAVED script, so edits must be saved first. */
   const [savedSource, setSavedSource] = useState<string | null>(null);
@@ -122,6 +134,74 @@ export function PineEditor({
   /** Only the newest check may update the console; an older reply is dropped. */
   const checkSeq = useRef(0);
 
+  /*
+   * R23 V4: unsaved work. The source differs from what was last saved or
+   * opened (a new script: from the starter template). Marked beside the name,
+   * reported to the dock (which marks its tab), asked about before another
+   * script replaces it, and guarded on leaving the page.
+   */
+  /*
+   * Review M: "unsaved" is measured against what was last saved or OPENED
+   * (source and name) — a handed-over script with no id, opened and not
+   * edited, is not unsaved. Input values are run-time values, not the script.
+   */
+  const [baseline, setBaseline] = useState<{ source: string; name: string }>({ source: PINE_TEMPLATE, name: "My Strategy" });
+  const dirty = source !== baseline.source || name.trim() !== baseline.name.trim();
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent): void => { e.preventDefault(); e.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  /*
+   * Review M: leaving /chart inside the app (a link, Back) unmounts the editor
+   * without a page unload, so `beforeunload` cannot ask. Unsaved work is kept
+   * as a draft in this tab's session storage instead, and offered back — as
+   * unsaved — the next time the editor opens. Saving, or returning the source
+   * to what was saved, removes it. Nothing is saved to the server or run.
+   */
+  const draftRestored = useRef(false);
+  /** Recheck LOW: a draft found while a script is being handed over on mount, kept until the user chooses. */
+  const pendingDraft = useRef<PineDraft | null>(null);
+  const applyDraft = (draft: PineDraft): void => {
+    setScriptId(draft.scriptId);
+    setBuiltin(Boolean(draft.builtin));
+    setName(draft.name);
+    setSource(draft.source);
+    setSavedSource(draft.savedSource);
+    setBaseline(draft.baseline);
+    setStatus(`Restored your unsaved changes to “${draft.name}”`);
+  };
+  useEffect(() => {
+    if (!draftRestored.current || pendingDraft.current) return;
+    if (dirty) rememberJson(PINE_DRAFT_KEY, { scriptId, builtin, name, source, savedSource, baseline } satisfies PineDraft, "session");
+    else forget(PINE_DRAFT_KEY, "session");
+  }, [dirty, scriptId, builtin, name, source, savedSource, baseline]);
+  useEffect(() => {
+    const draft = recallJson<PineDraft | null>(PINE_DRAFT_KEY, null, "session");
+    draftRestored.current = true;
+    if (!draft || typeof draft.source !== "string") return;
+    // A hand-over arriving with the editor asks about the draft first (below), instead of dropping it.
+    if (openScript) { pendingDraft.current = draft; return; }
+    applyDraft(draft);
+    // Mount only: the draft belongs to the editor that was open when the user left.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const confirmDiscard = useCallback(async (next: string): Promise<boolean> => {
+    if (!dirtyRef.current) return true;
+    return ask.confirm({
+      title: `Discard unsaved changes to “${nameRef.current}”?`,
+      body: `Opening ${next} replaces the script in the editor. Save first to keep your changes.`,
+      confirmLabel: "Discard changes", tone: "danger",
+    });
+  }, [ask]);
+  /** Caret position, said in the editor's status line (Ln, Col). */
+  const [caret, setCaret] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+
   const taRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
@@ -132,23 +212,58 @@ export function PineEditor({
   useEffect(() => { void refresh(); }, [refresh]);
 
   // The Indicators panel can hand a library script over for editing.
+  /*
+   * R23 V4 (review M): the hand-over may wait on a discard question, so it
+   * reads the latest companion props through a ref and is asked ONCE per
+   * handed-over script — a page re-render (a live tick) while the question is
+   * open neither re-asks nor drops the answer.
+   */
+  const handover = useRef({ openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied });
+  handover.current = { openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied };
+  const askingFor = useRef<PineScript | null>(null);
   useEffect(() => {
-    if (!openScript) return;
-    setScriptId(openScript.id);
-    setBuiltin(isBuiltinScript(openScript));
-    setName(openScript.name);
-    setSource(openScript.source);
-    setSavedSource(openScript.id ? openScript.source : null);
-    setParams(openParams ?? {});
-    pendingRun.current = openRun ? { source: openScript.source, with: openRunWith ?? {} } : null;
-    // A fault belongs to the script that produced it. Carrying it across an
-    // open leaves "run failed" attributed to a script that was never run, and
-    // it outranks the compile summary — so a clean recompile stays masked.
-    setRunFault(null);
-    setFromSearch(Boolean(openParams && Object.keys(openParams).length > 0 && !editingApplied));
-    setStatus(`Opened “${openScript.name}”`);
-    onOpenScriptConsumed?.();
-  }, [openScript, openParams, openRun, openRunWith, onOpenScriptConsumed, editingApplied]);
+    if (!openScript || askingFor.current === openScript) return;
+    askingFor.current = openScript;
+    void (async () => {
+      const draft = pendingDraft.current;
+      if (draft) {
+        const replace = await ask.confirm({
+          title: `You have unsaved changes to “${draft.name}”`,
+          body: `They were kept when you left the editor. Opening “${openScript.name}” discards them; keep them to go on editing.`,
+          confirmLabel: `Open “${openScript.name}”`, cancelLabel: "Keep my changes", tone: "danger",
+        });
+        pendingDraft.current = null;
+        if (!replace) {
+          askingFor.current = null;
+          applyDraft(draft);
+          handover.current.onOpenScriptConsumed?.();
+          return;
+        }
+        forget(PINE_DRAFT_KEY, "session");
+      }
+      const keep = await confirmDiscard(`“${openScript.name}”`);
+      askingFor.current = null;
+      const h = handover.current;
+      if (!keep) { h.onOpenScriptConsumed?.(); return; }
+      setScriptId(openScript.id);
+      setBuiltin(isBuiltinScript(openScript));
+      setName(openScript.name);
+      setSource(openScript.source);
+      setSavedSource(openScript.id ? openScript.source : null);
+      setBaseline({ source: openScript.source, name: openScript.name });
+      setCaret({ line: 1, col: 1 });
+      setParams(h.openParams ?? {});
+      pendingRun.current = h.openRun ? { source: openScript.source, with: h.openRunWith ?? {} } : null;
+      // A fault belongs to the script that produced it. Carrying it across an
+      // open leaves "run failed" attributed to a script that was never run, and
+      // it outranks the compile summary — so a clean recompile stays masked.
+      setRunFault(null);
+      setFromSearch(Boolean(h.openParams && Object.keys(h.openParams).length > 0 && !h.editingApplied));
+      setStatus(`Opened “${openScript.name}”`);
+      h.onOpenScriptConsumed?.();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openScript, confirmDiscard]);
 
   const errors = useMemo(() => result?.errors ?? [], [result?.errors]);
   const errorLines = useMemo(() => new Set(errors.map((e) => e.line)), [errors]);
@@ -320,6 +435,7 @@ export function PineEditor({
       setBuiltin(false);
       setSource(next);
       setSavedSource(next);
+      setBaseline({ source: next, name: saved.name });
       if (written.length > 0) setFromSearch(false);
       setStatus(copying
         ? `Saved your own copy of “${saved.name}”; the built-in is unchanged`
@@ -333,12 +449,16 @@ export function PineEditor({
   };
 
   const open = async (id: string) => {
+    const label = id ? `“${scripts.find((x) => x.id === id)?.name ?? "that script"}”` : "a new script";
+    if (!await confirmDiscard(label)) return;
     if (!id) {
       setScriptId(null);
       setBuiltin(false);
       setName("My Strategy");
       setSource(PINE_TEMPLATE);
       setSavedSource(null);
+      setBaseline({ source: PINE_TEMPLATE, name: "My Strategy" });
+      setCaret({ line: 1, col: 1 });
       return;
     }
     try {
@@ -348,6 +468,8 @@ export function PineEditor({
       setName(s.name);
       setSource(s.source);
       setSavedSource(s.source);
+      setBaseline({ source: s.source, name: s.name });
+      setCaret({ line: 1, col: 1 });
       setParams({});
       setFromSearch(false);
       setStatus(`Opened “${s.name}”`);
@@ -387,6 +509,14 @@ export function PineEditor({
       e.preventDefault();
       void save();
     }
+  };
+
+  const trackCaret = (): void => {
+    const el = taRef.current;
+    if (!el) return;
+    const before = el.value.slice(0, el.selectionStart);
+    const line = before.split("\n").length;
+    setCaret({ line, col: el.selectionStart - before.lastIndexOf("\n") });
   };
 
   const syncScroll = (): void => {
@@ -434,6 +564,12 @@ export function PineEditor({
             className="h-7 w-40 shrink-0 rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
             placeholder="Script name"
           />
+          {dirty && (
+            <span data-pine-unsaved role="status" className="flex shrink-0 items-center gap-1 text-[11px] text-warn"
+              title="The source differs from the saved script. Save (⌘S) to keep it.">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warn" />Unsaved
+            </span>
+          )}
           <button onClick={() => void save()} className={btn}
             title={builtin ? "Built-in scripts are read-only: Save makes your own copy (⌘S)" : "⌘S"}>
             {builtin ? "Save a copy" : "Save"}
@@ -470,15 +606,20 @@ export function PineEditor({
               {result.meta.kind}
             </span>
           )}
-          <span className="ml-auto text-[11px] text-ink-faint">{displayTicker(symbol)} · {timeframe}</span>
+          <span className="ml-auto text-[11px] tabular text-ink-faint" data-pine-caret>
+            Ln {caret.line}, Col {caret.col} · {displayTicker(symbol)} · {timeframe}
+          </span>
         </div>
 
         {/* code surface */}
-        <div className="relative flex min-h-0 flex-1 font-mono text-[12.5px] leading-[18px]">
+        <div className="relative flex min-h-0 flex-1 bg-plot font-mono text-[13px] leading-[20px]">
           <div ref={gutterRef}
-            className="select-none overflow-hidden border-r border-border bg-surface px-2 py-2 text-right text-ink-faint">
+            aria-hidden="true"
+            className="min-w-[3.25rem] select-none overflow-hidden border-r border-border bg-surface px-2 py-2 text-right tabular text-ink-faint">
             {lines.map((_, i) => (
-              <div key={i} className={errorLines.has(i + 1) ? "text-down" : undefined}>{i + 1}</div>
+              <div key={i} className={errorLines.has(i + 1) ? "font-semibold text-down" : caret.line === i + 1 ? "text-ink" : undefined}>
+                {errorLines.has(i + 1) ? `● ${i + 1}` : i + 1}
+              </div>
             ))}
           </div>
           <div className="relative min-w-0 flex-1">
@@ -511,6 +652,8 @@ export function PineEditor({
               onChange={(e) => setSource(e.target.value)}
               onKeyDown={onKeyDown}
               onScroll={syncScroll}
+              onSelect={trackCaret}
+              aria-label={`Script source, ${name}`}
               spellCheck={false}
               className="absolute inset-0 resize-none overflow-auto whitespace-pre bg-transparent px-3 py-2 text-transparent caret-ink outline-none"
             />
@@ -549,6 +692,8 @@ export function PineEditor({
                 <div className="text-ink-faint">
                   Script compiled. Unsupported visual constructs are listed
                   explicitly below and are never replaced with a fake series.
+                  This editor runs a documented subset of Pine v5 (bounded multi-timeframe, no maps):
+                  it checks as you type, and runs only when you press Compile or Add to chart.
                 </div>
               )}
               {(result?.meta.warnings ?? []).map((warning) => (
