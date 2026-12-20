@@ -944,6 +944,8 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
           )}
           {/* R22-06: how much of the space this search covers — the actual count against the possible and the ceiling. */}
           <span data-optimize-search-size className="text-xs text-ink-faint">
+            {/* Planned, as recorded; what actually finished is the count beside it (review LOW: a cancelled search). */}
+            {run.status === "done" ? "" : "planned: "}
             {run.sampled
               ? `${run.total.toLocaleString("en-US")} of ${run.gridSize.toLocaleString("en-US")} combinations, chosen at random${run.seed !== null ? ` (seed ${run.seed})` : ""}; limit ${run.budget.toLocaleString("en-US")}`
               : `all ${run.gridSize.toLocaleString("en-US")} combination${run.gridSize === 1 ? "" : "s"}; limit ${run.budget.toLocaleString("en-US")}`}
@@ -1044,7 +1046,8 @@ function SearchResult({ detail, strategyName, onCancel, onReplay, busy, currentP
           {/* R22-06: the selected setting's stored run, in the shared report (its validation window is this holdout). */}
           {/* accent-is-meaning: a link to that run's report, not a selection state */}
           {holdout.backtestId && <>{" · "}<Link className="text-accent underline-offset-2 hover:underline" data-optimize-holdout-open
-            href={`/research/${holdout.backtestId}`}>Open its report</Link></>}
+            href={`/research/${holdout.backtestId}`}
+            title="Rank 1's whole-window run; this final check is its validation window">Open its full run</Link></>}
         </p>}
         {dataset?.warning && <Notice tone="warn"><span data-optimize-dataset-warning>{dataset.warning}</span></Notice>}
         {engine?.warning && <Notice tone="warn">{engine.warning}</Notice>}

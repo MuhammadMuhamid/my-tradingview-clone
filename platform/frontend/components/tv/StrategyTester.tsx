@@ -79,7 +79,8 @@ export function StrategyTester({
   onJumpTo?: (timeMs: number) => void;
 }) {
   const [tab, setTab] = useState<"overview" | "analysis" | "trades">("overview");
-  const [exportNote, setExportNote] = useState<string | null>(null);
+  /** The last export's acknowledgement, for the run it was made from only (review LOW). */
+  const [exportNote, setExportNote] = useState<{ runId: string; text: string } | null>(null);
   const [start, setStart] = useState(DEFAULT_START);
   const [end, setEnd] = useState(isoDaysAgo(0));
   const [run, setRun] = useState<Backtest | null>(null);
@@ -171,7 +172,7 @@ export function StrategyTester({
   /** Show a server run: its dates, and once finished its trades on the chart. */
   const show = async (found: Backtest, token: number) => {
     // Never pair this run's figures with the previous run's rows (review LOW-1).
-    if (found.id !== run?.id) { setTrades([]); setExportNote(null); }
+    if (found.id !== run?.id) setTrades([]);
     setRun(found);
     setStart(found.startTime.slice(0, 10));
     setEnd(found.endTime.slice(0, 10));
@@ -520,10 +521,10 @@ export function StrategyTester({
             {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
             {run && trades.length > 0 && (
               <div className="flex items-center justify-end gap-2 px-3 pt-1.5">
-                {exportNote && <span role="status" className="text-xs text-ink-faint">{exportNote}</span>}
+                {exportNote?.runId === run.id && <span role="status" className="text-xs text-ink-faint">{exportNote.text}</span>}
                 <button type="button" title="Download every trade as a CSV file"
-                  onClick={() => setExportNote(downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
-                    ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file.")}
+                  onClick={() => setExportNote({ runId: run.id, text: downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
+                    ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file." })}
                   className="tvc-control flex h-7 items-center rounded px-2 text-xs text-ink-muted hover:text-ink">
                   Export trades (CSV)
                 </button>
