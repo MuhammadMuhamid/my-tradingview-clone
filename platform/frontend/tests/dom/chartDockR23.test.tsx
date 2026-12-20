@@ -1,0 +1,127 @@
+/*
+ * R23 D6 / V4 — the chart workspace dock, on the rendered workstation.
+ *
+ *  - Discoverable: a collapsed panel is one compact dock row naming its views,
+ *    so the tester and editor are reachable without the ⇧⌥P chord or the
+ *    account menu. Opening a view from it opens THAT view.
+ *  - Collapse / expand / maximize / resize keep bounds and restore.
+ *  - Unsaved work: the Pine editor stays mounted while another view is shown
+ *    or the dock is collapsed, its tab is marked, and opening another script
+ *    over unsaved work asks first. Nothing runs or is saved on its own.
+ */
+import { after, beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { fireEvent, screen, within } from "@testing-library/react";
+import { closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
+import { mountChart } from "./harness/chart";
+
+const OTHER = "77777777-7777-4777-8777-777777777777";
+const OTHER_SOURCE = '//@version=5\nindicator("Other")\nplot(open)';
+
+beforeEach(() => {
+  resetBrowser();
+  server.setDefaultCandles(compactSeries(600));
+  server.routes.set("GET /api/pine", () => [{ id: OTHER, name: "Other", source: OTHER_SOURCE, kind: "indicator", owned: true,
+    createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", revision: "1" }]);
+  server.routes.set(`GET /api/pine/${OTHER}`, () => ({ id: OTHER, name: "Other", source: OTHER_SOURCE, kind: "indicator",
+    owned: true, createdAt: "2026-12-01T00:00:00.000Z", updatedAt: "2026-12-01T00:00:00.000Z", revision: "1" }));
+});
+after(closeBrowser);
+
+const dock = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="toolbar"][aria-label="Chart workspace dock"]');
+const strip = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="tablist"][aria-label="Bottom workstation"]');
+const selectedTab = (): string => (strip()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").trim();
+const source = (): HTMLTextAreaElement => screen.getByRole("textbox", { name: /^Script source/ }) as HTMLTextAreaElement;
+/** Pine requests that EXECUTE or WRITE (not the as-you-type compile or reads). */
+const pineActions = () => server.calls.filter((c) => c.path.startsWith("/api/pine") && c.method !== "GET"
+  && !c.path.startsWith("/api/pine/compile"));
+
+test("a collapsed panel is a compact dock that names its views, and each opens that view", async () => {
+  await mountChart();
+  await settle();
+  const bar = dock();
+  assert.ok(bar, "the collapsed workstation leaves no way to find the tester without a chord");
+  const labels = within(bar).getAllByRole("button").map((b) => b.textContent?.trim()).filter(Boolean);
+  assert.deepEqual(labels, ["Positions & Orders", "Strategy Tester", "Pine Editor"]);
+  assert.equal(strip(), null, "collapsed: no tab strip and no view body");
+
+  fireEvent.click(within(bar).getByRole("button", { name: "Open Strategy Tester" }));
+  await settle();
+  assert.equal(selectedTab(), "Strategy Tester", "the dock button opens the view it names");
+  assert.equal(dock(), null);
+
+  fireEvent.click(screen.getByRole("button", { name: "Minimize panel" }));
+  await settle();
+  assert.ok(dock(), "minimizing returns to the dock row, not to nothing");
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Expand panel" }));
+  await settle();
+  assert.equal(selectedTab(), "Strategy Tester", "expanding restores the view that was open");
+});
+
+test("maximize restores the previous height; the resize handle keeps its bounds from the keyboard", async () => {
+  await mountChart();
+  await settle();
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Open Strategy Tester" }));
+  await settle();
+  const handle = screen.getByRole("separator", { name: "Resize the bottom panel" });
+  const before = Number(handle.getAttribute("aria-valuenow"));
+  fireEvent.click(screen.getByRole("button", { name: "Maximize panel" }));
+  await settle();
+  assert.ok(Number(handle.getAttribute("aria-valuenow")) > before, "maximize grows the panel");
+  fireEvent.click(screen.getByRole("button", { name: "Restore panel" }));
+  await settle();
+  assert.equal(Number(handle.getAttribute("aria-valuenow")), before, "restore returns to the height it had");
+  for (let i = 0; i < 40; i++) fireEvent.keyDown(handle, { key: "ArrowDown", shiftKey: true });
+  await settle();
+  assert.equal(Number(handle.getAttribute("aria-valuenow")), Number(handle.getAttribute("aria-valuemin")),
+    "the panel never shrinks below its minimum");
+});
+
+test("unsaved editor work survives switching views and collapsing, is marked, and is not run or saved on its own", async () => {
+  await mountChart();
+  await settle();
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Open Pine Editor" }));
+  await settle(4);
+  const edited = `${source().value}\n// my unsaved note`;
+  fireEvent.change(source(), { target: { value: edited } });
+  await settle(4);
+  assert.ok(document.querySelector("[data-pine-unsaved]"), "the editor says its work is unsaved");
+
+  fireEvent.click(screen.getByRole("tab", { name: /Strategy Tester/ }));
+  await settle(3);
+  assert.equal(selectedTab(), "Strategy Tester");
+  assert.ok(strip()!.querySelector('[role="tab"] span[title="Unsaved changes"]'), "the editor's tab is marked while away from it");
+
+  fireEvent.click(screen.getByRole("button", { name: "Minimize panel" }));
+  await settle();
+  assert.ok(within(dock()!).getByRole("button", { name: "Open Pine Editor (unsaved changes)" }), "the dock says so too");
+  fireEvent.click(within(dock()!).getByRole("button", { name: /Open Pine Editor/ }));
+  await settle(3);
+  assert.equal(source().value, edited, "the unsaved source is still in the editor");
+  assert.deepEqual(pineActions().map((c) => `${c.method} ${c.path}`), [], "nothing was run or saved by switching views");
+});
+
+test("opening another script over unsaved work asks first; declining keeps the work", async () => {
+  await mountChart();
+  await settle();
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Open Pine Editor" }));
+  await settle(4);
+  const edited = `${source().value}\n// keep me`;
+  fireEvent.change(source(), { target: { value: edited } });
+  await settle(3);
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Saved Pine script" }), { target: { value: OTHER } });
+  await settle(3);
+  const dialog = screen.getByRole("dialog");
+  assert.match(dialog.textContent ?? "", /Discard unsaved changes/);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await settle(3);
+  assert.equal(source().value, edited, "declining keeps the unsaved source");
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Saved Pine script" }), { target: { value: OTHER } });
+  await settle(3);
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+  await settle(4);
+  assert.equal(source().value, OTHER_SOURCE, "confirming opens the other script");
+  assert.equal(document.querySelector("[data-pine-unsaved]"), null, "an opened script is not unsaved");
+});

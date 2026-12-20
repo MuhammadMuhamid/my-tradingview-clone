@@ -757,3 +757,147 @@ export function breakevensAmongLosses(m: BacktestMetrics, stats: TradeStats): nu
   const storedAsWins = Math.max(0, f.wins - stats.wins);
   return Math.max(0, Math.min(f.losses, stats.breakevens - storedAsWins));
 }
+
+// ── R23 D6: growth & decline, exposure, excursions ──────────────────────────
+
+/** One stretch when marked equity closed below its previous high. */
+export interface DeclinePeriod {
+  /** The high it fell from (the last point at that high). */
+  peakTime: number;
+  /** The deepest point, on the headline's basis (the curve's drawdown at each bar's low). */
+  troughTime: number;
+  depthPct: number;
+  /** The first point back at or above the high; null when the run ended below it. */
+  recoveredTime: number | null;
+}
+
+export interface DeclineSummary {
+  /** Deepest first. */
+  periods: DeclinePeriod[];
+  /** Share of the curve's span spent closed below a previous high, %. */
+  belowHighPct: number;
+  endsInDecline: boolean;
+  /** Points on the stored curve (an older run stored a sample, not every bar). */
+  points: number;
+}
+
+/**
+ * Growth and decline periods of the STORED curve: a decline starts at the
+ * first point that closes below the running high and ends at the first point
+ * back at or above it. Its depth is the deepest stored drawdown inside it (the
+ * marked basis the headline uses). Null without at least two points.
+ */
+export function declinePeriods(curve: readonly EquityPoint[] | null): DeclineSummary | null {
+  if (!curve || curve.length < 2) return null;
+  const periods: DeclinePeriod[] = [];
+  let peak = curve[0]!.equity;
+  let peakTime = curve[0]!.t;
+  let open: (DeclinePeriod & { startTime: number }) | null = null;
+  let below = 0;
+  for (let i = 0; i < curve.length; i++) {
+    const p = curve[i]!;
+    const eps = Math.abs(peak) * 1e-9;
+    if (p.equity < peak - eps) {
+      const dd = finite(p.drawdownPct) ? Math.abs(p.drawdownPct) : peak > 0 ? ((peak - p.equity) / peak) * 100 : 0;
+      if (!open) open = { peakTime, troughTime: p.t, depthPct: dd, recoveredTime: null, startTime: p.t };
+      else if (dd > open.depthPct) { open.depthPct = dd; open.troughTime = p.t; }
+      continue;
+    }
+    if (open) {
+      below += p.t - open.startTime;
+      const { startTime: _s, ...done } = open;
+      periods.push({ ...done, recoveredTime: p.t });
+      open = null;
+    }
+    peak = p.equity;
+    peakTime = p.t;
+  }
+  const last = curve[curve.length - 1]!.t;
+  if (open) {
+    below += last - open.startTime;
+    const { startTime: _s, ...done } = open;
+    periods.push(done);
+  }
+  const span = last - curve[0]!.t;
+  return {
+    periods: periods.sort((a, b) => b.depthPct - a.depthPct),
+    belowHighPct: span > 0 ? (below / span) * 100 : 0,
+    endsInDecline: open !== null,
+    points: curve.length,
+  };
+}
+
+export interface Exposure {
+  /** Share of the window with a position held (union of entry → exit, open trades to the end), %. */
+  timeInMarketPct: number;
+  /** Entry notional over the marked equity just before it, %, across closed entries; null without a curve. */
+  avgCommittedPct: number | null;
+  maxCommittedPct: number | null;
+}
+
+/**
+ * How much of the time and of the capital the strategy used. Cash only: the
+ * engine has no margin or leverage, so this is never a margin figure.
+ */
+export function exposure(
+  trades: readonly Trade[], entries: readonly ReportEntry[], curve: readonly EquityPoint[] | null, startMs: number, endMs: number,
+): Exposure | null {
+  const span = endMs - startMs;
+  if (trades.length === 0 || !(span > 0)) return null;
+  const spans = trades
+    .map((t) => [Math.max(startMs, t.entryTime), Math.min(endMs, t.exitTime ?? endMs)] as const)
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  let held = 0;
+  let from = -Infinity;
+  let to = -Infinity;
+  for (const [a, b] of spans) {
+    if (a > to) { if (to > from) held += to - from; from = a; to = b; } else to = Math.max(to, b);
+  }
+  if (to > from) held += to - from;
+  const shares: number[] = [];
+  if (curve && curve.length > 0) {
+    for (const e of entries) {
+      let at: EquityPoint | null = null;
+      for (const p of curve) { if (p.t <= e.entryTime) at = p; else break; }
+      if (at && at.equity > 0) shares.push((e.notional / at.equity) * 100);
+    }
+  }
+  return {
+    timeInMarketPct: (held / span) * 100,
+    avgCommittedPct: shares.length ? shares.reduce((a, b) => a + b, 0) / shares.length : null,
+    maxCommittedPct: shares.length ? Math.max(...shares) : null,
+  };
+}
+
+export interface ExcursionRow { entryTime: number; returnPct: number; runUpPct: number; adversePct: number; outcome: Outcome }
+export interface ExcursionSummary {
+  rows: ExcursionRow[];
+  /** Mean bar-based run-up of the winners, %; null without a winner. */
+  avgWinRunUpPct: number | null;
+  /** Mean bar-based adverse move of the losers, %; null without a loser. */
+  avgLossAdversePct: number | null;
+  /** How much of their run-up the winners kept: mean of net return ÷ run-up, %. */
+  winCapturePct: number | null;
+}
+
+
+/**
+ * The engine's bar-based excursions per entry, beside its net return. Null
+ * when no entry recorded them (older runs); the order of high and low inside a
+ * bar is not known, which the report says.
+ */
+export function excursionSummary(entries: readonly ReportEntry[]): ExcursionSummary | null {
+  const rows: ExcursionRow[] = entries
+    .filter((e) => e.runUpPct !== null && e.adversePct !== null && e.returnPct !== null)
+    .map((e) => ({ entryTime: e.entryTime, returnPct: e.returnPct!, runUpPct: e.runUpPct!, adversePct: Math.abs(e.adversePct!), outcome: e.outcome }));
+  if (rows.length === 0) return null;
+  const wins = rows.filter((r) => r.outcome === "win");
+  const losses = rows.filter((r) => r.outcome === "loss");
+  return {
+    rows,
+    avgWinRunUpPct: mean(wins.map((r) => r.runUpPct)),
+    avgLossAdversePct: mean(losses.map((r) => r.adversePct)),
+    winCapturePct: mean(wins.filter((r) => r.runUpPct > 0).map((r) => (r.returnPct / r.runUpPct) * 100)),
+  };
+}

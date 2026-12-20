@@ -1,16 +1,35 @@
 "use client";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   createChart, IChartApi, ISeriesApi, UTCTimestamp, LineStyle, LineType, type SeriesMarker, type Time,
 } from "lightweight-charts";
 import {
-  baseChartOptions, chartInkMuted, chartNegative, chartSurface, mixToward, subscribeChartTheme,
+  baseChartOptions, chartAccent, chartInkMuted, chartNegative, chartSurface, mixToward, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import { equityWindowMarks } from "@/lib/backtestFigures";
 import { downsampleExtrema, type SeriesPoint } from "@/lib/strategyReport";
+import { fmtNum } from "@/lib/format";
 import type { EquityPoint, SegmentWindow } from "@/lib/types";
 
 export type EquityView = "equity" | "realized" | "drawdown";
+/** R23 D6: money in the run's currency, or % of the initial capital. Drawdown is always %. */
+export type CurveUnit = "money" | "pct";
+
+/**
+ * R23 D6: one value of the shown series in the chosen unit. Equity and buy &
+ * hold read as a return on the initial capital; realized P&L as a share of
+ * it; drawdown is already a % of the running peak.
+ */
+export function curveValue(view: EquityView, unit: CurveUnit, raw: number, initialCapital: number): number {
+  if (unit === "money" || view === "drawdown" || !(initialCapital > 0)) return raw;
+  return view === "realized" ? (raw / initialCapital) * 100 : (raw / initialCapital - 1) * 100;
+}
+
+/** The crosshair's moment, said in UTC: a date for daily bars, the minute otherwise. */
+function readoutTime(ms: number, intraday: boolean): string {
+  const iso = new Date(ms).toISOString();
+  return intraday ? `${iso.slice(0, 16).replace("T", " ")} UTC` : iso.slice(0, 10);
+}
 
 /**
  * Equity over time (single series → no legend needed; the title names it).
@@ -45,8 +64,12 @@ export type EquityView = "equity" | "realized" | "drawdown";
  */
 export function EquityCurve({
   points, initialCapital, split = null, view = "equity", className = "h-[260px]",
-  realized = null, benchmark = null,
+  realized = null, benchmark = null, unit = "money", currency = null,
 }: {
+  /** R23 D6: money or % of the initial capital (equity, realized, buy & hold). */
+  unit?: CurveUnit;
+  /** The run's currency, for the crosshair readout. */
+  currency?: string | null;
   points: EquityPoint[];
   initialCapital: number;
   /** Cumulative realized P&L, a step per exit (`realizedSeries`). */
@@ -72,6 +95,12 @@ export function EquityCurve({
    * §2), so a theme change has to re-run the data pass, not just the options.
    */
   const repaint = useRef<() => void>(() => {});
+  /** The series on screen and how its value is said, for the crosshair readout. */
+  const shownRef = useRef<ISeriesApi<"Area"> | ISeriesApi<"Line"> | null>(null);
+  const readoutRef = useRef<HTMLSpanElement>(null);
+  const readoutLabel = useRef<(ms: number, value: number) => string>(() => "");
+  /** A run on bars shorter than a day says the minute; a daily run, the date. */
+  const intraday = useMemo(() => points.some((p, i) => i > 0 && p.t - points[i - 1]!.t < 86_400_000), [points]);
 
   useEffect(() => {
     if (!ref.current) return;
@@ -82,25 +111,37 @@ export function EquityCurve({
       priceScaleId: "windows", lastValueVisible: false, priceLineVisible: false,
     });
     chart.priceScale("windows").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
-    areaRef.current = chart.addAreaSeries({
-      lineColor: "#4f8cff", topColor: "rgba(79,140,255,0.25)", bottomColor: "rgba(79,140,255,0.02)",
-      lineWidth: 2,
-    });
+    // R23: the action accent from the shared tokens, not a literal (repainted on a theme flip below).
+    areaRef.current = chart.addAreaSeries({ lineWidth: 2 });
     baseRef.current = chart.addLineSeries({
-      color: "#8c8c8c", lineWidth: 1, lineStyle: LineStyle.Dashed, crosshairMarkerVisible: false,
+      lineWidth: 1, lineStyle: LineStyle.Dashed, crosshairMarkerVisible: false,
+      priceLineVisible: false, lastValueVisible: false,
     });
     ddRef.current = chart.addAreaSeries({
       lineWidth: 2, visible: false,
       priceFormat: { type: "custom", formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
     });
     realizedRef.current = chart.addLineSeries({
-      lineWidth: 2, visible: false, lineType: LineType.WithSteps, color: "#4f8cff",
+      lineWidth: 2, visible: false, lineType: LineType.WithSteps,
     });
     benchRef.current = chart.addLineSeries({
       lineWidth: 1, visible: false, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false,
       title: "Buy & hold",
     });
     chartRef.current = chart;
+    /*
+     * R23 D6: the crosshair says the shown series' value and its moment
+     * (UTC), in the chosen unit — the axis label alone gave a price-like
+     * number with no date.
+     */
+    chart.subscribeCrosshairMove((param) => {
+      const out = readoutRef.current;
+      if (!out) return;
+      const series = shownRef.current;
+      const datum = series && param.time !== undefined ? param.seriesData.get(series) as { value?: number } | undefined : undefined;
+      if (!datum || typeof datum.value !== "number" || param.time === undefined) { out.textContent = ""; return; }
+      out.textContent = readoutLabel.current(Number(param.time) * 1000, datum.value);
+    });
     const onTheme = (): void => repaint.current();
     window.addEventListener("trading-scene-theme", onTheme);
     return () => {
@@ -122,10 +163,21 @@ export function EquityCurve({
       const bench = benchRef.current;
       if (!chart || !area || !base || !band || !dd || !real || !bench || points.length === 0) return;
       const time = (t: number): UTCTimestamp => (t / 1000) as UTCTimestamp;
-      area.setData(points.map((p) => ({ time: time(p.t), value: p.equity })));
+      const pct = unit === "pct" && initialCapital > 0;
+      const v = (which: EquityView, raw: number): number => curveValue(which, unit, raw, initialCapital);
+      const accent = chartAccent();
+      area.applyOptions({
+        lineColor: accent, topColor: mixToward(accent, chartSurface(), 0.25), bottomColor: mixToward(accent, chartSurface(), 0.02),
+      });
+      real.applyOptions({ color: accent });
+      base.applyOptions({ color: chartInkMuted() });
+      const percent = { type: "custom" as const, formatter: (x: number) => `${x.toFixed(2)}%`, minMove: 0.01 };
+      const money = { type: "price" as const, precision: 2, minMove: 0.01 };
+      for (const s of [area, base, real, bench]) s.applyOptions({ priceFormat: pct ? percent : money });
+      area.setData(points.map((p) => ({ time: time(p.t), value: v("equity", p.equity) })));
       base.setData([
-        { time: time(points[0].t), value: initialCapital },
-        { time: time(points[points.length - 1].t), value: initialCapital },
+        { time: time(points[0].t), value: v("equity", initialCapital) },
+        { time: time(points[points.length - 1].t), value: v("equity", initialCapital) },
       ]);
       const down = chartNegative();
       dd.applyOptions({
@@ -133,9 +185,9 @@ export function EquityCurve({
       });
       dd.setData(points.map((p) => ({ time: time(p.t), value: -Math.abs(p.drawdownPct) })));
       const muted0 = chartInkMuted();
-      real.setData(downsampleExtrema(realized ?? []).map((p) => ({ time: time(p.t), value: p.value })));
+      real.setData(downsampleExtrema(realized ?? []).map((p) => ({ time: time(p.t), value: v("realized", p.value) })));
       bench.applyOptions({ color: muted0 });
-      bench.setData(downsampleExtrema(benchmark ?? []).map((p) => ({ time: time(p.t), value: p.value })));
+      bench.setData(downsampleExtrema(benchmark ?? []).map((p) => ({ time: time(p.t), value: v("equity", p.value) })));
 
       const marks = equityWindowMarks(points, split);
       const muted = chartInkMuted();
@@ -154,6 +206,11 @@ export function EquityCurve({
         markers.push({ time: time(marks.validationStart), position: "aboveBar", shape: "arrowDown", color: muted, text: "Validation" });
       }
       const shown = view === "equity" ? area : view === "drawdown" ? dd : real;
+      shownRef.current = shown;
+      const name = view === "equity" ? "Equity" : view === "drawdown" ? "Drawdown" : "Realized P&L";
+      readoutLabel.current = (ms, value) => `${readoutTime(ms, intraday)} · ${name} ${
+        view === "drawdown" || pct ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}`;
+      if (readoutRef.current) readoutRef.current.textContent = "";
       for (const s of [area, dd, real]) s.setMarkers(s === shown ? markers : []);
 
       area.applyOptions({ visible: view === "equity" });
@@ -165,11 +222,15 @@ export function EquityCurve({
     };
     repaint.current = paint;
     paint();
-  }, [points, initialCapital, split, view, realized, benchmark]);
+  }, [points, initialCapital, split, view, realized, benchmark, unit, currency, intraday]);
 
   return (
-    <div ref={ref} className={`${className} w-full`}
-      data-view={view} data-validation-shaded={split ? "true" : "false"}
-      data-benchmark={benchmark && benchmark.length > 0 ? "shown" : undefined} />
+    <div className={`relative ${className} w-full`}>
+      <div ref={ref} className="h-full w-full"
+        data-view={view} data-unit={unit} data-validation-shaded={split ? "true" : "false"}
+        data-benchmark={benchmark && benchmark.length > 0 ? "shown" : undefined} />
+      <span ref={readoutRef} aria-live="off" data-curve-readout=""
+        className="pointer-events-none absolute left-2 top-1 z-10 rounded bg-surface/80 px-1 text-xs tabular text-ink empty:hidden" />
+    </div>
   );
 }

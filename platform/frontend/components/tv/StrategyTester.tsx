@@ -6,16 +6,14 @@ import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { TradeList } from "@/components/TradeList";
-import { Metrics } from "@/components/Metrics";
-import { breakevensAmongLosses } from "@/lib/strategyReport";
 import {
-  AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, RunAssumptions, useReportModel,
+  AllMetrics, ReportAnalysis, ReportCurves, RunReportHead, useReportModel,
 } from "@/components/report/StrategyReport";
 import { Separator, StatusBadge } from "@/components/ui";
 import { api, researchApi } from "@/lib/api";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
-import { fmtNum, fmtPct, fmtPrice, fmtUtcStamp, signClass } from "@/lib/format";
+import { fmtUtcStamp } from "@/lib/format";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
@@ -340,8 +338,17 @@ export function StrategyTester({
   /* FC2-M3: `.ts-date` is the design-system date field; see app/globals.css. */
   const inputBox = "ts-date shrink-0";
 
+  /*
+   * R23 D6: with a height from the dock, the tester fills it — the header,
+   * then a body that scrolls — and a finished run's curve takes the first
+   * screen's remaining height (the plot resizes with the dock). The empty
+   * placeholder still follows its content, so a never-run tester does not
+   * hold the dock's full height for one sentence.
+   */
+  const fills = Boolean(height) && !(tab === "overview" && !m);
   return (
-    <div className="shrink-0 bg-surface">
+    <div className={`bg-surface ${fills ? "flex flex-col" : "shrink-0"}`} style={fills ? { height } : undefined}
+      data-strategy-tester="">
       {/* header bar */}
       {/*
         No collapse control here. The panel this renders inside already has
@@ -460,48 +467,36 @@ export function StrategyTester({
         that had never run one gave a third of the screen to an empty box
         while the candles above it were squeezed into what was left.
       */}
-      <div className={`overflow-y-auto ${tab === "overview" && !m ? "py-6" : height ? "" : "h-[220px] sm:h-[280px]"}`}
-        style={height && !(tab === "overview" && !m) ? { height: Math.max(140, height - 44) } : undefined}>
+      <div className={`overflow-y-auto ${tab === "overview" && !m ? "py-6" : fills ? "min-h-0 flex-1" : "h-[220px] sm:h-[280px]"}`}>
           {tab === "overview" ? (
             m && run ? (
-              <div className="flex flex-col gap-2 px-4 py-3">
-                <RunAssumptions bt={run} strategies={strategies} />
-                {settingsDiffer && (
-                  <p className="text-xs text-warn" data-settings-differ>
-                    Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
-                  </p>
-                )}
-                <Metrics m={m} initialCapital={run.initialCapital} compact
-                  currency={model?.currency ?? null} drawdown={model?.marked ?? null}
-                  openUnrealized={model?.openAtEnd?.unrealized ?? null}
-                  breakevens={trades.length > 0 && model ? breakevensAmongLosses(m, model.stats) : null} />
-                {model && <ReconcileNotice checks={model.checks} />}
-                {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
-                {series && (
-                  <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
-                    title={series.differs ?? undefined}>
-                    Prices: <span className="text-ink">{series.value}</span>, regular session
-                    {series.differs && <span className="text-warn"> · {series.differs}</span>}
-                  </p>
-                )}
-                {m.openTrade && (
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs">
-                    <span className="rounded bg-warn/20 px-1.5 py-0.5 font-semibold text-warn">OPEN TRADE</span>
-                    <span className="text-ink-muted">Entry <span className="text-ink">{fmtPrice(m.openTrade.entryPrice)}</span></span>
-                    <span className="text-ink-muted">Last <span className="text-ink">{fmtPrice(m.openTrade.lastPrice)}</span></span>
-                    <span className="text-ink-muted">SL <span className="text-down">{m.openTrade.stop === null ? "—" : fmtPrice(m.openTrade.stop)}</span></span>
-                    <span className="text-ink-muted">TP <span className="text-up">{m.openTrade.target === null ? "—" : fmtPrice(m.openTrade.target)}</span></span>
-                    <span className="text-ink-muted">Unrealized{" "}
-                      <span className={signClass(m.openTrade.unrealizedPnlPct)}>
-                        {fmtPct(m.openTrade.unrealizedPnlPct)} ({fmtNum(m.openTrade.unrealizedPnl)}{model?.currency ? ` ${model.currency}` : ""})
-                      </span>
-                    </span>
-                    <span className="text-ink-faint">{fmtNum(m.openTrade.barsHeld, 0)} bars held</span>
-                  </div>
-                )}
+              <div className="flex min-h-full flex-col gap-2 px-4 py-2" data-tester-report="">
+                <RunReportHead bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model} compact>
+                  {settingsDiffer && (
+                    <p className="text-xs text-warn" data-settings-differ>
+                      Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
+                    </p>
+                  )}
+                  {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
+                  {series && (
+                    <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
+                      title={series.differs ?? undefined}>
+                      Prices: <span className="text-ink">{series.value}</span>, regular session
+                      {series.differs && <span className="text-warn"> · {series.differs}</span>}
+                    </p>
+                  )}
+                </RunReportHead>
+                {/*
+                  R23 D6: the curve dominates the first screen — it takes the
+                  height the head leaves (never under 180px) and resizes with
+                  the dock; All metrics follows below the fold.
+                */}
                 {model && (
-                  <ReportCurves key={`curves-${run.id}`} bt={run} model={model} loadCandles={loadRunCandles}
-                    className={height && height > 520 ? "h-[300px]" : "h-[180px]"} />
+                  <div className="relative min-h-[180px] flex-1">
+                    <div className="absolute inset-0">
+                      <ReportCurves key={`curves-${run.id}`} bt={run} model={model} loadCandles={loadRunCandles} fill />
+                    </div>
+                  </div>
                 )}
                 {model && <AllMetrics key={`metrics-${run.id}`} bt={{ ...run, metrics: m }} model={model} />}
               </div>

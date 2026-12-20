@@ -8,8 +8,7 @@ import {
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
-import { breakevensAmongLosses } from "@/lib/strategyReport";
-import { AllMetrics, ReconcileNotice, ReportAnalysis, ReportCurves, RunAssumptions, useReportModel } from "@/components/report/StrategyReport";
+import { AllMetrics, ReportAnalysis, ReportCurves, RunReportHead, useReportModel } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
@@ -17,7 +16,7 @@ import { api } from "@/lib/api";
 import { olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
-import { fmtDate, fmtPrice, UTC_DATE_NOTE } from "@/lib/format";
+import { fmtDate, UTC_DATE_NOTE } from "@/lib/format";
 import { CancelRunButton, jobEnding, jobStatusLabel, waitingNote } from "@/components/research/jobState";
 import type { JobFields } from "@/lib/api";
 
@@ -169,6 +168,30 @@ function BacktestDetailView() {
   const olderEngine = olderEngineNotice(bt);
   const refused = refusedSettingsNotice(bt);
 
+  const curveCard = (
+    <Card>
+      <div className="p-2">
+        {model ? (
+          <ReportCurves key={bt.id} bt={bt} model={model}
+            split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null}
+            loadCandles={() => Promise.resolve(candles)} className="h-[320px]"
+            title={(view) => (
+              <h2 className="px-2 text-sm font-semibold text-ink">
+                {view === "equity" ? "Equity curve" : view === "realized" ? "Realized P&L" : "Drawdown"}
+              </h2>
+            )} />
+        ) : <div className="py-10 text-center text-ink-faint">No equity data</div>}
+        {bt.stressRunId === null && bt.segments?.available && bt.equityCurve && bt.equityCurve.length > 0 && (
+          <p className="px-1 pt-1 text-xs text-ink-faint">
+            The shaded band is the validation window ({Math.round(bt.segments.holdoutFraction * 100)}% of the
+            range); the markers show where the out-of-sample and validation windows begin. The curve runs
+            through both — it is one simulation.
+          </p>
+        )}
+      </div>
+    </Card>
+  );
+
   return (
     <PageShell>
       <PageHeader
@@ -244,59 +267,21 @@ function BacktestDetailView() {
             </>
           ) : (
             <>
-              {/* R22-06: what was tested, with what, read before the figures (the full record is under Run settings). */}
-              <RunAssumptions bt={bt} strategies={strategies} />
-              {bt.metrics && <Metrics m={bt.metrics} initialCapital={bt.initialCapital}
-                currency={model?.currency ?? null} drawdown={model?.marked ?? null}
-                openUnrealized={model?.openAtEnd?.unrealized ?? null}
-                breakevens={trades.length > 0 && model ? breakevensAmongLosses(bt.metrics, model.stats) : null} />}
+              {/*
+                R23 D6: the same head the chart's dock shows (what ran, the
+                key-performance strip, any reconcile notice, an open position),
+                then the curve, which leads the page's figures.
+              */}
+              {bt.metrics && <RunReportHead bt={{ ...bt, metrics: bt.metrics }} trades={trades} strategies={strategies} model={model} />}
+              {curveCard}
               {/* R20-03A: every recorded and derived figure, one disclosure away; a mismatch is said. */}
               {bt.metrics && model && <AllMetrics key={bt.id} bt={{ ...bt, metrics: bt.metrics }} model={model} />}
-              {model && <ReconcileNotice checks={model.checks} />}
-
               <RunWindows segments={bt.segments} execution={bt.executionTruth}
                 initialCapital={bt.initialCapital} stressRunId={bt.stressRunId} />
             </>
           )}
 
-          <RunSettings bt={bt} strategies={strategies} onRerun={rerun} />
-
-          {ot && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs sm:text-sm">
-              <span className="rounded bg-warn/20 px-1.5 py-0.5 text-xs font-semibold text-warn">OPEN TRADE</span>
-              <span className="text-ink-muted">Entry <span className="text-ink">{fmtPrice(ot.entryPrice)}</span></span>
-              <span className="text-ink-muted">Last <span className="text-ink">{fmtPrice(ot.lastPrice)}</span></span>
-              <span className="text-ink-muted">SL <span className="text-down">{ot.stop === null ? "—" : fmtPrice(ot.stop)}</span></span>
-              <span className="text-ink-muted">TP <span className="text-up">{ot.target === null ? "—" : fmtPrice(ot.target)}</span></span>
-              <span className="text-ink-muted">Unrealized{" "}
-                <span className={ot.unrealizedPnlPct >= 0 ? "text-up" : "text-down"}>
-                  {ot.unrealizedPnlPct >= 0 ? "+" : ""}{ot.unrealizedPnlPct.toFixed(2)}%
-                </span>
-              </span>
-            </div>
-          )}
-
-          <Card>
-            <div className="p-2">
-              {model ? (
-                <ReportCurves key={bt.id} bt={bt} model={model}
-                  split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null}
-                  loadCandles={() => Promise.resolve(candles)}
-                  title={(view) => (
-                    <h2 className="px-2 text-sm font-semibold text-ink">
-                      {view === "equity" ? "Equity curve" : view === "realized" ? "Realized P&L" : "Drawdown"}
-                    </h2>
-                  )} />
-              ) : <div className="py-10 text-center text-ink-faint">No equity data</div>}
-              {bt.stressRunId === null && bt.segments?.available && bt.equityCurve && bt.equityCurve.length > 0 && (
-                <p className="px-1 pt-1 text-xs text-ink-faint">
-                  The shaded band is the validation window ({Math.round(bt.segments.holdoutFraction * 100)}% of the
-                  range); the markers show where the out-of-sample and validation windows begin. The curve runs
-                  through both — it is one simulation.
-                </p>
-              )}
-            </div>
-          </Card>
+          {refused && curveCard}
 
           {model && !refused && (
             <Card>
@@ -362,6 +347,9 @@ function BacktestDetailView() {
                 onJump={(t) => { setTab("chart"); setPendingJump(t.entryTime); }} />
             )}
           </Card>
+
+          {/* The full record of the run's settings, and Run again (a new run, never this one recomputed). */}
+          <RunSettings bt={bt} strategies={strategies} onRerun={rerun} />
         </>
       )}
     </PageShell>

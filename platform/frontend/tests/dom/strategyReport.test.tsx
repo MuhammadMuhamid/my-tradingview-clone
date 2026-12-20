@@ -186,7 +186,7 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
       height={480} onJumpTo={(t) => jumps.push(t)} />,
   );
   await settle(6);
-  assertPresent(screen.queryByText("Total P&L"), "the compact headline");
+  assertPresent(screen.queryByText("Net P&L"), "the compact headline");
   assertPresent(document.querySelector("[data-run-assumptions]"), "the run's own capital, sizing, fees and slippage");
   assertPresent(document.querySelector("[data-settings-differ]"), "rrRatio 3 on the chart, 2 on the run: said, not re-run");
   assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing was queued");

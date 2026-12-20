@@ -102,14 +102,15 @@ export function highlightLine(line: string): PineToken[] {
   return out;
 }
 
+/** R23 V4: theme roles from `app/globals.css` (`--ts-code-*`), readable in dark and light. */
 export const TOKEN_COLOR: Record<PineTokenClass, string> = {
-  comment: "#8c8c8c",
-  string: "#2ebd85",
-  number: "#f0b90b",
-  keyword: "#c792ea",
-  builtin: "#4f8cff",
-  func: "#22d3ee",
-  plain: "#dbdbdb",
+  comment: "var(--ts-code-comment)",
+  string: "var(--ts-code-string)",
+  number: "var(--ts-code-number)",
+  keyword: "var(--ts-code-keyword)",
+  builtin: "var(--ts-code-builtin)",
+  func: "var(--ts-code-func)",
+  plain: "var(--ts-code-plain)",
 };
 
 /** Starter script offered by the editor's "New" action. */

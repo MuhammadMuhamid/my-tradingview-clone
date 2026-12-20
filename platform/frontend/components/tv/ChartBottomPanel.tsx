@@ -181,6 +181,16 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
   const maximized = restoreHeight !== null;
   /** Once the user has picked a tab, no default moves it. */
   const userChoseTab = useRef(false);
+  /*
+   * R23 V4: the editor stays mounted once opened — hidden, not unmounted, when
+   * another tab is shown or the dock is collapsed — so an unsaved script, its
+   * undo history and the caret survive switching views. Hidden, it receives
+   * no keystrokes, so it does not compile on anything.
+   */
+  const [pineOpened, setPineOpened] = useState(false);
+  /** The editor holds changes that are not saved (marked on its tab and in the dock). */
+  const [pineDirty, setPineDirty] = useState(false);
+  useEffect(() => { if (!collapsed && shownTab(tab, props.canTrade) === "pine") setPineOpened(true); }, [collapsed, tab, props.canTrade]);
 
   /*
    * The default tab is decided once the first read has an answer. A failure
@@ -328,11 +338,68 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * Every hook above this line runs either way, `toggleSignal` included, so a
    * collapsed panel still hears the key that brings it back.
    */
-  if (collapsed) return null;
-
   const shown = shownTab(tab, props.canTrade);
+  const visibleTabs = TABS.filter(([id]) => shownTab(id, props.canTrade) === id);
+  const pineLive = pineOpened || (!collapsed && shown === "pine");
+  const pineBody = pineLive && (
+    // TVP8: the dragged height, not a literal 380. Hidden (not unmounted) while another view is shown.
+    <div style={{ height }} hidden={collapsed || shown !== "pine"} data-pine-body="">
+      <PineEditor
+        symbol={props.symbol}
+        chartAdjustment={props.chartAdjustment}
+        timeframe={props.interval}
+        startTime={props.startTime}
+        endTime={props.endTime}
+        appliedCount={props.indicatorCount}
+        openScript={props.openScript}
+        openParams={props.openParams}
+        openRun={props.openRun}
+        openRunWith={props.openRunWith}
+        onOpenScriptConsumed={props.onOpenScriptConsumed}
+        onApplyToChart={props.onApplyToChart}
+        editingApplied={props.editingApplied}
+        onDirtyChange={setPineDirty}
+      />
+    </div>
+  );
+
+  /*
+   * ── R23 D6: the dock bar ──────────────────────────────────────────────────
+   *
+   * FG-04 removed the collapsed tab strip because it doubled the chart's
+   * bottom chrome, which left the ⇧⌥P chord and the account menu as the only
+   * ways in. The owner's R23 brief asks for the opposite trade: a compact,
+   * discoverable dock a user finds without knowing a shortcut. So a collapsed
+   * panel is ONE 28px row — the three views as plain buttons (not tabs: no
+   * view is showing) and the chord in their tooltips — and nothing else.
+   */
+  const dockBar = collapsed && (
+        <div role="toolbar" aria-label="Chart workspace dock" className="flex h-7 items-center gap-0.5 px-2">
+          {visibleTabs.map(([id, label]) => (
+            <button key={id} type="button"
+              onClick={() => { userChoseTab.current = true; setTab(id); setCollapsed(false); remember(bottomKey(), "0"); }}
+              title={`Open ${label} (⇧⌥P toggles the panel)`}
+              aria-label={`Open ${label}${id === "pine" && pineDirty ? " (unsaved changes)" : ""}`}
+              className="tvc-control flex h-6 items-center gap-1 rounded px-2 text-xs text-ink-muted hover:text-ink">
+              {label}
+              {id === "pine" && pineDirty && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-warn" />}
+            </button>
+          ))}
+          <button type="button" onClick={toggleBottom} title="Expand panel" aria-label="Expand panel"
+            className="ml-auto flex h-6 w-6 items-center justify-center rounded text-ink-faint hover:bg-state-hover hover:text-ink">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M6 15l6-6 6 6" /></svg>
+          </button>
+        </div>
+  );
+
+  /*
+   * One tree for both states, the editor always in the same last slot: a
+   * collapsed dock and an open panel differ only in which children are null,
+   * so React never remounts the editor (and its unsaved work) on a toggle.
+   */
   return (
-    <div className="shrink-0 border-t border-border bg-surface">
+    <div className="shrink-0 border-t border-border bg-surface" data-dock={collapsed ? "collapsed" : "open"}>
+      {dockBar}
       {/*
         TVP8: the drag handle, on the panel's own top edge as the reference
         has it. `separator` with an orientation and a value is what makes it
@@ -367,9 +434,9 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           className="h-1.5 cursor-ns-resize bg-transparent transition-colors hover:bg-state-active focus-visible:bg-state-active"
         />
       )}
-      <div role="tablist" aria-label="Bottom workstation"
+      {!collapsed && <div role="tablist" aria-label="Bottom workstation"
         className="flex items-center gap-1 border-b border-border px-2">
-        {TABS.filter(([id]) => shownTab(id, props.canTrade) === id).map(([id, label]) => (
+        {visibleTabs.map(([id, label]) => (
           <button
             key={id}
             role="tab"
@@ -407,6 +474,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             }`}
           >
             {label}
+            {/* R23 V4: unsaved work in the editor is marked where the user leaves it. */}
+            {id === "pine" && pineDirty && (
+              <span aria-hidden="true" title="Unsaved changes" className="ml-1.5 h-1.5 w-1.5 rounded-full bg-warn" />
+            )}
           </button>
         ))}
         <div className="ml-auto flex items-center gap-3">
@@ -449,11 +520,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             </svg>
           </button>
         </div>
-      </div>
-      {/* The body unmounts rather than hiding, so a Pine Editor that is not
-          on screen stops compiling on every keystroke. FG-04 made the whole
-          panel absent when collapsed, so there is no collapsed case here. */}
-      {shown === "trading" ? (
+      </div>}
+      {/* The tester and Positions unmount when not shown; the editor is kept
+          (hidden) once opened, so unsaved work survives a view switch (R23 V4). */}
+      {collapsed ? null : shown === "trading" ? (
         <TradingStateStrip
           state={props.manualState}
           readAt={props.manualReadAt}
@@ -484,26 +554,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           height={height}
           {...(props.onJumpTo ? { onJumpTo: props.onJumpTo } : {})}
         />
-      ) : (
-        // TVP8: the dragged height, not a literal 380.
-        <div style={{ height }}>
-          <PineEditor
-            symbol={props.symbol}
-            chartAdjustment={props.chartAdjustment}
-            timeframe={props.interval}
-            startTime={props.startTime}
-            endTime={props.endTime}
-            appliedCount={props.indicatorCount}
-            openScript={props.openScript}
-            openParams={props.openParams}
-            openRun={props.openRun}
-            openRunWith={props.openRunWith}
-            onOpenScriptConsumed={props.onOpenScriptConsumed}
-            onApplyToChart={props.onApplyToChart}
-            editingApplied={props.editingApplied}
-          />
-        </div>
-      )}
+      ) : null}
+      {pineBody}
     </div>
   );
 }

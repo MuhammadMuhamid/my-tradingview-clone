@@ -319,7 +319,7 @@ test("the source edited after Apply: Save waits for the new check, then writes a
   await settle(6);
   // A line typed above the inputs moves both defaults down a line.
   const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
-  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  fireEvent.change(screen.getByRole("textbox", { name: /^Script source/ }) as HTMLTextAreaElement, { target: { value: edited } });
   await settle(2);
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await settle(6);
@@ -348,7 +348,7 @@ test("a run that answers after the source changed does not undo the newer check 
   fireEvent.click(screen.getByRole("button", { name: "Compile" }));
   await settle(2);
   const edited = SOURCE.replace('strategy("MA cross")\n', 'strategy("MA cross")\n// tuned\n');
-  fireEvent.change(screen.getByRole("textbox", { name: "" }) as HTMLTextAreaElement, { target: { value: edited } });
+  fireEvent.change(screen.getByRole("textbox", { name: /^Script source/ }) as HTMLTextAreaElement, { target: { value: edited } });
   await advance(600);
   await settle(6);
   assert.ok(pending.answer, "the run was sent");

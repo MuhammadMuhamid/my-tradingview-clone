@@ -10,15 +10,18 @@
  * here is the buy-and-hold benchmark's candles, and only when asked for.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { EquityCurve, type EquityView } from "@/components/EquityCurve";
+import { EquityCurve, type CurveUnit, type EquityView } from "@/components/EquityCurve";
+import { Metrics } from "@/components/Metrics";
 import { Button, Notice } from "@/components/ui";
-import { fmtNum, fmtPct, signClass } from "@/lib/format";
+import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
 import { LOW_SAMPLE_WINDOW, runSettings } from "@/lib/backtestFigures";
 import {
-  annualizedReturnPct, buyAndHold, defaultPeriod, durationText, entriesOf, markedDrawdown, MIN_ANNUALIZE_DAYS,
+  annualizedReturnPct, breakevensAmongLosses, buyAndHold, declinePeriods, defaultPeriod, durationText, entriesOf,
+  excursionSummary, exposure, markedDrawdown, MIN_ANNUALIZE_DAYS,
   MAX_PERIOD_ROWS, openAtEnd, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
   reconcile, reportWindow, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
-  type Benchmark, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period, type ReconcileCheck, type ReportEntry,
+  type Benchmark, type DeclineSummary, type Exposure, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period,
+  type ReconcileCheck, type ReportEntry,
   type SeriesPoint, type TimeBucket, type TradeStats,
 } from "@/lib/strategyReport";
 import type { Backtest, BacktestMetrics, Candle, SegmentWindow, Strategy, Trade } from "@/lib/types";
@@ -36,6 +39,10 @@ export interface ReportModel {
   checks: ReconcileCheck[];
   startMs: number;
   endMs: number;
+  /** R23 D6: periods below a previous high, from the stored curve (null without one). */
+  declines: DeclineSummary | null;
+  /** R23 D6: time in the market and capital committed (null without trades). */
+  exposure: Exposure | null;
 }
 
 export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): ReportModel | null {
@@ -58,6 +65,8 @@ export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): R
       checks: trades.length > 0 ? reconcile({ ...bt, metrics: bt.metrics }, trades) : [],
       startMs,
       endMs,
+      declines: declinePeriods(bt.equityCurve),
+      exposure: exposure(trades, entries, bt.equityCurve, startMs, endMs),
     };
   }, [bt, trades]);
 }
@@ -71,27 +80,101 @@ const tone = (n: number | null | undefined): string => (n === 0 ? "text-ink" : s
 // ── Context: what this run is ───────────────────────────────────────────────
 
 /**
- * The run's captured settings, compactly: what it was tested over and with.
- * Read from the RUN (`runSettings`), not from the chart's current settings —
- * a historical run keeps its own.
+ * What this run is, then what it assumed — read from the RUN (`runSettings`),
+ * not from the chart's current settings: a historical run keeps its own.
+ *
+ * R23 D6: the identity (strategy, market and venue, interval, window,
+ * validation) is one line that is always on screen; the execution
+ * assumptions follow as a short line with the capital, fee and slippage in
+ * its summary and the full wording one click away. The same component in the
+ * chart's dock and on the Research page, so a reopened run reads the same.
  */
 export function RunAssumptions({ bt, strategies }: { bt: Backtest; strategies: readonly Strategy[] }) {
   const rows = runSettings(bt, strategies);
-  // R22-06: the validation split too — except on a stress window, which has none.
-  const pick = ["Strategy", "Window requested (UTC)", "Initial capital", "Position size", "Commission", "Slippage", "Entry fills",
-    ...(bt.stressRunId ? [] : ["Validation split"])];
-  const shown = pick.map((label) => rows.find((r) => r.label === label)).filter((r) => r !== undefined);
   const currency = runCurrency(bt);
+  const find = (label: string) => rows.find((r) => r.label === label);
+  const short: Record<string, string> = { "Window requested (UTC)": "Window (UTC)", "Validation split": "Validation", Symbol: "Market", Timeframe: "Interval" };
+  const line = (labels: readonly string[]) => labels.map(find).filter((r) => r !== undefined).map((r, i) => (
+    <span key={r.label} title={r.title}>
+      {i > 0 && <span aria-hidden="true" className="px-1.5 text-ink-faint">·</span>}
+      <span className="text-ink-faint">{short[r.label] ?? r.label}</span>{" "}
+      <span className="text-ink">{r.value}{r.label === "Initial capital" && currency && !r.value.includes(currency) ? ` ${currency}` : ""}</span>
+    </span>
+  ));
+  // R22-06: the validation split too — except on a stress window, which has none.
+  const identity = ["Strategy", "Symbol", "Timeframe", "Window requested (UTC)", ...(bt.stressRunId ? [] : ["Validation split"])];
+  const execution = ["Initial capital", "Position size", "Commission", "Slippage", "Entry fills"];
+  const capital = find("Initial capital");
+  const slip = find("Slippage");
+  const [open, setOpen] = useState(false);
   return (
-    <p className="text-xs text-ink-muted" data-run-assumptions>
-      {shown.map((r, i) => (
-        <span key={r.label} title={r.title}>
-          {i > 0 && <span aria-hidden="true" className="px-1.5 text-ink-faint">·</span>}
-          <span className="text-ink-faint">{r.label === "Window requested (UTC)" ? "Window (UTC)" : r.label === "Validation split" ? "Validation" : r.label}</span>{" "}
-          <span className="text-ink">{r.value}{r.label === "Initial capital" && currency && !r.value.includes(currency) ? ` ${currency}` : ""}</span>
+    <div className="space-y-0.5 text-xs text-ink-muted" data-run-assumptions>
+      <p data-run-identity>
+        {line(identity)}
+        <span aria-hidden="true" className="px-1.5 text-ink-faint">·</span>
+        <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-run-execution-toggle
+          title="The run's capital, sizing, fees, slippage and fills"
+          className="rounded text-ink-faint underline-offset-2 hover:text-ink hover:underline">
+          Assumptions: {capital ? `${capital.value}${currency && !capital.value.includes(currency) ? ` ${currency}` : ""}` : "—"}
+          {" · "}{bt.commissionPct}% per fill · {slip ? slip.value.replace(/ per fill$/, "") : "—"} slippage {open ? "‹" : "›"}
+        </button>
+      </p>
+      {/* In the DOM either way (a reader's find-in-page, a test), shown on request. */}
+      <p data-run-execution hidden={!open}>{line(execution)}</p>
+    </div>
+  );
+}
+
+/**
+ * The position a run still held at its end, as recorded. One strip for the
+ * dock and the Research page (R23 D6: they printed different subsets).
+ */
+export function OpenPositionStrip({ bt, currency }: { bt: Backtest & { metrics: BacktestMetrics }; currency: string | null }) {
+  const ot = bt.metrics.openTrade;
+  if (!ot) return null;
+  return (
+    <div data-open-position className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-warn/40 bg-warn/10 px-2.5 py-1.5 text-xs">
+      <span className="rounded bg-warn/20 px-1.5 py-0.5 font-semibold text-warn">OPEN TRADE</span>
+      <span className="text-ink-muted">Entry <span className="text-ink">{fmtPrice(ot.entryPrice)}</span></span>
+      <span className="text-ink-muted">Last <span className="text-ink">{fmtPrice(ot.lastPrice)}</span></span>
+      <span className="text-ink-muted">SL <span className="text-down">{ot.stop === null ? "—" : fmtPrice(ot.stop)}</span></span>
+      <span className="text-ink-muted">TP <span className="text-up">{ot.target === null ? "—" : fmtPrice(ot.target)}</span></span>
+      <span className="text-ink-muted">Unrealized{" "}
+        <span className={signClass(ot.unrealizedPnlPct)}>
+          {fmtPct(ot.unrealizedPnlPct)} ({fmtNum(ot.unrealizedPnl)}{currency ? ` ${currency}` : ""})
         </span>
-      ))}
-    </p>
+      </span>
+      {Number.isFinite(ot.barsHeld) && <span className="text-ink-faint">{fmtNum(ot.barsHeld, 0)} bars held</span>}
+      <span className="text-ink-faint">not in the net P&L</span>
+    </div>
+  );
+}
+
+/**
+ * R23 D6 — the head of the report: what ran, then the key-performance strip,
+ * any reconcile notice and an open position. The chart's dock and the
+ * Research page render THIS, so the same stored run reads the same in both.
+ */
+export function RunReportHead({ bt, trades, strategies, model, compact = false, children }: {
+  bt: Backtest & { metrics: BacktestMetrics };
+  trades: readonly Trade[];
+  strategies: readonly Strategy[];
+  model: ReportModel | null;
+  compact?: boolean;
+  /** Said between the identity and the figures (the dock's "settings differ" note). */
+  children?: ReactNode;
+}) {
+  return (
+    <div className="space-y-2" data-run-report-head>
+      <RunAssumptions bt={bt} strategies={strategies} />
+      {children}
+      <Metrics m={bt.metrics} initialCapital={bt.initialCapital} compact={compact}
+        currency={model?.currency ?? null} drawdown={model?.marked ?? null}
+        openUnrealized={model?.openAtEnd?.unrealized ?? null}
+        breakevens={trades.length > 0 && model ? breakevensAmongLosses(bt.metrics, model.stats) : null} />
+      {model && <ReconcileNotice checks={model.checks} />}
+      <OpenPositionStrip bt={bt} currency={model?.currency ?? null} />
+    </div>
   );
 }
 
@@ -117,7 +200,7 @@ const VIEWS: readonly [EquityView, string][] = [["equity", "Equity"], ["realized
  * basis and units said under the chart, and an optional buy-and-hold line
  * that is fetched only when asked for.
  */
-export function ReportCurves({ bt, model, split = null, className = "h-[260px]", loadCandles, title }: {
+export function ReportCurves({ bt, model, split = null, className = "h-[260px]", loadCandles, title, fill = false }: {
   bt: Backtest;
   model: ReportModel;
   split?: { inSample: SegmentWindow; outOfSample: SegmentWindow; holdout: SegmentWindow } | null;
@@ -126,8 +209,16 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
   loadCandles?: () => Promise<Candle[]>;
   /** Rendered at the start of the control row (a card title, for instance). */
   title?: (view: EquityView) => ReactNode;
+  /**
+   * R23 D6: fill the parent's height (the chart's dock), the plot taking what
+   * the controls and notes leave; `className` is ignored. The plot resizes
+   * with the dock (the chart library observes its box).
+   */
+  fill?: boolean;
 }) {
   const [view, setView] = useState<EquityView>("equity");
+  /** R23 D6: money in the run's currency, or % of the initial capital. */
+  const [unit, setUnit] = useState<CurveUnit>("money");
   const [bench, setBench] = useState<{ state: "off" | "loading" | "on" | "none" | "failed"; data: Benchmark | null }>({ state: "off", data: null });
   const cur = model.currency;
   const curve = bt.equityCurve ?? [];
@@ -146,20 +237,21 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
   };
 
   const m = model.marked;
+  const inUnit = unit === "pct" ? "as % return on the initial capital" : `in ${cur ?? "the quote currency"}`;
   const note = view === "equity"
-    ? `Marked equity in ${cur ?? "the quote currency"}: capital + realized P&L + any open position at each bar's close.`
+    ? `Marked equity ${inUnit}: capital + realized P&L + any open position at each bar's close.`
       // Recheck LOW-5: said only when the stored curve demonstrably misses depth the run measured
       // (an older run stored every Nth point; newer runs keep each bucket's peak and trough).
       + (m && m.sampled ? ` The stored curve holds ${curve.length.toLocaleString()} points, not every bar; its deepest point is shallower than the headline drawdown, which was measured on every bar.` : "")
       + (model.openAtEnd ? ` It ends ${money(Math.abs(model.openAtEnd.unrealized), cur)} ${model.openAtEnd.unrealized >= 0 ? "above" : "below"} capital + closed net: a position still open at the last close.` : "")
     : view === "realized"
-      ? `Cumulative realized P&L in ${cur ?? "the quote currency"}: closed legs, net of costs, a step at each exit. Open positions are not included.`
+      ? `Cumulative realized P&L ${unit === "pct" ? "as % of the initial capital" : `in ${cur ?? "the quote currency"}`}: closed legs, net of costs, a step at each exit. Open positions are not included.`
       : m && m.sampled
         ? `Marked drawdown, % of the running peak at each bar's low. The stored curve is sampled: its deepest point is −${fmtNum(m.pct)}%; the headline −${fmtNum(m.headlinePct)}% was measured on every bar.`
         : "Marked drawdown, % of the running peak at each bar's low (open positions included).";
 
   return (
-    <div className="space-y-1">
+    <div className={fill ? "flex h-full min-h-0 flex-col gap-1" : "space-y-1"} data-report-curves>
       <div className="flex flex-wrap items-center gap-2">
         {title?.(view)}
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -169,6 +261,14 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
               <Button key={v} variant="ghost" pressed={view === v} onClick={() => setView(v)}>{label}</Button>
             ))}
           </div>
+          {view !== "drawdown" && (
+            <div role="group" aria-label="Units" className="flex">
+              <Button variant="ghost" pressed={unit === "money"} onClick={() => setUnit("money")}
+                title={`Amounts in ${cur ?? "the quote currency"}`}>{cur ?? "Amount"}</Button>
+              <Button variant="ghost" pressed={unit === "pct"} onClick={() => setUnit("pct")}
+                title="As % of the initial capital">%</Button>
+            </div>
+          )}
           {loadCandles && (
             <Button variant="ghost" pressed={bench.state === "on"} disabled={bench.state === "loading"}
               title="Compare with buying and holding the same market with the same capital and commission"
@@ -181,9 +281,11 @@ export function ReportCurves({ bt, model, split = null, className = "h-[260px]",
       {curve.length > 0
         ? <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
             realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-            className={className} />
+            unit={unit} currency={cur}
+            className={fill ? "min-h-0 flex-1" : className} />
         : <div className="py-10 text-center text-ink-faint">No equity data</div>}
-      <p className="px-1 text-xs text-ink-faint" data-curve-basis={view}>{note}</p>
+      {/* In the dock the basis is one line (its full wording on hover), so the plot keeps the height. */}
+      <p className={`px-1 text-xs text-ink-faint ${fill ? "truncate" : ""}`} title={fill ? note : undefined} data-curve-basis={view}>{note}</p>
       {bench.state === "on" && bench.data && (
         <p className="px-1 text-xs text-ink-muted" data-benchmark-note>
           Buy & hold: <span className={signClass(bench.data.netPct)}>{fmtPct(bench.data.netPct)}</span>{" "}
@@ -278,9 +380,10 @@ export function AllMetrics({ bt, model }: { bt: Backtest & { metrics: BacktestMe
 
 // ── Analysis ────────────────────────────────────────────────────────────────
 
-type AnalysisTab = "distribution" | "streaks" | "periodic" | "time" | "breakdown";
+type AnalysisTab = "distribution" | "streaks" | "periodic" | "time" | "breakdown" | "excursions" | "growth" | "exposure";
 const TABS: readonly [AnalysisTab, string][] = [
   ["distribution", "Distribution"], ["streaks", "Streaks"], ["periodic", "Periodic"], ["time", "Time patterns"], ["breakdown", "Breakdown"],
+  ["excursions", "Excursions"], ["growth", "Growth & decline"], ["exposure", "Exposure"],
 ];
 
 /** A diverging bar: P&L scaled to the largest magnitude in its table. */
@@ -456,6 +559,123 @@ function Breakdown({ model, trades }: { model: ReportModel; trades: readonly Tra
 }
 
 /**
+ * R23 D6: the engine's bar-based run-up and adverse move per entry, against
+ * what the entry kept. One column per entry, in time order; the run's own
+ * figures, not a reconstruction.
+ */
+function Excursions({ model }: { model: ReportModel }) {
+  if (model.entries.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">No closed trades — no excursions to show.</p>;
+  const x = excursionSummary(model.entries);
+  if (!x) return <p className="py-4 text-center text-sm text-ink-faint">This run did not record run-up and adverse moves for its trades.</p>;
+  const top = Math.max(...x.rows.map((r) => Math.max(r.runUpPct, r.returnPct, 0)), 0.0001);
+  const bottom = Math.max(...x.rows.map((r) => Math.max(r.adversePct, -r.returnPct, 0)), 0.0001);
+  const scale = (v: number, of: number): string => `${Math.min(100, (v / of) * 100)}%`;
+  const rows = x.rows.length > 200 ? x.rows.slice(-200) : x.rows;
+  return (
+    <div className="space-y-2">
+      <figure aria-label="Run-up and adverse move per entry" className="space-y-1">
+        <div className="flex h-40 gap-px" data-excursion-chart>
+          {rows.map((r) => (
+            <div key={r.entryTime} className="flex min-w-[2px] flex-1 flex-col"
+              title={`${day(r.entryTime)}: net ${fmtPct(r.returnPct)} · run-up +${fmtNum(r.runUpPct)}% · adverse −${fmtNum(r.adversePct)}%`}>
+              <div className="relative flex-1" style={{ flexGrow: top }}>
+                <div className="absolute inset-x-0 bottom-0 bg-up/25" style={{ height: scale(r.runUpPct, top) }} />
+                {r.returnPct > 0 && <div className="absolute inset-x-[20%] bottom-0 bg-up" style={{ height: scale(r.returnPct, top) }} />}
+              </div>
+              <div className="h-px bg-border-strong" />
+              <div className="relative flex-1" style={{ flexGrow: bottom }}>
+                <div className="absolute inset-x-0 top-0 bg-down/25" style={{ height: scale(r.adversePct, bottom) }} />
+                {r.returnPct < 0 && <div className="absolute inset-x-[20%] top-0 bg-down" style={{ height: scale(-r.returnPct, bottom) }} />}
+              </div>
+            </div>
+          ))}
+        </div>
+        <figcaption className="flex flex-wrap justify-between gap-2 text-xs text-ink-faint">
+          <span>
+            <span className="mr-1 inline-block h-2 w-2 bg-up/25" />run-up <span className="ml-2 mr-1 inline-block h-2 w-2 bg-down/25" />adverse
+            <span className="ml-2 mr-1 inline-block h-2 w-2 bg-up" /><span className="mr-1 inline-block h-2 w-2 bg-down" />net return, per entry in time order
+            {rows.length < x.rows.length && ` (the last ${rows.length} of ${x.rows.length})`}
+          </span>
+          <span>+{fmtNum(top)}% / −{fmtNum(bottom)}%</span>
+        </figcaption>
+      </figure>
+      <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1 text-sm tabular sm:grid-cols-[auto_auto_auto_auto_auto_auto]">
+        <dt className="text-ink-muted">Winners&apos; avg run-up</dt><dd>{x.avgWinRunUpPct === null ? "—" : `+${fmtNum(x.avgWinRunUpPct)}%`}</dd>
+        <dt className="text-ink-muted">Winners kept</dt><dd title="Mean of net return ÷ run-up over winning entries">{x.winCapturePct === null ? "—" : `${fmtNum(x.winCapturePct, 0)}% of it`}</dd>
+        <dt className="text-ink-muted">Losers&apos; avg adverse</dt><dd>{x.avgLossAdversePct === null ? "—" : `−${fmtNum(x.avgLossAdversePct)}%`}</dd>
+      </dl>
+      <p className="text-xs text-ink-faint">Bar-based: the highest high and lowest low of the bars held, % of the entry price. Within a bar the order of high and low is not known.</p>
+    </div>
+  );
+}
+
+/** R23 D6: periods when marked equity closed below a previous high, from the stored curve. */
+function GrowthDecline({ model }: { model: ReportModel }) {
+  const g = model.declines;
+  if (!g) return <p className="py-4 text-center text-sm text-ink-faint">This run stored no equity curve to read periods from.</p>;
+  if (g.periods.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">Equity never closed below a previous high in this window.</p>;
+  const shown = g.periods.slice(0, 8);
+  const recovered = g.periods.filter((p) => p.recoveredTime !== null);
+  const avgRecover = recovered.length ? recovered.reduce((a, p) => a + (p.recoveredTime! - p.peakTime), 0) / recovered.length : null;
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-ink-muted">
+        <span className="text-ink tabular">{g.periods.length}</span> decline {g.periods.length === 1 ? "period" : "periods"};
+        below a previous high <span className="text-ink tabular">{fmtNum(g.belowHighPct, 1)}%</span> of the time
+        {avgRecover !== null && <>; a recovered decline took <span className="text-ink tabular">{durationText(avgRecover)}</span> from high to high on average</>}
+        {g.endsInDecline && "; the run ended below its high"}.
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[520px] text-sm tabular" data-decline-periods>
+          <thead>
+            <tr className="border-b border-border text-left text-xs text-ink-muted">
+              <th className="px-2 py-1.5 font-medium">From high (UTC)</th>
+              <th className="px-2 py-1.5 font-medium">Deepest</th>
+              <th className="px-2 py-1.5 text-right font-medium">Depth</th>
+              <th className="px-2 py-1.5 font-medium">Back at the high</th>
+              <th className="px-2 py-1.5 text-right font-medium">Length</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((p) => (
+              <tr key={p.peakTime} className="border-b border-border/50">
+                <td className="px-2 py-1 text-ink-muted">{day(p.peakTime)}</td>
+                <td className="px-2 py-1 text-ink-muted">{day(p.troughTime)}</td>
+                <td className="px-2 py-1 text-right text-down">−{fmtNum(p.depthPct)}%</td>
+                <td className="px-2 py-1 text-ink-muted">{p.recoveredTime === null ? "not by the end" : day(p.recoveredTime)}</td>
+                <td className="px-2 py-1 text-right text-ink-muted">{p.recoveredTime === null ? "—" : durationText(p.recoveredTime - p.peakTime)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="text-xs text-ink-faint">
+        Deepest first{g.periods.length > shown.length ? `, ${shown.length} of ${g.periods.length}` : ""}. From the stored curve ({g.points.toLocaleString()} points); depth on the headline&apos;s basis, at each bar&apos;s low.
+      </p>
+    </div>
+  );
+}
+
+/** R23 D6: how much of the time and of the capital the strategy used. Cash only. */
+function ExposureView({ model }: { model: ReportModel }) {
+  const e = model.exposure;
+  if (!e) return <p className="py-4 text-center text-sm text-ink-faint">No trades: nothing was held.</p>;
+  return (
+    <div className="space-y-2">
+      <dl className="grid max-w-xl grid-cols-[auto_auto] gap-x-6 gap-y-1 text-sm tabular">
+        <dt className="text-ink-muted">Time in the market</dt><dd data-time-in-market>{fmtNum(e.timeInMarketPct, 1)}% of the window</dd>
+        <dt className="text-ink-muted">Capital committed per entry</dt>
+        <dd>{e.avgCommittedPct === null ? "—" : `avg ${fmtNum(e.avgCommittedPct, 1)}% · max ${fmtNum(e.maxCommittedPct!, 1)}% of equity`}</dd>
+      </dl>
+      <p className="text-xs text-ink-faint">
+        Time held: each trade from entry to exit (an open one to the end of the window), overlaps counted once. Capital committed: an entry&apos;s
+        cost over the marked equity just before it. Runs are cash only — no margin, leverage, borrowing or funding, so there is no margin usage to show.
+      </p>
+    </div>
+  );
+}
+
+/**
  * Where the result came from: distribution, streaks, periodic results, time
  * patterns and the breakdown by exit signal / side. Each says when the sample
  * is too small to read rather than drawing a figure from it.
@@ -485,7 +705,10 @@ export function ReportAnalysis({ model, trades }: { model: ReportModel; trades: 
           : tab === "streaks" ? <StreakTable model={model} />
             : tab === "periodic" ? <Periodic model={model} />
               : tab === "time" ? <TimePatterns model={model} />
-                : <Breakdown model={model} trades={trades} />}
+                : tab === "excursions" ? <Excursions model={model} />
+                  : tab === "growth" ? <GrowthDecline model={model} />
+                    : tab === "exposure" ? <ExposureView model={model} />
+                      : <Breakdown model={model} trades={trades} />}
       </div>
     </section>
   );

@@ -52,7 +52,14 @@ async function collapse(container: HTMLElement): Promise<void> {
   await settle();
 }
 
-test("FG-04 — a collapsed panel leaves nothing behind", async () => {
+test("FG-04 / R23 D6 — a collapsed panel leaves one compact dock row, not the panel", async () => {
+  /*
+   * R23 D6 (owner, intended contract change): FG-04's "nothing at all" made
+   * the tester and editor reachable only by a chord or the account menu. The
+   * owner asked for a discoverable compact dock, so a collapsed panel is now
+   * ONE 28px row of plain buttons naming the views. What FG-04 removed stays
+   * removed: no tab strip, no second bar, no view body.
+   */
   const chart = await mountChart();
   await settle();
   await open(chart.container);
@@ -62,11 +69,12 @@ test("FG-04 — a collapsed panel leaves nothing behind", async () => {
   assert.equal(tabStrip(chart.container), null,
     "the tab strip is still there, so the chart still carries two stacked bars "
     + "where the reference carries one");
-  for (const label of ["Positions & Orders", "Strategy Tester", "Pine Editor"]) {
-    const still = [...chart.container.querySelectorAll("button")]
-      .some((b) => (b.textContent ?? "").trim() === label);
-    assert.ok(!still, `"${label}" is still on screen with the panel closed`);
-  }
+  const dock = chart.container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Chart workspace dock"]');
+  assert.ok(dock, "the collapsed panel leaves no discoverable way back");
+  assert.equal(dock.className.includes("h-7"), true, "the dock row is compact (28px)");
+  assert.equal(chart.container.querySelectorAll('[role="tab"]').length > 0
+    && [...chart.container.querySelectorAll('[role="tab"]')].some((t) => /Pine Editor|Strategy Tester/.test(t.textContent ?? "")), false,
+    "no panel tab is rendered while collapsed");
 });
 
 test("FG-04 — and the keyboard brings it back", async () => {

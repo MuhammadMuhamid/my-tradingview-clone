@@ -482,6 +482,27 @@ owner's screenshots, in the symbol pill and in every watchlist row. The long
 form — venue, pair and product type — stays in `displaySymbol`, for tooltips,
 dialogs and status lines.
 
+### 5c. The chart workspace dock and the shared strategy report (R23 D6)
+
+- Collapsed, the bottom panel is ONE compact (28px) dock row naming its real
+  views — Positions & Orders, Strategy Tester, Pine Editor — as plain buttons,
+  plus an expand chevron. It supersedes FG-04's "nothing at all": the owner
+  asked for a dock a user finds without the ⇧⌥P chord or the account menu.
+  Open, it keeps the tab strip, drag handle (min 140px, max 80% of the
+  window, arrow keys), maximize/restore and minimize.
+- The Pine Editor stays mounted (hidden) once opened, so unsaved source, undo
+  history and caret survive a view switch or a collapse; its tab and dock
+  button are marked while it holds unsaved work, opening another script over
+  it asks first, and leaving the page warns. Nothing runs on its own: the
+  as-you-type check compiles only; Compile / Add to chart run on request.
+- One report head (`RunReportHead`: identity line, assumptions, the
+  key-performance strip, reconcile notice, open position) in the dock and on
+  `/research/[id]`, so a reopened run reads the same in both. In the dock the
+  curve fills the height the head leaves and resizes with the panel; on the
+  page it leads the figures. Curves offer money or % of capital; the
+  crosshair says the value and its UTC moment. Code syntax colours are theme
+  roles (`--ts-code-*`).
+
 ## 6. Settings
 
 Three separate concepts, three separate surfaces, never one generic shell:

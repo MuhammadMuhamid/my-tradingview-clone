@@ -118,7 +118,7 @@ test("leaving and coming back reattaches the running run, which then finishes an
   await advance(2600);
   assert.deepEqual(back.trades.at(-1), [trade], "the finished run's trades reach the chart");
   assert.equal(back.open.at(-1), null);
-  assert.equal(screen.getByText("Total P&L") !== null, true);
+  assert.equal(screen.getByText("Net P&L") !== null, true);
   assert.equal(server.calls.some((c) => c.method !== "GET" && c.path.includes("cancel")), false,
     "leaving the page cancelled nothing");
 });
@@ -129,7 +129,7 @@ test("a finished run is reattached with its dates, its results and its chart mar
   render(ui(SOL, s));
   await settle();
   assert.deepEqual(dates(), ["2026-11-01", "2026-12-17"]);
-  assert.equal(screen.getByText("Total P&L") !== null, true);
+  assert.equal(screen.getByText("Net P&L") !== null, true);
   assert.deepEqual(s.trades.at(-1), [trade]);
   assert.equal(runLink()?.getAttribute("href"), "/research/done-0001-x");
 });
@@ -173,7 +173,7 @@ test("switching symbol drops the run; switching back reattaches it", async () =>
   view.rerender(ui(BTC, s));
   await settle();
   assert.equal(runLink() === null, true, "the SOL run is not shown on BTC");
-  assert.equal(screen.queryByText("Total P&L") === null, true);
+  assert.equal(screen.queryByText("Net P&L") === null, true);
   assert.deepEqual(s.trades.at(-1), [], "SOL's markers are cleared from the BTC chart");
 
   view.rerender(ui(SOL, s));
@@ -338,7 +338,7 @@ test("a page load with an identical layout reuses its run; a changed setting que
   await settle();
   assert.equal(posts(), 1, "an identical reload queued a duplicate run");
   assert.equal(runLink()?.getAttribute("href"), "/research/stored-1");
-  assert.equal(screen.getByText("Total P&L") !== null, true);
+  assert.equal(screen.getByText("Net P&L") !== null, true);
   again.unmount();
 
   render(at(9003, { ...params, rr: 3 }));

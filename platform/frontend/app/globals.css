@@ -87,6 +87,18 @@
   --ts-news-tint: rgba(179, 136, 255, 0.20);
   --ts-news-ink: #b388ff;
   --ts-caution: #e6b23a;
+  /*
+   * R23 V4: the script editor's syntax roles. Plain code is primary ink and
+   * comments secondary, so the code reads in both themes (the literals were
+   * dark-only: #dbdbdb plain text on a white light-theme sheet).
+   */
+  --ts-code-plain: var(--ts-ink);
+  --ts-code-comment: #8b94a0;
+  --ts-code-string: #3fbf8f;
+  --ts-code-number: #e0b04a;
+  --ts-code-keyword: #c792ea;
+  --ts-code-builtin: #6ea2f7;
+  --ts-code-func: #4fc8de;
   --ts-plot-rgb: 8 9 11;
   --ts-bg-rgb: 11 13 16;
   --ts-surface-rgb: 17 20 24;
@@ -186,6 +198,12 @@
   --ts-news-tint: rgba(69, 39, 160, 0.13);
   --ts-news-ink: #4527a0;
   --ts-caution: #946200;
+  --ts-code-comment: #6b7380;
+  --ts-code-string: #0a7d5a;
+  --ts-code-number: #9a5b00;
+  --ts-code-keyword: #8a3fbf;
+  --ts-code-builtin: #1f5fcf;
+  --ts-code-func: #0b7285;
   --ts-plot-rgb: 255 255 255;
   --ts-bg-rgb: 241 243 245;
   --ts-surface-rgb: 255 255 255;
