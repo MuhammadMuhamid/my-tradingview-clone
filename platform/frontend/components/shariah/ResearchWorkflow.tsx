@@ -52,6 +52,18 @@ const FILE_STATE: Record<ShariahBatchFileState, { label: string; tone: string }>
   rejected: { label: "Rejected — nothing published", tone: "text-ink-muted" },
 };
 
+/** R23 D5: what each research status means, for the status cell's tooltip and accessible description. */
+function researchStatusDefinition(code: string): string {
+  switch (code) {
+    case "not in registry": return "No decision exists for this listing yet. It counts as Needs review: under Shariah Mode ON it cannot be bought.";
+    case "UNSCREENED": return "Policy state UNSCREENED: no decision has been published for this listing. It counts as Needs review: under Shariah Mode ON it cannot be bought.";
+    case "STALE": return "Policy state STALE: the listing was relisted, so its earlier decision no longer applies. It counts as Needs review until a fresh decision is published.";
+    case "ELIGIBLE": return "Published as ELIGIBLE for your account under the screening policy.";
+    case "EXCLUDED": return "Published as EXCLUDED for your account under the screening policy.";
+    default: return "Policy state REVIEW: needs review. Under Shariah Mode ON it cannot be bought.";
+  }
+}
+
 const SUPPORTED_VENUE: ShariahResearchVenue = { id: BINANCE_RESEARCH_VENUE_ID, label: "Binance — Spot, USDT pairs", supported: true, reason: null };
 
 /** The plain market name a list is loaded from ("Binance", "Coinbase — Spot"). */
@@ -205,7 +217,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
     const opening = defaultResearchVenue(catalog.venues, recall(RESEARCH_VENUE_STORAGE_KEY)) ?? first ?? SUPPORTED_VENUE;
     setVenueId(opening.id);
     if (first && opening.id !== first.id && recall(RESEARCH_VENUE_STORAGE_KEY) !== opening.id) {
-      setVenueNote(`Showing ${opening.label}: ${first.label} has no list on this server yet. Choose any market above.`);
+      // R23 D5: the fallback is said only when it applied — the first market has no list here — and the
+      // market actually shown is named first, so the selected listing is never in doubt.
+      setVenueNote(`Opened on ${opening.label} because ${first.label} has no list on this server yet. Choose any market above.`);
     }
   }, [catalog, venueId]);
   const chooseVenue = (id: string) => {
@@ -260,6 +274,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
     return next;
   });
   const allShownSelected = shown.length > 0 && shown.every((a) => selected.has(catalogKeyOf(a)));
+  const allRenderedSelected = rendered.length > 0 && rendered.every((a) => selected.has(catalogKeyOf(a)));
+  /** R23 D5: selected listings the current selector/search hides — still selected, and still exported. */
+  const shownKeys = useMemo(() => new Set(shown.map(catalogKeyOf)), [shown]);
+  const selectedHidden = [...selected].filter((k) => !shownKeys.has(k)).length;
 
   const refresh = async () => {
     setRefreshing(true); setRefreshResult(null);
@@ -424,6 +442,17 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
     ["1", "Choose market and assets"], ["2", "Set up and export research files"], ["3", "Import and check results"],
     ...(canManage ? [["4", "Review: approve or reject"]] : []), ["5", "Decision history"],
   ] as const;
+  /*
+   * R23 D5: the step the reader is on, from the real state — a selection being made, ready files
+   * waiting for review, files still out, or nothing started. Every step stays open and reachable.
+   */
+  const fileTally = { not_returned: 0, ready: 0, needs_attention: 0, approved: 0, rejected: 0 } as Record<ShariahBatchFileState, number>;
+  for (const f of batch?.files ?? []) fileTally[f.state] += 1;
+  const batchOpen = batch?.status === "open";
+  const activeStep = selected.size > 0 ? "2"
+    : canManage && batchOpen && draftResults.length > 0 ? "4"
+    : batchOpen && (fileTally.not_returned > 0 || fileTally.needs_attention > 0) ? "3"
+    : "1";
   const optionalFields = catalog?.researchFields?.optional ?? [];
   const requiredFields = catalog?.researchFields?.required ?? [];
 
@@ -431,10 +460,14 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
     <div className="flex flex-col gap-3">
       <ol aria-label="Research steps" className="flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-border bg-surface-2/40 px-3 py-2 text-sm">
         {steps.map(([n, label]) => (
-          <li key={n}><a href={`#shariah-step-${n}`} className="text-ink hover:underline">
-            <span className="mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-border text-xs font-semibold">{n}</span>
-            {label}
-          </a></li>
+          <li key={n} data-step-active={n === activeStep ? "" : undefined}>
+            <a href={`#shariah-step-${n}`} aria-current={n === activeStep ? "step" : undefined}
+              className={n === activeStep ? "font-medium text-ink" : "text-ink-muted hover:text-ink hover:underline"}>
+              <span className={`mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full border text-xs font-semibold ${
+                n === activeStep ? "border-accent bg-accent text-white" : "border-border"}`}>{n}</span>
+              {label}
+            </a>
+          </li>
         ))}
       </ol>
       <p className="text-xs leading-5 text-ink-muted">
@@ -537,17 +570,31 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                   help="Search by ticker or name, for example Solana, or browse A to Z. The exact listing on this market is shown below."
                   onPick={showFound} />
                 {findNote && <span role="status" className="text-xs text-ink-muted" data-shariah-find-note>{findNote}</span>}
-                <span className="text-xs text-ink-faint">
+                {/*
+                  R23 D5: four different numbers, each named — listings that match the selector and search,
+                  the research subjects they make (an asset's pairs on this market count once), and the rows
+                  actually on screen. "Shown" used to mean "matching" while only the first 200 were on screen.
+                */}
+                <span className="text-xs text-ink-faint" data-shariah-match-count>
                   {shownSubjects < shown.length
-                    ? `${countLabel(shown.length, "listing shown", "listings shown")} · ${countLabel(shownSubjects, "research subject", "research subjects")}`
-                    : countLabel(shown.length, "asset shown", "assets shown")}
-                  {shown.length > rendered.length ? ` · listing the first ${rendered.length}` : ""}
+                    ? `${countLabel(shown.length, "listing matches", "listings match")} · ${countLabel(shownSubjects, "research subject", "research subjects")}`
+                    : countLabel(shown.length, listingMarket ? "listing matches" : "asset matches", listingMarket ? "listings match" : "assets match")}
+                  {shown.length > rendered.length ? ` · ${rendered.length} rows on screen` : ""}
                 </span>
                 {canManage && (
-                  <Button className="h-7 px-2 text-xs" disabled={shown.length === 0 || allShownSelected}
-                    onClick={() => setSelected((prev) => new Set([...prev, ...shown.map(catalogKeyOf)]))}>
-                    Select all shown ({shown.length})
-                  </Button>
+                  <span className="flex flex-wrap gap-1">
+                    <Button className="h-7 px-2 text-xs" disabled={shown.length === 0 || allShownSelected}
+                      help="Selects every listing that matches the selector and search, including rows not on screen yet."
+                      onClick={() => setSelected((prev) => new Set([...prev, ...shown.map(catalogKeyOf)]))}>
+                      Select all matching ({shown.length})
+                    </Button>
+                    {shown.length > rendered.length && (
+                      <Button className="h-7 px-2 text-xs" disabled={allRenderedSelected}
+                        onClick={() => setSelected((prev) => new Set([...prev, ...rendered.map(catalogKeyOf)]))}>
+                        Select the {rendered.length} on screen
+                      </Button>
+                    )}
+                  </span>
                 )}
               </div>
               <div role="region" aria-label="Available assets" tabIndex={0}
@@ -585,8 +632,9 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
                           <td className="px-2 py-1">
-                            <span className="text-ink">{status.label}</span>
-                            <span className="ml-1 text-[11px] text-ink-faint">{status.code}</span>
+                            {/* R23 D5: one status; the policy code is its definition, not a second word glued on. */}
+                            <span className="text-ink" data-help={researchStatusDefinition(status.code)}
+                              aria-description={researchStatusDefinition(status.code)}>{status.label}</span>
                             {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
                           </td>
                           <td className="px-2 py-1 text-xs text-ink-muted">{a.lastResearchedAt ? fmtUtcStamp(a.lastResearchedAt) : "—"}</td>
@@ -613,7 +661,8 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 border-t border-border bg-surface px-3 py-2 text-sm"
               role="status" aria-live="polite">
               <span><span className="font-semibold text-ink">{countLabel(selected.size, grouping ? "listing" : "asset", grouping ? "listings" : "assets")}</span> selected
-                {grouping ? ` · ${countLabel(selectedSubjects, "research subject", "research subjects")}` : ""}</span>
+                {grouping ? ` · ${countLabel(selectedSubjects, "research subject", "research subjects")}` : ""}
+                {selectedHidden > 0 ? ` · ${selectedHidden} not in this view` : ""}</span>
               <Button className="h-7 px-2 text-xs" onClick={() => setSelected(new Set())}>Clear</Button>
               <a href="#shariah-step-2" className="ml-auto text-xs text-ink underline">Export research files…</a>
             </div>
@@ -830,6 +879,22 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             )}
 
             {batch && (
+              <p role="status" className="text-sm text-ink" data-shariah-batch-progress>
+                <span className="font-medium">{batch.batchId}</span>
+                <span className="text-ink-muted">
+                  {` · ${fileTally.approved + fileTally.rejected + fileTally.ready} of ${countLabel(batch.files.length, "file", "files")} back`}
+                  {fileTally.ready > 0 ? ` · ${fileTally.ready} ready to review` : ""}
+                  {fileTally.needs_attention > 0 ? ` · ${fileTally.needs_attention} need${fileTally.needs_attention === 1 ? "s" : ""} attention` : ""}
+                  {fileTally.approved > 0 ? ` · ${fileTally.approved} approved` : ""}
+                  {fileTally.rejected > 0 ? ` · ${fileTally.rejected} rejected` : ""}
+                  {fileTally.not_returned > 0 ? ` · ${fileTally.not_returned} not returned yet` : ""}
+                  {batch.status === "closed" ? " · closed" : ""}
+                </span>
+              </p>
+            )}
+            {batch && (
+              <details className="group" open={fileTally.ready + fileTally.needs_attention > 0 || batch.files.length <= 4}>
+                <summary className="cursor-pointer text-xs text-ink-muted hover:text-ink">Per-file details ({batch.files.length})</summary>
               <div role="region" aria-label="Returned research files" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
                 <table className="w-full min-w-[25rem] text-left text-xs">
                   <thead className="text-ink-faint">
@@ -865,6 +930,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                   </tbody>
                 </table>
               </div>
+              </details>
             )}
             {batch && canManage && batch.status === "open" && (
               <span className="self-start" data-help="Stop waiting for the files not returned yet. Their assets become selectable as 'Not yet exported' again. Approved decisions are kept.">
