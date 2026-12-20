@@ -1,16 +1,17 @@
 "use client";
 
-import type { ColumnSpec } from "@/lib/scanner/columns";
+import { isNumericKind, rowQuote, type ColumnSpec } from "@/lib/scanner/columns";
 import {
   DIRECTION_LABEL,
-  categoricalStyle,
-  divergingStyle,
+  categoryClass,
+  directionClass,
   fmtAdaptive,
+  fmtCompact,
   fmtNum,
   fmtPrice,
+  fmtRawValue,
   fmtSigned,
   fmtTime,
-  signStyle,
 } from "@/lib/scanner/format";
 import { seriesStaleWords } from "@/lib/scanner/freshness";
 import type { ScreenerRow, SeriesInfo } from "@/lib/scanner/types";
@@ -25,9 +26,11 @@ interface Props {
 /**
  * One table cell.
  *
- * Two rules from §7 live here: colour only ever encodes magnitude, with the
- * number always rendered beside it, and every cell exposes the close time of the
- * bar its value came from, with stale cells visibly greyed rather than hidden.
+ * Rules that live here: colour is only the direction of a signed value, as
+ * text (R22-04 — no cell fills); numbers are right-aligned and text is
+ * left-aligned; an unsigned magnitude is compact with its precise value on the
+ * hover and to screen readers; and every cell exposes the close time of the bar
+ * its value came from, with stale cells visibly greyed rather than hidden.
  */
 export function Cell({ spec, row, series }: Props) {
   const err = spec.indicator ? row.errors[spec.indicator] : undefined;
@@ -43,7 +46,10 @@ export function Cell({ spec, row, series }: Props) {
   const stale = series?.stale ?? false;
 
   let text: string;
-  let style: React.CSSProperties = {};
+  let tone = "";
+  /** R22-04: the precise value behind a compact one, for the hover and screen readers. */
+  let precise: string | null = null;
+  const unit = spec.kind === "compact" || spec.kind === "price" ? rowQuote(row) : null;
 
   switch (spec.kind) {
     case "price":
@@ -51,16 +57,19 @@ export function Cell({ spec, row, series }: Props) {
       break;
     case "signed":
       text = fmtSigned(value, spec.digits ?? 2);
-      style =
-        spec.colorMode === "sign"
-          ? signStyle(value)
-          : divergingStyle(value, spec.saturateAt ?? 1);
+      tone = directionClass(value);
       break;
     case "adaptive":
       // Price-scaled series (MACD, VFI) whose magnitude is not comparable
       // between coins: digits chosen per value, colour from the sign only.
       text = fmtAdaptive(value);
-      style = spec.colorMode === "sign" ? signStyle(value) : {};
+      tone = spec.colorMode === "sign" ? directionClass(value) : "";
+      break;
+    case "compact":
+      // An unsigned magnitude (24h traded value): never a sign, never a colour.
+      text = fmtCompact(value);
+      precise = typeof value === "number" && Number.isFinite(value)
+        ? `${fmtRawValue(value)}${unit ? ` ${unit}` : ""}` : null;
       break;
     case "number":
       text = fmtNum(value, spec.digits ?? 2);
@@ -70,11 +79,10 @@ export function Cell({ spec, row, series }: Props) {
       break;
     case "bool":
       text = value === true ? "yes" : value === false ? "no" : "—";
-      style = value === true ? { backgroundColor: "rgba(13,148,136,0.22)" } : {};
       break;
     case "category":
       text = typeof value === "string" ? (DIRECTION_LABEL[value] ?? value) : "—";
-      style = categoricalStyle(value);
+      tone = categoryClass(value);
       break;
     default:
       text = typeof value === "string" && value ? value : "—";
@@ -89,6 +97,8 @@ export function Cell({ spec, row, series }: Props) {
 
   const title = [
     `${spec.header}${spec.title ? ` — ${spec.title}` : ""}`,
+    precise ? `Exact: ${precise}` : null,
+    spec.kind === "price" && unit && typeof value === "number" ? `Price in ${unit}` : null,
     spec.id === "shariah" && row.shariah_reason ? row.shariah_reason : null,
     typeof raw === "number" ? `raw MACD line ${fmtAdaptive(raw)}` : null,
     series ? `timeframe ${series.timeframe}` : null,
@@ -98,9 +108,11 @@ export function Cell({ spec, row, series }: Props) {
     .filter(Boolean)
     .join("\n");
 
+  const align = isNumericKind(spec.kind) ? "num" : "text-left";
   return (
-    <td className={`num ${stale ? "stale" : ""}`} style={style} title={title}>
-      {text}
+    <td className={`${align} ${tone} ${stale ? "stale" : ""}`.replace(/\s+/g, " ").trim()} title={title}>
+      {precise ? <><span aria-hidden="true">{text}</span><span className="sr-only">{precise}</span></> : text}
+      {unit && text !== "—" && <span className="ml-1 text-[10px] text-ink-faint">{unit}</span>}
     </td>
   );
 }

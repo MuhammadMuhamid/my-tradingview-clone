@@ -44,6 +44,15 @@ function symbolPath(symbol: string): string {
   return symbol.split("/").map((asset) => encodeURIComponent(asset)).join("/");
 }
 
+/**
+ * R22-04: the longest the Screener page waits for an own list's scan. The
+ * server ends its reads by 55 s and its scoring 45 s later, so this is the
+ * backstop for a connection that never answers: the page then says so and
+ * offers Try again — never an endless "Scoring…". (An object so a test can
+ * shorten it.)
+ */
+export const MINE_LIMITS = { timeoutMs: 120_000 };
+
 export const api = {
   screenerSchema: (category: WorkstationCategory) => request<{ category: WorkstationCategory; fields: Array<{
     id: string; label: string; semantic: string }>; note: string }>(
@@ -54,7 +63,9 @@ export const api = {
   setPreferences: (change: Partial<ScreenerPreferences>) => request<ScreenerPreferences>("/api/scanner/preferences", {
     method: "PUT", body: JSON.stringify(change),
   }),
-  mine: (refresh = false) => request<PersonalScreener>(`/api/scanner/mine${refresh ? "?refresh=1" : ""}`),
+  /** R22-04: abortable — the page cancels it on leaving the list and bounds how long it waits. */
+  mine: (refresh = false, signal?: AbortSignal) => request<PersonalScreener>(`/api/scanner/mine${refresh ? "?refresh=1" : ""}`,
+    signal ? { signal } : undefined),
   health: () => request<Record<string, unknown>>("/api/scanner/health"),
   patternCatalog: () => request<PatternCatalog>("/api/scanner/patterns/catalog"),
   analyzePatterns: (input: {

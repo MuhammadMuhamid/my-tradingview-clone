@@ -233,11 +233,14 @@ export async function scannerRoutes(app: FastifyInstance): Promise<void> {
     };
     const scan = await personalScans.get(userId, `${list.id}:${list.revision}`, refresh, () => scanPersonal(items, skipped, {
       requirements, candles, session, now: Date.now,
-      rows: (body) => scannerRequest({ method: "POST", path: "/api/screener/rows", body }, { timeoutMs: 60_000 }),
+      // R22-04: reads end by PERSONAL_READ_BUDGET_MS (55 s); scoring gets 45 s; together under the web proxy's 120 s.
+      rows: (body) => scannerRequest({ method: "POST", path: "/api/screener/rows", body }, { timeoutMs: 45_000 }),
     }));
     return {
       universe: { kind: "watchlist", id: list.id, name: list.name, markets: items.length, listed: list.symbols.length },
       preferences, computedAt: scan.computedAt, timeframes: scan.timeframes, rows: scan.rows, skipped: scan.skipped,
+      // R22-04: the settings the rows were scored with, so the page never waits on the shared table for them.
+      ...(scan.settings !== undefined ? { settings: scan.settings } : {}),
     };
   }));
 

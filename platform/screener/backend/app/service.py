@@ -757,16 +757,14 @@ class ScreenerService:
 
         threading.Thread(target=work, name="screener-snapshot", daemon=True).start()
 
-    def _build_snapshot(self) -> dict:
-        started = time.perf_counter()
-        rows = self.rows()
+    def settings_view(self) -> dict:
+        """The indicator, checklist and scoring settings rows are scored with.
+
+        Part of every snapshot and (R22-04) of every own-list rows answer, so a
+        page showing an account's own list never waits on the shared table's
+        build just to learn them.
+        """
         return {
-            "exchange": self.cache.exchange_id,
-            "market": self.market_contract(),
-            "generated_at": now_ms(),
-            "last_refresh_at": self.last_refresh_ms,
-            "last_refresh_error": self.last_refresh_error,
-            "timeframes": self.config.active_timeframes(),
             "indicators": {
                 k: {"enabled": v["enabled"], "timeframe": v["timeframe"], "params": v["params"]}
                 for k, v in self.config.doc["indicators"].items()
@@ -796,6 +794,19 @@ class ScreenerService:
                     "ranging_multiplier"
                 ),
             },
+        }
+
+    def _build_snapshot(self) -> dict:
+        started = time.perf_counter()
+        rows = self.rows()
+        return {
+            "exchange": self.cache.exchange_id,
+            "market": self.market_contract(),
+            "generated_at": now_ms(),
+            "last_refresh_at": self.last_refresh_ms,
+            "last_refresh_error": self.last_refresh_error,
+            "timeframes": self.config.active_timeframes(),
+            **self.settings_view(),
             "unverified_symbols": [
                 {"raw": u.raw, "note": u.note} for u in self.config.unverified_symbols
             ],

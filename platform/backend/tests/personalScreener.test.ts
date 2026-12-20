@@ -146,3 +146,81 @@ test("a failed scan is not kept", async () => {
   await cache.get("a", "k", false, async () => { runs++; return { computedAt: 0, timeframes: [], rows: [], skipped: [] }; });
   assert.equal(runs, 2);
 });
+
+/*
+ * R22-04 (cold "Scoring…" stall): a scan had no bound of its own. Every read
+ * waited as long as its provider did, so one slow or silent provider held the
+ * whole list on "Scoring…" until the proxy gave up at 120 s. Now each read has
+ * a timeout, a provider that timed out is not asked again in the same scan,
+ * reads not started within the scan's budget fail as such, and the scan
+ * answers with what it has — the failures named, never invented bars.
+ */
+const GBPUSD = "instrument:v1:OANDA:fx_pair:GBP:USD:USD:cash";
+const never = <T>() => new Promise<T>(() => {});
+
+test("R22-04: a provider that does not answer is bounded — named, not asked again, other venues still read", async () => {
+  const { items } = personalUniverse([EURUSD, GBPUSD, KRAKEN]);
+  const calls: string[] = [];
+  const started = Date.now();
+  const scan = await scanPersonal(items, [], {
+    requirements: async () => ({ timeframes: ["1h", "15m", "5m"], bars: 1800 }),
+    candles: (item: PersonalItem, tf: string) => {
+      calls.push(`${item.venue}:${item.ticker}:${tf}`);
+      return item.venue === "OANDA" ? never() : Promise.resolve({ bars: [[1, 1, 2, 0.5, 1.5, 10]], fetchedAt: 42 });
+    },
+    session: async () => ({ open: true }),
+    rows: async (sent) => ({ timeframes: ["1h", "15m", "5m"],
+      rows: (sent as { items: Array<{ key: string; series: unknown }> }).items.map((i) => ({ symbol: i.key, series: i.series })) }),
+    now: Date.now,
+    limits: { readTimeoutMs: 40, readBudgetMs: 5_000, sessionTimeoutMs: 40 },
+  });
+  assert.ok(Date.now() - started < 1_000, "the scan answered within its bounds");
+  const series = (key: string) => scan.rows.find((row) => row.symbol === key)!.series as Record<string, { failure?: string; bars?: unknown }>;
+  assert.match(series(EURUSD)["1h"]!.failure!, /^OANDA OTC FX did not answer within 1 s\./);
+  // Four OANDA reads were in flight when the first timed out; the other two were never started.
+  assert.equal(calls.filter((call) => call.startsWith("OANDA")).length, 4);
+  assert.match(series(GBPUSD)["5m"]!.failure!, /OANDA OTC FX did not answer earlier in this scan, so it was not asked again/);
+  assert.equal(calls.filter((call) => call.startsWith("KRAKEN")).length, 3);
+  assert.ok(series(KRAKEN)["1h"]!.bars, "another venue's bars are still read and scored");
+});
+
+test("R22-04: reads not finished within the scan's budget fail as the time limit; the scan answers", async () => {
+  const { items } = personalUniverse([KRAKEN, AAPL, EURUSD]);
+  let started = 0;
+  const t0 = Date.now();
+  const scan = await scanPersonal(items, [], {
+    requirements: async () => ({ timeframes: ["1h", "15m", "5m"], bars: 1800 }),
+    candles: async () => {
+      started++;
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      return { bars: [[1, 1, 2, 0.5, 1.5, 10]], fetchedAt: 42 };
+    },
+    session: async () => null,
+    rows: async (sent) => ({ timeframes: ["1h", "15m", "5m"],
+      rows: (sent as { items: Array<{ key: string; series: unknown }> }).items.map((i) => ({ symbol: i.key, series: i.series })) }),
+    now: Date.now,
+    limits: { readTimeoutMs: 1_000, readBudgetMs: 100, sessionTimeoutMs: 1_000 },
+  });
+  assert.ok(Date.now() - t0 < 400, `answered in ${Date.now() - t0} ms`);
+  assert.ok(started < 9, "reads past the budget were not started");
+  const failures = scan.rows.flatMap((row) => Object.values(row.series as Record<string, { failure?: string }>))
+    .map((block) => block.failure).filter(Boolean);
+  assert.ok(failures.length > 0);
+  for (const failure of failures) assert.match(failure!, /this scan's 1 s limit for reading market data was reached/);
+  assert.ok(scan.rows.some((row) => Object.values(row.series as Record<string, { bars?: unknown }>).some((block) => block.bars)),
+    "what was read in time is scored");
+});
+
+test("R22-04: the screener's own settings travel with the scan, so an own list never waits for the shared table", async () => {
+  const { items } = personalUniverse([KRAKEN]);
+  const settings = { indicators: { candles: { enabled: true, timeframe: "1h", params: {} } },
+    strategy: { enabled: true, name: "mtf", timeframes: { "1h": "1h" }, rules: {}, note: "" } };
+  const scan = await scanPersonal(items, [], {
+    requirements: async () => ({ timeframes: ["1h"], bars: 1800 }),
+    candles: async () => ({ bars: [[1, 1, 2, 0.5, 1.5, 10]], fetchedAt: 42 }),
+    session: async () => null,
+    rows: async () => ({ timeframes: ["1h"], rows: [{ symbol: KRAKEN, market: {} }], settings }),
+    now: () => 5,
+  });
+  assert.deepEqual(scan.settings, settings);
+});

@@ -55,6 +55,13 @@ def test_supplied_bars_score_exactly_like_the_shared_table(coinbase_client):
             assert _same(row[field], table[field]), field
     assert row["market"]["venue"] == "KRAKEN" and row["market"]["instrument_id"] == KEY
     assert row["market"]["symbol"] == "BTCUSD"
+    # R22-04: the settings the rows were scored with travel with them — the
+    # same block the shared table carries — so an own list never waits on it.
+    snapshot = coinbase_client.get("/api/screener").json()
+    settings = response.json()["settings"]
+    assert set(settings) == {"indicators", "strategy", "scoring"}
+    for key in settings:
+        assert settings[key] == snapshot[key], key
 
 
 def test_a_market_without_traded_volume_refuses_volume_indicators_by_name(coinbase_client):

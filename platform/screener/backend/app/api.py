@@ -310,7 +310,9 @@ def create_app(service: ScreenerService | None = None, schedule: bool = True) ->
             # The same per-row freshness the shared table serves (SCR-01), at the scan's time.
             return [{**row, "freshness": row_freshness(row["series"], as_of)} for row in rows]
 
-        return {"timeframes": svc.config.active_timeframes(), "rows": await asyncio.to_thread(build)}
+        # R22-04: with the settings the rows were scored with (the same block a snapshot carries).
+        return {"timeframes": svc.config.active_timeframes(), "rows": await asyncio.to_thread(build),
+                "settings": svc.settings_view()}
 
     @app.get("/api/strategy")
     async def strategy_view() -> dict:
