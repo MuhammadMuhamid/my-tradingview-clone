@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { AccountPage } from "@/components/AccountPage";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Button, Card, Empty, ErrorNotice, Field, Loading, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, Disclosure, Empty, LinkButton, ErrorNotice, Field, Loading, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
 import {
   api, type JournalEnvironment, type JournalResponse, type JournalRow, type JournalSource,
   type JournalSummarySlice,
@@ -119,12 +119,12 @@ function SummaryCard({ title, scope, environment, notCounted = null }: {
   const paper = environment === "PAPER";
   return (
     <Card className={environment === "REAL" ? "" : "border-warn/30"}>
-      <div className="p-4">
+      <div className="px-4 py-3">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wide text-ink-muted">{title}</h2>
+          <h2 className="text-[13px] font-semibold text-ink">{title}</h2>
           <EnvironmentBadge environment={environment} />
         </div>
-        <p className={`mt-2 tabular text-2xl font-semibold ${known ? signClass(scope.knownRealizedPnl) : "text-ink-muted"}`}>
+        <p className={`mt-1 tabular text-xl font-semibold ${known ? signClass(scope.knownRealizedPnl) : "text-ink-muted"}`}>
           {known ? money(scope.knownRealizedPnl) : empty ? "—" : "Unknown"}
         </p>
         {/* Contract §7: could not read is not "you have none". An empty real
@@ -135,7 +135,7 @@ function SummaryCard({ title, scope, environment, notCounted = null }: {
             : <>{paper ? "Known realized net" : "Known realized P&L"} · {scope.knownRealizedRows} known outcome{scope.knownRealizedRows === 1 ? "" : "s"}</>}
         </p>
         {!empty && notCounted && <p className="mt-0.5 text-xs text-ink-muted">Not counted here: {notCounted}</p>}
-        <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-xs">
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-4">
           <div><dt className="text-ink-faint">Known fees</dt><dd className="mt-0.5 tabular text-ink">
             {scope.feeKnownRows > 0 ? `$${fmtNum(scope.knownFees)}` : empty ? "—" : "Unknown"}
           </dd></div>
@@ -154,70 +154,95 @@ function SummaryCard({ title, scope, environment, notCounted = null }: {
   );
 }
 
-function Metric({ label, value, unknown = false }: { label: string; value: string; unknown?: boolean }) {
-  return <div><dt className="text-[11px] uppercase tracking-wide text-ink-faint">{label}</dt>
-    <dd className={`mt-0.5 tabular text-xs ${unknown ? "text-ink-muted" : "text-ink"}`}>{value}</dd></div>;
+/*
+ * R24 F: the Journal is a dense list, one compact row per record. Each row was
+ * a 150px card with eight labelled metric tiles (owner: "oversized cards");
+ * now the columns are named once in a header and each record is two short
+ * lines — what happened, then its badges — with its provenance, gross P&L and
+ * duration one click away. Below `lg` the same cells wrap with their labels.
+ */
+const JOURNAL_COLUMNS = "lg:grid lg:grid-cols-[128px_minmax(260px,1fr)_44px_92px_100px_100px_72px_96px_104px] lg:items-start lg:gap-x-3";
+
+function JournalHead() {
+  return (
+    <div aria-hidden="true" className={`hidden border-b border-border px-4 py-1.5 text-[12px] text-ink-muted ${JOURNAL_COLUMNS}`}>
+      <span>Time</span><span>Market · event</span><span>Side</span>
+      <span className="text-right">Quantity</span><span className="text-right">Entry</span>
+      <span className="text-right">Exit</span><span className="text-right">Fees</span>
+      <span className="text-right">Net P&amp;L</span><span className="text-right">Known P&amp;L</span>
+    </div>
+  );
+}
+
+function Metric({ label, value, unknown = false, strong = false, tone = "" }: {
+  label: string; value: string; unknown?: boolean; strong?: boolean; tone?: string;
+}) {
+  return (
+    <div className="flex items-baseline gap-1 lg:block lg:text-right">
+      <dt className="text-[12px] text-ink-faint lg:sr-only">{label}</dt>
+      <dd className={`tabular text-[13px] ${strong ? "font-semibold" : ""} ${unknown ? "text-ink-faint" : tone || "text-ink"}`}>{value}</dd>
+    </div>
+  );
 }
 
 function JournalItem({ row }: { row: JournalRow }) {
   const pnlKnown = row.realizedPnl !== null;
   return (
-    <article className="border-b border-border px-3 py-2.5 last:border-b-0 sm:px-4" aria-labelledby={`${row.id}-title`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sourceStyle[row.source]}`}>
-              {sourceLabel(row)}
-            </span>
-            <EnvironmentBadge environment={row.environment} />
-            <span className="rounded-full border border-border bg-surface-2 px-2 py-0.5 text-[11px] text-ink-muted">
-              {KIND_LABEL[row.kind] ?? row.kind}
-            </span>
-            {row.evidenceState === "INCOMPLETE" && <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-ink-muted">
-              Incomplete evidence
-            </span>}
-          </div>
-          <h3 id={`${row.id}-title`} className="mt-1.5 text-sm font-semibold text-ink">
-            {displayTicker(row.symbol)} · {row.title}
-          </h3>
-          <p className="mt-0.5 text-xs text-ink-faint">{fmtDateTime(row.occurredAt)}{row.side ? ` · ${row.side}` : ""}</p>
+    <article className="border-b border-border/70 px-4 py-2 last:border-b-0 hover:bg-state-hover" aria-labelledby={`${row.id}-title`}>
+      <dl className={`flex flex-wrap items-center gap-x-4 gap-y-1 ${JOURNAL_COLUMNS}`}>
+        <div className="basis-full lg:basis-auto">
+          <dt className="sr-only">Time</dt>
+          <dd className="text-[12px] tabular text-ink-muted">{fmtDateTime(row.occurredAt)}</dd>
         </div>
-        <div className="text-right">
-          <p className={`tabular text-base font-semibold ${pnlKnown ? signClass(row.realizedPnl) : "text-ink-muted"}`}>
-            {money(row.realizedPnl)}
-          </p>
-          <p className="text-[11px] text-ink-faint">known realized P&amp;L</p>
+        <div className="min-w-0 basis-full lg:basis-auto">
+          <dt className="sr-only">Market and event</dt>
+          <dd>
+            <h3 id={`${row.id}-title`} className="truncate text-[13px] font-medium text-ink" title={`${displayTicker(row.symbol)} · ${row.title}`}>
+              {displayTicker(row.symbol)} · {row.title}
+            </h3>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1">
+              <span className={`rounded border px-1.5 text-[11px] font-medium leading-[18px] ${sourceStyle[row.source]}`}>
+                {sourceLabel(row)}
+              </span>
+              <EnvironmentBadge environment={row.environment} />
+              <span className="rounded border border-border px-1.5 text-[11px] leading-[18px] text-ink-muted">
+                {KIND_LABEL[row.kind] ?? row.kind}
+              </span>
+              {row.evidenceState === "INCOMPLETE" && <span className="rounded border border-border px-1.5 text-[11px] leading-[18px] text-ink-muted">
+                Incomplete evidence
+              </span>}
+              {/* R23 D3: how the record was made is one click away on every row, not a paragraph under each.
+                  R24 F: the disclosure sits at the end of the badge line, so a closed row is two lines. */}
+              <details className="min-w-0 text-[12px] [&[open]]:basis-full" data-journal-evidence>
+                <summary className="w-fit cursor-pointer px-1 text-ink-faint hover:text-ink" title="How this was recorded">Evidence</summary>
+                <p className="mt-1 leading-5 text-ink-muted">{row.evidenceDetail}</p>
+                <p className="mt-0.5 tabular text-ink-muted">
+                  Gross P&amp;L {money(row.grossRealizedPnl)} · Known P&amp;L {money(row.realizedPnl)} · Duration {duration(row.durationMs)}
+                </p>
+                {(row.strategy || row.deploymentId) && <p className="mt-0.5 truncate text-ink-faint">
+                  {row.strategy ? `Strategy ${row.strategy.name ?? row.strategy.key ?? row.strategy.id}` : ""}
+                  {row.config ? ` · Config ${row.config.name ?? row.config.id}` : ""}
+                  {row.deploymentId ? ` · Deployment ${row.deploymentId}` : ""}
+                </p>}
+                {row.deploymentId ? <Link href="/trading" className="mt-0.5 inline-block underline text-ink-muted hover:text-ink">
+                  Open deployment timeline
+                </Link> : row.source === "MANUAL" ? <Link href="/chart" className="mt-0.5 inline-block underline text-ink-muted hover:text-ink">
+                  Open manual trading
+                </Link> : null}
+              </details>
+            </div>
+          </dd>
         </div>
-      </div>
-
-      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4 lg:grid-cols-8">
+        <Metric label="Side" value={row.side ?? "—"} unknown={!row.side} />
         <Metric label="Quantity" value={row.quantity === null ? "Unknown" : fmtNum(row.quantity, 6)} unknown={row.quantity === null} />
         <Metric label="Entry" value={row.entryPrice === null ? "Unknown" : fmtPrice(row.entryPrice)} unknown={row.entryPrice === null} />
         <Metric label="Exit" value={row.exitPrice === null ? "Unknown" : fmtPrice(row.exitPrice)} unknown={row.exitPrice === null} />
-        <Metric label="Gross P&L" value={money(row.grossRealizedPnl)} unknown={row.grossRealizedPnl === null} />
         <Metric label="Fees" value={row.fees === null ? "Unknown" : `$${fmtNum(row.fees)}`} unknown={row.fees === null} />
-        <Metric label="Known P&L" value={money(row.realizedPnl)} unknown={row.realizedPnl === null} />
-        <Metric label="Net P&L" value={money(row.netRealizedPnl)} unknown={row.netRealizedPnl === null} />
-        <Metric label="Duration" value={duration(row.durationMs)} unknown={row.durationMs === null} />
+        <Metric label="Net P&L" value={money(row.netRealizedPnl)} unknown={row.netRealizedPnl === null}
+          tone={row.netRealizedPnl === null ? "" : signClass(row.netRealizedPnl)} />
+        <Metric label="Known realized P&L" value={money(row.realizedPnl)} strong
+          tone={pnlKnown ? signClass(row.realizedPnl) : "text-ink-muted"} />
       </dl>
-
-      <div className="mt-2 flex flex-col gap-1 text-xs sm:flex-row sm:items-start sm:justify-between">
-        {/* R23 D3: how the record was made is one click away on every row, not a paragraph under each. */}
-        <details className="min-w-0" data-journal-evidence>
-          <summary className="w-fit cursor-pointer text-ink-muted hover:text-ink">How this was recorded</summary>
-          <p className="mt-1 leading-5 text-ink-muted">{row.evidenceDetail}</p>
-          {(row.strategy || row.deploymentId) && <p className="mt-0.5 truncate text-ink-faint">
-            {row.strategy ? `Strategy ${row.strategy.name ?? row.strategy.key ?? row.strategy.id}` : ""}
-            {row.config ? ` · Config ${row.config.name ?? row.config.id}` : ""}
-            {row.deploymentId ? ` · Deployment ${row.deploymentId}` : ""}
-          </p>}
-        </details>
-        {row.deploymentId ? <Link href="/trading" className="inline-flex min-h-11 shrink-0 items-center underline text-ink-muted hover:text-ink">
-          Open deployment timeline
-        </Link> : row.source === "MANUAL" ? <Link href="/chart" className="inline-flex min-h-11 shrink-0 items-center underline text-ink-muted hover:text-ink">
-          Open manual trading
-        </Link> : null}
-      </div>
     </article>
   );
 }
@@ -254,36 +279,31 @@ function JournalView() {
 
   return (
     <PageShell>
-      <header>
-        <PageHeader
-          title="Journal"
-          description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately, and a result the record cannot prove is shown as Unknown, never estimated. Trades of a bot driven only by its own webhook are in the Execution Bot's trade history."
-        />
-        {/*
-          The one zone statement this page needs.
-
-          Row times are the reader's own — that is the right authority for "when
-          did this happen to me" and it is not being changed here — but the
-          From/Through filter is built from the UTC date, and the chart this
-          product ships states that its own axis is UTC. Two zones on one screen
-          are fine; two unlabelled zones are not.
-        */}
-        <p className="mt-1 text-xs text-ink-faint">
-          {LOCAL_TIME_NOTE} The From / Through filter is inclusive and uses the UTC date, matching
-          the exchange bar timestamps on the chart.
-        </p>
-      </header>
+      <PageHeader
+        title="Journal"
+        description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately."
+        about={<>
+          <p>{"In every total, a result the record cannot prove is shown as Unknown, never estimated. Trades of a bot driven only by its own webhook are in the Execution Bot's trade history."}</p>
+          {/*
+            The one zone statement this page needs: row times are the reader's own, the From/Through
+            filter is built from the UTC date (the chart's axis is UTC). Two unlabelled zones are not fine.
+          */}
+          <p>{LOCAL_TIME_NOTE} The From / Through filter is inclusive and uses the UTC date, matching
+            the exchange bar timestamps on the chart.</p>
+        </>}
+        aboutLabel="Times, Unknown results and Bot trades"
+      />
 
       <Card>
-        <form onSubmit={submit} className="grid min-w-0 grid-cols-1 gap-3 p-3 sm:grid-cols-3 lg:grid-cols-6 lg:items-end">
-          <Field label="From (UTC date)"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
-          <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
-          <Field label="Source"><Select className="min-h-11 min-w-0 w-full" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
+        <form onSubmit={submit} className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-2 px-4 py-3 sm:grid-cols-3 lg:grid-cols-6 lg:items-end">
+          <Field label="From (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
+          <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
+          <Field label="Source"><Select className="min-h-11 min-w-0 w-full sm:min-h-[34px]" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
             <option value="">All sources</option><option value="MANUAL">Manual orders</option>
             <option value="AUTOMATED">Automations</option><option value="PAPER">Paper (automations and manual)</option>
           </Select></Field>
-          <Field label="Symbol"><TextInput className="min-h-11 min-w-0 w-full" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="All symbols" maxLength={20} /></Field>
-          <Field label="Summary"><Select className="min-h-11 min-w-0 w-full" value={period} onChange={(event) => setPeriod(event.target.value as typeof period)}>
+          <Field label="Symbol"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" value={symbol} onChange={(event) => setSymbol(event.target.value.toUpperCase())} placeholder="All symbols" maxLength={20} /></Field>
+          <Field label="Summary"><Select className="min-h-11 min-w-0 w-full sm:min-h-[34px]" value={period} onChange={(event) => setPeriod(event.target.value as typeof period)}>
             <option value="day">Daily</option><option value="week">Weekly</option><option value="month">Monthly</option>
           </Select></Field>
           {/* 44px is the phone touch target; from `sm` up the row is one
@@ -335,17 +355,17 @@ function JournalView() {
           </>}
         </section>
         <Card>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <div><h2 className="text-sm font-semibold text-ink">Activity & realizations</h2>
-              <p className="mt-0.5 text-xs text-ink-faint">Newest first · {data.summary.incompleteRows} incomplete evidence row{data.summary.incompleteRows === 1 ? "" : "s"}</p></div>
-            {data.summary.truncated && <span className="rounded-full border border-warn/30 bg-warn/10 px-2 py-1 text-xs text-warn">Summary bound reached</span>}
-          </div>
-          {data.rows.length === 0 ? <Empty>
-              Nothing recorded between these dates. Entries appear here when you place an order from the
+          <CardHeader title="Activity & realizations"
+            description={`Newest first · ${data.summary.incompleteRows} incomplete evidence row${data.summary.incompleteRows === 1 ? "" : "s"}`}
+            right={data.summary.truncated ? <Chip tone="warn">Summary bound reached</Chip> : undefined} />
+          {data.rows.length === 0 ? <Empty title="Nothing recorded between these dates"
+              action={<><LinkButton href="/chart">Open the chart</LinkButton>
+                <LinkButton href="/trading" variant="ghost">Automations</LinkButton></>}>
+              Entries appear here when you place an order from the
               chart&apos;s Trade panel, or when a Paper or Live automation acts. Widen the dates to look further
               back; for one automation&apos;s exact order history, open its Timeline under Automations.
             </Empty>
-            : <div>{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
+            : <div><JournalHead />{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
           <div className="flex items-center justify-between border-t border-border px-3 py-2 sm:px-4">
             <Button variant="ghost" disabled={loading || page <= 1} onClick={() => void load(page - 1)} className="min-h-11 sm:min-h-0">Previous</Button>
             <span className="text-xs text-ink-faint">Page {page}</span>
@@ -376,10 +396,9 @@ function JournalView() {
           </Card>
         </div>}
 
-        <details className="rounded-md border border-border bg-surface px-4 py-3 text-xs text-ink-muted">
-          <summary className="cursor-pointer font-medium text-ink">Evidence limits</summary>
-          <ul className="mt-2 list-disc space-y-1 pl-5">{data.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
-        </details>
+        <Disclosure summary="Evidence limits">
+          <ul className="list-disc space-y-1 pl-5 text-xs">{data.limitations.map((item) => <li key={item}>{item}</li>)}</ul>
+        </Disclosure>
       </>}
     </PageShell>
   );

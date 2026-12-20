@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, computersApi, type Computer, type ComputerEnrolled } from "@/lib/api";
-import { Button, Card, CardHeader, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Disclosure, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { Code } from "@/app/profile/ConnectedApps";
 import { ago, pressureSource, sampleWords } from "@/components/research/SearchActivityPanel";
@@ -139,13 +139,17 @@ export function ComputersPanel() {
   const full = list ? list.devices.filter((d) => d.authorized).length >= list.limit : false;
   return (
     <Card>
-      <CardHeader title="Your computers" />
+      <CardHeader title="Your computers"
+        description="They run your backtests, searches and Stress analyses only — never orders, exchange keys or anyone else's work." />
       <div className="p-4" data-computers-panel>
-        <p className="text-[13px] text-ink-muted">
-          Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
-          your account — they call this site, open no port, and can only run your research: never place orders, see
-          exchange keys or another person&apos;s work.
-        </p>
+        {/* R24 F: the full rule is reference, one click away; the card's own line says the gist. */}
+        <Disclosure summary="How a connected computer works">
+          <p className="text-[13px] text-ink-muted">
+            Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
+            your account — they call this site, open no port, and can only run your research: never place orders, see
+            exchange keys or another person&apos;s work.
+          </p>
+        </Disclosure>
         {/* R22-05: where research recipes run depends on this server's mode (COMPUTE_EXECUTION), read from the list. */}
         {list && (
           <p className="mt-2 text-[13px] text-ink-muted" data-computers-mode={list.mode}>

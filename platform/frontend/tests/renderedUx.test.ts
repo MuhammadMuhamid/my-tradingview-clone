@@ -237,7 +237,8 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
   // R23 V1/D3: bounded but LEFT-aligned at the rail (no centring margin at 2048px), 1680 wide.
   assert.match(ui, /width === "narrow" \? "max-w-\[1100px\]" : "max-w-\[1680px\]"/,
     "the shell's own width, which is what the constraint actually is");
-  assert.match(ui, /ts-app w-full \$\{max\} space-y-5 px-4 py-5 sm:px-6/);
+  // R24 F (intentional): a tighter vertical rhythm under the new header band.
+  assert.match(ui, /ts-app w-full \$\{max\} space-y-4 px-4 py-4 sm:px-6/);
 
   // RES-01: both roots render through one `Shell`, which is `PageShell` when standalone (/optimizers)
   // and a plain stack inside Research → Results, where the page's own PageShell bounds it.

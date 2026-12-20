@@ -20,7 +20,7 @@
  * emergency limits, set by the operator, still count every account together.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, CardHeader, Field, Loading, Notice, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, Field, Loading, Notice, TextInput } from "@/components/ui";
 import { botControlApi, type AccountDeliveriesHalf, type BotAccountLimits, type BotAccountStatus } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { StepUpDialog } from "./StepUpDialog";
@@ -145,7 +145,10 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
 
   return (
     <Card>
-      <CardHeader title="Your trading" />
+      {/* R24 F: dry run is the card's state, read first beside its title — not a line under the limits. */}
+      <CardHeader title="Your trading" right={status?.dryRun
+        ? <Chip tone="warn" title="The Bot is in dry run: nothing reaches an exchange.">Dry run · nothing reaches an exchange</Chip>
+        : undefined} />
       <div className="space-y-3 px-4 py-3">
         {deliveryNote && <Notice tone="success" role="status">{deliveryNote}</Notice>}
         <OutcomeNotices outcomes={commands.outcomes} onRecheck={commands.recheck} onDismiss={commands.dismiss} />
@@ -216,7 +219,6 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
             The operator has {global.halted ? "halted the whole installation" : "paused new entries for the whole installation"}; that applies to your account too.
             {global.halted ? " TP/SL protection is NOT being checked while the Bot is halted." : " Exits and TP/SL protection keep working."}
           </Notice>}
-          {status?.dryRun && <Notice>The Bot is in dry run: nothing reaches an exchange.</Notice>}
         </>}
       </div>
 

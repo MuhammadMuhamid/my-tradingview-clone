@@ -24,6 +24,9 @@ test("bare-route main is a flex column (the reason a root must not shrink)", () 
 });
 
 test("Profile and the sign-in shell grow with their content instead of ending at one screen", () => {
-  assert.match(read("app/profile/page.tsx"), /<div className="ts-app min-h-screen shrink-0 bg-surface text-ink">/);
+  // R24 F (intentional): Profile left the bare routes and renders inside the workstation frame
+  // (PageFrame's scrolling panel) through PageShell, so it grows with its content there.
+  assert.match(read("app/profile/page.tsx"), /<PageShell width="narrow">/);
+  assert.doesNotMatch(read("components/Nav.tsx"), /BARE_ROUTES = new Set\([^)]*"\/profile"/);
   assert.match(read("components/AuthShell.tsx"), /className="ts-app flex min-h-screen shrink-0 flex-col/);
 });
