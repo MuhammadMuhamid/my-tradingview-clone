@@ -22,7 +22,6 @@ import {
 } from "@/lib/technicals/ratings";
 import {
   PIVOT_PERIOD_LABEL, PIVOT_ROWS, autoPivotPeriod, previousCompletedPeriod, standardPivotTable,
-  type PivotPeriod,
 } from "@/lib/technicals/pivots";
 import { quotedDecimals } from "@/lib/native/shared";
 import { displaySymbol, volumeIsTickCount } from "@/lib/instrument";
@@ -51,14 +50,6 @@ function formatUtc(ms: number | null): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`;
-}
-
-function formatPeriod(ms: number, period: PivotPeriod): string {
-  const d = new Date(ms);
-  const month = d.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
-  if (period === "1M") return `${month} ${d.getUTCFullYear()}`;
-  const day = `${d.getUTCDate()} ${month} ${d.getUTCFullYear()}`;
-  return period === "1W" ? `week of ${day}` : day;
 }
 
 /** Pure: everything the view shows, from loaded bars. Exported for tests. */
@@ -104,8 +95,8 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
         {TECHNICALS_TIMEFRAMES.map((t) => (
           <button key={t.id} type="button" aria-pressed={t.id === timeframe}
             onClick={() => setTimeframe(t.id)}
-            className={`min-h-[24px] rounded px-1.5 text-[11px] tabular-nums ${
-              t.id === timeframe ? "bg-surface-3 font-medium text-ink" : "text-ink-muted hover:bg-surface-2 hover:text-ink"}`}>
+            className={`tvc-control min-h-[24px] px-1.5 text-[11px] tabular-nums ${
+              t.id === timeframe ? "font-medium text-ink" : "text-ink-muted"}`}>
             {t.label}
           </button>
         ))}
@@ -132,8 +123,10 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs }: {
               <SummaryCard summary={model.ratings.summary} />
               <GroupCard title="Moving averages" group={model.ratings.ma} />
             </div>
-            <ConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2} />
-            <ConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals} />
+            <ConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2}
+              priceDecimals={model.decimals} />
+            <ConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals}
+              priceDecimals={model.decimals} />
             {tickVolume && (
               <p className="mt-1 text-ink-faint">VWMA here weights by tick volume (quote updates), not traded volume.</p>
             )}
@@ -153,7 +146,7 @@ function AsOf({ ratings, timeframe, preview, formingExists, onPreview }: {
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-ink-muted" data-testid="technicals-asof">
       <span>
-        {ratings.confirmed ? "Closed" : "Forming (preview)"} {timeframe} bar · {formatUtc(ratings.asOf)} · {ratings.bars} bars
+        {ratings.confirmed ? "Closed" : "Forming (preview)"} {timeframe} bar opened {formatUtc(ratings.asOf)} · {ratings.bars} bars
       </span>
       {formingExists && (
         <label className="flex items-center gap-1">
@@ -165,12 +158,15 @@ function AsOf({ ratings, timeframe, preview, formingExists, onPreview }: {
   );
 }
 
-function Meter({ score }: { score: number | null }) {
+function Meter({ score, category }: { score: number | null; category: RatingCategory | null }) {
   if (score === null) return <div className="mt-1 h-1 rounded bg-surface-3" aria-hidden />;
   const left = `${((score + 1) / 2) * 100}%`;
+  const tone = category === null || category === "Neutral" ? "bg-ink-muted"
+    : category.endsWith("Buy") ? "bg-up" : "bg-down";
   return (
-    <div className="relative mt-1 h-1 rounded bg-gradient-to-r from-down/60 via-surface-3 to-up/60" aria-hidden>
-      <span className="absolute -top-0.5 h-2 w-0.5 -translate-x-1/2 rounded bg-ink" style={{ left }} />
+    <div className="relative mt-1 h-1 rounded bg-surface-3" aria-hidden>
+      <span className="absolute left-1/2 top-0 h-1 w-px bg-border-strong" />
+      <span className={`absolute -top-0.5 h-2 w-1 -translate-x-1/2 rounded-sm ${tone}`} style={{ left }} />
     </div>
   );
 }
@@ -193,7 +189,7 @@ function GroupCard({ title, group }: { title: string; group: GroupResult }) {
       <p className={`truncate text-[12px] ${group.category ? CATEGORY_CLASS[group.category] : "text-ink-faint"}`}>
         {group.category ?? "Incomplete"}
       </p>
-      <Meter score={group.score} />
+      <Meter score={group.score} category={group.category} />
       <Counts {...group} />
     </section>
   );
@@ -207,7 +203,7 @@ function SummaryCard({ summary }: { summary: SummaryResult }) {
         data-testid="technicals-summary">
         {summary.category ?? "Withheld"}
       </p>
-      <Meter score={summary.score} />
+      <Meter score={summary.score} category={summary.category} />
       <Counts {...summary} />
     </section>
   );
@@ -215,12 +211,16 @@ function SummaryCard({ summary }: { summary: SummaryResult }) {
 
 function voteKey(v: Vote | null): string { return v === null ? "null" : String(v); }
 
-function ConstituentTable({ title, ratings, group, decimals }: {
-  title: string; ratings: TechnicalRatings; group: "ma" | "osc"; decimals: number;
+/** Oscillators measured in PRICE units, shown at the instrument's precision. */
+const PRICE_UNIT_INPUTS = new Set(["ao", "mom", "macd", "bbp"]);
+
+function ConstituentTable({ title, ratings, group, decimals, priceDecimals }: {
+  title: string; ratings: TechnicalRatings; group: "ma" | "osc"; decimals: number; priceDecimals: number;
 }) {
   const rows = ratings.constituents.filter((c) => c.group === group);
   return (
-    <table className="mt-3 w-full border-collapse text-[11px]">
+    <div className="mt-3 overflow-x-auto">
+    <table className="w-full min-w-[280px] border-collapse text-[11px]">
       <caption className="pb-1 text-left text-[10px] font-semibold uppercase tracking-wide text-ink-faint">{title}</caption>
       <thead>
         <tr className="text-[10px] text-ink-faint">
@@ -234,7 +234,8 @@ function ConstituentTable({ title, ratings, group, decimals }: {
           <tr key={c.id} className="border-t border-border">
             <th scope="row" className="py-0.5 pr-1 text-left font-normal text-ink" title={c.rule}>{c.name}</th>
             <td className="py-0.5 text-right tabular-nums text-ink-muted">
-              {c.value === null ? "—" : c.value.toFixed(decimals)}
+              {c.value === null ? "—"
+                : c.value.toFixed(PRICE_UNIT_INPUTS.has(c.id) ? Math.max(priceDecimals, 2) : decimals)}
             </td>
             <td className={`py-0.5 text-right ${c.vote === null ? "text-ink-faint" : VOTE_CLASS[voteKey(c.vote)]}`}
               title={c.vote === null ? "Not enough bars or valid input yet — not counted as neutral" : undefined}>
@@ -244,6 +245,7 @@ function ConstituentTable({ title, ratings, group, decimals }: {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 
@@ -257,8 +259,9 @@ function PivotTable({ model, decimals }: { model: ReturnType<typeof technicalsMo
       ) : (
         <>
           <p className="text-[10px] text-ink-faint" data-testid="pivot-basis">
-            {PIVOT_PERIOD_LABEL[period]} pivots from the completed period {formatPeriod(pivotSource.prev.openTime, period)} (its
-            high, low and close){pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}. Not part of the rating.
+            {PIVOT_PERIOD_LABEL[period]} pivots from the last completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} bar
+            ({formatUtc(pivotSource.prev.openTime)} to {formatUtc(pivotSource.prev.closeTime + 1)}: its high, low and
+            close){pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}. Not part of the rating.
           </p>
           <div className="overflow-x-auto">
             <table className="mt-1 w-full min-w-[300px] border-collapse text-[10px] tabular-nums">

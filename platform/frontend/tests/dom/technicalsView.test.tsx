@@ -42,7 +42,7 @@ test("ratings, counts, 26 rows and the pivot table render for the chart's timefr
   assert.ok(within(ma).getByText("Simple Moving Average (200)"));
   assert.ok(within(osc).getByText("Ultimate Oscillator (7, 14, 28)"));
   // 1h → weekly pivots (documented Auto), from a completed week.
-  assert.match(view.getByTestId("pivot-basis").textContent ?? "", /^Weekly pivots from the completed period week of/);
+  assert.match(view.getByTestId("pivot-basis").textContent ?? "", /^Weekly pivots from the last completed weekly bar/);
   assert.ok(within(root).getByRole("columnheader", { name: "Camarilla" }));
   assert.ok(within(root).getByRole("columnheader", { name: "DM" }));
   assert.match(view.getByTestId("technicals-asof").textContent ?? "", /^Closed 1h bar/);

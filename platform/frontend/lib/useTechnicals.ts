@@ -19,8 +19,16 @@ import { causeText, failureReason } from "./errorCopy";
 
 /** Bars loaded for the ratings: SMA/EMA 200 plus room for EMA convergence. */
 export const TECHNICALS_BARS = 1000;
-/** Bars of the pivot period: the forming one and the completed one before it. */
-export const PIVOT_BARS = 3;
+/**
+ * Bars of the pivot period to request. Only the newest two are used (the
+ * forming period and the completed one before it), but a session market's
+ * server answers a bar COUNT as a time window: three daily slots over a
+ * weekend hold no FX bars at all. A few weeks / quarters / a year of slots
+ * always reach the last completed period and still cost a handful of bars.
+ */
+export function pivotBarsFor(period: Resolution): number {
+  return period === "1d" ? 30 : period === "1W" ? 12 : 6;
+}
 const MEMO_MS = 60_000;
 
 const memo = new Map<string, { at: number; bars: Candle[] }>();
@@ -70,8 +78,8 @@ export function useTechnicals(
       try {
         const bars = await load(symbol, interval, TECHNICALS_BARS, signal);
         const pivotBars = pivotPeriod === interval
-          ? bars.slice(-PIVOT_BARS)
-          : await load(symbol, pivotPeriod, PIVOT_BARS, signal);
+          ? bars
+          : await load(symbol, pivotPeriod, pivotBarsFor(pivotPeriod), signal);
         if (!seq.current.isCurrent(token)) return;
         setState({ status: "ready", bars, pivotBars, error: null, errorDetail: null, key });
       } catch (cause) {
