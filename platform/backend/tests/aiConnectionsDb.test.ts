@@ -292,6 +292,9 @@ test("AI connection tokens", async (t) => {
       // Stress analyses (research:read), and the Shariah gate's own answer (shariah:read, never Mode or approval).
       "GET /api/market/v1/session/:canonicalId", "GET /api/optimizer/runs/limits", "GET /api/stress/runs",
       "GET /api/stress/runs/:id", "GET /api/shariah/status",
+      // R24: the chart's instrument views — public reference reads at the candles' own scope (market:read).
+      "GET /api/market/v1/analysis/crypto/:canonicalId", "GET /api/market/v1/analysis/filings/:canonicalId",
+      "GET /api/market/v1/derivatives/:canonicalId", "GET /api/market/v1/compare",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {

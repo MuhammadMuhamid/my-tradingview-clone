@@ -96,5 +96,7 @@ test("the card header wraps, so the add block drops under the title instead of s
   // The old wrapper margin is gone; the header's own gap spaces the block.
   const wrapper = add.parentElement!;
   assert.equal(classes(wrapper).includes("ml-3"), false, "the wrapper still carries ml-3");
-  assert.equal(classes(wrapper).includes("shrink-0"), true);
+  // R24 F (intentional): the add block itself wraps. As `shrink-0` it kept its max-content width once it
+  // had dropped under the title, and at 390px "Find by name…" and both alert buttons were cut off the card.
+  assert.equal(classes(wrapper).includes("flex-wrap"), true);
 });

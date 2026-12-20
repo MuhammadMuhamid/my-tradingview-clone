@@ -45,3 +45,48 @@ test("a recorded origin is used only for the same origin, its own page, and whil
   delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
   assert.equal(recordedOrigin("chart", 2_000), null, "no storage");
 });
+
+/* ── R24 B: the instrument view switcher's catalogue ── */
+import { instrumentView, instrumentViews, viewForSection } from "../lib/analysis/workspace";
+
+const SOL = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
+const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
+const PERP = "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual";
+const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
+
+test("every listing gets every view, in menu order and groups — available or with its specific reason", () => {
+  for (const s of [SOL, AAPL, PERP, EURUSD, "instrument:v1:ARCA:etf:SPY:USD:USD:cash"]) {
+    const views = instrumentViews(s);
+    assert.deepEqual(views.map((v) => v.id),
+      ["chart", "fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news", "community"], s);
+    assert.deepEqual(views.map((v) => v.group),
+      ["chart", "fundamentals", "fundamentals", "fundamentals", "fundamentals", "analysis", "analysis", "analysis", "analysis"]);
+    for (const v of views) {
+      // Exactly one of: an available view (section, or the chart itself) / a reason with its detail.
+      assert.equal(v.reason === null, v.section !== null || v.id === "chart", `${s} ${v.id}`);
+      if (v.reason) assert.ok(v.detail && v.detail.length > v.reason.length, `${s} ${v.id} explains itself`);
+    }
+    // Every available section of the /analysis page is reachable from the switcher, and nothing else is.
+    assert.deepEqual(views.filter((v) => v.section).map((v) => v.section).sort(), [...analysisSections(s)].sort(), s);
+  }
+});
+
+test("fundamentals is Asset facts for a crypto asset, Financials for a company; derivatives only where wired", () => {
+  assert.equal(instrumentView(SOL, "fundamentals").label, "Asset facts");
+  assert.equal(instrumentView(SOL, "fundamentals").section, "asset");
+  assert.equal(instrumentView(AAPL, "fundamentals").label, "Financials");
+  assert.equal(instrumentView(AAPL, "fundamentals").section, "filings");
+  assert.match(instrumentView(PERP, "fundamentals").reason ?? "", /spot listing/);
+  assert.match(instrumentView(EURUSD, "fundamentals").reason ?? "", /currency pairs/);
+  assert.equal(instrumentView(SOL, "derivatives").section, "derivatives");
+  assert.match(instrumentView(AAPL, "derivatives").reason ?? "", /options\/futures/);
+  assert.equal(instrumentView(AAPL, "derivatives").ownerDecision, true);
+  // Missing providers are owner decisions, and say so; a crypto-only view says why for a stock.
+  assert.match(instrumentView(SOL, "network").reason ?? "", /on-chain data provider/);
+  assert.equal(instrumentView(SOL, "network").ownerDecision, true);
+  assert.match(instrumentView(AAPL, "network").reason ?? "", /crypto only/);
+  for (const id of ["social", "news", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  assert.equal(viewForSection("asset"), "fundamentals");
+  assert.equal(viewForSection("filings"), "fundamentals");
+  assert.equal(viewForSection("technicals"), "technicals");
+});

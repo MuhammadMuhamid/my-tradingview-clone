@@ -6,7 +6,9 @@ import { api as platformApi } from "@/lib/api";
 import { isInterval } from "@/lib/types";
 import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
 import { patternCountsText, viewFor, type PatternTally } from "@/lib/patternPresentation";
-import { PatternChoiceRows, PatternViewChoice, PatternViewEmpty } from "@/components/tv/PatternChoices";
+import {
+  PatternChoiceRows, PatternPanelHeader, PatternViewChoice, PatternViewEmpty, usePanelDismiss,
+} from "@/components/tv/PatternChoices";
 
 function download(name: string, content: string, type: string): void {
   const href = URL.createObjectURL(new Blob([content], { type }));
@@ -21,7 +23,10 @@ export function PatternOverlayControls(props: {
   tally?: readonly PatternTally[];
   /** How many markers the chart is showing after the view and the choices. */
   shown?: number;
+  /** Closes the panel (Escape, the close button, a click outside). */
+  onClose: () => void;
 }) {
+  const panelRef = usePanelDismiss(props.onClose);
   const [query, setQuery] = useState("");
   const [alertStatus, setAlertStatus] = useState<string | null>(null);
   const searchId = useId();
@@ -35,24 +40,16 @@ export function PatternOverlayControls(props: {
   }, [catalog, query]);
   const view = viewFor("candle", props.overlay.view);
   const safe = `${props.symbol.replace(/[^A-Za-z0-9]/g, "")}-${props.timeframe}-candlestick-patterns`;
-  // R22-03: a chip as wide as what it says until opened; muted when nothing was found.
+  // R24 C: the contextual panel the legend row's settings opens; no chip on the plot.
   const total = props.result.analysis?.patterns.length ?? 0;
   const empty = !props.result.loading && !props.result.error && total === 0;
   const countsText = patternCountsText({ total, shown: props.shown ?? 0, view });
   return (
-    <details name="chart-pattern-controls" data-pattern-dock-empty={empty ? "" : undefined}
-      className={`w-auto max-w-full overflow-auto rounded border border-border text-xs text-ink open:w-72 ${empty
-        ? "bg-surface/80" : "bg-surface/95 shadow-xl"}`}>
-      {/* R23 A6: a count only for what is drawn; the meaning of the numbers on demand. */}
-      <summary title={countsText} className={`flex min-h-11 cursor-pointer select-none items-center justify-between gap-2 px-2 py-1.5 font-medium sm:min-h-7 sm:py-1 ${
-        empty ? "text-ink-muted" : ""}`}>
-        <span>Candle patterns{(props.shown ?? 0) > 0 ? ` · ${props.shown}` : ""}</span>
-        {(props.result.loading || props.result.error || empty) && (
-          <span className={`text-[10px] font-normal ${props.result.error ? "text-warn" : "text-ink-muted"}`}>
-            {props.result.loading ? "analyzing…" : props.result.error ? "could not analyze" : "none found"}
-          </span>
-        )}
-      </summary>
+    <section ref={panelRef} role="dialog" aria-label="Candle patterns settings" data-pattern-panel="candle"
+      data-pattern-dock-empty={empty ? "" : undefined}
+      className="tvc-popover pointer-events-auto w-72 max-w-full overflow-auto text-xs text-ink">
+      <PatternPanelHeader title="Candle patterns" onClose={props.onClose} status={props.result.loading ? "analyzing…"
+        : props.result.error ? "could not analyze" : empty ? "none found" : null} warn={!!props.result.error} />
       <div className="space-y-2 border-t border-border p-2">
         {!props.result.loading && !props.result.error && !empty && (
           <p data-pattern-counts className="text-[11px] leading-4 text-ink">{countsText}</p>
@@ -111,6 +108,6 @@ export function PatternOverlayControls(props: {
             onClick={() => props.result.analysis && download(`${safe}.csv`, patternExportCsv(props.result.analysis), "text/csv")}>Export CSV</button>
         </div>
       </div>
-    </details>
+    </section>
   );
 }

@@ -29,7 +29,7 @@ const HELP_HREF = "/getting-started";
 const MANUAL_HELP = SYSTEM_LINKS.find((l) => l.href === HELP_HREF)?.help;
 
 /** Routes that draw their own full frame, or none. */
-export const BARE_ROUTES = new Set(["/chart", "/login", "/signup", "/verify-email", "/onboarding", "/profile"]);
+export const BARE_ROUTES = new Set(["/chart", "/login", "/signup", "/verify-email", "/onboarding"]);
 
 export function Nav() {
   const path = usePathname() ?? "";

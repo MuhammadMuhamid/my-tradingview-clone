@@ -246,7 +246,7 @@ test("the docked panel's Manage in Indicators asks for the Patterns tab", async 
     enabled: true, setEnabled: () => {}, direction: "both", setDirection: () => {},
     selectedIds: null, setSelectedIds: () => {}, catalog: null, view: "recent", setView: () => {},
   };
-  render(<PatternOverlayControls overlay={overlay}
+  render(<PatternOverlayControls onClose={() => {}} overlay={overlay}
     result={{ analysis: null, loading: false, error: null }} symbol="BTCUSDT" timeframe="1h" />);
   // R23 A6 (O23-CHARTWS): the chip reads "Candle patterns" with no count when nothing is drawn.
   fireEvent.click(screen.getByText("Candle patterns"));

@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Card, CardHeader, Checkbox, Empty, Notice, PageHeader, PageShell, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Chip, Empty, Notice, PageHeader, PageShell, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
 import { useAsk } from "@/components/AskDialog";
 import { describeAction, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import { ApiError } from "@/lib/api";
@@ -18,7 +18,7 @@ import {
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
-import { ResearchTabs, useResearchTab } from "@/components/research/ResearchTabs";
+import { ResearchTabPurpose, ResearchTabStrip, useResearchTab } from "@/components/research/ResearchTabs";
 import { OptimizeTab, RECIPES_ANCHOR } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
@@ -355,17 +355,21 @@ function BacktestsView() {
 
   return (
     <PageShell>
+      {/* R24 F (pages lane, shell only): the private-to-you note is part of the header's one sentence,
+          not a separate paragraph between the title and the tabs. */}
       <PageHeader
         title="Research"
-        description="Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order."
+        meta={<Chip help="Backtests, searches and stress analyses only simulate. Nothing here sends an order.">Simulation only</Chip>}
+        description={<>Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order.{" "}
+          <span data-research-private-note>{RESEARCH_PRIVATE_NOTE}</span></>}
+        tabs={<ResearchTabStrip value={tab} onChange={chooseTab} />}
       />
-      <p data-research-private-note className="text-sm text-ink-muted">{RESEARCH_PRIVATE_NOTE}</p>
       {strategiesFailed && (
         <Notice tone="error" role="alert">
           <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
         </Notice>
       )}
-      <ResearchTabs value={tab} onChange={chooseTab} />
+      <ResearchTabPurpose value={tab} />
 
       {tab === "backtest" && (<>
       <p data-backtest-defaults className="text-sm text-ink-muted">
@@ -391,7 +395,7 @@ function BacktestsView() {
         page is an optional diagnostic offered there, from the server's config,
         never a step a run needs.
       */}
-      <section data-research-map className="mb-3 rounded-md border border-border px-3 py-2 text-xs text-ink-muted">
+      <section data-research-map className="text-xs text-ink-muted">
             Backtest tests one set of settings; Optimize tries many. Walk-forward, holdout and replay checks are{" "}
             {/* accent-is-meaning: a link's colour; nothing is "selected". */}
             <button type="button" className="text-accent underline" onClick={() => {

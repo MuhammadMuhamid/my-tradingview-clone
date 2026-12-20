@@ -1387,7 +1387,7 @@ function PatternsView({ model, candles, classical }: {
       <PatternStatus model={model} />
       {anyOn && !model.block && (
         <p className="pb-1 pl-[31px] pr-2 text-[12px] text-ink-muted">
-          What was found on this chart is listed in the Patterns panels at the top right of the chart.
+          What was found on this chart, with counts and scan status, is in each pattern row’s settings (gear) in the chart legend.
         </p>
       )}
       <PatternGroup title="Candlestick patterns" kind="candles" entries={candles} model={model}
@@ -1403,8 +1403,8 @@ function PatternsView({ model, candles, classical }: {
             <span data-help={"A turning point counts only after 5 more bars have closed on its "
               + "right, so a confirmed shape's corners never move afterwards."}>
               Confirmed shapes are drawn with solid lines. Forming shapes are dotted and can still
-              change; they appear only when “Include emerging anchors” is on in the chart&apos;s
-              Chart patterns panel.
+              change; they appear only when “Include emerging anchors” is on in the Chart patterns
+              settings (the legend row’s gear).
             </span>
             {classicalOverlay?.enabled && (
               <span className="block"
@@ -1416,7 +1416,7 @@ function PatternsView({ model, candles, classical }: {
                 {classicalOverlay.status !== "all"
                   ? ` (${CLASSICAL_STATUS_LABEL[classicalOverlay.status]} only)` : ""}
                 {classicalOverlay.includeDeveloping ? ", including forming shapes" : ""} — change
-                this in the Chart patterns panel.
+                this in the Chart patterns settings (the legend row’s gear).
               </span>
             )}
           </>

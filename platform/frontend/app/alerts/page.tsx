@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Empty, ErrorNotice, Loading, Notice, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
 import { PushSetup } from "@/components/tv/PushSetup";
 import { LevelAlertModal } from "@/components/tv/LevelAlertModal";
 import { AlertEditor } from "@/components/tv/AlertEditor";
@@ -246,47 +246,39 @@ export default function AlertsPage() {
   };
 
   return (
-    <PageShell width="narrow">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <PageHeader
-            title="Alerts"
-            description={alertsPageDescription(evaluatorOff)}
-          />
-          {/*
-            These alerts NOTIFY. They cannot reach a deployment, a broker or an
-            order, and that separation is asserted over the alert runner's whole
-            transitive import graph in tests/alertIsolation.test.ts. Saying so
-            here is what stops the two surfaces being "unified" later by someone
-            who reasonably assumes an alert is an alert.
-          */}
-          <p className="text-xs text-ink-faint">
+    <PageShell>
+      {/*
+        R24 F: one header band. The device's notification switch is the page's
+        action (top right), and the "these notify only" separation is the
+        header's own sentence — not a second paragraph and a floating card.
+
+        These alerts NOTIFY. They cannot reach a deployment, a broker or an
+        order, and that separation is asserted over the alert runner's whole
+        transitive import graph in tests/alertIsolation.test.ts. Saying so
+        here is what stops the two surfaces being "unified" later by someone
+        who reasonably assumes an alert is an alert.
+      */}
+      <PageHeader
+        title="Alerts"
+        meta={<Chip help="An alert sends a notification. It never places, changes or closes an order.">Notify only</Chip>}
+        description={alertsPageDescription(evaluatorOff)}
+        about={
+          <p>
             {/*
               OWNER17:LANE-D: every account has its own automations, so every
               account is pointed at them. Webhook delivery health is the
               installation-wide Operations view (inventory §3), so only an
               account holding the operator capability is pointed there.
             */}
-            <>
-              These notify only. Strategy automations that place orders live on{" "}
-              {/* Inline, inside the sentence. The vertical padding still widens
-                  the hit area towards the 24 CSS-pixel target the Phase 6 QA
-                  measures, but on an inline box it does not change the line
-                  box — as `inline-block` it did, and on a phone "Operations."
-                  dropped onto a padded line of its own. */}
-              <a href="/trading" className="py-1.5 underline hover:text-ink">
-                Trading → Automations
-              </a>{operator ? (<>, and their delivery health is on{" "}
-              <a href="/operations" className="py-1.5 underline hover:text-ink">
-                Operations
-              </a></>) : null}.
-            </>
+            These notify only. Strategy automations that place orders live on{" "}
+            <a href="/trading" className="underline hover:text-ink">Trading → Automations</a>
+            {operator ? (<>, and their delivery health is on{" "}
+              <a href="/operations" className="underline hover:text-ink">Operations</a></>) : null}.
           </p>
-        </div>
-        <div className="w-full sm:w-[320px]">
-          <PushSetup onMessage={setToast} />
-        </div>
-      </div>
+        }
+        aboutLabel="Alerts vs automations"
+        actions={<div className="w-full sm:w-[320px]"><PushSetup onMessage={setToast} /></div>}
+      />
 
       {evaluatorOff && (
         <div data-alert-evaluator-off>
@@ -308,7 +300,7 @@ export default function AlertsPage() {
             // The button keeps its one line and the symbol field keeps its full
             // width at every size: a ticker like SOLUSDT is never clipped. On a
             // phone the whole block drops under the title (CardHeader wraps).
-            <div className="flex shrink-0 items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 // The control shows a ticker, never a canonical id (UI contract).
                 value={onboardingDefault ? displayTicker(onboardingDefault.symbol)
@@ -317,7 +309,7 @@ export default function AlertsPage() {
                 placeholder="SYMBOL"
                 aria-label="Symbol for a new alert"
                 title={onboardingDefault ? `${onboardingDefault.label} — ${onboardingDefault.reason}` : undefined}
-                className="w-[110px] rounded-md border border-border bg-surface-2 px-2 py-1.5 text-sm text-ink outline-none focus:border-accent"
+                className={`${FIELD} w-[110px]`}
               />
               {onboardingDefault && (
                 <span className="max-w-[160px] truncate text-[11px] text-ink-faint" data-alert-default-market
@@ -475,7 +467,7 @@ export default function AlertsPage() {
         {alerts === null ? (
           <Loading>Loading alerts…</Loading>
         ) : alerts.length === 0 ? (
-          <Empty>
+          <Empty title="No alerts yet" action={<LinkButton href="/chart">Set one on the chart</LinkButton>}>
             No alerts yet. Type a symbol above and choose Price alert to be notified at a price. On a
             chart you can also click a price on the scale, or the bell beside any SMA or EMA.
           </Empty>

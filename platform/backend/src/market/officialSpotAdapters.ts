@@ -254,12 +254,22 @@ export const OFFICIAL_SPOT_DEFINITIONS: readonly OfficialSpotDefinition[] = Obje
         ["catalog"], ["Names only; read with /products on the same 5-minute catalogue refresh, never per search"],
         "public", "2026-12-17"),
       source("Coinbase Exchange WebSocket channels", "https://docs.cdp.coinbase.com/exchange/websocket-feed/channels",
-        ["ticker_stream", "candle_stream"], ["Candles channel groups updates into five-minute buckets"]),
+        ["ticker_stream"], ["The ticker channel speaks only when a trade prints; the heartbeat channel keeps a quiet socket provably open",
+          "There is no candles channel on this feed (a subscription is answered \"candles is not a valid channel\")"],
+        "public", "2026-12-20"),
     ],
     resolutions: ["1m", "5m", "15m", "1h", "6h", "1d"],
     pagination: { maxPageSize: 300, direction: "forward" },
     tickerStream: stream("wss://ws-feed.exchange.coinbase.com", "json_subscription", "ticker:{symbol}"),
-    candleStream: { ...stream("wss://ws-feed.exchange.coinbase.com", "json_subscription", "candles:{symbol}"), resolutions: ["5m"] },
+    /*
+     * R24: Coinbase Exchange's public feed has no candles channel — a
+     * `candles` subscription is answered with an error frame and then
+     * silence, so a 5m chart flipped between "live" and "stale" every ~47 s
+     * and never received a bar from it. Bars come from REST (the chart's tail
+     * refresh); no bar is ever assembled here from tickers.
+     */
+    candleStream: { support: "unsupported",
+      reason: "Coinbase Exchange's public WebSocket feed publishes no candles; bars are refreshed from its REST history" },
     requestLimit: "Coinbase Exchange REST rate limits documentation",
   }),
   definition({

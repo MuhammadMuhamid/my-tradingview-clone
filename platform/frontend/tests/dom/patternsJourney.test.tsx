@@ -53,6 +53,20 @@ async function indicators(container: HTMLElement) {
   await settle(4);
 }
 
+/*
+ * R24 C (owner): no permanent pattern chip; details on demand from the legend
+ * row. A kind's panel opens from its row's settings verb (a no-op when open).
+ */
+const KIND_TITLE = { candle: "Candle patterns", chart: "Chart patterns" } as const;
+async function patternPanel(kind: keyof typeof KIND_TITLE) {
+  if (!document.querySelector(`[data-pattern-panel=${kind}]`)) {
+    fireEvent.click(screen.getByRole("button", { name: `${KIND_TITLE[kind]} settings` }));
+    await settle();
+  }
+  return screen.getByRole("dialog", { name: `${KIND_TITLE[kind]} settings` });
+}
+const countsOf = (panel: HTMLElement) => panel.querySelector("[data-pattern-counts]")?.textContent ?? "";
+
 async function patternsTab() {
   fireEvent.click(dialog().getByRole("tab", { name: "Patterns" }));
   await settle(4);
@@ -71,11 +85,10 @@ test("Indicators search, right-click, and both dock managers share the pane’s 
   assert.equal(screen.getByRole("menuitemcheckbox", { name: "Candlestick patterns" }).getAttribute("aria-checked"), "true");
   await chooseMenuItem("Chart patterns");
 
-  // R23 A6: the chip reads "<Kind> patterns" (plus a count only for what is drawn).
-  for (const name of [/^Candle patterns( · \d+)?$/, /^Chart patterns( · \d+)?$/]) {
-    const summary = [...document.querySelectorAll("details > summary")].find((el) => name.test(el.firstElementChild?.textContent ?? ""))!;
-    const dock = within(summary.closest("details")!);
-    fireEvent.click(summary);
+  // R24 C: nothing parked on the plot; each kind's manager is in the panel its legend row opens.
+  assert.equal(chart.container.querySelector("[data-pattern-dock]"), null);
+  for (const kind of ["candle", "chart"] as const) {
+    const dock = within(await patternPanel(kind));
     fireEvent.click(dock.getByRole("button", { name: "Manage in Indicators" }));
     await settle(4);
     assert.equal(dialog().getByRole("tab", { name: "Patterns" }).getAttribute("aria-selected"), "true");
@@ -83,6 +96,8 @@ test("Indicators search, right-click, and both dock managers share the pane’s 
     assert.equal(checked("Engulfing - Bullish"), "true");
     assert.equal(checked("Doji"), "false");
     await press("Escape");
+    assert.equal(screen.queryByRole("dialog", { name: "Indicators, metrics, and strategies" }), null,
+      "Escape closes the Indicators dialog");
   }
   await indicators(chart.container);
   assert.equal(dialog().getByRole("tab", { name: "Indicators" }).getAttribute("aria-selected"), "true");
@@ -132,7 +147,7 @@ test("a candlestick link locates the exact bar inside the real chart range and h
   link("candles", "hammer_bullish", `&at=${at}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/^Screener selection: Hammer - Bullish/);
-  assert.ok(screen.getByText(/^Candle patterns · 1$/), "the one selected bar is drawn");
+  assert.match(countsOf(await patternPanel("candle")), / · 1 drawn in the /, "the one selected bar is drawn");
   const { from, to } = priceView(chart.container);
   assert.ok(from <= at / 1000 && to >= at / 1000, `selected bar ${at / 1000} is outside ${from}…${to}`);
   assert.ok(to < hours[hours.length - 1]![0] / 1000, "Go to moved away from the latest candle");
@@ -150,15 +165,13 @@ test("a candlestick link locates the exact bar inside the real chart range and h
   assert.equal(checked("Doji"), "false");
 });
 
-/** R23 A6: the classical dock's explanation of its numbers (its summary's tooltip). */
+/** R23 A6 → R24 C: the classical panel's explanation of its numbers (its counts line). */
 async function waitForDockTitle(pattern: RegExp): Promise<void> {
   for (let i = 0; i < 40; i++) {
-    const summary = [...document.querySelectorAll("details > summary")]
-      .find((el) => /^Chart patterns/.test(el.firstElementChild?.textContent ?? ""));
-    if (summary && pattern.test(summary.getAttribute("title") ?? "")) return;
+    if (pattern.test(countsOf(await patternPanel("chart")))) return;
     await settle();
   }
-  assert.fail(`no Chart patterns dock titled ${pattern}`);
+  assert.fail(`no Chart patterns panel counting ${pattern}`);
 }
 
 function doubleTop(id: string) {
@@ -172,7 +185,7 @@ test("a classical link uses the exact stable occurrence, then dismissal restores
   link("classical", "double_top", `&at=${at}&occurrence=${SELECTED}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/^Screener selection: Double Top/);
-  assert.ok(screen.getByText(/^Chart patterns · 1$/));
+  assert.match(countsOf(await patternPanel("chart")), / · 1 drawn in the /);
   const { from, to } = priceView(chart.container);
   assert.ok(from <= at / 1000 && at / 1000 <= to);
   assert.ok(to < hours[hours.length - 1]![0] / 1000, "Go to moved to the selected occurrence");
@@ -189,7 +202,9 @@ test("classical same-type, same-bar lookalike cannot stand in for a missing occu
   link("classical", "double_top", `&at=${at}&occurrence=${SELECTED}&through=${through}`);
   const chart = await mountChart();
   await screen.findByText(/selected Screener occurrence was not found/);
-  assert.ok(screen.getByText(/^Chart patterns$/), "nothing drawn: no count on the chip");
+  // R24 C: the legend row is the kind alone either way; no count anywhere on the plot.
+  assert.ok(screen.getByText(/^Chart patterns$/));
+  assert.equal(screen.queryByText(/^Chart patterns ·/), null, "nothing drawn: no count");
   // The view stays on the latest candle: a missing hit must not trigger Go to.
   assert.ok(priceView(chart.container).to >= hours[hours.length - 1]![0] / 1000,
     "missing hit must not trigger Go to");

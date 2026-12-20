@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { PageHeader, PageShell } from "@/components/ui";
+import { Chip, PageHeader, PageShell } from "@/components/ui";
 import { ManualLink } from "@/components/ManualLink";
 
 /**
@@ -240,19 +240,17 @@ function A({ href, children }: { href: string; children: ReactNode }) {
 export default function GettingStarted() {
   return (
     <PageShell width="narrow">
-      <header className="max-w-3xl">
-        <PageHeader
-          title="Manual"
-          description="The Trading Scene manual, and where to start. What this application is, how its parts relate to one another, and how to operate each of its workflows. It describes the software only: there is no trading advice here, no strategy instruction, and no recommendation about what to buy or sell."
-        />
-        <p className="mt-2 text-sm leading-6 text-ink-muted">
-          Nothing on this page changes anything. Every control it names lives on the
-          page it names.
-        </p>
-      </header>
+      <PageHeader
+        title="Manual"
+        meta={<Chip>Reference only</Chip>}
+        description="Where to start, how the parts relate, and how to operate each workflow. It describes the software only: there is no trading advice here, no strategy instruction, and no recommendation about what to buy or sell."
+        about={<p>The Trading Scene manual: what this application is, how its parts relate to one another, and how to operate
+          each of its workflows. Nothing on this page changes anything. Every control it names lives on the page it names.</p>}
+        aboutLabel="About this manual"
+      />
 
       {/* ── Start here: the loop, before the reference ── */}
-      <section id="start" aria-labelledby="start-heading" className="mt-5 scroll-mt-14 rounded-md border border-accent/30 bg-surface p-4">
+      <section id="start" aria-labelledby="start-heading" className="scroll-mt-14 rounded-md border border-border-strong bg-surface p-4">
         <h2 id="start-heading" className="text-base font-semibold text-ink">Start here — the five-minute loop</h2>
         <p className="mt-1 text-sm leading-6 text-ink-muted">
           Find → inspect → alert → Paper, automate or trade by hand → review. Six steps, each on the

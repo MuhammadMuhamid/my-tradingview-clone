@@ -19,6 +19,7 @@ import {
   useCallback, useEffect, useId, useLayoutEffect, useRef, useState,
   type ReactNode, type RefObject,
 } from "react";
+import Link from "next/link";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { splitAlpha, withAlpha } from "@/lib/colorAlpha";
@@ -53,10 +54,22 @@ export function Card({ children, className = "" }: { children: ReactNode; classN
  * field — measured on /alerts at 390px, where the symbol field lost its last
  * letter. At desktop widths nothing wraps, because everything fits.
  */
-export function CardHeader({ title, right }: { title: ReactNode; right?: ReactNode }) {
+export function CardHeader({ title, right, description }: {
+  title: ReactNode;
+  right?: ReactNode;
+  /** R24 F: one muted line under the card's title, instead of a paragraph inside the card. */
+  description?: ReactNode;
+}) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+    <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2">
+      {/* The heading stays a direct child of the header row unless there is a line under it:
+          callers (and their tests) find the card as the heading's grandparent. */}
+      {description ? (
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-ink">{title}</h2>
+          <p className="mt-0.5 text-[12px] leading-snug text-ink-muted">{description}</p>
+        </div>
+      ) : <h2 className="text-sm font-semibold text-ink">{title}</h2>}
       {right}
     </div>
   );
@@ -114,7 +127,7 @@ export function PageShell({
     <div
       role={role}
       aria-label={ariaLabel}
-      className={`ts-app w-full ${max} space-y-5 px-4 py-5 sm:px-6 ${className}`}
+      className={`ts-app w-full ${max} space-y-4 px-4 py-4 sm:px-6 ${className}`}
     >
       {children}
     </div>
@@ -129,7 +142,7 @@ export function PageShell({
  * really a toolbar label wearing an `h1`. A reader moving between two pages
  * read two different products.
  */
-export function PageHeader({ title, description, actions, leading }: {
+export function PageHeader({ title, description, actions, leading, meta, about, aboutLabel = "How this page works", tabs }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -142,24 +155,151 @@ export function PageHeader({ title, description, actions, leading }: {
    * is cheaper than an exemption, and an exemption nobody wrote down is a gap.
    */
   leading?: ReactNode;
+  /**
+   * R24 F: the page's live state, beside its title — `Chip`s such as "Dry run",
+   * "2 active", "Runner off". State a reader needs at a glance belongs here,
+   * not in a paragraph under the title.
+   */
+  meta?: ReactNode;
+  /**
+   * R24 F: progressive detail. The long explanation a page used to print as a
+   * prose wall under its title goes here, one click away, so the title line
+   * stays one sentence. Never put a safety warning here: a warning that must
+   * be seen is a `Notice` on the page.
+   */
+  about?: ReactNode;
+  aboutLabel?: string;
+  /**
+   * R24 F: the page's own view strip (Bot's Overview · Bots · Exchange
+   * accounts, Research's tasks, Profile's sections). It sits on the header's
+   * hairline, so a page has one edge under its header, not two.
+   */
+  tabs?: ReactNode;
 }) {
+  /*
+   * R24 F: one compact header band for every page — 18px title with its state
+   * chips on the same line, one muted sentence, actions at the right, and a
+   * hairline under the band so the page's content starts at a visible edge
+   * (before, pages opened on three lines of 14px prose and no edge at all).
+   */
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-3">
+    <header data-page-header className="border-b border-border">
+      <div className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${tabs ? "pb-2" : "pb-3"}`}>
+      {/* `min-w-[min(100%,18rem)]`: on a phone the actions wrap under the title instead of squeezing it to a column. */}
+      <div className="flex min-w-[min(100%,18rem)] flex-1 items-center gap-3">
         {leading}
-        <div className="min-w-0">
-        {/* R23 V1: one compact page title — 20px semibold over a 14px muted line; the
-            section's name and tabs are already in the header row above it. */}
-        <h1 className="text-[20px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
-        {description && (
-          <p className="mt-1 max-w-3xl text-[14px] leading-snug text-ink-muted">{description}</p>
-        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className="text-[18px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+            {meta && <div data-page-meta className="flex flex-wrap items-center gap-1.5">{meta}</div>}
+          </div>
+          {description && (
+            <p className="mt-1 max-w-[88ch] text-[13px] leading-snug text-ink-muted">{description}</p>
+          )}
+          {about && <Disclosure summary={aboutLabel} className="mt-1.5 max-w-[88ch]">{about}</Disclosure>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-    </div>
+      </div>
+      {tabs && <div data-page-tabs className="flex flex-wrap items-end justify-between gap-x-4">{tabs}</div>}
+    </header>
   );
 }
+
+/**
+ * R24 F: a small state label — "Dry run", "Paper", "2 active", "Runner off".
+ *
+ * Pages each drew their own pill (`rounded bg-accent/15 px-1.5 …`, `rounded-full
+ * border px-2 …`) in four sizes. `tone` carries meaning only: `warn` for a
+ * caution the reader must notice, `up`/`down` for a good/bad state, `accent`
+ * for what something IS (paper), `neutral` for a plain fact.
+ */
+export function Chip({ tone = "neutral", children, title, help }: {
+  tone?: "neutral" | "accent" | "warn" | "up" | "down";
+  children: ReactNode;
+  title?: string;
+  help?: string;
+}) {
+  const skin = {
+    neutral: "border-border-strong text-ink-muted",
+    accent: "border-accent/35 bg-accent/10 text-accent",
+    warn: "border-warn/40 bg-warn/10 text-warn",
+    up: "border-up/35 bg-up/10 text-up",
+    down: "border-down/40 bg-down/10 text-down",
+  }[tone];
+  return (
+    <span title={title} {...(help === undefined ? {} : { "data-help": help })}
+      className={`inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded border px-1.5 text-[12px] font-medium ${skin}`}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * R24 F: label/value facts in one wrapping row — a page's or card's summary
+ * ("Saved 3 · Active 1 · Runner off") instead of a sentence or a grid of
+ * oversized zero cards.
+ */
+export function Facts({ items, className = "" }: {
+  items: ReadonlyArray<{ label: ReactNode; value: ReactNode; tone?: "up" | "down" | "warn"; key?: string }>;
+  className?: string;
+}) {
+  return (
+    <dl className={`flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-[13px] ${className}`}>
+      {items.map((f, i) => (
+        <div key={f.key ?? i} className="flex items-baseline gap-1.5">
+          <dt className="text-ink-muted">{f.label}</dt>
+          <dd className={`font-medium tabular ${f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : f.tone === "warn" ? "text-warn" : "text-ink"}`}>{f.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * R24 F: the one disclosure. Forty-seven `<details>` drew their summaries in
+ * fourteen ways (uppercase tracking, centred, bold, faint, muted…). This is the
+ * product's: a small caret and a muted 12px label that brightens on hover.
+ */
+export function Disclosure({ summary, children, defaultOpen, open, onToggle, className = "", bodyClassName = "" }: {
+  summary: ReactNode;
+  children: ReactNode;
+  defaultOpen?: boolean;
+  /** Controlled open state, for a disclosure that opens itself on attention. */
+  open?: boolean;
+  onToggle?: (open: boolean) => void;
+  className?: string;
+  bodyClassName?: string;
+}) {
+  return (
+    <details className={`group/disclosure ${className}`}
+      {...(open === undefined ? (defaultOpen ? { open: true } : {}) : { open })}
+      onToggle={onToggle ? (e) => onToggle((e.currentTarget as HTMLDetailsElement).open) : undefined}>
+      <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 text-[12px] text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"
+          aria-hidden="true" className="shrink-0 transition-transform group-open/disclosure:rotate-90">
+          <path d="M3.5 2l3 3-3 3" />
+        </svg>
+        {summary}
+      </summary>
+      <div className={`mt-1.5 space-y-1.5 text-[13px] leading-snug text-ink-muted ${bodyClassName}`}>{children}</div>
+    </details>
+  );
+}
+
+/**
+ * R24 F: the shared table grammar. Forty-four tables used eleven padding and
+ * type recipes; these are the one recipe — 13px rows 32px tall, a muted 12px
+ * header on a hairline, right-aligned numbers by the caller's `text-right`.
+ */
+export const TABLE = {
+  wrap: "overflow-x-auto",
+  table: "w-full text-[13px] tabular",
+  headRow: "border-b border-border text-left text-[12px] text-ink-muted",
+  th: "px-3 py-1.5 font-medium whitespace-nowrap",
+  row: "border-b border-border/70 last:border-b-0 hover:bg-state-hover",
+  td: "px-3 py-1.5 align-middle",
+} as const;
 
 /**
  * Anything the page needs to say about itself: an error, a caution, a note.
@@ -341,6 +481,61 @@ export function Button({
 }
 
 /**
+ * R24 F: one choice among a few views — the Screener's Overview · Performance ·
+ * Technicals · Strategy checklist. One outlined group with the current choice
+ * as the neutral selected chip (`aria-pressed`), instead of four separately
+ * outlined buttons that read as four unrelated actions.
+ */
+export function Segmented<T extends string>({ options, value, onChange, label, disabled }: {
+  options: ReadonlyArray<{ value: T; label: ReactNode; help?: string }>;
+  value: T;
+  onChange: (value: T) => void;
+  /** The group's accessible name. */
+  label: string;
+  disabled?: boolean;
+}) {
+  return (
+    <span role="group" aria-label={label}
+      className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-control-border p-0.5">
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={value === o.value} disabled={disabled}
+          {...(o.help === undefined ? {} : { "data-help": o.help })}
+          onClick={() => { if (value !== o.value) onChange(o.value); }}
+          className={`tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
+            value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+          {o.label}
+        </button>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * R24 F: a navigation that looks like a `Button` — an empty state's "Open the
+ * chart", a header's "Backtest a strategy first". Pages hand-rolled these as
+ * `<Link className="tvc-control inline-flex h-[34px] …">` with drifting styles.
+ */
+export function LinkButton({ href, children, variant = "default", className = "", help }: {
+  href: string;
+  children: ReactNode;
+  variant?: "default" | "primary" | "ghost";
+  className?: string;
+  help?: string;
+}) {
+  const styles = {
+    default: "border border-control-border bg-transparent text-ink tvc-control",
+    primary: "bg-accent text-white hover:bg-accent/90",
+    ghost: "tvc-control text-ink-muted hover:text-ink",
+  }[variant];
+  return (
+    <Link href={href} {...(help === undefined ? {} : { "data-help": help })}
+      className={`inline-flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium ${styles} ${className}`}>
+      {children}
+    </Link>
+  );
+}
+
+/**
  * The close cross and the disclosure caret, drawn.
  *
  * Six controls in the chart chrome typed these instead — `×`, `▼`, and a
@@ -465,8 +660,25 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
  * screenshot: two enormous empty tables); the sentence now sits where the
  * list's first row would, in the card's own gutter.
  */
-export function Empty({ children }: { children: ReactNode }) {
-  return <div className="px-4 py-4 text-sm text-ink-muted">{children}</div>;
+export function Empty({ children, title, action }: {
+  children?: ReactNode;
+  /**
+   * R24 F: an empty state names what is missing and offers the next step —
+   * "No automations yet" + [New automation] — instead of a sentence alone.
+   */
+  title?: ReactNode;
+  action?: ReactNode;
+}) {
+  if (!title && !action) return <div className="px-4 py-4 text-sm text-ink-muted">{children}</div>;
+  return (
+    <div data-empty className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-4">
+      <div className="min-w-0 flex-1 basis-[320px]">
+        {title && <p className="text-sm font-medium text-ink">{title}</p>}
+        {children && <div className={`${title ? "mt-0.5 " : ""}text-[13px] leading-snug text-ink-muted`}>{children}</div>}
+      </div>
+      {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
+    </div>
+  );
 }
 
 /**

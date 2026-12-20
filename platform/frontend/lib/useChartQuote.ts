@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { api } from "./api";
 import {
-  providerQuoteLabel, QUOTE_STALE_MS, quoteRoute, validQuote, type ChartQuote,
+  providerQuoteLabel, quoteRoute, validQuote, type ChartQuote,
 } from "./chartQuote";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
 import { describeRelayStatus, isRelayDescriptor, type RelayQuote, type RelayStatus } from "./marketStream";
@@ -69,8 +69,17 @@ export function useChartQuote(symbol: string, options: {
   }, [enabled, route, binance.quote, binanceStatus, binanceRefused, relayQuote, relayStatus, ticker]);
 }
 
-/** How often a silent ticker stream is backed by the venue's snapshot (R23 A3). */
-const SNAPSHOT_MS = 10_000;
+/** How often a quiet ticker stream is checked against the venue's book snapshot (R23 A3). */
+const SNAPSHOT_MS = 5_000;
+/**
+ * R24: the snapshot is read once the HELD quote is this old, whatever the
+ * stream did meanwhile. A thin pair's ticker channel speaks only on a trade,
+ * and a (re)subscribe replays the last trade's frame, so "a frame arrived
+ * lately" never meant "the quote is current" (the owner saw Coinbase SOL/USDT
+ * bid/ask 61–76 s old). Held quotes therefore stay under ~15 s on a quiet
+ * book, well inside `QUOTE_STALE_MS`.
+ */
+const SNAPSHOT_AFTER_MS = 10_000;
 
 const WAITING: ChartQuoteState = { quote: null, reason: "Waiting for the venue's first quote…" };
 
@@ -100,8 +109,6 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
     let poll: number | null = null;
     /** The newest quote time held, from either source — an older answer never replaces a newer one. */
     let lastQuoteAt = 0;
-    /** When the STREAM last carried a full quote: the snapshot backs it only while it is silent. */
-    let lastStreamAt = 0;
     const controller = new AbortController();
     void api.marketStream(instrument, "ticker", "1m", controller.signal).then((config) => {
       if (stopped) return;
@@ -111,14 +118,14 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
        * R23 A3: a venue's ticker CHANNEL speaks only when a trade prints, so a
        * thin pair (Coinbase SOL/USDT) could sit on "Waiting for the first
        * quote" for minutes while its book was live. An absent trade is not an
-       * absent book: while the stream has said nothing for half the staleness
-       * bound, read the venue's own ticker snapshot through this app's server
-       * (one bounded request per 10 s per pane, only while
-       * the quote is shown). Its bid/ask carry their own observation time; a
+       * absent book: once the quote held is `SNAPSHOT_AFTER_MS` old, read the
+       * venue's own ticker snapshot through this app's server (at most one
+       * bounded request per 5 s per pane, only while the quote is shown and
+       * the tab visible). Its bid/ask carry their own observation time; a
        * snapshot without both sides, or crossed, changes nothing.
        */
       const snapshot = async (): Promise<void> => {
-        if (stopped || Date.now() - lastStreamAt < QUOTE_STALE_MS / 2) return;
+        if (stopped || Date.now() - lastQuoteAt < SNAPSHOT_AFTER_MS) return;
         if (typeof document !== "undefined" && document.hidden) return;
         try {
           const body = await api.marketTickers([instrument], controller.signal);
@@ -145,7 +152,6 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
           const pair = validQuote(event.bid, event.ask);
           if (pair) {
             const at = Math.min(event.observedAt, Date.now());
-            lastStreamAt = Date.now();
             if (at < lastQuoteAt) return;   // a newer snapshot already stands
             lastQuoteAt = at;
             set({ quote: { ...pair, at, source }, reason: null });

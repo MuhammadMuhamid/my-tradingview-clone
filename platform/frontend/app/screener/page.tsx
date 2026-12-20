@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, Notice } from "@/components/ui";
+import { Button, Card, Notice, Segmented } from "@/components/ui";
 import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
@@ -738,15 +738,9 @@ export default function ScannerPage() {
 
         {spotCategory && (
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs" data-screener-toolbar="view">
-            <span role="group" aria-label="Screener view" className="flex flex-wrap items-center gap-1">
-              {VIEWS.map((view) => (
-                <button key={view} className="scanner-control" aria-pressed={columnSet === view}
-                  disabled={preferences === null}
-                  onClick={() => { if (columnSet !== view) void savePreferences({ columnSet: view }); }}>
-                  {COLUMN_SET_LABELS[view]}
-                </button>
-              ))}
-            </span>
+            <Segmented label="Screener view" value={columnSet} disabled={preferences === null}
+              options={VIEWS.map((view) => ({ value: view, label: COLUMN_SET_LABELS[view] }))}
+              onChange={(view) => void savePreferences({ columnSet: view })} />
             {columnSet === "checklist" && <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
               data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
               {showExtras ? "Fewer columns" : "More columns"}

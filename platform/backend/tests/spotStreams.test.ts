@@ -8,6 +8,7 @@ test("all public X1 stream requests use official websocket origins and explicit 
   for (const id of ["binance-spot", "coinbase-spot", "bybit-spot", "okx-spot", "kraken-spot",
     "kucoin-spot", "gateio-spot", "hyperliquid-spot"]) {
     for (const kind of ["ticker", "candle"] as const) {
+      if (id === "coinbase-spot" && kind === "candle") continue;   // no such channel: see below
       const request = spotStreamRequest(id, kind, id === "hyperliquid-spot" ? "PURR/USDC" : "BTC-USDT", "1m");
       assert.ok(request.origins.length > 0);
       assert.ok(request.origins.every((origin) => /^wss:\/\//.test(origin)));
@@ -15,6 +16,19 @@ test("all public X1 stream requests use official websocket origins and explicit 
       assert.equal(request.requiresBootstrapToken, id === "kucoin-spot");
     }
   }
+});
+
+test("R24: Coinbase subscribes ticker WITH heartbeat, offers no candle stream, and a heartbeat is never a quote", () => {
+  const request = spotStreamRequest("coinbase-spot", "ticker", "SOL-USDT");
+  assert.deepEqual(JSON.parse(request.subscribeMessage!), {
+    type: "subscribe", product_ids: ["SOL-USDT"], channels: ["ticker", "heartbeat"] });
+  // The feed answers a `candles` subscription with "candles is not a valid channel" and then silence.
+  assert.throws(() => spotStreamRequest("coinbase-spot", "candle", "SOL-USDT", "5m"), /publishes no candles/);
+  const heartbeat = JSON.stringify({ type: "heartbeat", product_id: "SOL-USDT", sequence: 1, last_trade_id: 2,
+    time: new Date(T).toISOString() });
+  assert.equal(parseSpotStreamFrame("coinbase-spot", "ticker", heartbeat, "SOL-USDT"), null);
+  const subscriptions = JSON.stringify({ type: "subscriptions", channels: [{ name: "ticker", product_ids: ["SOL-USDT"] }] });
+  assert.equal(parseSpotStreamFrame("coinbase-spot", "ticker", subscriptions, "SOL-USDT"), null);
 });
 
 test("provider candle frames normalize to UTC milliseconds and exact OHLCV", () => {

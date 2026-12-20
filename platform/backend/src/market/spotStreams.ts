@@ -47,9 +47,21 @@ export function spotStreamRequest(providerId: string, kind: SpotStreamKind,
         subscribeMessage: null, requiresBootstrapToken: false };
     }
     case "coinbase-spot":
+      /*
+       * R24: the feed has no `candles` channel (it answers "candles is not a
+       * valid channel"), so no candle stream is offered at all.
+       *
+       * `ticker` speaks only when a trade prints: Coinbase SOL-USDT was silent
+       * for 130 s of a 150 s sample (2026-12-20) while its book moved, so the
+       * client's 45 s silence watchdog reopened a healthy socket, and every
+       * reopen replayed the last TRADE's frame — a bid/ask 47–76 s old. The
+       * `heartbeat` channel (one frame a second per product, no prices)
+       * proves the socket is open without saying anything about the market.
+       */
+      if (kind === "candle") throw new Error("Coinbase Exchange's public feed publishes no candles");
       return { origins: ["wss://ws-feed.exchange.coinbase.com"], path: "",
         subscribeMessage: JSON.stringify({ type: "subscribe", product_ids: [symbol],
-          channels: [kind === "ticker" ? "ticker" : "candles"] }), requiresBootstrapToken: false };
+          channels: ["ticker", "heartbeat"] }), requiresBootstrapToken: false };
     case "bybit-spot":
       return { origins: ["wss://stream.bybit.com"], path: "/v5/public/spot",
         subscribeMessage: JSON.stringify({ op: "subscribe", args: [kind === "ticker"

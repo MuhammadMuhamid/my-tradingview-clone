@@ -34,6 +34,8 @@ import { useAsk } from "@/components/AskDialog";
 import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
+import { InstrumentViewHost } from "@/components/analysis/InstrumentViewHost";
+import type { InstrumentViewId } from "@/lib/analysis/workspace";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { ChartWorkspace } from "@/components/tv/ChartWorkspace";
 import { ChartBottomPanel } from "@/components/tv/ChartBottomPanel";
@@ -265,6 +267,12 @@ export default function TvWorkspace() {
   /** OWNER17 CH-01: the focused stock/ETF pane's series (undefined on other markets). */
   const activeAdjustment = requestAdjustment(symbol, paneEquityAdjustment(active));
   const paneCount = workspace.panes.length;
+  /*
+   * R24 B: which view of the focused pane's instrument fills the chart area.
+   * Page state only — the panes stay mounted underneath, so "Chart" returns
+   * to exactly the same chart; nothing here is written to the layout.
+   */
+  const [instrumentView, setInstrumentView] = useState<InstrumentViewId>("chart");
 
   /*
    * B-08: each pane's last window, kept BESIDE the workspace state.
@@ -3281,6 +3289,8 @@ export default function TvWorkspace() {
           interval={interval}
           resolutions={resolutions}
           onOpenSearch={() => setSearchPaneId(active.id)}
+          instrumentView={instrumentView}
+          onInstrumentView={setInstrumentView}
           onOpenCompare={() => setComparePaneId(active.id)}
           onInterval={(i) => changePaneInterval(active.id, i)}
           chartType={active.chartType}
@@ -3493,6 +3503,9 @@ export default function TvWorkspace() {
           )}
           {overlays.selected && <TradingOverlayDetails item={overlays.selected}
             onClose={() => overlays.select(null)} />}
+          {instrumentView !== "chart" && (
+            <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
+          )}
         </div>
 
         <ChartBottomPanel

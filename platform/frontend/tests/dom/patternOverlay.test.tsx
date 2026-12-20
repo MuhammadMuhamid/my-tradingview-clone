@@ -30,8 +30,10 @@ function overlay(over: Partial<CandleOverlayState> = {}): CandleOverlayState {
 const result: PatternAnalysisState = { analysis: null, loading: false, error: null };
 
 test("pattern controls expose scientific caveat, direction, search, and exports", () => {
-  render(<PatternOverlayControls overlay={overlay()} result={result} symbol="BTCUSDT" timeframe="1h" />);
-  fireEvent.click(screen.getByText(/Candle patterns/));
+  render(<PatternOverlayControls onClose={() => {}} overlay={overlay()} result={result} symbol="BTCUSDT" timeframe="1h" />);
+  // R24 C (owner): no permanent pattern chip; details on demand from the legend row —
+  // this component IS that panel, rendered open while its owner shows it.
+  assert.ok(screen.getByRole("dialog", { name: "Candle patterns settings" }));
   assert.match(screen.getByText(/Fit describes geometry/).textContent ?? "", /not expected return/);
   assert.ok(screen.getByRole("combobox", { name: "Candlestick pattern direction" }));
   assert.ok(screen.getByRole("searchbox", { name: "Search candlestick patterns" }));
@@ -42,10 +44,9 @@ test("pattern controls expose scientific caveat, direction, search, and exports"
 test("catalog search and exact selection call the shared overlay state", () => {
   const selections: Array<readonly string[] | null> = [];
   const directions: string[] = [];
-  render(<PatternOverlayControls overlay={overlay({
+  render(<PatternOverlayControls onClose={() => {}} overlay={overlay({
     setSelectedIds: (ids) => selections.push(ids), setDirection: (value) => directions.push(value),
   })} result={result} symbol="BTCUSDT" timeframe="1h" />);
-  fireEvent.click(screen.getByText(/Candle patterns/));
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "hammer" } });
   assertAbsent(screen.queryByText("Doji"), "expected nothing to match");
   assert.ok(screen.getByText("Hammer - Bullish"));
@@ -57,17 +58,17 @@ test("catalog search and exact selection call the shared overlay state", () => {
 
 test("rendered controls report the canonical analysis from reviewed real OHLC", () => {
   const analysis = realExactBarFixture.analysis as unknown as PatternAnalysis;
-  render(<PatternOverlayControls overlay={overlay()} result={{
+  render(<PatternOverlayControls onClose={() => {}} overlay={overlay()} result={{
     analysis, loading: false, error: null,
   }} symbol="BTCUSDT" timeframe="15m" shown={1} />);
-  // R23 A6 (O23-CHARTWS): the chip counts only what is DRAWN; the canonical analysis's
-  // found count is stated on demand (tooltip, then the first line of the opened dock).
-  const chip = screen.getByText(/^Candle patterns/);
-  assert.equal(chip.textContent, "Candle patterns · 1");
-  const summary = chip.closest("summary")!;
-  assert.match(summary.title, /^2 found in the loaded bars · 1 drawn in the /);
-  fireEvent.click(chip);
-  assert.match(document.querySelector("[data-pattern-counts]")?.textContent ?? "", /^2 found in the loaded bars/);
+  // R24 C (owner): no permanent pattern chip; details on demand from the legend row.
+  // The panel's title is the kind alone; the canonical analysis's found count and
+  // what is drawn are its first line.
+  const panel = screen.getByRole("dialog", { name: "Candle patterns settings" });
+  assert.equal(panel.querySelector("h2")?.textContent, "Candle patterns");
+  assert.equal(panel.querySelector("[data-pattern-state]"), null, "a ready analysis has no state to report");
+  assert.match(panel.querySelector("[data-pattern-counts]")?.textContent ?? "",
+    /^2 found in the loaded bars · 1 drawn in the /);
   assert.equal(screen.getByRole("button", { name: "Export JSON" }).hasAttribute("disabled"), false);
   assert.equal(screen.getByRole("button", { name: "Export CSV" }).hasAttribute("disabled"), false);
   assert.match(screen.getByText(/Confirmed bar-close formations/).textContent ?? "", /not expected return/);

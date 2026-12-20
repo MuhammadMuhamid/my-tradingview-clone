@@ -129,6 +129,13 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/market/v1/candles/:canonicalId", "market:read"],
   // R23 S6: open or closed now, from the instrument's own trading calendar (reads no prices).
   ["GET /api/market/v1/session/:canonicalId", "market:read"],
+  // R24: the chart's instrument views (asset facts, SEC financials, perpetual context): the same public
+  // reference reads every signed-in account's browser makes (`instrumentAnalysis.ts`, `marketCatalog.ts`).
+  // GET only; nothing is stored, ordered or decided.
+  ["GET /api/market/v1/analysis/crypto/:canonicalId", "market:read"],
+  ["GET /api/market/v1/analysis/filings/:canonicalId", "market:read"],
+  ["GET /api/market/v1/derivatives/:canonicalId", "market:read"],
+  ["GET /api/market/v1/compare", "market:read"],
   ["GET /api/layouts", "workspace:read"],
   ["GET /api/layouts/:id", "workspace:read"],
   ["GET /api/chart-state/panes", "workspace:read"],

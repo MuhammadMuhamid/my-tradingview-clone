@@ -36,13 +36,20 @@ test("all target venues declare dated official sources and truthful access", () 
     assert.ok(definition.documentation.every((item) => item.accessedOn ===
       (definition.id === "binanceus-spot" ? "2026-12-14"
         // OWNER17 UX-01: Coinbase's /currencies (asset names) was added and read on its own date.
-        : item.url.endsWith("exchangerestapi_getcurrencies") ? "2026-12-17" : "2026-09-09")));
+        : item.url.endsWith("exchangerestapi_getcurrencies") ? "2026-12-17"
+          // R24: Coinbase's WebSocket channels re-read live (no candles channel; heartbeat).
+          : item.url === "https://docs.cdp.coinbase.com/exchange/websocket-feed/channels" ? "2026-12-20" : "2026-09-09")));
     assert.ok(definition.documentation.every((item) => item.url.startsWith("https://")));
   }
   const robinhood = OFFICIAL_SPOT_DEFINITIONS.find((item) => item.id === "robinhood-crypto")!;
   assert.equal(robinhood.access.mode, "authentication_required");
   assert.equal(robinhood.resolutions.length, 0);
   assert.equal(robinhood.candleStream.support, "unsupported");
+  // R24: Coinbase Exchange's public feed answers `candles` with "not a valid channel".
+  const coinbase = OFFICIAL_SPOT_DEFINITIONS.find((item) => item.id === "coinbase-spot")!;
+  assert.equal(coinbase.candleStream.support, "unsupported");
+  assert.equal(coinbase.tickerStream.support, "supported");
+  assert.ok(!coinbase.documentation.some((item) => item.covers.includes("candle_stream")));
 });
 
 test("one X0 conformance runner validates every public X1 spot adapter", async () => {

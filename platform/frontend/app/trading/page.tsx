@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { AccountPage } from "@/components/AccountPage";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Empty, PageShell, PageHeader, Notice, Loading } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, LinkButton, PageShell, PageHeader, Notice, Loading } from "@/components/ui";
 import { DeploymentForm } from "@/components/DeploymentForm";
 import { AlertFeed } from "@/components/AlertFeed";
 import { EditAlertModal } from "@/components/tv/EditAlertModal";
@@ -350,7 +350,12 @@ function AutomationsView() {
         ) : deps.length === 0 && freshness.lastOkAt === null ? (
           <Loading>Loading automations…</Loading>
         ) : deps.length === 0 ? (
-          <Empty>Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.
+          <Empty title="No automations yet"
+            action={!showForm && <>
+              <Button variant="primary" onClick={() => setShowForm(true)}>Create a Paper automation</Button>
+              <LinkButton href="/research" variant="ghost">Backtest a strategy first</LinkButton>
+            </>}>
+            Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.
             {nothingYet ? " Its buy and sell signals are listed here once it is active." : ""}</Empty>
         ) : (
           <div className="divide-y divide-border">

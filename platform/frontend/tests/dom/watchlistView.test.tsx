@@ -93,16 +93,17 @@ test("R7b-08 — choosing Name writes the instrument's name in the row, not its 
   await settle();
 
   assert.equal(
-    (btcRow(chart.container).querySelector("[data-ticker]")?.textContent ?? "").trim(),
-    "Bitcoin / TetherUS",
+    (btcRow(chart.container).querySelector("[data-ticker]")?.textContent ?? "").replace(/\u00a0/g, " ").trim(),
+    // R24 (owner): the quote is identity (USDT ≠ USD), so name mode keeps it whole as its code.
+    "Bitcoin / USDT",
     "`Symbol` and `Name` are the reference's two symbol-display choices");
 
   reload();
   const second = await mountChart();
   await settle(4);
   assert.equal(
-    (btcRow(second.container).querySelector("[data-ticker]")?.textContent ?? "").trim(),
-    "Bitcoin / TetherUS");
+    (btcRow(second.container).querySelector("[data-ticker]")?.textContent ?? "").replace(/\u00a0/g, " ").trim(),
+    "Bitcoin / USDT");
 });
 
 test("R7b-08 — the list NAME opens list editing, with the lists under a heading", async () => {
