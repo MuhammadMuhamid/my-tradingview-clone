@@ -3,7 +3,7 @@ import { Empty } from "@/components/ui";
 import { fmtPrice, fmtPct, fmtNum, fmtDateTime, fmtQty, signClass } from "@/lib/format";
 import { tradeNetPct } from "@/lib/backtestFigures";
 import { tradeFees } from "@/lib/tradeExport";
-import { durationText } from "@/lib/strategyReport";
+import { durationText, excursionsReliable } from "@/lib/strategyReport";
 
 /**
  * One row per exit LEG, the run's own records.
@@ -26,6 +26,9 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
     return <Empty>No trades in this backtest.</Empty>;
   }
   const hasShort = trades.some((t) => t.direction === "short");
+  /* Review HIGH: a run that stored impossible excursions (exit bar left out) shows none, said in the header. */
+  const excursions = excursionsReliable(trades);
+  const unreliable = "Not reliably recorded for this run (computed before the engine counted the exit bar)";
   return (
     <div className="overflow-x-auto">
       {/*
@@ -59,9 +62,9 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
             )}
             <th className="px-3 py-2 font-medium text-right">Held</th>
             <th className="px-3 py-2 font-medium text-right"
-              title="Bar-based: the best high while held, % above entry. Within a bar the order of high and low is not known.">Run-up</th>
+              title={excursions ? "Bar-based: the best price reached while held, up to the exit, % above entry. Within a bar the order of high and low is the engine's assumption." : unreliable}>Run-up</th>
             <th className="px-3 py-2 font-medium text-right"
-              title="Bar-based: the worst low while held, % below entry. Within a bar the order of high and low is not known.">Adverse</th>
+              title={excursions ? "Bar-based: the worst price reached while held, up to the exit, % below entry. Within a bar the order of high and low is the engine's assumption." : unreliable}>Adverse</th>
             {hasShort && <th className="px-3 py-2 font-medium">Side</th>}
             {onJump && <th className="px-3 py-2 font-medium"><span className="sr-only">Chart</span></th>}
           </tr>
@@ -94,8 +97,8 @@ export function TradeList({ trades, commissionPct = null, onJump }: {
                 <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>
               )}
               <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : durationText(t.exitTime! - t.entryTime)}</td>
-              <td className="px-3 py-1.5 text-right text-ink-muted">{t.runUpPct === null ? "—" : `${fmtNum(t.runUpPct)}%`}</td>
-              <td className="px-3 py-1.5 text-right text-ink-muted">{t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell>{!excursions || t.runUpPct === null ? "—" : `${fmtNum(t.runUpPct)}%`}</td>
+              <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell>{!excursions || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
               {hasShort && <td className="px-3 py-1.5 capitalize text-ink-muted">{t.direction}</td>}
               {onJump && (
                 <td className="px-3 py-1.5">

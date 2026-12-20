@@ -794,25 +794,35 @@ export function declinePeriods(curve: readonly EquityPoint[] | null): DeclineSum
   let peakTime = curve[0]!.t;
   let open: (DeclinePeriod & { startTime: number }) | null = null;
   let below = 0;
+  /** Depth on the headline's basis: the stored drawdown (marked at the bar's low), else the close's. */
+  const depthAt = (p: EquityPoint): number =>
+    finite(p.drawdownPct) ? Math.abs(p.drawdownPct) : peak > 0 ? Math.max(0, ((peak - p.equity) / peak) * 100) : 0;
   for (let i = 0; i < curve.length; i++) {
     const p = curve[i]!;
     const eps = Math.abs(peak) * 1e-9;
+    const dd = depthAt(p);
     if (p.equity < peak - eps) {
-      const dd = finite(p.drawdownPct) ? Math.abs(p.drawdownPct) : peak > 0 ? ((peak - p.equity) / peak) * 100 : 0;
       if (!open) open = { peakTime, troughTime: p.t, depthPct: dd, recoveredTime: null, startTime: p.t };
       else if (dd > open.depthPct) { open.depthPct = dd; open.troughTime = p.t; }
       continue;
     }
     if (open) {
+      // Review M: the bar that restores the high may itself have dipped deeper on its low.
+      if (dd > open.depthPct) { open.depthPct = dd; open.troughTime = p.t; }
       below += p.t - open.startTime;
       const { startTime: _s, ...done } = open;
       periods.push({ ...done, recoveredTime: p.t });
       open = null;
+    } else if (dd > 1e-9) {
+      // Review M: a bar whose low dipped below the high but closed back at or above it — the
+      // headline counts it, so the table does too, as a period that recovered on that bar.
+      periods.push({ peakTime, troughTime: p.t, depthPct: dd, recoveredTime: p.t });
     }
     peak = p.equity;
     peakTime = p.t;
   }
   const last = curve[curve.length - 1]!.t;
+  const endsInDecline = open !== null;
   if (open) {
     below += last - open.startTime;
     const { startTime: _s, ...done } = open;
@@ -822,7 +832,7 @@ export function declinePeriods(curve: readonly EquityPoint[] | null): DeclineSum
   return {
     periods: periods.sort((a, b) => b.depthPct - a.depthPct),
     belowHighPct: span > 0 ? (below / span) * 100 : 0,
-    endsInDecline: open !== null,
+    endsInDecline,
     points: curve.length,
   };
 }
@@ -830,7 +840,7 @@ export function declinePeriods(curve: readonly EquityPoint[] | null): DeclineSum
 export interface Exposure {
   /** Share of the window with a position held (union of entry → exit, open trades to the end), %. */
   timeInMarketPct: number;
-  /** Entry notional over the marked equity just before it, %, across closed entries; null without a curve. */
+  /** Entry notional over the marked equity at the close before its bar, %, across closed entries; null without a curve. */
   avgCommittedPct: number | null;
   maxCommittedPct: number | null;
 }
@@ -860,7 +870,9 @@ export function exposure(
     // The stored curve is in time order; entries are walked in entry order with one moving pointer.
     let i = -1;
     for (const e of [...entries].sort((a, b) => a.entryTime - b.entryTime)) {
-      while (i + 1 < curve.length && curve[i + 1]!.t <= e.entryTime) i += 1;
+      // Review M: strictly before — the point stamped at the entry bar is that bar's close, which already
+      // marks the new position (its fee and the bar's move).
+      while (i + 1 < curve.length && curve[i + 1]!.t < e.entryTime) i += 1;
       const at = i >= 0 ? curve[i]! : null;
       if (at && at.equity > 0) shares.push((e.notional / at.equity) * 100);
     }
@@ -870,6 +882,26 @@ export function exposure(
     avgCommittedPct: shares.length ? shares.reduce((a, b) => a + b, 0) / shares.length : null,
     maxCommittedPct: shares.length ? Math.max(...shares) : null,
   };
+}
+
+/**
+ * Review HIGH: whether a run's stored excursions can be shown. Native runs
+ * recorded before R23 left the exit bar out of a leg's run-up / adverse move,
+ * so a +5% target could store a 1% run-up. A leg whose run-up is below its
+ * own price move, or whose adverse move is below its own loss, says the run
+ * did not record them reliably — the whole family is then withheld for that
+ * run (never clamped or adjusted). The tolerance absorbs a few ticks of
+ * slippage past a trigger.
+ */
+export function excursionsReliable(trades: readonly Trade[]): boolean {
+  for (const t of trades) {
+    // Long legs only: the native engine is long-only, and a short's stored signs are the Pine engine's own.
+    if (t.direction !== "long" || t.exitTime === null || !finite(t.pnlPct) || !finite(t.runUpPct) || !finite(t.drawdownPct)) continue;
+    const move = t.pnlPct;
+    const tol = Math.max(0.05, Math.abs(move) * 0.1);
+    if (t.runUpPct < move - tol || Math.abs(t.drawdownPct) < -move - tol) return false;
+  }
+  return true;
 }
 
 export interface ExcursionRow { entryTime: number; returnPct: number; runUpPct: number; adversePct: number; outcome: Outcome }

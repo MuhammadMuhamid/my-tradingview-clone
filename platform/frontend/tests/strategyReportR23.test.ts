@@ -88,3 +88,39 @@ test("curve units: equity and buy & hold as a return on capital, realized as a s
   assert.equal(curveValue("drawdown", "pct", -3, 1000), -3);
   assert.equal(curveValue("equity", "money", 1100, 1000), 1100);
 });
+
+// ── Independent review follow-ups ───────────────────────────────────────────
+
+import { excursionsReliable } from "../lib/strategyReport";
+
+test("review M: the deepest decline period equals the curve's worst stored drawdown (intrabar dips at a new high count)", () => {
+  const curve = [
+    pt(0, 1000), pt(1, 1100, 6),   // closed at a new high, but its low dipped 6% below the old high
+    pt(2, 1080, 1.8), pt(3, 1120, 0.5), // a 1.8% close below the high, recovered on day 3 whose own low dipped 0.5%
+  ];
+  const g = declinePeriods(curve)!;
+  const worst = Math.max(...curve.map((p) => p.drawdownPct));
+  assert.equal(g.periods[0]!.depthPct, worst, "the table's deepest row matches the headline basis");
+  assert.equal(g.periods[0]!.recoveredTime, T0 + 1 * D, "an intrabar dip that closed at a new high recovered on that bar");
+  assert.equal(g.periods.length, 2);
+});
+
+test("review M: capital committed is measured against equity at the close BEFORE the entry bar", () => {
+  // The point stamped at the entry bar already holds the new position's mark (here 900).
+  const trades = [leg(1, 2, 3, 5)];
+  const curve = [pt(0, 1000), pt(1, 1000), pt(2, 900), pt(3, 1005)];
+  const e = exposure(trades, entriesOf(trades, null), curve, T0, T0 + 4 * D)!;
+  assert.equal(e.avgCommittedPct, 50, "500 of the 1,000 before the entry bar, not of the entry bar's own 900");
+});
+
+test("review HIGH: excursions recorded without the exit bar (old native runs) are detected, never shown as figures", () => {
+  // A +5% target whose stored run-up is 1%: impossible, the run did not record the exit bar.
+  const old = [leg(1, 0, 1, 5, { qty: 1, pnlPct: 5, runUpPct: 1, drawdownPct: 0.5 })];
+  assert.equal(excursionsReliable(old), false);
+  // A stop 5% down whose stored adverse is 1%: impossible too.
+  assert.equal(excursionsReliable([leg(1, 0, 1, -5, { qty: 1, pnlPct: -5, runUpPct: 0.2, drawdownPct: 1 })]), false);
+  // Slippage past the trigger (a few ticks) is not a defect.
+  assert.equal(excursionsReliable([leg(1, 0, 1, -5.02, { qty: 1, pnlPct: -5.02, runUpPct: 0.2, drawdownPct: 5 })]), true);
+  assert.equal(excursionsReliable([leg(1, 0, 1, 5, { qty: 1, pnlPct: 5, runUpPct: 6, drawdownPct: 1 })]), true);
+  assert.equal(excursionsReliable([leg(1, 0, null, 0, { runUpPct: 0.1, drawdownPct: 0.1 })]), true, "an open trade is not judged");
+});

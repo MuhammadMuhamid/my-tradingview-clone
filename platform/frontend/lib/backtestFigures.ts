@@ -1021,12 +1021,18 @@ export function compareRuns(a: Backtest, b: Backtest, strategies: readonly Strat
  * judged for gaps (`backend/src/engine/marketSource.ts`). Null when the
  * message names the run's own interval inside its window.
  */
-export function failureLineage(bt: Pick<Backtest, "timeframe" | "startTime">, detail: string | null | undefined): string | null {
+export function failureLineage(bt: Pick<Backtest, "timeframe" | "startTime" | "symbol">, detail: string | null | undefined): string | null {
   const m = /\s(\d+[mhdwM]): there is no bar from (\d{4}-\d\d-\d\dT\d\d:\d\d) UTC/.exec(String(detail ?? ""));
   if (!m) return null;
   const [, native, from] = m;
   const parts: string[] = [];
-  if (native !== bt.timeframe) parts.push(`this run's ${bt.timeframe} bars are built from ${native} bars, which are checked for gaps`);
+  // Review LOW: only a U.S. stock/ETF folds its regular-session bars from 15m; elsewhere the run READS other bars.
+  const equity = /^instrument:v1:[^:]+:(stock|etf):/i.test(bt.symbol);
+  if (native !== bt.timeframe) {
+    parts.push(equity
+      ? `this run's ${bt.timeframe} bars are built from ${native} bars, which are checked for gaps`
+      : `this run also reads ${native} bars, which are checked for gaps`);
+  }
   const holeMs = Date.parse(`${from}:00Z`);
   const startMs = Date.parse(bt.startTime);
   if (Number.isFinite(holeMs) && Number.isFinite(startMs) && holeMs < startMs) {

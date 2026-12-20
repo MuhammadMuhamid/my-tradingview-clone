@@ -11,7 +11,7 @@
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 
@@ -124,4 +124,37 @@ test("opening another script over unsaved work asks first; declining keeps the w
   await settle(4);
   assert.equal(source().value, OTHER_SOURCE, "confirming opens the other script");
   assert.equal(document.querySelector("[data-pine-unsaved]"), null, "an opened script is not unsaved");
+});
+
+test("review M: leaving the chart inside the app keeps unsaved editor work as a draft, offered back as unsaved", async () => {
+  await mountChart();
+  await settle();
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Open Pine Editor" }));
+  await settle(4);
+  const edited = `${source().value}\n// survives navigation`;
+  fireEvent.change(source(), { target: { value: edited } });
+  await settle(3);
+  cleanup();                 // the route changes: the editor unmounts without a page unload
+
+  await mountChart();
+  await settle(4);
+  // The panel reopens as the user left it (open, on the editor).
+  assert.equal(selectedTab(), "Pine Editor");
+  assert.equal(source().value, edited, "the draft is back in the editor");
+  assert.ok(document.querySelector("[data-pine-unsaved]"), "and still marked unsaved — it was never saved");
+  assert.deepEqual(pineActions().map((c) => `${c.method} ${c.path}`), [], "nothing was saved or run");
+});
+
+test("review M: renaming is unsaved work too; an opened, unedited script is not", async () => {
+  await mountChart();
+  await settle();
+  fireEvent.click(within(dock()!).getByRole("button", { name: "Open Pine Editor" }));
+  await settle(4);
+  assert.equal(document.querySelector("[data-pine-unsaved]"), null, "the starter script, untouched, is not unsaved");
+  fireEvent.change(screen.getByRole("textbox", { name: "Script name" }), { target: { value: "Renamed" } });
+  await settle(2);
+  assert.ok(document.querySelector("[data-pine-unsaved]"), "a new name is not saved yet");
+  fireEvent.change(screen.getByRole("textbox", { name: "Script name" }), { target: { value: "My Strategy" } });
+  await settle(2);
+  assert.equal(document.querySelector("[data-pine-unsaved]"), null, "back to what was opened");
 });

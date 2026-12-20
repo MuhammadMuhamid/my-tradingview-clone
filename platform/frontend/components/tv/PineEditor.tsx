@@ -2,6 +2,7 @@
 import { equitySeriesLabel, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
+import { forget, recallJson, rememberJson } from "@/lib/browserStorage";
 import { type Resolution } from "@/lib/resolution";
 import { ApiError, api, isBuiltinScript, type PineInputDef, type PineRunResult, type PineScript } from "@/lib/api";
 import { PINE_TEMPLATE, TOKEN_COLOR, highlightLine } from "@/lib/pineHighlight";
@@ -14,6 +15,13 @@ import {
 import { PINE_NOT_ADDRESSABLE, pineRunFault, pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isInterval } from "@/lib/types";
 import { changedInputs, inputValueList, writePineDefaults, type PineRunSettings } from "@/lib/pineSearch";
+
+/** Review M: this tab's unsaved editor work, kept across in-app navigation (session storage). */
+const PINE_DRAFT_KEY = "tv.pineDraft";
+interface PineDraft {
+  scriptId: string | null; builtin: boolean; name: string; source: string;
+  savedSource: string | null; baseline: { source: string; name: string };
+}
 
 /** What the editor hands the chart when you press "Add to chart". */
 export interface PineChartPayload {
@@ -132,7 +140,13 @@ export function PineEditor({
    * reported to the dock (which marks its tab), asked about before another
    * script replaces it, and guarded on leaving the page.
    */
-  const dirty = source !== (savedSource ?? PINE_TEMPLATE);
+  /*
+   * Review M: "unsaved" is measured against what was last saved or OPENED
+   * (source and name) — a handed-over script with no id, opened and not
+   * edited, is not unsaved. Input values are run-time values, not the script.
+   */
+  const [baseline, setBaseline] = useState<{ source: string; name: string }>({ source: PINE_TEMPLATE, name: "My Strategy" });
+  const dirty = source !== baseline.source || name.trim() !== baseline.name.trim();
   const dirtyRef = useRef(dirty);
   dirtyRef.current = dirty;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
@@ -143,6 +157,33 @@ export function PineEditor({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
+  /*
+   * Review M: leaving /chart inside the app (a link, Back) unmounts the editor
+   * without a page unload, so `beforeunload` cannot ask. Unsaved work is kept
+   * as a draft in this tab's session storage instead, and offered back — as
+   * unsaved — the next time the editor opens. Saving, or returning the source
+   * to what was saved, removes it. Nothing is saved to the server or run.
+   */
+  const draftRestored = useRef(false);
+  useEffect(() => {
+    if (!draftRestored.current) return;
+    if (dirty) rememberJson(PINE_DRAFT_KEY, { scriptId, builtin, name, source, savedSource, baseline } satisfies PineDraft, "session");
+    else forget(PINE_DRAFT_KEY, "session");
+  }, [dirty, scriptId, builtin, name, source, savedSource, baseline]);
+  useEffect(() => {
+    const draft = recallJson<PineDraft | null>(PINE_DRAFT_KEY, null, "session");
+    draftRestored.current = true;
+    if (!draft || typeof draft.source !== "string" || openScript) return;
+    setScriptId(draft.scriptId);
+    setBuiltin(Boolean(draft.builtin));
+    setName(draft.name);
+    setSource(draft.source);
+    setSavedSource(draft.savedSource);
+    setBaseline(draft.baseline);
+    setStatus(`Restored your unsaved changes to “${draft.name}”`);
+    // Mount only: the draft belongs to the editor that was open when the user left.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const confirmDiscard = useCallback(async (next: string): Promise<boolean> => {
     if (!dirtyRef.current) return true;
     return ask.confirm({
@@ -186,6 +227,7 @@ export function PineEditor({
       setName(openScript.name);
       setSource(openScript.source);
       setSavedSource(openScript.id ? openScript.source : null);
+      setBaseline({ source: openScript.source, name: openScript.name });
       setCaret({ line: 1, col: 1 });
       setParams(h.openParams ?? {});
       pendingRun.current = h.openRun ? { source: openScript.source, with: h.openRunWith ?? {} } : null;
@@ -369,6 +411,7 @@ export function PineEditor({
       setBuiltin(false);
       setSource(next);
       setSavedSource(next);
+      setBaseline({ source: next, name: saved.name });
       if (written.length > 0) setFromSearch(false);
       setStatus(copying
         ? `Saved your own copy of “${saved.name}”; the built-in is unchanged`
@@ -390,6 +433,7 @@ export function PineEditor({
       setName("My Strategy");
       setSource(PINE_TEMPLATE);
       setSavedSource(null);
+      setBaseline({ source: PINE_TEMPLATE, name: "My Strategy" });
       setCaret({ line: 1, col: 1 });
       return;
     }
@@ -400,6 +444,7 @@ export function PineEditor({
       setName(s.name);
       setSource(s.source);
       setSavedSource(s.source);
+      setBaseline({ source: s.source, name: s.name });
       setCaret({ line: 1, col: 1 });
       setParams({});
       setFromSearch(false);

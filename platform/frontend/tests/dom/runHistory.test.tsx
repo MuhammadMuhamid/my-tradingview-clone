@@ -244,6 +244,9 @@ test("R23 D4: the history filters by kind, status and text over the rows read, a
   fireEvent.change(screen.getByRole("textbox", { name: "Filter runs" }), { target: { value: "5m" } });
   await settle();
   assert.equal(rows(), 1);
-  assert.match(document.body.textContent ?? "", /1 of 5 shown/);
+  assert.match(document.body.textContent ?? "", /1 of the 5 loaded runs match/);
+  fireEvent.change(screen.getByRole("textbox", { name: "Filter runs" }), { target: { value: "no such run" } });
+  await settle();
+  assert.ok(document.querySelector("[data-history-no-match]"), "an empty result says so in the table");
   assert.equal(server.calls.filter((c) => c.method !== "GET").length, 0, "filtering deletes or re-queries nothing");
 });

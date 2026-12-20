@@ -195,5 +195,31 @@ test("a run with no trades: neutral zero, no excursion or exposure figures inven
   fireEvent.click(screen.getByRole("tab", { name: "Growth & decline" }));
   assert.match(document.body.textContent ?? "", /never closed below a previous high/);
   fireEvent.click(screen.getByRole("tab", { name: "Exposure" }));
-  assert.match(document.body.textContent ?? "", /No trades: nothing was held/);
+  assert.match(document.body.textContent ?? "", /No closed trades — nothing was held/);
+});
+
+test("review HIGH: an older native run with impossible excursions withholds them (tab and trade columns), never shows numbers", async () => {
+  // A +4% winner whose stored run-up is 0.5%: recorded before the engine counted the exit bar.
+  const bad = TRADES.map((t, i) => (i === 0 ? { ...t, runUpPct: 0.5 } : t));
+  serve();
+  server.routes.set(`GET /api/backtests/${ID}/trades`, () => bad);
+  render(<Route><BacktestDetail /></Route>);
+  await settle(8);
+  fireEvent.click(screen.getByRole("tab", { name: "Excursions" }));
+  assert.ok(document.querySelector("[data-excursions-unreliable]"), "said, not drawn");
+  assert.equal(document.querySelector("[data-excursion-chart]"), null);
+  fireEvent.click(screen.getByRole("button", { name: "trades" }));
+  await settle(2);
+  const cells = [...document.querySelectorAll("[data-excursion-cell]")].map((c) => c.textContent);
+  assert.ok(cells.length > 0 && cells.every((c) => c === "—"), "no stored excursion figure is printed for this run");
+  assert.match(screen.getByRole("columnheader", { name: "Run-up" }).getAttribute("title") ?? "", /Not reliably recorded for this run/);
+});
+
+test("review LOW: while a run's trade rows load, the analysis says so instead of 'no trades'", async () => {
+  serve();
+  server.routes.set(`GET /api/backtests/${ID}/trades`, () => new Promise(() => {}));
+  render(<Route><BacktestDetail /></Route>);
+  await settle(8);
+  fireEvent.click(screen.getByRole("tab", { name: "Exposure" }));
+  assert.match(document.body.textContent ?? "", /The run recorded 4 trades; their rows have not loaded yet/);
 });

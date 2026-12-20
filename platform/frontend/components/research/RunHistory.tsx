@@ -217,8 +217,9 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
             <option value="cancelled">Cancelled</option>
           </Select>
           {(kind !== "all" || stateFilter !== "all" || text.trim()) && (
-            <span className="text-xs text-ink-faint" role="status">
-              {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).length} of {runs.length} shown
+            <span className="text-xs text-ink-faint" role="status" data-history-filter-count>
+              {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).length} of the {runs.length} loaded runs match
+              {next ? " · older runs are not searched until loaded" : ""}
             </span>
           )}
         </div>
@@ -238,6 +239,11 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
               </tr>
             </thead>
             <tbody>
+              {runs.length > 0 && !runs.some((r) => matchesHistoryFilter(r, kind, stateFilter, text)) && (
+                <tr data-history-no-match><td colSpan={9} className="px-4 py-4 text-sm text-ink-faint">
+                  No loaded run matches these filters.{next ? " Older runs may — load them below." : ""}
+                </td></tr>
+              )}
               {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).map((r) => {
                 const words = STATE_WORDS[r.state] ?? STATE_WORDS.unknown;
                 const progress = progressWords(r);

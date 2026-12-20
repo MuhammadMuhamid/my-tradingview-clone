@@ -17,7 +17,7 @@ import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
 import { LOW_SAMPLE_WINDOW, runSettings } from "@/lib/backtestFigures";
 import {
   annualizedReturnPct, breakevensAmongLosses, buyAndHold, declinePeriods, defaultPeriod, durationText, entriesOf,
-  excursionSummary, exposure, markedDrawdown, MIN_ANNUALIZE_DAYS,
+  excursionSummary, excursionsReliable, exposure, markedDrawdown, MIN_ANNUALIZE_DAYS,
   MAX_PERIOD_ROWS, openAtEnd, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
   reconcile, reportWindow, returnHistogram, runCurrency, streaks, timeBuckets, tradeStats,
   type Benchmark, type DeclineSummary, type Exposure, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period,
@@ -43,6 +43,10 @@ export interface ReportModel {
   declines: DeclineSummary | null;
   /** R23 D6: time in the market and capital committed (null without trades). */
   exposure: Exposure | null;
+  /** Review HIGH: false when this run's stored excursions are impossible (exit bar left out). */
+  excursionsReliable: boolean;
+  /** Trades the run recorded, to tell "none" from "rows not loaded yet". */
+  recordedTrades: number;
 }
 
 export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): ReportModel | null {
@@ -67,6 +71,8 @@ export function useReportModel(bt: Backtest | null, trades: readonly Trade[]): R
       endMs,
       declines: declinePeriods(bt.equityCurve),
       exposure: exposure(trades, entries, bt.equityCurve, startMs, endMs),
+      excursionsReliable: excursionsReliable(trades),
+      recordedTrades: bt.metrics.totalTrades,
     };
   }, [bt, trades]);
 }
@@ -564,7 +570,15 @@ function Breakdown({ model, trades }: { model: ReportModel; trades: readonly Tra
  * figures, not a reconstruction.
  */
 function Excursions({ model }: { model: ReportModel }) {
-  if (model.entries.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">No closed trades — no excursions to show.</p>;
+  if (model.entries.length === 0) return <p className="py-4 text-center text-sm text-ink-faint">{noRows(model, "no excursions to show")}</p>;
+  if (!model.excursionsReliable) {
+    return (
+      <p data-excursions-unreliable className="py-4 text-center text-sm text-ink-faint">
+        Run-up and adverse moves were not reliably recorded for this run: it was computed before the engine counted
+        each trade&apos;s exit bar, so some stored values are below the trade&apos;s own move. They are not shown. A new run records them.
+      </p>
+    );
+  }
   const x = excursionSummary(model.entries);
   if (!x) return <p className="py-4 text-center text-sm text-ink-faint">This run did not record run-up and adverse moves for its trades.</p>;
   const top = Math.max(...x.rows.map((r) => Math.max(r.runUpPct, r.returnPct, 0)), 0.0001);
@@ -604,9 +618,16 @@ function Excursions({ model }: { model: ReportModel }) {
         <dt className="text-ink-muted">Winners kept</dt><dd title="Mean of net return ÷ run-up over winning entries">{x.winCapturePct === null ? "—" : `${fmtNum(x.winCapturePct, 0)}% of it`}</dd>
         <dt className="text-ink-muted">Losers&apos; avg adverse</dt><dd>{x.avgLossAdversePct === null ? "—" : `−${fmtNum(x.avgLossAdversePct)}%`}</dd>
       </dl>
-      <p className="text-xs text-ink-faint">Bar-based: the highest high and lowest low of the bars held, % of the entry price. Within a bar the order of high and low is not known.</p>
+      <p className="text-xs text-ink-faint">Bar-based: the best and worst price reached while held, up to the exit fill, % of the entry price. On the exit bar the path is the engine&apos;s own (open → low → high on a rising bar, open → high → low on a falling one).</p>
     </div>
   );
+}
+
+/** Review LOW: "none" only when the run recorded none; otherwise its rows have not loaded yet. */
+function noRows(model: ReportModel, none: string): string {
+  return model.recordedTrades > 0
+    ? `The run recorded ${model.recordedTrades} trade${model.recordedTrades === 1 ? "" : "s"}; their rows have not loaded yet.`
+    : `No closed trades — ${none}.`;
 }
 
 /** R23 D6: periods when marked equity closed below a previous high, from the stored curve. */
@@ -650,7 +671,9 @@ function GrowthDecline({ model }: { model: ReportModel }) {
         </table>
       </div>
       <p className="text-xs text-ink-faint">
-        Deepest first{g.periods.length > shown.length ? `, ${shown.length} of ${g.periods.length}` : ""}. From the stored curve ({g.points.toLocaleString()} points); depth on the headline&apos;s basis, at each bar&apos;s low.
+        Deepest first{g.periods.length > shown.length ? `, ${shown.length} of ${g.periods.length}` : ""}. From the stored curve ({g.points.toLocaleString()} points);
+        depth on the headline&apos;s basis (equity at each bar&apos;s low), so a bar that dipped and closed back at the high is a period too.
+        Time below a high counts closes only.
       </p>
     </div>
   );
@@ -659,17 +682,17 @@ function GrowthDecline({ model }: { model: ReportModel }) {
 /** R23 D6: how much of the time and of the capital the strategy used. Cash only. */
 function ExposureView({ model }: { model: ReportModel }) {
   const e = model.exposure;
-  if (!e) return <p className="py-4 text-center text-sm text-ink-faint">No trades: nothing was held.</p>;
+  if (!e) return <p className="py-4 text-center text-sm text-ink-faint">{noRows(model, "nothing was held")}</p>;
   return (
     <div className="space-y-2">
       <dl className="grid max-w-xl grid-cols-[auto_auto] gap-x-6 gap-y-1 text-sm tabular">
         <dt className="text-ink-muted">Time in the market</dt><dd data-time-in-market>{fmtNum(e.timeInMarketPct, 1)}% of the window</dd>
-        <dt className="text-ink-muted">Capital committed per entry</dt>
+        <dt className="text-ink-muted">Capital committed per closed entry</dt>
         <dd>{e.avgCommittedPct === null ? "—" : `avg ${fmtNum(e.avgCommittedPct, 1)}% · max ${fmtNum(e.maxCommittedPct!, 1)}% of equity`}</dd>
       </dl>
       <p className="text-xs text-ink-faint">
-        Time held: each trade from entry to exit (an open one to the end of the window), overlaps counted once. Capital committed: an entry&apos;s
-        cost over the marked equity just before it. Runs are cash only — no margin, leverage, borrowing or funding, so there is no margin usage to show.
+        Time held: each trade from entry to exit (an open one to the end of the window), overlaps counted once. Capital committed: a closed entry&apos;s
+        cost over the marked equity at the close before its bar. Runs are cash only — no margin, leverage, borrowing or funding, so there is no margin usage to show.
       </p>
     </div>
   );
