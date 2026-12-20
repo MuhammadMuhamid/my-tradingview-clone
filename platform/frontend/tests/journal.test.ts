@@ -36,7 +36,8 @@ test("every row and every grouped line names its environment", () => {
   // The Manual claimed a per-row REAL/PAPER badge that the page never drew.
   assert.match(page, /<EnvironmentBadge environment=\{row\.environment\} \/>/);
   assert.match(page, /\{item\.bucket\} · \{SOURCE_LABEL\[item\.source\]\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
-  assert.match(page, /\{item\.symbol\} · \{SOURCE_LABEL\[item\.source\]\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
+  // R21: the symbol is shown as its ticker (displayTicker); the line still names source and environment.
+  assert.match(page, /\{(?:displayTicker\()?item\.symbol\)?\} · \{SOURCE_LABEL\[item\.source\]\} · \{ENVIRONMENT_LABEL\[item\.environment\]\}/);
   // The words are the chart chip's own (tests/executionEnvironment.test.ts).
   assert.match(page, /\.\.\.EXECUTION_ENVIRONMENT_LABEL, PAPER: "PAPER"/);
   assert.match(api, /export type JournalEnvironment = "REAL" \| "TESTNET" \| "DRY_RUN" \| "PAPER" \| "UNKNOWN";/);
