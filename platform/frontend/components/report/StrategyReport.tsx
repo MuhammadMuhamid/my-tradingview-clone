@@ -11,7 +11,7 @@
  */
 import { useMemo, useState, type ReactNode } from "react";
 import { EquityCurve, curveValue, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
-import { TradeWorkbench } from "@/components/report/TradeWorkbench";
+import { TradeInspectorLine, TradeWorkbench } from "@/components/report/TradeWorkbench";
 import { InfoTip, Notice, Segmented } from "@/components/ui";
 import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
 import {
@@ -1478,6 +1478,12 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
   const marks = useMemo(() => curveMarks(model, trades), [model, trades]);
   const wide = width >= 1000;
   const phone = width > 0 && width < 640;
+  /* R25: a dot clicked on the curve is inspected right under it (the list view has the full inspector). */
+  const inspected = selectedTrade ? (
+    <TradeInspectorLine selected={selectedTrade} trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
+      currency={model.currency} excursionAllowance={excursionAllowanceOf(bt)} onSelect={onSelectTrade}
+      {...(onShowOnChart ? { onShowOnChart } : {})} />
+  ) : null;
   if (tab === "overview" && phone) {
     // R25 (phones): the curve keeps a readable fixed height and the view scrolls; the glance figures follow it.
     return (
@@ -1487,6 +1493,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
         <OpenPositionStrip bt={bt} currency={model.currency} />
         <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} plotHeight={260} compact marks={marks} selected={selectedTrade}
           onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
+        {inspected}
         <GlanceStats bt={bt} model={model} />
       </div>
     );
@@ -1502,6 +1509,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
             onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
           {wide && <GlanceStats bt={bt} model={model} />}
         </div>
+        {inspected}
       </div>
     );
   }

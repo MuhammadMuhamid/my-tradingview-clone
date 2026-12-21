@@ -329,7 +329,10 @@ export function StrategyTester({
       if (attachSeq.current !== token) return;
       if (!result.ok) {
         const first = result.errors[0];
-        setErr({ headline: first ? `The script stopped at line ${first.line}: ${first.message}` : "The script could not be run.", detail: "" });
+        // R25: a time limit is the engine's, not a line of the script ("stopped at line 1" read as a script error).
+        setErr({ headline: !first ? "The script could not be run."
+          : /took longer than|timed? ?out/i.test(first.message) ? `The Pine engine did not finish in time: ${first.message}. A shorter period or a coarser timeframe runs faster.`
+            : `The script stopped at line ${first.line}: ${first.message}`, detail: "" });
         return;
       }
       const bt = pineRunAsBacktest(result, {
