@@ -173,3 +173,41 @@ test("missing days include a past year's trailing gap and this year's to yesterd
     nowMs: D("2024-01-09") + 1000, sessionMarket: false });
   assert.equal(live.years.find((y) => y.year === 2024)!.missingDays, 3, "6, 7 and 8 January have no bar yet");
 });
+
+/* ── R25 §3E: average trajectory, eligibility, Feb 29 alignment ── */
+import { averageEligible, averagePath, templateLabel, valueAt } from "../lib/analysis/seasonality";
+
+test("R25: valueAt is the close as of a date — no interpolation; 29 Feb in a non-leap year is 28 Feb's value", () => {
+  // 2022-06-01 .. 2026-05-10: closes rise 1 a day; 2023 (non-leap) and 2024 (leap) are complete years.
+  const bars = daily("2022-06-01", "2026-05-10", (i) => 100 + i);
+  const s = seasonality({ bars, calendar: UTC_CALENDAR, nowMs: D("2026-05-11") + 3_600_000, sessionMarket: false });
+  const y23 = s.years.find((y) => y.year === 2023)!, y24 = s.years.find((y) => y.year === 2024)!;
+  assert.equal(valueAt(y23, 59)!.date, "2023-02-28", "no 29 Feb in 2023: the value there is 28 Feb's close");
+  assert.equal(valueAt(y23, 59)!.pct, valueAt(y23, 58)!.pct);
+  assert.equal(valueAt(y24, 59)!.date, "2024-02-29");
+  assert.equal(templateLabel(59), "Feb 29");
+  assert.equal(templateLabel(60), "Mar 1");
+  assert.equal(templateLabel(365), "Dec 31");
+  // A part-year has no value before its first close; a complete year is 0 % at the start of the year.
+  const y22 = s.years.find((y) => y.year === 2022)!;
+  assert.equal(valueAt(y22, 10), null);
+  assert.equal(valueAt(y23, 0)!.date, "2023-01-01");
+});
+
+test("R25: the average uses complete years in range only (never the year in progress or a part-year), mean as of each date", () => {
+  const bars = daily("2022-06-01", "2026-05-10", (i) => 100 + i);
+  const s = seasonality({ bars, calendar: UTC_CALENDAR, nowMs: D("2026-05-11") + 3_600_000, sessionMarket: false });
+  const eligible = averageEligible(s.years, 2020, 2026);
+  assert.deepEqual(eligible.map((y) => y.year), [2023, 2024, 2025], "2022 starts late, 2026 is in progress");
+  assert.deepEqual(averageEligible(s.years, 2024, 2024).map((y) => y.year), [2024]);
+  assert.equal(averagePath(averageEligible(s.years, 2024, 2024)), null, "one year is not an average");
+  const avg = averagePath(eligible)!;
+  assert.equal(avg.length, 366, "every template day, 29 Feb included");
+  for (const x of [0, 58, 59, 60, 200, 365]) {
+    const expect = eligible.reduce((sum, y) => sum + valueAt(y, x)!.pct, 0) / eligible.length;
+    assert.ok(Math.abs(avg[x]!.pct - expect) < 1e-12, `day ${x}`);
+  }
+  // Hand check on 31 Dec: each year's full-year return, averaged.
+  const full = eligible.map((y) => y.returnPct!);
+  assert.ok(Math.abs(avg[365]!.pct - full.reduce((a, b) => a + b, 0) / full.length) < 1e-9);
+});

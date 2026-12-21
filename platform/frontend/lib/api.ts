@@ -2076,6 +2076,11 @@ export const api = {
   /** R23 C3: asset-level reference facts for a crypto spot listing (422 when no verified identity). */
   analysisCrypto: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").CryptoAnalysis>(
     `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R25: which reference identity a listing has (the server's curated mapping; no upstream read). */
+  analysisIdentity: (instrument: string, signal?: AbortSignal) => req<{
+    instrumentId: string;
+    crypto: { ok: true; entryId: string; entryName: string } | { ok: false; code: string; reason: string };
+  }>(`/api/market/v1/analysis/identity/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R25: on-chain Network / Ownership panels for a verified crypto asset (422 when no free source covers it). */
   analysisOnchain: (kind: "network" | "ownership" | "social", instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").OnchainAnalysis>(

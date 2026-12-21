@@ -3,6 +3,8 @@
  *
  *   GET /api/market/v1/analysis/crypto/:canonicalId   asset facts (CoinGecko, DefiLlama)
  *   GET /api/market/v1/analysis/filings/:canonicalId  company filings (SEC EDGAR)
+ *   GET /api/market/v1/analysis/identity/:canonicalId R25: which reference identity a listing HAS —
+ *                                                     the curated mapping's answer only, no upstream read
  *   GET /api/market/v1/analysis/network/:canonicalId  R25 on-chain activity, fees, mining (Coin Metrics, DefiLlama)
  *   GET /api/market/v1/analysis/ownership/:canonicalId R25 addresses with balance, exchange holdings (Coin Metrics)
  *   GET /api/market/v1/analysis/derivatives/:canonicalId R25 OI / funding / liquidation history per venue
@@ -43,6 +45,22 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       const identity = resolveCryptoAsset(canonicalId);
       if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
       return crypto.analyse(canonicalId, identity);
+    });
+
+    /*
+     * R25 (review G1-2): the instrument views offer Financials/Derivatives for a crypto listing only
+     * when this mapping verifies its asset — so the menu never offers an entry that opens a refusal.
+     * Pure and static (no source read), so the browser can ask on every symbol change.
+     */
+    app.get("/api/market/v1/analysis/identity/:canonicalId", async (req) => {
+      const { canonicalId } = req.params as { canonicalId: string };
+      const asset = resolveCryptoAsset(canonicalId);
+      return {
+        contractVersion: "analysis.v1", instrumentId: canonicalId,
+        crypto: asset.ok
+          ? { ok: true, entryId: asset.entryId, entryName: asset.entryName }
+          : { ok: false, code: asset.code, reason: asset.reason },
+      };
     });
 
     // R25: Network / Ownership for a verified asset. A family no free source covers is refused (422) with the reason.

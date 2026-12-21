@@ -36,7 +36,7 @@ import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart"
 import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
 import { InstrumentViewHost } from "@/components/analysis/InstrumentViewHost";
-import type { InstrumentViewId } from "@/lib/analysis/workspace";
+import { isInstrumentViewId, type InstrumentViewId } from "@/lib/analysis/workspace";
 import { chartChrome } from "@/lib/analysis/chartChrome";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { ChartWorkspace } from "@/components/tv/ChartWorkspace";
@@ -197,7 +197,8 @@ function openingPanel(): ChartPanel {
   const stored = recall(PANEL_KEY);
   if (stored === PANEL_CLOSED) return null;
   const known = PANELS.find((p) => p === stored);
-  return known ?? DEFAULT_PANEL;
+  // R25: Technicals is the in-place view now, never a side panel (an old stored choice reopens the default).
+  return known && known !== "technicals" ? known : DEFAULT_PANEL;
 }
 
 function rememberPanel(panel: ChartPanel): void {
@@ -277,9 +278,67 @@ export default function TvWorkspace() {
    * Page state only — the panes stay mounted underneath, so "Chart" returns
    * to exactly the same chart; nothing here is written to the layout.
    */
-  const [instrumentView, setInstrumentView] = useState<InstrumentViewId>("chart");
+  const [instrumentView, setInstrumentViewState] = useState<InstrumentViewId>("chart");
+  const instrumentViewRef = useRef(instrumentView);
+  instrumentViewRef.current = instrumentView;
+  /** True when THIS page pushed the history entry the open view lives on (so Back to chart pops it). */
+  const viewPushed = useRef(false);
+  /*
+   * R25 review G1-6: the open view lives in the URL (`/chart?view=technicals`), so the browser's
+   * Back returns to the chart instead of leaving /chart, a reload reopens the view, and a view can
+   * be linked. Opening from the chart PUSHES one entry; switching between views REPLACES it; Back
+   * to chart pops the entry this page pushed (or, for a loaded link, replaces it).
+   */
+  const openInstrumentView = useCallback((next: InstrumentViewId) => {
+    const current = instrumentViewRef.current;
+    if (next === current) return;
+    const url = new URL(window.location.href);
+    if (next === "chart") {
+      if (viewPushed.current) { viewPushed.current = false; window.history.back(); }
+      else { url.searchParams.delete("view"); window.history.replaceState(null, "", url); }
+    } else {
+      url.searchParams.set("view", next);
+      if (current === "chart") { window.history.pushState(null, "", url); viewPushed.current = true; }
+      else window.history.replaceState(null, "", url);
+    }
+    setInstrumentViewState(next);
+  }, []);
+  useEffect(() => {
+    const fromUrl = (): InstrumentViewId => {
+      const v = new URLSearchParams(window.location.search).get("view");
+      return v && isInstrumentViewId(v) ? v : "chart";
+    };
+    // A loaded `?view=` link opens that view; history steps follow the URL.
+    const initial = fromUrl();
+    if (initial !== "chart") setInstrumentViewState(initial);
+    const onPop = () => { viewPushed.current = false; setInstrumentViewState(fromUrl()); };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const setInstrumentView = openInstrumentView;
   /** R25: which chart chrome this view keeps — one decision every surface reads. */
   const chrome = chartChrome(instrumentView);
+  /*
+   * R25 review G1-3/G1-7: opening a view closes any chart panel (order ticket, indicators, moving
+   * averages, object tree, …); the watchlist stays beside a view only where there is room for both
+   * (≥ 1024px), so a tablet's view is not squeezed to a strip. Escape anywhere returns to the chart
+   * unless a popover, dialog, menu or text field has it first.
+   */
+  useEffect(() => {
+    if (!chrome.analysis) return;
+    setPanel((p) => (p === "watchlist" && window.innerWidth >= 1024 ? p : null));
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return;
+      // An open overlay (dialog, menu, listbox) or the coverage note takes its own Escape first.
+      const open = ["dialog", "alertdialog", "menu", "listbox"].map((r) => `[role=${r}]`).join(", ");
+      if (document.querySelector(`${open}, #analysis-coverage`)) return;
+      openInstrumentView("chart");
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [chrome.analysis, openInstrumentView]);
   /*
    * What an analysis view covers is also INERT (no focus, no clicks, out of
    * the accessibility tree) — set on the element rather than as a JSX prop,
@@ -3634,8 +3693,21 @@ export default function TvWorkspace() {
 
       <ChartSidePanel
         phoneChartNav={chrome.phoneChartNav}
+        railPanels={chrome.railPanels}
+        onOpenAnalysis={(s) => {
+          if (!sameSymbol(s, symbol)) changePaneSymbol(active.id, s);
+          openInstrumentView("technicals");
+        }}
         panel={sidePanel}
-        onPanel={setPanel}
+        onPanel={(next) => {
+          /*
+           * R25 review G1-5: the rail's Technicals is the in-place Technicals VIEW, not a second
+           * Technicals panel beside it — one Technicals per window.
+           */
+          const value = typeof next === "function" ? next(panel) : next;
+          if (value === "technicals") { openInstrumentView(instrumentView === "technicals" ? "chart" : "technicals"); return; }
+          setPanel(next);
+        }}
         onClosePanel={() => setPanel(null)}
         symbol={symbol}
         interval={interval}

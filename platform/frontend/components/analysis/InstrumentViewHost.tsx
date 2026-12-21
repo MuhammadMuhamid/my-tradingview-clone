@@ -28,6 +28,8 @@ import {
 import { Notice } from "@/components/ui";
 import { InstrumentSection } from "@/components/analysis/InstrumentSection";
 import { ViewGlyph } from "@/components/analysis/InstrumentViewSwitcher";
+import { useViewContext } from "@/lib/analysis/useViewContext";
+import type { ViewContext } from "@/lib/analysis/workspace";
 
 export type AnalysisViewId = Exclude<InstrumentViewId, "chart">;
 
@@ -43,11 +45,14 @@ function BackGlyph(): ReactNode {
 export function InstrumentIdentity({ symbol, view }: { symbol: string; view?: string }): ReactNode {
   const parts = canonicalDisplayParts(symbol);
   const venue = displayVenue(symbol);
+  const ticker = displayTicker(symbol);
+  const name = displayName(symbol);
   return (
     <span className="flex min-w-0 items-baseline gap-x-2" data-analysis-identity="">
-      <b className="shrink-0 text-[16px] font-semibold text-ink">{displayTicker(symbol)}</b>
-      <span className="hidden min-w-0 truncate text-[14px] text-ink-muted sm:inline">{displayName(symbol)}</span>
-      {venue && <span className="hidden shrink-0 text-[13px] text-ink-faint md:inline">{venue}</span>}
+      <b className="shrink-0 text-[16px] font-semibold text-ink">{ticker}</b>
+      {/* Review G1-10: a stock whose name is only its ticker does not repeat it ("AAPL AAPL"). */}
+      {name && name !== ticker && <span className="min-w-0 truncate text-[14px] text-ink-muted">{name}</span>}
+      {venue && <span className="shrink-0 text-[13px] text-ink-faint">{venue}</span>}
       <span className="shrink-0 self-center rounded border border-border-strong px-1 text-[10px] font-semibold leading-[16px] tracking-wide text-ink-muted">
         {parts ? instrumentTypeLabel(parts.type) : "SPOT"}
       </span>
@@ -57,8 +62,8 @@ export function InstrumentIdentity({ symbol, view }: { symbol: string; view?: st
 }
 
 /** "Why isn't X here?" — the categories this listing does not have, each with its reason. Never a menu entry. */
-function CoverageNote({ symbol }: { symbol: string }): ReactNode {
-  const missing = instrumentViews(symbol).filter((v) => !v.available);
+function CoverageNote({ symbol, ctx }: { symbol: string; ctx: ViewContext }): ReactNode {
+  const missing = instrumentViews(symbol, ctx).filter((v) => !v.available);
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -108,11 +113,34 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
   timeframe?: Resolution | null;
   actions?: ReactNode;
 }): ReactNode {
-  const entry = instrumentView(symbol, view);
-  const offered = offeredViews(symbol).filter((v): v is typeof v & { id: AnalysisViewId } => v.id !== "chart");
+  const ctx = useViewContext(symbol);
+  const entry = instrumentView(symbol, view, ctx);
+  const tabs = useRef<HTMLDivElement>(null);
+  const offered = offeredViews(symbol, ctx).filter((v): v is typeof v & { id: AnalysisViewId } => v.id !== "chart");
   const groups = (["fundamentals", "analysis"] as const)
     .map((g) => ({ g, items: offered.filter((v) => v.group === g) }))
     .filter((x) => x.items.length > 0);
+  const order = groups.flatMap((g) => g.items.map((v) => v.id));
+  // The selected tab stays in view on a narrow screen (the row scrolls sideways).
+  const tabCount = order.length;
+  useEffect(() => {
+    const row = tabs.current;
+    const tab = row?.querySelector<HTMLElement>(`[data-view-chip="${view}"]`);
+    if (!row || !tab || row.scrollWidth <= row.clientWidth) return;
+    // Centre the selected tab in the scrolling row (layout-relative, so it holds on first paint too).
+    row.scrollLeft = Math.max(0, tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2);
+  }, [view, tabCount]);
+  /* Review G1-10: tabs are one Tab stop with arrow-key roving (Home/End too), as ARIA tabs are. */
+  const onTabKey = (e: React.KeyboardEvent) => {
+    const i = order.indexOf(view);
+    const next = e.key === "ArrowRight" ? order[(i + 1) % order.length]
+      : e.key === "ArrowLeft" ? order[(i - 1 + order.length) % order.length]
+      : e.key === "Home" ? order[0] : e.key === "End" ? order[order.length - 1] : undefined;
+    if (!next) return;
+    e.preventDefault();
+    onView(next);
+    requestAnimationFrame(() => tabs.current?.querySelector<HTMLElement>(`[data-view-chip="${next}"]`)?.focus());
+  };
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface" data-analysis-shell={view}>
       <header className="shrink-0 border-b border-border">
@@ -129,28 +157,31 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
             </button>
           )}
           <InstrumentIdentity symbol={symbol} />
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            {actions}
-            <CoverageNote symbol={symbol} />
-          </span>
+          {actions && <span className="ml-auto flex shrink-0 items-center gap-2">{actions}</span>}
         </div>
-        <div role="tablist" aria-label={`Views of ${displayTicker(symbol)}`} data-analysis-nav=""
-          className="mx-auto flex w-full max-w-[1520px] items-center gap-1 overflow-x-auto px-4 pb-2 pt-2 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1520px] items-center gap-2 pb-2 pt-2 pl-4 pr-2 lg:pl-6 lg:pr-4">
+        {/* Review G1-7: a scroll-snap row; edge fades say there is more on a narrow screen. */}
+        <div ref={tabs} role="tablist" aria-label={`Views of ${displayTicker(symbol)}`} data-analysis-nav="" onKeyDown={onTabKey}
+          className="flex min-w-0 flex-1 snap-x items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+          style={{ maskImage: "linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%)",
+            WebkitMaskImage: "linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%)" }}>
           {groups.map(({ g, items }, gi) => (
             <div key={g} role="presentation" data-view-group={g} className="flex shrink-0 items-center gap-1">
               {gi > 0 && <span aria-hidden="true" className="mx-1.5 h-5 w-px bg-border-strong" />}
               {items.map((v) => (
                 <button key={v.id} type="button" role="tab" aria-selected={v.id === view} data-view-chip={v.id}
-                  id={`analysis-tab-${v.id}`} aria-controls="analysis-view-panel"
+                  id={`analysis-tab-${v.id}`} aria-controls="analysis-view-panel" tabIndex={v.id === view ? 0 : -1}
                   onClick={() => onView(v.id)}
                   title={v.section ? SECTION_PURPOSE[v.section] : undefined}
-                  className={`tvc-control flex h-8 items-center gap-2 whitespace-nowrap rounded-md px-3 text-[14px] ${
+                  className={`tvc-control flex h-9 shrink-0 snap-start items-center gap-2 whitespace-nowrap rounded-md px-3 text-[14px] ${
                     v.id === view ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"}`}>
                   <ViewGlyph id={v.id} size={16} /><span>{v.label}</span>
                 </button>
               ))}
             </div>
           ))}
+        </div>
+        <CoverageNote symbol={symbol} ctx={ctx} />
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-auto" data-analysis-scroll="">
@@ -184,13 +215,8 @@ export function InstrumentViewHost({ symbol, interval, view, onView }: {
   const entry = instrumentView(symbol, view);
   return (
     <div data-instrument-view-host={view} role="region" aria-label={`${entry.label} — ${displayTicker(symbol)}`}
-      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface"
-      onKeyDown={(e) => {
-        const t = e.target as HTMLElement;
-        if (e.key === "Escape" && !e.defaultPrevented && !/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) {
-          e.stopPropagation(); onView("chart");
-        }
-      }}>
+      className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
+      {/* Escape → chart is a window-level handler on the chart page (review G1-8), so it works wherever focus is. */}
       <InstrumentAnalysisShell symbol={symbol} view={view} onView={onView} timeframe={interval}
         back={{ label: "Chart", onBack: () => onView("chart") }} />
     </div>
