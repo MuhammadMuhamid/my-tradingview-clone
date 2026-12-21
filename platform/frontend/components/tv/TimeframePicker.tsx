@@ -739,6 +739,7 @@ function StripChip(props: {
   resolution: Resolution;
   armed: boolean;
   onPick: (resolution: Resolution) => void;
+  className?: string;
 }) {
   return (
     <button
@@ -759,7 +760,7 @@ function StripChip(props: {
         R1c-19: the shared 18px line box. The reference's `1m` inks rows 15–24
         and ours inked 14–23 — every word on the bar sat a pixel high.
       */
-      className={`tvc-control flex h-[38px] shrink-0 items-center px-1.5 text-[13px] font-normal text-ink ${TEXT_BASELINE}`}
+      className={`tvc-control flex h-[38px] shrink-0 items-center px-1.5 text-[13px] font-normal text-ink ${TEXT_BASELINE} ${props.className ?? ""}`}
     >
       {chipLabel(props.resolution)}
     </button>
@@ -857,9 +858,15 @@ export function TimeframePicker(props: TimeframePickerProps) {
       aria-label="Timeframe"
       className={props.className ?? "flex shrink-0 items-center"}
     >
-      <div className="no-scrollbar hidden min-w-0 shrink-0 items-center overflow-x-auto sm:flex md:overflow-x-visible">
+      {/*
+        R25 (final-2 follow-up): below `sm` the strip shows ONLY the armed
+        favourite. It used to be hidden whole, so a chart on a favourite
+        interval showed nothing but the caret on a phone.
+      */}
+      <div className="no-scrollbar flex min-w-0 shrink-0 items-center overflow-x-auto md:overflow-x-visible">
         {strip.quick.map((i) => (
-          <StripChip key={i} resolution={i} armed={interval === i} onPick={pick} />
+          <StripChip key={i} resolution={i} armed={interval === i} onPick={pick}
+            className={interval === i ? "" : "max-sm:hidden"} />
         ))}
       </div>
 
@@ -873,6 +880,7 @@ export function TimeframePicker(props: TimeframePickerProps) {
       {strip.armedChip !== null && (
         <StripChip resolution={strip.armedChip} armed onPick={pick} />
       )}
+
 
       {/*
         The caret sits OUTSIDE the scrolling strip on purpose: a popover inside
