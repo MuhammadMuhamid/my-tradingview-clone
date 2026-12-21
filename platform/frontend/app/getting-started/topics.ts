@@ -231,7 +231,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     steps: [
       "Open Research. The tabs at the top are Backtest, Optimize, Stress, Results and Computers.",
       "On Backtest, choose the strategy, the market, the timeframe and the date range.",
-      "Start the run. It is queued and shows its progress; you can keep working meanwhile.",
+      "Press Run backtest. The run is queued and shows its progress; you can keep working meanwhile.",
       "When it is done, open it to see the report, its chart and its trades.",
     ],
     example: "Test the same strategy on ETHUSDT and SOLUSDT for the same year to see whether it works beyond one market.",
@@ -252,9 +252,9 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "Research → Optimize tries many combinations of a strategy's settings and ranks them.",
     steps: [
       "Open Research → Optimize.",
-      "Choose the strategy and market, then the range of values to try for each setting.",
-      "Start the search. It runs in the background, on your connected Computers when you have them.",
-      "Open Research → Results to compare the ranked settings, and read the out-of-sample check beside each row.",
+      "Choose the strategy and market, then type the values to try for each setting, and set Most settings to test.",
+      "Press Test N settings (the button counts them for you). The search runs in the background, on your connected Computers when you have them.",
+      "Read the ranked table of tested settings, then Research → Results to compare searches and read the out-of-sample check beside each row.",
     ],
     example: "Try moving-average lengths from 10 to 100 to see which lengths held up on data they were not fitted on.",
     more: [
@@ -275,7 +275,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     steps: [
       "Open Research → Stress.",
       "Choose a benchmark market (often BTC) and press Find the windows to see the worst periods it found.",
-      "Choose your strategy and run it through those windows.",
+      "Choose your strategy and press Run the strategy through them.",
       "Compare the results window by window.",
     ],
     example: "A SOL strategy can be stressed against BTC's worst crashes, because SOL usually fell with BTC.",
@@ -295,10 +295,10 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "Computers lets your own machines run your backtests and searches, so big jobs finish faster.",
     steps: [
       "Open Research → Computers.",
-      "Choose to connect a computer. A key is shown once, with the commands to run on that computer and to keep it running as a service — copy them then.",
+      "Give it a name and press Connect a computer. A key is shown once, with the commands to run on that computer and to keep it running as a service — copy them, then press Done — I saved the key.",
       "Run the commands on the other computer. It appears in the list as online.",
       "Start a backtest or search as usual; connected computers pick up the work.",
-      "To stop using one, disconnect it from the same list.",
+      "To stop using one, disconnect it from the same list (Disconnect now confirms).",
     ],
     example: "Connect a spare desktop so a large optimization runs there while you keep using the chart on your laptop.",
     more: [
