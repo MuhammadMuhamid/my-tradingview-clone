@@ -58,7 +58,7 @@ export function ClassicalPatternControls(props: {
   return (
     <section ref={panelRef} role="dialog" aria-label="Chart patterns settings" data-pattern-panel="chart"
       data-pattern-dock-empty={empty ? "" : undefined}
-      className="tvc-popover pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh]
+      className="tvc-popover pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh] sm:max-h-none
         overflow-auto text-base text-ink sm:static sm:w-80 sm:max-w-full sm:text-xs">
       <PatternPanelHeader title="Chart patterns" onClose={props.onClose} status={props.result.loading ? "scanning…"
         : props.result.error ? "could not scan" : empty ? "none found" : null} warn={!!props.result.error} />

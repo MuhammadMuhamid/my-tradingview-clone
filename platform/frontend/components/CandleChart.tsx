@@ -2839,6 +2839,8 @@ export function CandleChart({
          * a programmatic one while this pane is not mirroring another, is published.
          */
         if (param.sourceEvent === undefined && canonical !== null && mirroredRef.current !== null) return;
+        // A pointer on THIS pane makes it the source, not a mirror (theme-3 #8).
+        if (param.sourceEvent !== undefined) mirroredRef.current = null;
         // Guarded by a ref so the subscription does not have to be torn down
         // when the callback changes.
         onCrosshairRef.current?.(canonical);
@@ -4438,6 +4440,14 @@ export function CandleChart({
 
     if (crosshairTime == null) {
       chart.clearCrosshairPosition();
+      /*
+       * Theme-3 review #8: and the hover the mirror put on this pane's study
+       * panes. `clearCrosshairPosition` raises no event, so the indicator
+       * panes kept the mirrored time and its label after the pointer left
+       * the grid — a stale crosshair in every pane.
+       */
+      hoverTimeRef.current = null;
+      setIndicatorHoverTime((current) => current === null ? current : null);
       return;
     }
     // Same rule, same reason as the publish above: the TYPE's time base.
