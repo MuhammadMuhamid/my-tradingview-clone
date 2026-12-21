@@ -89,7 +89,7 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
         <p className="text-[13px] text-ink-muted"><b className="font-medium text-ink">{a.subject.entryName}</b> · English-language articles from the last 7 days whose headline names the asset, newest first — links to the publishers</p>
         <SourceChip sources={a.sources} />
       </div>
-      {a.articles.length === 0 ? <Notice tone="info">GDELT indexed no matching articles in the last 7 days.</Notice> : (
+      {a.articles.length === 0 ? <Notice tone="info">{a.notice ?? "GDELT indexed no matching articles in the last 7 days."}</Notice> : (
         <ul className="divide-y divide-border border-y border-border" data-news-list="">
           {a.articles.map((n) => (
             <li key={n.url} className="py-2.5">

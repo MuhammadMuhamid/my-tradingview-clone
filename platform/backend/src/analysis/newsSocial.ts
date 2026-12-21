@@ -25,7 +25,7 @@
  * unavailable: every provider (LunarCrush, Santiment, X, Reddit) needs keys
  * and paid commercial terms.
  */
-import { SourceCache, SourceError, getJson, patientFetcher, type Fetcher } from "./sourceCache";
+import { SourceCache, getJson, patientFetcher, type Fetcher } from "./sourceCache";
 import { DiskCache } from "./diskCache";
 import { DAY_MS, series, type Panel, type Point, type Unavailable } from "./panels";
 import type { AnalysisSource } from "./cryptoFundamentals";
@@ -84,6 +84,8 @@ export interface NewsAnswer {
   contractVersion: "analysis.v1";
   subject: { entryId: string; entryName: string; query: string };
   articles: Article[];
+  /** Set when there is nothing to show yet because GDELT is refusing (with when it will be asked again). */
+  notice?: string;
   sources: AnalysisSource[];
 }
 
@@ -94,7 +96,8 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
   const gdeltFetcher: Fetcher = deps.fetcher ?? patientFetcher;
   const now = deps.now ?? Date.now;
   // Last good list on disk, refreshed in the background after 1 h; a failure waits 10 min and says so.
-  const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 10 * 60_000, now,
+  // One query per asset, kept 3 h (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s.
+  const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
     dir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : undefined });
   const views = new SourceCache<Point[]>({ ttlMs: 12 * 3_600_000, maxStaleMs: 72 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
   // GDELT: one request at a time, at least `minGapMs` apart, across the whole server.
@@ -122,7 +125,14 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
       const read = await articles.get(entryId, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
         `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=7d`, HEADERS, 35_000))
         .filter((a) => subject.headline.test(a.title)).slice(0, 60)))
-        .catch((e: unknown) => { throw new SourceError(e instanceof Error ? e.message : String(e), "unavailable"); });
+        .catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
+      // No good copy yet and GDELT refusing (long 429 stretches): an honest empty answer with the next try, not an error page.
+      if (read instanceof Error) {
+        return { contractVersion: "analysis.v1", subject: { entryId, entryName, query: subject.gdeltQuery }, articles: [],
+          notice: `GDELT is not answering this server right now (${read.message}). No headlines are shown rather than old or invented ones.`,
+          sources: [{ id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project",
+            licence: "GDELT: free and open for any use, with citation", fetchedAt: null, stale: false, note: null, error: read.message }] };
+      }
       return { contractVersion: "analysis.v1", subject: { entryId, entryName, query: subject.gdeltQuery }, articles: read.value,
         sources: [{ id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project",
           licence: "GDELT: free and open for any use, with citation; headlines belong to their publishers (linked, not reproduced)",

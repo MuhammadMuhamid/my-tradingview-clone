@@ -104,6 +104,7 @@ export interface FilingsAnalysis {
 export type NewsAnalysis =
   | { kind: "articles"; contractVersion: "analysis.v1"; subject: { entryId: string; entryName: string; query: string };
     articles: Array<{ title: string; url: string; domain: string | null; seen: string | null; country: string | null }>;
+    notice?: string;
     sources: AnalysisSource[] }
   | { kind: "filings"; name: string; cik: string; fetchedAt: string; stale: boolean;
     filings: Array<{ form: string; filed: string; reportDate: string | null; description: string | null; items: string | null; url: string }> };
