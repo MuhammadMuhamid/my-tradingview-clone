@@ -215,6 +215,14 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
    * venue and what to change. They are said as they are, before the Binance
    * branches below could misname them.
    */
+  // R25 review: a provider's rate limit was shown as "official provider returned HTTP 429".
+  if (/\bHTTP 429\b|rate[ -]?limit|too many requests/i.test(detail)) {
+    return {
+      headline: "The market-data provider asked this server to slow down (rate limit) while it read the bars for this window.",
+      action: "Wait a minute and run again, or choose a shorter period or a coarser timeframe (fewer bars to read).",
+      detail,
+    };
+  }
   if (/internal candle gap in instrument:v1:/i.test(detail)) {
     return {
       headline: "The venue published no candle for part of this window, and the engine will not simulate across missing bars.",
@@ -583,7 +591,8 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
      */
     {
       label: "Data source",
-      value: noResult ?? (source ? `${String(source.providerLabel)} · ${String(source.providerSymbol)}${shortened ? " · warm-up shortened" : ""}`
+      // R25 review: a Pine chart run's source carries no provider symbol — it printed "· undefined".
+      value: noResult ?? (source ? `${[source.providerLabel, source.providerSymbol].filter((v) => v !== undefined && v !== null && v !== "").map(String).join(" · ")}${shortened ? " · warm-up shortened" : ""}`
         : provider ? (PROVIDERS[provider] ?? provider) : "Not recorded on this run"),
       ...(source ? { title: [String(source.feed ?? provider ?? ""), shortened].filter(Boolean).join(" · ") }
         : provider || feed ? { title: [provider, feed].filter(Boolean).join(" · ") } : {}),
@@ -617,7 +626,9 @@ export function runSettings(bt: Backtest, strategies: readonly Strategy[]): Sett
         ?? (bt.refusedSettings ? "Settings this engine now refuses — not reproducible as a new run"
           : bt.engineCurrency && !bt.engineCurrency.current
             ? "Older engine — a re-run today applies different corrections"
-            : SEMANTICS[bt.semanticsStatus ?? "historical_unversioned"]),
+            // R25 review: a Pine run made for the chart just now is not an old unversioned record.
+            : isChartPineRun(bt) && !bt.semanticsStatus ? "Computed now by the Pine engine for this chart; not stored"
+              : SEMANTICS[bt.semanticsStatus ?? "historical_unversioned"]),
       ...(bt.refusedSettings ? { title: bt.refusedSettings }
         : bt.engineCurrency && !bt.engineCurrency.current ? { title: olderEngineTitle(bt) ?? undefined } : {}),
     },

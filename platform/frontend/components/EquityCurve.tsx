@@ -104,8 +104,10 @@ function snapTo(times: readonly number[], t: number): number | null {
 export function EquityCurve({
   points, initialCapital, split = null, view = "equity", className = "h-[260px]",
   realized = null, benchmark = null, unit = "money", currency = null,
-  underwater = false, marks = null, selected = null, onMarkClick, zoom = null,
+  underwater = false, marks = null, selected = null, onMarkClick, zoom = null, onUserRange,
 }: {
+  /** R25 review: the reader zoomed or panned (wheel / drag) — the range buttons stop claiming "All". */
+  onUserRange?: () => void;
   /** R23 D6: money or % of the initial capital (equity, realized, buy & hold). */
   unit?: CurveUnit;
   /** The run's currency, for the crosshair readout. */
@@ -154,6 +156,10 @@ export function EquityCurve({
   const marksAt = useRef<Map<number, string>>(new Map());
   const onMarkRef = useRef(onMarkClick);
   onMarkRef.current = onMarkClick;
+  const onUserRangeRef = useRef(onUserRange);
+  onUserRangeRef.current = onUserRange;
+  /** Until this time, a visible-range change is ours (fit / preset / data), not the reader's. */
+  const ownRangeUntil = useRef(0);
   /** A run on bars shorter than a day says the minute; a daily run, the date. */
   const intraday = useMemo(() => points.some((p, i) => i > 0 && p.t - points[i - 1]!.t < 86_400_000), [points]);
 
@@ -161,7 +167,8 @@ export function EquityCurve({
     if (!ref.current) return;
     const chart = createChart(ref.current, {
       ...baseChartOptions(),
-      timeScale: { ...baseChartOptions().timeScale, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
+      // R25 review: a little room right of the last point, so the right-most time label is not cut at the price scale.
+      timeScale: { ...baseChartOptions().timeScale, rightOffset: 3, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
       localization: { timeFormatter: (t: Time) => (typeof t === "number" ? readoutTime(t * 1000, true) : String(t)) },
     });
     const unsubscribeTheme = subscribeChartTheme(chart);
@@ -207,6 +214,9 @@ export function EquityCurve({
       if (!datum || typeof datum.value !== "number" || param.time === undefined) { out.textContent = ""; return; }
       const uw = uwRef.current ? param.seriesData.get(uwRef.current) as { value?: number } | undefined : undefined;
       out.textContent = readoutLabel.current(Number(param.time) * 1000, datum.value, typeof uw?.value === "number" ? uw.value : null);
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (performance.now() > ownRangeUntil.current) onUserRangeRef.current?.();
     });
     chart.subscribeClick((param) => {
       if (param.time === undefined) return;
@@ -313,7 +323,7 @@ export function EquityCurve({
           markers.push({
             time: time(t), position: "inBar", shape: "circle",
             color: isSel ? ink : m.outcome === "win" ? up : m.outcome === "loss" ? dn : muted,
-            size: isSel ? 1.6 : 0.6,
+            size: isSel ? 2.4 : 0.6,
             ...(isSel ? { text: m.label } : {}),
           });
         }
@@ -341,6 +351,7 @@ export function EquityCurve({
       bench.applyOptions({ visible: view !== "drawdown" && (benchmark?.length ?? 0) > 0 });
     };
     repaint.current = paint;
+    ownRangeUntil.current = performance.now() + 400;
     paint();
   }, [points, initialCapital, split, view, realized, benchmark, unit, currency, intraday, underwater, marks, selected]);
 
@@ -350,6 +361,7 @@ export function EquityCurve({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || points.length === 0) return;
+    ownRangeUntil.current = performance.now() + 400;
     try {
       if (zoomDays === null) { chart.timeScale().fitContent(); return; }
       const last = points[points.length - 1]!.t;

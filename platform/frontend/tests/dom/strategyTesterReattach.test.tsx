@@ -142,7 +142,10 @@ test("an error run shows its stored error", async () => {
   history([row({ id: "err-0001", status: "error", error: "No candles for SOL-USDT in that window." })]);
   render(ui(SOL, spies()));
   await settle();
-  assert.equal(screen.getByText("No candles for SOL-USDT in that window.") !== null, true);
+  // R25 review: the reader's sentence leads (runFailure); the stored words are one hover away.
+  const detail = document.querySelector("[data-failure-detail]");
+  assert.equal(detail?.getAttribute("title"), "No candles for SOL-USDT in that window.");
+  assert.ok((detail?.textContent ?? "").length > 0);
   assert.equal(runLink()?.getAttribute("href"), "/research/err-0001");
 });
 
@@ -418,4 +421,27 @@ test("an attached run says when its result was computed", async () => {
   render(ui(SOL, spies()));
   await settle();
   assert.equal(screen.getByText("computed 2026-11-30 08:15 UTC") !== null, true);
+});
+
+test("R25: a later cancelled run does not hide the last completed report; it is named and one click away, and back", async () => {
+  history([
+    row({ id: "cancel-0002", status: "error", error: "cancelled", endReason: "cancelled", startTime: "2026-12-14T00:00:00.000Z" } as never),
+    row({ id: "done-0001-y", metrics: metrics as never }),
+  ]);
+  const s = spies();
+  render(ui(SOL, s));
+  await settle();
+  assert.equal(screen.getByText("Net P&L") !== null, true, "the completed run's report is shown");
+  assert.equal(runLink()?.getAttribute("href"), "/research/done-0001-y");
+  assert.deepEqual(s.trades.at(-1), [trade]);
+  const later = document.querySelector<HTMLButtonElement>("[data-later-run]");
+  assert.ok(later, "the later cancelled run is named");
+  assert.match(later.getAttribute("title") ?? "", /was cancelled/);
+  fireEvent.click(later);
+  await settle();
+  assert.ok(document.querySelector('[data-tester-state="cancelled"]'), "the cancelled run is shown on request");
+  fireEvent.click(screen.getByRole("button", { name: /^Show the last completed run \(2026-11-01 → 2026-12-17\)/ }));
+  await settle();
+  assert.equal(screen.getByText("Net P&L") !== null, true, "and back to the completed report");
+  assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing re-run");
 });
