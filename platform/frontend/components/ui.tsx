@@ -333,7 +333,7 @@ export const PAGE_TAB = "ts-pill";
 export function TickerChip({ children, title }: { children: ReactNode; title?: string }) {
   return (
     <span data-ticker-chip="" title={title}
-      className="inline-flex h-[26px] items-center whitespace-nowrap rounded-[5px] bg-border px-2 text-[14px] font-medium text-ink">
+      className="inline-flex h-[22px] items-center whitespace-nowrap rounded-[4px] bg-border px-2 text-[13px] font-medium text-ink">
       {children}
     </span>
   );

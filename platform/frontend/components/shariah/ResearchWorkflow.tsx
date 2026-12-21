@@ -13,7 +13,7 @@
  * is published until that account approves it here (OWNER17:ACCT-B).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput, TickerChip } from "@/components/ui";
 import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import type { SymbolSearchResult } from "@/lib/api";
@@ -615,12 +615,16 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                         <tr key={key} className="border-t border-border">
                           {canManage && (
                             <td className="px-2 py-1">
-                              <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
-                                label={`Select ${name}`} />
+                              {/* R24c: a flex cell, so the box sits on the row's centre line, not its text baseline. */}
+                              <span className="flex items-center">
+                                <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
+                                  label={`Select ${name}`} />
+                              </span>
                             </td>
                           )}
                           <td className="px-2 py-1 font-medium text-ink">
-                            {name}
+                            {/* R24c: TradingView's ticker chip, with the full listing name. */}
+                            <TickerChip>{name}</TickerChip>
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
                             {a.identityChecks && a.identityChecks.length > 0 && (
                               <span className="ml-2 text-[11px] font-normal text-warn" data-help={a.identityChecks.join(" ")}
