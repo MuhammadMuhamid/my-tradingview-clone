@@ -589,6 +589,7 @@ let feedsSent = 0;
 let feedsReused = 0;
 let signalHits = 0;
 let signalMisses = 0;
+let nativeOomRetries = 0;
 
 /** Test seam (R26 review F2/F5): called just before a run is sent to its kept thread. */
 let beforeNativePost: ((worker: Worker) => void) | null = null;
@@ -602,9 +603,10 @@ export function setBeforeNativePost(hook: ((worker: Worker) => void) | null): vo
  */
 export function nativeThreadState(): {
   started: number; idle: number; feedsSent: number; feedsReused: number; signalHits: number; signalMisses: number;
+  oomRetries: number;
 } {
   return { started: nativeThreadsStarted, idle: idleNativeThreads.length, feedsSent, feedsReused, signalHits,
-    signalMisses };
+    signalMisses, oomRetries: nativeOomRetries };
 }
 
 /** Test seam: end every idle kept thread (its next run starts a fresh one). */
@@ -716,11 +718,13 @@ function feedRefs(thread: KeptThread, feeds: readonly Bars[], scope: string | nu
  */
 async function inKeptNativeThread(
   input: NativeSimulationInput, budgetMs: number, signal: AbortSignal | undefined, scope: string | null,
-): Promise<WorkerOutcome> {
-  if (!(await backtestPool.acquire(signal))) return { kind: "aborted" };
+  fresh: boolean,
+): Promise<{ outcome: WorkerOutcome; reused: boolean }> {
+  if (!(await backtestPool.acquire(signal))) return { outcome: { kind: "aborted" }, reused: false };
   let releaseWhenGone: Promise<void> | null = null;
   try {
-    let thread = idleNativeThreads.pop() ?? null;
+    let thread: KeptThread | null = fresh ? null : idleNativeThreads.pop() ?? null;
+    const reused = thread !== null && thread.runs > 0;
     let loaded: Promise<boolean>;
     if (thread) {
       if (thread.idleTimer) { clearTimeout(thread.idleTimer); thread.idleTimer = null; }
@@ -730,7 +734,7 @@ async function inKeptNativeThread(
     }
     const t = thread;
     t.worker.ref();
-    return await new Promise<WorkerOutcome>((resolve) => {
+    const outcome = await new Promise<WorkerOutcome>((resolve) => {
       let settled = false;
       let failed = false;
       let isLoaded = false;
@@ -806,6 +810,7 @@ async function inKeptNativeThread(
         }
       });
     });
+    return { outcome, reused };
   } finally {
     if (releaseWhenGone) void (releaseWhenGone as Promise<void>).then(() => backtestPool.release());
     else backtestPool.release();
@@ -834,7 +839,14 @@ export async function runNativeInWorker(
   if (signal?.aborted) throw new NativeRunAborted();
   let outcome: WorkerOutcome;
   if (NATIVE_KEEP_THREADS) {
-    outcome = await inKeptNativeThread(input, budgetMs, signal, reuse?.scope ?? null);
+    const first = await inKeptNativeThread(input, budgetMs, signal, reuse?.scope ?? null, false);
+    outcome = first.outcome;
+    // R26 review F5: a kept thread that had run before also held that history (kept feeds, signals); a run that
+    // exhausted ITS heap gets one more try on a fresh thread, so the run is judged by its own memory alone.
+    if (outcome.kind === "crash" && outcome.outOfMemory && first.reused && !signal?.aborted) {
+      nativeOomRetries += 1;
+      outcome = (await inKeptNativeThread(input, budgetMs, signal, reuse?.scope ?? null, true)).outcome;
+    }
   } else {
     const { packed, transfer } = packFeeds(input.feeds);
     outcome = await inWorker({ mode: "native", input: { ...input, feeds: packed } }, budgetMs, signal,

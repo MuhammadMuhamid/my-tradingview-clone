@@ -196,3 +196,30 @@ test("review F2: a throw while sending a run to its kept thread fails that run a
   assert.deepStrictEqual(await runNativeInWorker(input), simulateNative(input));
 });
 
+test("review F5: a kept thread that dies of memory is retried once on a fresh thread; a fresh thread's is reported", async () => {
+  const input = syntheticInput("msb_sr", "1h", 800, { qty_cash: 100 });
+  await endIdleNativeThreads();
+  await runNativeInWorker(input); // one kept thread that has run
+  const s0 = nativeThreadState();
+  let killed = 0;
+  // Terminating the thread exits it with code 1: exactly what a heap-limit death reports.
+  setBeforeNativePost((w) => { if (killed++ === 0) void w.terminate(); });
+  try {
+    assert.deepStrictEqual(await runNativeInWorker(input), simulateNative(input));
+  } finally {
+    setBeforeNativePost(null);
+  }
+  const s1 = nativeThreadState();
+  assert.equal(s1.oomRetries - s0.oomRetries, 1, "retried once");
+  assert.equal(s1.started - s0.started, 1, "on a new thread");
+  // A thread with no history: its memory death is the run's own, reported, not retried.
+  await endIdleNativeThreads();
+  setBeforeNativePost((w) => { void w.terminate(); });
+  try {
+    await assert.rejects(runNativeInWorker(input), /needed more than \d+ MB of memory/);
+  } finally {
+    setBeforeNativePost(null);
+  }
+  assert.equal(nativeThreadState().oomRetries, s1.oomRetries, "no retry for a fresh thread");
+});
+
