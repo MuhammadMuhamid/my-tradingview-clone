@@ -8,12 +8,21 @@
 import { query } from "../db/pool";
 import { SESSION_TTL_MS } from "../security/session";
 
+/*
+ * R25 review hardening: a row outlives the longest-lived token of its sign-in
+ * by a day. Another instance may renew a copied cookie within its 15 s
+ * request-user cache window after the revocation; without the pad, that
+ * token could outlive its row by those seconds and, shown in that gap, renew
+ * for another full lifetime.
+ */
+const REVOCATION_PAD_MS = 24 * 60 * 60 * 1000;
+
 export async function revokeSession(sessionId: string, userId: string, now = Date.now()): Promise<void> {
   await query(
     `INSERT INTO revoked_sessions (session_id, user_id, revoked_at, expires_at)
      VALUES ($1, $2, to_timestamp($3 / 1000.0), to_timestamp($4 / 1000.0))
      ON CONFLICT (session_id) DO NOTHING`,
-    [sessionId, userId, now, now + SESSION_TTL_MS],
+    [sessionId, userId, now, now + SESSION_TTL_MS + REVOCATION_PAD_MS],
   );
   // Rows past their lifetime can never match a verifying token any more.
   await query("DELETE FROM revoked_sessions WHERE user_id = $1 AND expires_at < now()", [userId]);

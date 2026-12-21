@@ -99,7 +99,10 @@ test("sign-out revokes this browser's session server-side", async (t) => {
     const rows = await query<{ expires_at: Date }>("SELECT expires_at FROM revoked_sessions WHERE user_id = $1", [userId]);
     assert.equal(rows.rowCount, 1);
     const ttl = rows.rows[0]!.expires_at.getTime() - Date.now();
-    assert.ok(ttl > SESSION_TTL_MS - 60_000 && ttl <= SESSION_TTL_MS + 1_000, "kept only as long as a token could verify");
+    // One session lifetime plus a day's pad (a renewal on another instance within its cache window).
+    const PAD = 24 * 60 * 60 * 1000;
+    assert.ok(ttl > SESSION_TTL_MS + PAD - 60_000 && ttl <= SESSION_TTL_MS + PAD + 1_000,
+      "kept as long as any token of that sign-in could verify, plus the pad");
   });
 
   await t.test("a sign-out with a bad or foreign cookie revokes nothing and still clears the cookie", async () => {
