@@ -23,8 +23,10 @@
  * previous-day close 46,354.72 (its `1d`, `1h` and `15m` 23:15 bars all
  * agree), last trade 45,358.26 → −2.15 %, exactly the reference's figure. The
  * −1.83 % Trading Scene showed came from a zero-volume bucket whose price was
- * not a trade (46,229.58) — fixed at the adapter (backend
- * `carryForwardEmptyBars`) and guarded here (`previousDayClose`).
+ * not a trade (46,229.58). Coinbase prices a no-trade row at the previous
+ * bar's OPEN; the server now serves such rows at the last CLOSE (backend
+ * `normalizeEmptyIntervalPrices`, R25 data-3), and `previousDayClose` here
+ * still guards against an untraded base.
  *
  * Known limit: equities' "day" should be the exchange session (16:00 New
  * York close), not the UTC day; bars of such listings use the UTC day here.

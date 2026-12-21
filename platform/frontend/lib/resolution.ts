@@ -443,8 +443,11 @@ export interface FoldableBar {
  * R25 (P0 data integrity): an EMPTY-INTERVAL FILLER bar — zero volume and one
  * price (open = high = low = close). Coinbase Exchange's candles endpoint,
  * asked with `start`/`end`, synthesises one for every interval in which
- * nothing traded, at the previous close of that granularity's own series
- * (asked without a range it omits them). It is not a trade and must never be
+ * nothing traded, priced at the PREVIOUS BAR'S OPEN — not even its close
+ * (1m BTC-USDT 2026-12-21 10:31 O 45,176.42 C 45,125.94 → fillers 10:32–10:34
+ * at 45,176.42); asked without a range it omits them. The read normalizes
+ * that price to the last close (`normalizeEmptyIntervalPrices`, backend
+ * marketCatalog). It is not a trade and must never be
  * read as one: folded into a 30m bar it became that bar's open (and sometimes
  * high/low/close), up to 1.48% off the traded open (BTC/USDT 12-19 18:00).
  */

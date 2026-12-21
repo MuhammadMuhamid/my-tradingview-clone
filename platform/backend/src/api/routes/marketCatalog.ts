@@ -9,7 +9,7 @@ import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
 import {
-  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
+  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, isEmptyIntervalFiller, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type ResolutionPlan, type TradingDays,
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
@@ -285,9 +285,54 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   // Through the candle cache (B-08): a warm switch is served from held
   // closed bars and re-reads only what may have closed since; a cold one
   // fetches the window's pages together. See `market/candleCache.ts`.
-  const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
+  const venue = canonicalVenue(canonicalId) ?? provider.id;
+  const cached = await registry.candles(provider.id, venue,
     mapping.providerSymbol, plan.source, startMs, endMs, signal);
-  return { rows: named(fold(cached.rows)), cacheOutcome: cached.outcome };
+  if (!emptyFiller) return { rows: named(fold(cached.rows)), cacheOutcome: cached.outcome };
+  /*
+   * A window that STARTS on a no-trade row has no served close before it in
+   * this read (a tail poll's `limit=3` often does): look a little further back
+   * for the last close. Bounded; when nothing is found the provider's row is
+   * kept as it came.
+   */
+  let previousClose: number | null = null;
+  if (cached.rows.length > 0 && isEmptyIntervalFiller(cached.rows[0]!)) {
+    const step = INTERVAL_MS[plan.source];
+    const before = await registry.candles(provider.id, venue, mapping.providerSymbol, plan.source,
+      startMs - FILLER_LOOKBACK_BARS * step, startMs - 1, signal).catch(() => null);
+    const prior = before ? normalizeEmptyIntervalPrices(before.rows, null) : [];
+    previousClose = prior.length > 0 ? prior[prior.length - 1]!.close : null;
+  }
+  return { rows: named(fold(normalizeEmptyIntervalPrices(cached.rows, previousClose))), cacheOutcome: cached.outcome };
+}
+
+/** How far back (in source bars) a window starting on no-trade rows looks for the last close. */
+const FILLER_LOOKBACK_BARS = 50;
+
+/**
+ * R25 data-3 (lead decision): a no-trade FILLER row keeps its place — the bar
+ * count is the venue's — but its PRICE is the previous served bar's CLOSE.
+ *
+ * Coinbase fills a no-trade interval with the PREVIOUS BAR'S OPEN, not its
+ * close (1m BTC-USD 10:31 O 45,176.42 C 45,125.94 → fillers 10:32–10:34 read
+ * 45,176.42), so a quiet stretch showed a price that never traded there and
+ * the tab's change (taken from the last bar) read −2.54 % against a true
+ * −2.65 %. This rewrites only the filler rows' one price, to the last close
+ * before them; nothing is added, removed or interpolated, and volume stays 0.
+ * `previousClose` is the close before the first row (null: unknown — a leading
+ * filler then keeps the provider's price).
+ */
+export function normalizeEmptyIntervalPrices<T extends Candle>(rows: readonly T[], previousClose: number | null): T[] {
+  let last = previousClose;
+  return rows.map((row) => {
+    if (isEmptyIntervalFiller(row)) {
+      if (last === null) { last = row.close; return row; }
+      const price = last;
+      return { ...row, open: price, high: price, low: price, close: price };
+    }
+    last = row.close;
+    return row;
+  });
 }
 
 /**

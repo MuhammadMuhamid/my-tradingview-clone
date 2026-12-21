@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { foldBars, isEmptyIntervalFiller, shortOfSourceBars, type FoldableBar } from "../src/data/resolution";
-import { candleCompleteness, providerResolutionPlan } from "../src/api/routes/marketCatalog";
+import { candleCompleteness, normalizeEmptyIntervalPrices, providerResolutionPlan } from "../src/api/routes/marketCatalog";
 
 const M15 = 15 * 60_000;
 const at = (iso: string) => Date.parse(iso);
@@ -83,4 +83,49 @@ test("review m1: filler plus a MISSING sub-bar is still a hole (short), never a 
   assert.equal(b!.sourceBarCount, 1);
   assert.equal(shortOfSourceBars(b!), true, "the missing 15m keeps the bucket short");
   assert.equal(b!.complete, false);
+});
+
+/*
+ * R25 data-3: recorded Coinbase BTC-USDT 1m rows, 2026-12-21 10:30–10:36 UTC
+ * (`/products/BTC-USDT/candles?granularity=60&start=…&end=…`, rows are
+ * [time, low, high, open, close, volume]). The no-trade rows carry the PREVIOUS
+ * BAR'S OPEN (45,176.42), not its close (45,125.94).
+ */
+const RECORDED: [number, number, number, number, number, number][] = [
+  [1797849000, 45177.26, 45177.26, 45177.26, 45177.26, 0],
+  [1797849060, 45125.94, 45176.42, 45176.42, 45125.94, 0.01150642],
+  [1797849120, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849180, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849240, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849300, 45212.81, 45212.81, 45212.81, 45212.81, 0.04406272],
+  [1797849360, 45212.81, 45212.81, 45212.81, 45212.81, 0],
+];
+const M1 = 60_000;
+const recorded = RECORDED.map(([t, low, high, open, close, volume]) => ({
+  symbol: "BTC-USDT", interval: "1m" as const, openTime: t * 1000, closeTime: t * 1000 + M1 - 1, open, high, low, close, volume,
+}));
+
+test("data-3: no-trade rows are served at the LAST CLOSE, not the provider's previous-bar open; nothing added or removed", () => {
+  const out = normalizeEmptyIntervalPrices(recorded as never, null);
+  assert.equal(out.length, recorded.length, "bar count is the venue's");
+  const at = (iso: string) => out.find((b) => b.openTime === Date.parse(iso))!;
+  assert.equal(at("2026-12-21T10:30:00Z").close, 45177.26, "a leading filler with no known close keeps the provider's price");
+  for (const minute of ["10:32", "10:33", "10:34"]) {
+    const b = at(`2026-12-21T${minute}:00Z`);
+    assert.deepEqual([b.open, b.high, b.low, b.close, b.volume], [45125.94, 45125.94, 45125.94, 45125.94, 0], minute);
+  }
+  assert.equal(at("2026-12-21T10:35:00Z").close, 45212.81, "a traded one-price bar is untouched");
+  assert.equal(at("2026-12-21T10:36:00Z").close, 45212.81);
+  // With the close before the window known (a tail read), the leading filler takes it.
+  assert.equal(normalizeEmptyIntervalPrices(recorded as never, 45180)[0]!.close, 45180);
+});
+
+test("data-3: the 5m bar over those rows closes at the last trade, and an all-filler 5m is flat at the last close", () => {
+  const plan5 = providerResolutionPlan("5m", ["1m"])!;
+  const rows = normalizeEmptyIntervalPrices(recorded as never, 45180);
+  const five = foldBars(rows as never, { ...plan5, source: "1m", factor: 5, native: false } as never, { asOfMs: LATER, emptyFiller: true });
+  const b = five.find((x) => x.openTime === Date.parse("2026-12-21T10:30:00Z"))!;
+  assert.deepEqual([b.open, b.close, b.volume], [45176.42, 45125.94, 0.01150642]);
+  const quiet = normalizeEmptyIntervalPrices([filler(Date.parse("2026-12-21T11:00:00Z"), 45176.42)] as never, 45125.94);
+  assert.equal(quiet[0]!.close, 45125.94);
 });
