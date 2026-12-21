@@ -166,7 +166,8 @@ test("THE LINES TAB HAS LINE CONTROLS, AND EVERY ONE REACHES THE ENGINE", () => 
    */
   for (const engine of [
     /visible: settings\.gridVertical,\s*color: canvas\.gridVert,\s*style: chartGridLineStyle\(settings\.gridVertStyle\),/,
-    /visible: settings\.gridHorizontal,\s*color: canvas\.gridHorz,\s*style: chartGridLineStyle\(settings\.gridHorzStyle\),/,
+    // R25 C3: the library's horizontal grid stands down while PriceTicksPrimitive draws it (same setting).
+    /visible: settings\.gridHorizontal && !customTicks,\s*color: canvas\.gridHorz,\s*style: chartGridLineStyle\(settings\.gridHorzStyle\),/,
     /gridVert: settings\.gridVertColor \|\| tone\?\.grid \|\| themeGrid/,
     /gridHorz: settings\.gridHorzColor \|\| tone\?\.grid \|\| themeGrid/,
   ]) assert.match(chart, engine,

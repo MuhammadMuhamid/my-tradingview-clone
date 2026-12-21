@@ -359,6 +359,13 @@ export function scoreCommand(command: Command, query: string): number | null {
   if (q === "") return 0;
   const label = command.label.toLowerCase();
   if (label === q) return 4;
+  /*
+   * R25 (finish-1): the label's own acronym is the name a
+   * trader types — "rsi" is Relative Strength Index first, not last of five
+   * behind every label that merely CONTAINS "rsi" (Stochastic RSI …).
+   */
+  const acronym = label.replace(/\(.*?\)/g, "").split(/[\s—·/-]+/).filter(Boolean).map((w) => w[0]).join("");
+  if (q.length >= 2 && acronym === q) return 3.5;
   if (label.startsWith(q)) return 3;
   if (label.split(/[\s—·/-]+/).some((word) => word.startsWith(q))) return 2;
   if (label.includes(q)) return 1;

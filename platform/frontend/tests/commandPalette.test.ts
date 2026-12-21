@@ -280,3 +280,11 @@ test("R25 3J: an empty query is quiet — recent, then favourites, else a few su
   // A query still searches everything.
   assert.ok(sectionCommands(rankCommands(all, "fib"), "fib", [], 80, recents).flatMap((s) => s.rows).length > 0);
 });
+
+test("R25 finish-1: an exact alias or acronym ranks first — 'rsi' is Relative Strength Index", async () => {
+  const { buildCommands, rankCommands } = await import("../lib/commandPalette");
+  const { GROUPS } = await import("../components/tv/DrawingToolbar");
+  const all = buildCommands(GROUPS, true, { replayActive: false, drawingSelected: false }, []);
+  const top = rankCommands(all, "rsi")[0];
+  assert.match(top?.label ?? "", /^Relative Strength Index/, `first was ${top?.label}`);
+});
