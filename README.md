@@ -120,7 +120,7 @@ itself, or uses `TRADING_SCENE_BOT_ROOT`. The loopback half also needs
 
 ```bash
 TRADING_SCENE_BOT_ROOT=/path/to/bot \
-  node --env-file=tests/test.env --import tsx --test tests/crossRepositoryRealization.test.ts
+  node --no-maglev --env-file=tests/test.env --import tsx --test tests/crossRepositoryRealization.test.ts
 ```
 
 `platform/scripts/release.sh gate --peer-bot-root /path/to/bot` runs it as part
@@ -150,9 +150,11 @@ it reports file and line only, never the value.
 | Document | Subject |
 |---|---|
 | [docs/README.md](docs/README.md) | **Start here.** Current architecture, operations, security and release guides. |
+| [docs/DEVELOPING.md](docs/DEVELOPING.md) | Setup, run/test/build commands, worktrees, taking over development. |
+| [docs/SAFETY_POLICY.md](docs/SAFETY_POLICY.md) | The one page of current trading-safety behaviour: dry run, halts, daily-loss exits, Shariah gate, MCP limits. |
 | [docs/CLAUDE_CHAT_BRIEF.md](docs/CLAUDE_CHAT_BRIEF.md) | One file to give Claude chat when writing change prompts. |
 | [platform/deployment/aws/BOT-DEPLOY.md](platform/deployment/aws/BOT-DEPLOY.md) | Deploying the execution Bot and connecting production to it. |
-| [docs/FINAL_SYSTEM_GUIDES_INDEX_2026-10-11.md](docs/FINAL_SYSTEM_GUIDES_INDEX_2026-10-11.md) | Accepted release documents: Backtester, Shariah and Compute Helper system guides, and the release acceptance report. |
+| [docs/FINAL_SYSTEM_GUIDES_INDEX_2026-10-11.md](docs/FINAL_SYSTEM_GUIDES_INDEX_2026-10-11.md) | *Historical.* Accepted release documents of 2026-10-11: Backtester, Shariah and Compute Helper system guides, and the release acceptance report. |
 | [docs/TRADING_SCENE_UI_UX_CONTRACT.md](docs/TRADING_SCENE_UI_UX_CONTRACT.md) | The authority on how the product looks and behaves. |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | What each system owns, and how a signal reaches an order. |
 | [docs/WEBHOOK-CONTRACT.md](docs/WEBHOOK-CONTRACT.md) | The cross-repository payload contract, versioned. |
@@ -166,8 +168,8 @@ it reports file and line only, never the value.
 | [docs/SECURITY-AUDIT-2026-08-31.md](docs/SECURITY-AUDIT-2026-08-31.md) | A later, separate audit: an SSRF fix, two corrections to earlier claims, and the AWS cost answer. |
 | `BACKTESTING_SYSTEMS.md` (backtesting repository) | Metric definitions and per-tree research notes. |
 | `OPTIMIZATION_SYSTEM_BLUEPRINT.md` (backtesting repository) | Optimizer design. Contains figures superseded by the backtesting repository's `backtesting:docs/COST-MODELS.md`. |
-| `CLAUDE_HANDOFF.md` | Historical handover. Parts of it describe directories and deployments that no longer match this checkout; treat `docs/` as authoritative where they disagree. |
-| `docs/archive/` | Superseded campaign handoffs (2026-09-18), kept for history. The final documents above replace them. |
+| `CLAUDE_HANDOFF.md` | *Historical* handover (2026-07). Parts of it describe directories and deployments that no longer match this checkout; treat `docs/` as authoritative where they disagree. |
+| `docs/archive/` | Superseded campaign handoffs (2026-09-18), kept for history. The final documents above replace them. `docs/README.md` states every document's status. |
 
 ## What CI does, and what it must never do
 

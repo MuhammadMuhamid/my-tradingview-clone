@@ -132,3 +132,12 @@ test("a malformed result is named, not stored", () => {
   assert.equal(nativeResultProblem({ ...good, logs: [1] }), "a malformed log");
   assert.equal(nativeResultProblem({ ...good, executionTruth: null }), "no execution record");
 });
+
+test("R26 review F4(d): nodeProvenance records the computer's Node major beside the site's, never refusing", async () => {
+  const { nodeProvenance } = await import("../src/compute/deviceJobs");
+  const site = process.versions.node.split(".")[0]!;
+  assert.deepEqual(nodeProvenance(site), { computer: site, site, same: true });
+  assert.deepEqual(nodeProvenance("7"), { computer: "7", site, same: site === "7" });
+  assert.deepEqual(nodeProvenance("v26; rm -rf"), { computer: null, site, same: null }, "only 1–3 digits are recorded");
+  assert.deepEqual(nodeProvenance(undefined), { computer: null, site, same: null });
+});

@@ -171,3 +171,9 @@ test("a malformed backtest id is not found, not a server error", async () => {
     }
   } finally { await app.close(); }
 });
+
+test("R26-D2: a start before 1970 is refused as a date, not queued to fail on the provider's HTTP 400", () => {
+  const problem = runSettingsProblem({ startTime: "1960-01-01T00:00:00Z", endTime: "2026-01-01T00:00:00Z" }, NOW);
+  assert.match(problem ?? "", /before 1970/);
+  assert.equal(runSettingsProblem({ startTime: "1970-01-01T00:00:00Z", endTime: "2026-01-01T00:00:00Z" }, NOW), null);
+});

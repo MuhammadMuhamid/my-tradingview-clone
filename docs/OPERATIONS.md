@@ -1,6 +1,6 @@
 # Operating this system
 
-**Status:** current.
+**Status:** current. Current safety behaviour in one page: [SAFETY_POLICY.md](SAFETY_POLICY.md).
 
 Who this is for: whoever is holding the system when something is wrong. It
 describes the controls that exist, what each one does and does not do, and the
@@ -58,8 +58,9 @@ position it does not hold: it has no exchange credentials, and it does not know
 the fill price of anything it did not open. Inventing an exit would put real
 money behind a guess. Close positions by hand instead. Close a strategy trade
 with *Close* or *Partial* on `/bot`, and a manual position with a SELL in the
-chart's Trade panel. If Trading Scene is unavailable, use the standalone Bot
-dashboard. Each of these asks the Bot to sell, because the Bot holds the keys.
+chart's Trade panel. If Trading Scene is unavailable, the standalone Bot dashboard
+no longer exists (retired 2026-12-18); use the Bot's local break-glass CLI (`npm run breakglass` in the Bot,
+see below and the Bot README) or the exchange itself. Each of these asks the Bot to sell, because the Bot holds the keys.
 
 A flatten-all control is deliberately absent. It would require the platform to
 place orders directly, which is the bot's job, and it could not be validated
@@ -75,10 +76,11 @@ other. `/bot` and the Bot panel on this page show both, each with what it blocks
 | Automated orders | Every emission is refused, entries and exits (`evaluateRisk` in `platform/backend/src/engine/riskControls.ts`) | Every webhook BUY and SELL is refused. That includes TradingView exit alerts and Platform signals. A strategy intent that was never sent is not submitted (`evaluateBotHalt` in `bot:backend/src/services/riskControls.ts`) |
 | New manual exposure | A manual BUY from the Trade panel, or a manual buy on a deployment, is refused with 409 (`assertNotHalted` in `platform/backend/src/api/routes/manualTrading.ts`, and `platform/backend/src/api/routes/deployments.ts`) | A manual BUY that reaches the Bot is refused with 409 |
 | Operator exits: manual SELL, *Close*, *Partial* | Allowed | Allowed. The halt never refuses an operator's own exit (`isOperatorExit`) |
-| TP/SL | Not touched. This switch never reaches the Bot | **Both TP/SL pollers stop**: strategy TP/SL (`bot:backend/src/services/smartTrade.ts`) and manual TP/SL (`bot:backend/src/services/manualProtection.ts`). Nothing is checked until the Bot is resumed |
+| TP/SL | Not touched. This switch never reaches the Bot | **An explicit halt stops both TP/SL pollers**: strategy TP/SL (`bot:backend/src/services/smartTrade.ts`) and manual TP/SL (`bot:backend/src/services/manualProtection.ts`). Nothing is checked until the Bot is resumed. A **daily-loss** halt (R26 F-BOT-8) keeps every exit running, clamped to the position; only BUYs wait |
 
-- **TP/SL is not checked while the Bot is halted, and not while the Bot is
-  down.** Protection is the Bot's 30-second in-process poll, and nothing rests
+- **TP/SL is not checked while the Bot is explicitly halted, and not while the Bot is
+  down** (under a daily-loss halt it keeps running, R26 F-BOT-8; see
+  [SAFETY_POLICY.md §3](SAFETY_POLICY.md#3-halts-and-limits)). Protection is the Bot's 30-second in-process poll, and nothing rests
   on the exchange. `/bot` and this page say: *"While the Bot
   is halted, TP/SL protection is not checked and TradingView exits are refused;
   your own SELL / Close / Partial still work."*
@@ -92,8 +94,9 @@ other. `/bot` and the Bot panel on this page show both, each with what it blocks
   re-check. The answer says `alreadyHalted`.
 - **Resuming a latched Bot.** While the rolling loss is still at the limit,
   Resume is refused with 409 `still_breached`.
-- **The owner's options** (one switch for both, or a Bot halt that keeps TP/SL
-  running) are an owner decision and are not implemented.
+- **The owner's options** (one switch for both) are an owner decision and are not
+  implemented. A Bot halt that keeps exits running exists only for the daily-loss
+  case (F-BOT-8); an explicit halt still stops TP/SL.
 
 ### Personal halt, personal limits and what each switch stops (OWNER17:ACCT-E, 2026-12-18; R21 items 7–8, 2026-12-20)
 

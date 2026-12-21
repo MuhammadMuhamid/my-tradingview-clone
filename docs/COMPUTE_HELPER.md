@@ -1,6 +1,6 @@
 # Trading Scene — Computer Helper (Research → Computers)
 
-Status: current (R25, 2026-12-21). Supersedes `docs/FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md`,
+Status: current (R26, 2026-12-21; re-verified on this Mac with real helper processes — §9). Supersedes `docs/FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md`,
 which describes the retired Python/mTLS helper of the old `research` repository and is historical only.
 
 The Computer Helper lets **your own computers** run **your** research — backtests, optimizations
@@ -35,6 +35,10 @@ repository** it runs from, and it must run the **same engine** as the Platform i
   it takes native runs only …"*, and the search page says Pine settings wait for a computer on this site's
   Pine engine. Research → Computers shows it idle/busy (its native engine matches) with *"Pine engine differs
   (native runs only)"* on its detail line. Update it to take Pine settings too.
+* Node.js is **not** part of the fingerprint. Every claim answer carries the site's Node major (`siteNode`); a
+  helper on another major logs once *"this computer runs a different Node.js major version from the site's …"*
+  (it keeps working: its results are still checked against the engine identity it reports, and each accepted
+  result records the computer's and the site's Node major in `computedOn.node` — but install the site's Node version).
 * Compare by eye: Research → Computers prints *"Engine on this site: native:… · pine:…"*; a helper prints
   the same words in its first `"computer started"` log line (`"engine": "native:… · pine:…"`).
 
@@ -58,10 +62,11 @@ its key and service file stay as they are.
 * Node.js, the **same major version as the Platform** (the repo's `.nvmrc` says 22; the development
   Macs run Node 26 — the `compute-device` script already starts Node with `--no-maglev`, which Node 26
   needs for correct engine arithmetic). The Node version is not part of the engine fingerprint, so
-  keep it the same as the Platform's to be safe.
+  keep it the same as the Platform's (`node --version` on both); the helper warns once if the majors differ (§1).
 * git, and a checkout of the platform repository at the Platform's commit; `npm ci` in `platform/backend`.
-* Network access **out** to the Platform: an `https://` address, or `http://127.0.0.1` / `localhost`
-  on the same computer (or through an SSH tunnel, §6). Plain `http://` to another host is refused —
+* Network access **out** to the Platform's **backend** port: an `https://` address, or `http://127.0.0.1` / `localhost`
+  on the same computer (or through an SSH tunnel, §8). The backend listens on `PORT` (4000 by default; the
+  local preview stack uses 4100). Plain `http://` to another host is refused —
   the helper will not send its key unencrypted.
 * No database, no `.env`, no exchange keys. The helper reads only the variables in §5.
 
@@ -141,6 +146,11 @@ report and, if a computer went silent, that it will be handed to another.
   once** and a result is accepted only from the attempt that holds the row, with the input hash it was sent.
 * A helper that stops heartbeating for 60 s loses the row (lease); it is queued again for another computer;
   after 3 lost attempts it ends *Interrupted* in words. A late result from the old attempt is refused.
+* If the Platform cannot be reached while a helper holds a run (network down, server restarting), the helper
+  keeps computing, keeps the finished result and resends it every few seconds for up to 10 minutes; if the
+  server comes back within the 60 s lease it is accepted. A claim the server granted just as the connection
+  dropped (its answer never arrived) waits out its 60 s lease and is then run again — slower, never lost or doubled.
+* A resend of an accepted result answers `duplicate` and changes nothing.
 * Cancel (search page) stops queued settings and tells running helpers to stop at their next heartbeat;
   finished settings are kept.
 * Results travel bit for bit (NaN/±Infinity/-0 preserved), so a setting computed on a helper is identical
@@ -150,7 +160,8 @@ report and, if a computer went silent, that it will be handed to another.
 
 | Symptom | Cause / fix |
 |---|---|
-| exits at once: `TRADING_SCENE_URL must be https, or http on this computer` | use https, or an SSH tunnel (`ssh -N -L 4000:127.0.0.1:4000 user@platform-mac`, then `TRADING_SCENE_URL=http://127.0.0.1:4000`) |
+| exits at once: `TRADING_SCENE_URL must be https, or http on this computer` | use https, or an SSH tunnel to the backend port (`ssh -N -L 4000:127.0.0.1:<backend port> user@platform-mac`, then `TRADING_SCENE_URL=http://127.0.0.1:4000`; backend port 4000 by default, 4100 on the preview stack) |
+| logs `different Node.js major version` | install the site's Node major on this computer (§3) |
 | exits: key file `readable by others` | `chmod 600` the key file |
 | exits code 2: `key was refused (disconnected, expired, …)` | connect it again in Research → Computers and save the new key |
 | exits code 2: `different version of the Trading Scene engine` / shows incompatible | update to the Platform's commit (§1) |
@@ -175,7 +186,13 @@ report and, if a computer went silent, that it will be handed to another.
 | engine mismatch / update | fingerprint check on claim and result | e2e: helper with one engine file changed → refused, exit 2, listed incompatible; Pine-only change → native runs only, logged once; site and helper print the same engine label |
 | graceful stop | SIGTERM → grace → hand back | e2e: SIGTERM while busy → exit 0, run handed back, results identical |
 | revoke | `DELETE /api/compute/devices/:id` | e2e: running helper exits 2; it leaves the list |
-| **two physical computers** | — | **NOT verified** (only one Mac available) — owner procedure §10 |
+| Platform outage mid-job | result kept + resent ≤10 min; heartbeat failures ignored; lease decides | e2e phase H (R26): server SIGKILLed the moment a helper held a job, restarted ~10 s later — the helper resent its result, every setting identical, none lost or doubled |
+| duplicate / late result | attempt id + `duplicate` answer; lease-expired or cancelled attempt refused | DB tests (`computeDevicesDb`: resend → `duplicate`, lost lease → late result refused, cancel → refused) |
+| local ≡ helper | same engine, bit-exact wire | `E2E_MODE=local`: server alone vs server + 1 / + 2 helpers — every setting's metrics, equity curve and trades identical |
+| Node version notice | claim answer `siteNode`, helper logs once | `computeInputCache.test.ts` (R26-D5) |
+| **two physical computers** | — | **OWNER-UNVERIFIED** (only one Mac available; same-Mac processes do not prove it) — owner procedure §10 |
+
+Last same-Mac run: R26 2026-12-21, devices mode 15/15 (incl. phase H: 4 result resends, nothing lost) and local mode 5/5 (campaign evidence `R26/EVIDENCE/compute-mcp/`).
 
 ## 10. Owner test procedure — two physical computers
 
@@ -184,12 +201,14 @@ Computer **A** runs the Platform; computer **B** is the helper. Same git commit 
 1. **A:** start the Platform as usual (local stack). Note its commit: `git rev-parse --short HEAD`.
 2. **B:** `git clone` the platform repo (or `git fetch`), `git checkout <A's commit>`, `cd platform/backend && npm ci`.
    Expected: `npm ci` succeeds; `node --version` has A's major version.
-3. **B → A connection:** the backend on A listens on 127.0.0.1 only, so tunnel it:
-   `ssh -N -L 4000:127.0.0.1:4000 <you>@<A's address>` (leave it open). (Or use A's https address if it has one.)
+3. **B → A connection:** the backend on A listens on 127.0.0.1 only, so tunnel it (A needs Remote Login on):
+   `ssh -N -L 4000:127.0.0.1:<A's backend port> <you>@<A's address>` (leave it open; the port is 4000 by default,
+   4100 on the preview stack). Check: `curl -s http://127.0.0.1:4000/healthz` on B answers. (Or use A's https address.)
 4. **A:** Research → Computers → name it "Computer B" → Connect (confirm). Copy the key.
 5. **B:** save it: `(umask 077; mkdir -p ~/.trading-scene && cat > ~/.trading-scene/device-token)`, paste, Ctrl-D.
 6. **B:** `TRADING_SCENE_URL=http://127.0.0.1:4000 TRADING_SCENE_DEVICE_TOKEN_FILE=~/.trading-scene/device-token COMPUTE_DEVICE_LANES=2 npm run compute-device`
-   Expected: a `"computer started"` line whose `engine` equals *"Engine on this site"* on A's Computers page;
+   Expected: a `"computer started"` line whose `engine` equals *"Engine on this site"* on A's Computers page,
+   and no `different Node.js major version` line;
    within ~15 s A shows "Computer B" as **idle · online**, with B's CPU/RAM sample and `node … · darwin/linux …`.
 7. **A:** Research → Optimize: any strategy, a search of ≥ 12 settings. Expected: Computer B turns **busy**; the run
    page names "Computer B"; B's log shows `job claimed` / `job simulated` / `result answered … accepted`.
@@ -204,7 +223,10 @@ Computer **A** runs the Platform; computer **B** is the helper. Same git commit 
 11. **Incompatible:** on B, add a blank line to `platform/backend/src/engine/nativeRun.ts` and start the helper.
     Expected: it exits with *"different version of the Trading Scene engine"* (exit code 2) and A shows it
     **incompatible**. `git checkout -- platform/backend/src/engine/nativeRun.ts` on B and start again → idle.
-12. **Disconnect:** A → Disconnect "Computer B". Expected: B logs *"key was refused"* and exits (code 2); B leaves the list.
+12. **Outage:** start a search; while B is busy, stop A's backend (or close the SSH tunnel) for ~10 s and restore it.
+    Expected: B logs `result upload waiting for the Platform` / `Platform unreachable; waiting`, then `result answered … accepted`;
+    the search finishes with every setting once.
+13. **Disconnect:** A → Disconnect "Computer B". Expected: B logs *"key was refused"* and exits (code 2); B leaves the list.
 
 Record for each step: pass/fail, wall time of step 7 vs step 8, and B's log file.
 
@@ -218,7 +240,8 @@ E2E_ALLOW_DB=<your test db> DATABASE_URL=postgres://postgres@127.0.0.1:5433/<you
 ```
 
 It starts a hosted-control-only backend and helpers as separate processes and checks scope, split (each setting
-claimed once), exact parity over repeated one-/two-helper runs (timed), SIGKILL + restart, SIGTERM while busy, cancel,
+claimed once), exact parity over repeated one-/two-helper runs (timed), SIGKILL + restart, SIGTERM while busy, server
+outage while a helper holds a job (phase H), cancel,
 old-engine refusal, Pine-only mismatch and disconnect. `E2E_MODE=local` instead runs the server's own queue too:
 server alone, server + one helper, server + two helpers — split and identical. SYNTHETIC FIXTURE candles only; it refuses
 any database not on 127.0.0.1:5433, the preview database, and any whose name does not contain test/e2e unless

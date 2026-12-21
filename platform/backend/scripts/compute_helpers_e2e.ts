@@ -27,6 +27,7 @@
  *      E2: a helper whose Pine engine alone is older keeps taking native runs
  *         and logs once that it takes native runs only;
  *      G: SIGTERM a busy helper — exits 0, run finished or handed back;
+ *      H: kill and restart the SERVER while helpers hold runs — they wait, resend, results identical;
  *      F: disconnect (revoke) a running helper — it exits with code 2; the
  *         list shows it disconnected.
  *
@@ -150,22 +151,28 @@ async function main(): Promise<void> {
     throw new Error(`compute_helpers_e2e: something already answers on ${URL_}; stop it or set E2E_PORT`);
   }
   const serverLog = join(work, "server.log");
-  const server = spawn(process.execPath, ["--no-maglev", "--import", "tsx", "src/index.ts"], {
-    cwd: BACKEND, stdio: ["ignore", openSync(serverLog, "a"), openSync(serverLog, "a")],
-    env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", COMPUTE_EXECUTION: MODE, AUTH_ENABLED: "false" },
-  });
+  let serverExited = false;
+  const spawnServer = (): ChildProcess => {
+    serverExited = false;
+    const p = spawn(process.execPath, ["--no-maglev", "--import", "tsx", "src/index.ts"], {
+      cwd: BACKEND, stdio: ["ignore", openSync(serverLog, "a"), openSync(serverLog, "a")],
+      env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", COMPUTE_EXECUTION: MODE, AUTH_ENABLED: "false" },
+    });
+    p.on("exit", () => { serverExited = true; });
+    return p;
+  };
+  const serverUp = () => waitFor("the backend", async () => {
+    if (serverExited) throw new Error(`the backend exited at start; see ${serverLog}`);
+    return (await http("GET", "/api/compute/devices").catch(() => ({ status: 0 }))).status === 200;
+  }, 90_000, 500);
+  let server = spawnServer();
   const helpers: Helper[] = [];
   const cleanup = () => { for (const h of helpers) h.proc?.kill("SIGKILL"); server.kill("SIGTERM"); };
   process.on("exit", cleanup);
   // Review L3: a signal to this script stops what it started too.
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => process.exit(130));
-  let serverExited = false;
-  server.on("exit", () => { serverExited = true; });
   try {
-    await waitFor("the backend", async () => {
-      if (serverExited) throw new Error(`the backend exited at start; see ${serverLog}`);
-      return (await http("GET", "/api/compute/devices").catch(() => ({ status: 0 }))).status === 200;
-    }, 90_000, 500);
+    await serverUp();
     const list = await http("GET", "/api/compute/devices");
     check(`backend mode is COMPUTE_EXECUTION=${MODE}`, list.json.mode === MODE, `mode=${list.json.mode}`);
 
@@ -328,6 +335,31 @@ async function main(): Promise<void> {
       && /"computer stopping"/.test(gLog), `exit ${String(gCode)}; ${/run handed back/.test(gLog) ? "its run was handed back" : /result answered/.test(gLog) ? "its run finished within the grace time" : "it held no run"}`);
     start(two);
     await online(two);
+
+    // H (R26) — the Platform goes away while helpers hold runs (crash + restart of the server, i.e. the
+    // helper's network connection is gone mid-job): helpers keep computing, wait, resend; nothing lost or doubled.
+    const hFrom = new Map([one, two].map((x) => [x.name, readFileSync(x.log, "utf8").length]));
+    const since = (x: Helper) => readFileSync(x.log, "utf8").slice(hFrom.get(x.name) ?? 0);
+    const h = await search();
+    // Kill the server the moment a helper has a job in hand (a run takes ~0.3 s here), so its result has nowhere to go.
+    await waitFor("H: a helper holding a job", async () => [one, two].some((x) => /"job claimed"/.test(since(x))), 120_000, 5);
+    server.kill("SIGKILL");
+    await waitFor("the backend to stop", async () => serverExited, 15_000, 50);
+    const downAt = Date.now();
+    await sleep(8_000);
+    server = spawnServer();
+    await serverUp();
+    const downMs = Date.now() - downAt;
+    await finished(h);
+    const fh = await fingerprint(h);
+    const hLogs = [one, two].map(since).join("\n");
+    const hAlive = [one, two].every((x) => x.proc!.exitCode === null);
+    const resent = (hLogs.match(/result upload waiting/g) ?? []).length;
+    check("H: Platform down while a helper holds a job (server killed, restarted) — the helper keeps its result, resends it, "
+      + "every setting identical, none lost or doubled",
+      same(fa, fh) && hAlive && resent > 0 && fh.every((r) => r.status === "done"),
+      `down ${downMs} ms; ${resent} upload retries; settings taken again (a claim answered into the outage waits out its 60 s lease): `
+      + `${fh.filter((r) => r.attempts > 1).length}; helpers still running ${String(hAlive)}`);
 
     // D — cancel mid-search.
     const d = await search();

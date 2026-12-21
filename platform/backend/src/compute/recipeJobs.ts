@@ -40,7 +40,7 @@ import * as aiTokens from "../repositories/aiTokens";
 import { isComputeDevice, COMPUTE_DEVICE_SCOPE } from "../security/aiTokens";
 import { DEVICE_LEASE_MS, MAX_DEVICE_ATTEMPTS } from "../engine/worker";
 import { allResultFiles, MAX_RESULT_FILES, partialNote, summarise, type ArtifactPreview, type RecipeResults } from "../research/recipeResults";
-import { engineMatches, ENGINE_MISMATCH, type Device, type EngineIdentity, type StopReason } from "./deviceJobs";
+import { engineMatches, ENGINE_MISMATCH, nodeProvenance, type Device, type EngineIdentity, type StopReason } from "./deviceJobs";
 
 /** Recipe runs an account may have waiting or running on its computers at once. */
 export const RECIPES_OPEN_CAP = 10;
@@ -386,7 +386,7 @@ export async function beatRecipeForDevice(device: Device, runId: string, attempt
 
 /** What a computer reports for a recipe. */
 export type RecipeReport =
-  | { kind: "ok"; state: string; files: unknown; totalFiles: unknown; previews: unknown; research: unknown; engine: unknown }
+  | { kind: "ok"; state: string; files: unknown; totalFiles: unknown; previews: unknown; research: unknown; engine: unknown; node?: unknown }
   | { kind: "error"; message: string; engineChanged?: boolean };
 
 export type RecipeResultOutcome =
@@ -501,6 +501,7 @@ export async function submitRecipeForDevice(
       engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge },
       researchService: researchProvenance(report.research),
       engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
+      node: nodeProvenance(report.node),
       data: "Computed by this computer's own Research service from the prices and markets saved on, or read by, that computer. "
         + "This site did not read or check them.",
     };

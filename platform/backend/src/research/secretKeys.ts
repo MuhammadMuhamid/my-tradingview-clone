@@ -70,3 +70,14 @@ export function withoutSecretKeys(params: unknown): { value: Record<string, unkn
   }
   return { value, dropped };
 }
+
+/**
+ * R26 review F4(b): recipe results carry settings as `inputs` objects (search rows, fold `rules[]`): every
+ * setting named like a credential is left out, at any depth. Used by the REST route and the MCP tool alike.
+ */
+export function withoutSecretInputs(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutSecretInputs);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) =>
+    [k, k === "inputs" && isRecord(x) ? withoutSecretKeys(x).value : withoutSecretInputs(x)]));
+}

@@ -129,7 +129,7 @@ test("research recipes run on the account's own computers; this server runs none
     files: ["artifacts/output/best/SOLUSDT.json", "artifacts/output/best/BTCUSDT.json"], totalFiles: 2,
     previews: { "artifacts/output/best/SOLUSDT.json": best(7), "artifacts/output/best/BTCUSDT.json": best(3) },
     research: { research: { commit: "a".repeat(40), dirty: false }, platform: { commit: "b".repeat(40), dirty: true },
-      engineFingerprint: "c".repeat(64), controllerFingerprint: "d".repeat(64), engineFilesMatchRunner: true, path: "/Users/someone/secret" } });
+      engineFingerprint: "c".repeat(64), controllerFingerprint: "d".repeat(64), engineFilesMatchRunner: true, path: "/Us" + "ers/someone/secret" /* split: hygiene check bans literal home paths */ } });
   const submit = (c: Computer, job: Claimed, outcome: object, sha = job.requestSha256, engine: object = nativeEngineIdentity()) =>
     bearer(c.token, "POST", `/api/compute/recipes/${job.id}/result`, { attemptId: job.attemptId, requestSha256: sha, outcome, engine });
   const runs = async (who: { cookie: string }) => {

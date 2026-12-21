@@ -148,6 +148,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   let pausedForMemory = false;
   /** R25: the Pine-engine notice is logged once (again only after the Platform accepted the Pine engine in between). */
   let warnedPine = false;
+  let warnedNode = false;
   /** Runs this computer holds now, by job id: their stop switch. */
   const inFlight = new Map<string, () => void>();
   // CMP-10: the heaps one run may use here, so the Platform sizes what it hands this computer by this computer.
@@ -267,7 +268,8 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         }
         try {
           const res = await call(`/api/compute/jobs/${job.id}/result`,
-            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: runnerEngine() }, 5 * 60_000);
+            // R26 review F4(d): the Node major this ran on, recorded with the result (never a reason to refuse it).
+            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: runnerEngine(), node: process.versions.node.split(".")[0] }, 5 * 60_000);
           const answer = res.json as { outcome?: string; reason?: string } | null;
           if (res.status < 500) {
             log("result answered", { jobId: job.id, status: res.status, outcome: answer?.outcome ?? null,
@@ -307,7 +309,14 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
-        const answer = res.json as { job: (Job & { inputParts?: InputPart[] }) | null; pineEngine?: boolean };
+        const answer = res.json as { job: (Job & { inputParts?: InputPart[] }) | null; pineEngine?: boolean; siteNode?: unknown };
+        // R26-D5: Node's major version is not in the engine fingerprint; a different one is said once (results are still checked).
+        const ownNode = process.versions.node.split(".")[0];
+        if (!warnedNode && typeof answer.siteNode === "string" && /^\d{1,3}$/.test(answer.siteNode) && answer.siteNode !== ownNode) {
+          warnedNode = true;
+          log("this computer runs a different Node.js major version from the site's: install the site's version here so every result is computed the same way",
+            { node: ownNode, siteNode: answer.siteNode });
+        }
         // R25: native runs still come; Pine search settings wait for a computer on the site's Pine engine.
         if (answer.pineEngine === false && !warnedPine) {
           warnedPine = true;

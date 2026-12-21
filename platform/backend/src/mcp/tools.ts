@@ -42,7 +42,7 @@ export const MCP_CONTRACT_VERSION = "ts-mcp/0";
  * fields (0.4.0 also lists asset_facts' new history panels as a catalogue instead of inline values); every
  * 0.1.0 tool keeps its name and inputs.
  */
-export const MCP_SERVER_VERSION = "0.5.0";
+export const MCP_SERVER_VERSION = "0.6.0";
 export /** PINE-MKT: where a Pine study actually computes, so an agent does not promise more. */
 const PINE_MARKETS_NOTE = "Pine indicators run on any instrument the chart can show; strategy() scripts run on crypto spot markets, U.S. stocks and ETFs, and OANDA FX and metals (XAU/USD gold). request.security reads the chart's own symbol at its timeframe or higher, and up to 5 other symbols where the platform has their bars (named VENUE:TICKER, else on the chart's venue; never substituted with another market), using only bars closed by each chart bar.";
 

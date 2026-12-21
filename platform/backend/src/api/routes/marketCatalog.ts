@@ -297,17 +297,48 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
    */
   let previousClose: number | null = null;
   if (cached.rows.length > 0 && isEmptyIntervalFiller(cached.rows[0]!)) {
-    const step = INTERVAL_MS[plan.source];
-    const before = await registry.candles(provider.id, venue, mapping.providerSymbol, plan.source,
-      startMs - FILLER_LOOKBACK_BARS * step, startMs - 1, signal).catch(() => null);
-    const prior = before ? normalizeEmptyIntervalPrices(before.rows, null) : [];
-    previousClose = prior.length > 0 ? prior[prior.length - 1]!.close : null;
+    previousClose = await lastTradedCloseBefore(startMs, INTERVAL_MS[plan.source],
+      (from, to) => registry.candles(provider.id, venue, mapping.providerSymbol, plan.source, from, to, signal)
+        .then((read) => read.rows, () => null));
   }
   return { rows: named(fold(normalizeEmptyIntervalPrices(cached.rows, previousClose))), cacheOutcome: cached.outcome };
 }
 
-/** How far back (in source bars) a window starting on no-trade rows looks for the last close. */
-const FILLER_LOOKBACK_BARS = 50;
+/**
+ * How far back (in source bars) a window starting on no-trade rows looks for
+ * the last close, widening only while every row found is still a filler.
+ *
+ * R26-D2 (verify): one 50-bar look-back made a filler's price depend on where
+ * the read began. Coinbase BTC-USD 1m 2015-01-25 00:00–00:47 read 250 (the
+ * provider's previous-bar OPEN) on a chart opened there, but 240 (the last
+ * traded close) in the Pine/backtest read of the same bars, which starts 1,500
+ * bars earlier for warm-up — and an all-filler look-back passed a raw filler
+ * price on as if it were a close. The last stage equals that warm-up, so a
+ * chart and its studies agree whenever the engine itself can tell.
+ */
+export const FILLER_LOOKBACK_BARS: readonly number[] = [50, 300, 1500];
+
+/**
+ * The close of the last TRADED (non-filler) source bar before `startMs`, or
+ * null when none is found within the bounded look-back (the provider's filler
+ * price is then kept as it came). `read` returns the rows of [from, to], or
+ * null on failure.
+ */
+export async function lastTradedCloseBefore(startMs: number, stepMs: number,
+  read: (fromMs: number, toMs: number) => Promise<readonly Candle[] | null>): Promise<number | null> {
+  let to = startMs - 1;
+  for (const bars of FILLER_LOOKBACK_BARS) {
+    const from = startMs - bars * stepMs;
+    const rows = await read(from, to);
+    if (rows === null) return null;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const row = rows[i]!;
+      if (row.openTime < startMs && !isEmptyIntervalFiller(row)) return row.close;
+    }
+    to = from - 1;
+  }
+  return null;
+}
 
 /**
  * R25 data-3 (lead decision): a no-trade FILLER row keeps its place — the bar

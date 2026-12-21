@@ -300,6 +300,8 @@ test("AI connection tokens", async (t) => {
       "GET /api/market/v1/analysis/derivatives/:canonicalId",
       // R25 OR-E: the News view (market:read) and the account's own computers' status (research:read) — GET only.
       "GET /api/market/v1/analysis/news/:canonicalId", "GET /api/compute/devices",
+      // R26-D6: the account's KEPT recipe results (research:read) — GET only, no controller call, no write.
+      "GET /api/research/optimize/kept", "GET /api/research/optimize/kept/:id",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {

@@ -1,6 +1,7 @@
 # Trading Scene Shariah Universe
 
-**Status:** SH-3. Screening registry + Binance Spot USDT universe sync (SH-1);
+**Status:** current (SH-3 plus R26 M-1/M-3/M-4; one-page behaviour summary in [SAFETY_POLICY.md](SAFETY_POLICY.md)).
+SH-3: Screening registry + Binance Spot USDT universe sync (SH-1);
 explicit review/publication, immutable published-decision history, and immutable
 universe snapshots with a Research-facing read contract (SH-2); the manual
 batch-research workflow and Shariah Mode exposure enforcement across Platform's
