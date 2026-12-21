@@ -31,6 +31,17 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["app/stress/page.tsx", ["Find the windows"]],
   ["components/AccountSecurity.tsx", ["Two-factor sign-in", ">Turn on<", "Download .txt", "I&apos;ve saved them", "New recovery codes", ">Turn off<"]],
   ["app/profile/ConnectedApps.tsx", ["Connected applications", "\"Look only\"", "\"Look and edit my charts\"", "What it may do", "Your connections"]],
+  ["components/tv/PushSetup.tsx", ["Notifications on this device", "\"Enable\"", "Test"]],
+  ["app/alerts/page.tsx", ["Price alert", "Level alert", "Recently fired"]],
+  ["lib/alerts.ts", ["Once per bar close", "Once only"]],
+  ["components/tv/MaPanel.tsx", ["+ Price"]],
+  ["components/tv/AlertModal.tsx", ["Automate trading on", "Start trading"]],
+  ["app/screener/page.tsx", ["More columns", "Shariah-eligible only", "Show all statuses", "Screener service unavailable.", "Shared list · view only"]],
+  ["components/scanner/RowDetail.tsx", ["Open Chart", "Create Alert", "Backtest · unavailable"]],
+  ["lib/toolbarLayout.ts", ["label: \"Manual order\""]],
+  ["components/tv/ManualTradingPanel.tsx", ["PAPER / TESTNET ONLY", "Quote amount", "Base quantity", "Limit price",
+    "Confirm manual Spot order", "Position to sell", "Sell from wallet (not tied to a position)", "\"Filled\""]],
+  ["lib/tradeEvents.ts", ["Shariah policy", "Operator halt"]],
   ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonality\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
     "\"Ownership\"", "\"Social\"", "\"News\"", "\"Community\""]],
   ["lib/navigation.ts", ["label: \"Execution Bot\"", "label: \"Automations\"", "label: \"Shariah screening\"",
@@ -49,6 +60,11 @@ test("every control the quick guide quotes is still on screen with that name", (
     }
   }
   assert.deepEqual(missing, []);
+});
+
+test("the review button is Review BUY / Review SELL", () => {
+  assert.ok(read("components/tv/ManualTradingPanel.tsx").includes("Review {side}"));
+  assert.ok(guide.includes("review buy or review sell"));
 });
 
 test("Research's tabs are the five the guide lists", () => {
@@ -77,7 +93,7 @@ test("every topic has the full progressive-disclosure shape and a unique anchor"
       `${t.id} is missing part of its shape`);
   }
   for (const required of ["chart", "indicators", "strategies", "tester", "backtest", "optimize", "stress",
-    "computers", "automations", "bot", "risk", "shariah", "analysis", "profile", "mcp"]) {
+    "computers", "automations", "bot", "risk", "shariah", "analysis", "profile", "mcp", "alerts", "screener", "manual-order"]) {
     assert.ok(ids.has(`guide-${required}`), `no ${required} topic`);
   }
 });

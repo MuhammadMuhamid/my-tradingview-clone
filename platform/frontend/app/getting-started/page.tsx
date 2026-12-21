@@ -634,13 +634,13 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["What can be watched", <>Seven families: <C>Price</C>, <C>Moving average</C>, <C>MA cross</C>, <C>Support / resistance</C>, <C>Pivot level</C>, <C>RSI</C> and <C>MACD</C>. Support/resistance and pivot alerts are armed from the Alerts page, with <C>Add level alert</C>.</>],
+                ["What can be watched", <>Seven families: <C>Price</C>, <C>Moving average</C>, <C>MA cross</C>, <C>Support / resistance</C>, <C>Pivot level</C>, <C>RSI</C> and <C>MACD</C>. Support/resistance and pivot alerts are armed from the Alerts page, with <C>Level alert</C> (and plain price alerts with <C>Price alert</C>).</>],
                 ["Filters", <>A level alert can additionally require an RSI or moving-average condition on its own timeframe. While a filter is not met the alert stays silent; it does not queue up and fire later.</>],
                 ["How often it may fire", <>Four modes: <C>Once per bar close</C> (the default, and the only one that reads completed candles only), <C>Once per bar</C>, <C>Once per minute</C>, and <C>Once only</C> — which turns the alert off permanently after it fires.</>],
                 ["Intrabar modes", <>The form states it verbatim before you choose one: <C>May trigger before the candle closes. The condition can become false again before bar close.</C></>],
                 ["Cooldown", <>Minutes of silence after a fire, so a slow approach is not re-announced on every closing bar. Zero means notify on every qualifying bar.</>],
                 ["Lifecycle", <>A row is <C>Active</C>, <C>Paused</C>, or <C>Fired once — done</C> for a spent once-only alert. Editing an alert keeps its history: it does not create a second one, and two configurations are never live at once.</>],
-                ["Delivery", <>Web Push. The <C>Mobile notifications</C> card registers this device and can send a <C>Test</C>. On iPhone, the app must first be installed to the Home Screen — an Apple requirement, not a product choice.</>],
+                ["Delivery", <>Web Push. <C>Notifications on this device</C>, at the top of the Alerts page, registers this device with <C>Enable</C> and can then send a <C>Test</C>. On iPhone, the app must first be installed to the Home Screen — an Apple requirement, not a product choice.</>],
               ]}
             />
             <p>
@@ -691,8 +691,8 @@ export default function GettingStarted() {
           {/* ── 9 ── */}
           <Section id="live" title={SECTIONS[8]!.title}>
             <p>
-              Sandbox Spot trading happens in the chart&rsquo;s <C>Manual order</C> ticket, headed{" "}
-              <C>Paper / testnet Crypto Spot trading</C>. X3A exposes no production
+              Sandbox Spot trading happens in the chart&rsquo;s <C>Manual order</C> panel (tabs <C>Order</C> and{" "}
+              <C>Orders</C>), marked <C>PAPER / TESTNET ONLY</C>. X3A exposes no production
               activation control; the execution path is:
             </p>
             <Flow
@@ -713,7 +713,7 @@ export default function GettingStarted() {
                 ["Sizing", <>A BUY is sized in <C>Quote amount</C> (USDT). A SELL is sized in <C>Base quantity</C> (the coin). The quick-fill row — 1, 5, 10, 25, 50, 75, 100 percent — writes a number into that same field, and always rounds down.</>],
                 ["Balances", <>An <C>Account balances</C> card shows available and reserved amounts per asset, and states the maximum order at the current state. If your size is not allowed, the ticket says which rule stopped it: available balance, minimum quantity, lot step, or minimum order value.</>],
                 ["Confirmation", <>Nothing submits from the ticket. <C>Review BUY</C> or <C>Review SELL</C> opens <C>Confirm manual Spot order</C>, which restates account, sandbox mode, symbol, side and type, amount, limit price and protection. Production accounts are not offered.</>],
-                ["Selling", <>A SELL is scoped to the symbol and account it is issued for. When positions are tracked you must pick one, or choose <C>Unassociated wallet sell</C> explicitly. Manual buys and sells are never paired into a position by the product, and no cost basis is reconstructed for them.</>],
+                ["Selling", <>A SELL is scoped to the symbol and account it is issued for. When the Bot tracks positions on that symbol you choose one under <C>Position to sell</C>, or tick <C>Sell from wallet (not tied to a position)</C> explicitly — a wallet sell can sell coins that belong to another position or that the Bot does not track.</>],
                 ["Monitoring", <>The <C>Orders</C> tab filters by <C>All</C>, <C>Working</C>, <C>Filled</C>, <C>Cancelled</C>, <C>Rejected</C> and <C>Blocked</C>. Any row opens a <C>Timeline</C>: a read-only projection of the evidence behind that one order.</>],
               ]}
             />
@@ -1023,7 +1023,7 @@ export default function GettingStarted() {
 
               <Panel title="Create an alert">
                 <Ol>
-                  <li>For a price: the bell in the chart toolbar, a click on the price scale, or <C>+ Price</C> in the moving-average panel. For a moving average: the bell on that line. For support/resistance or a pivot: <C>Add level alert</C> on <A href="/alerts">Alerts</A>. For RSI or MACD: the oscillator rows in the same panel.</li>
+                  <li>For a price: the bell in the chart toolbar, a click on the price scale, or <C>+ Price</C> in the moving-average panel. For a moving average: the bell on that line. For support/resistance or a pivot: <C>Level alert</C> on <A href="/alerts">Alerts</A>. For RSI or MACD: the oscillator rows in the same panel.</li>
                   <li>Set the condition and its timeframe.</li>
                   <li>Choose how often it may fire. <C>Once per bar close</C> reads completed candles only; the intrabar modes read a candle that has not finished, and the form says so.</li>
                   <li>Save it. It will notify you, and it will not trade.</li>
