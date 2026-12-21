@@ -29,9 +29,11 @@
  */
 import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_ENTRIES, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
 import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./sourceCache";
-import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
+import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, coinMetricsOffReason, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
 import type { Panel, Unavailable } from "./panels";
+import { MEMPOOL_SOURCE, createMempool } from "./mempoolSpace";
+import { analysisPersonalUse } from "./personalUse";
 import { BG_SOURCE, bgeometricsEnabled, bgeometricsOffReason, createBgeometrics } from "./bgeometrics";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
@@ -321,6 +323,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const fees = new SourceCache<{ chain: string; points: Point[] }>({ ttlMs: 6 * HOUR, maxStaleMs: 24 * HOUR, maxEntries: 8, now });
   const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
   const coinMetrics = createCoinMetrics({ fetcher, now });
+  const mempoolEnabled = analysisPersonalUse(deps.env ?? process.env);
+  const mempool = createMempool({ fetcher, now });
   const bgEnabled = bgeometricsEnabled(deps.env ?? process.env);
   const bgeometrics = createBgeometrics({ fetcher, now, apiKey: (deps.env ?? process.env).BGEOMETRICS_API_KEY ?? null,
     cacheDir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : (deps.env?.ANALYSIS_CACHE_DIR ?? undefined) });
@@ -330,7 +334,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   /** Coin Metrics for the asset, or why not (disabled, not in the free tier, unreachable). */
   const readCm = async (entryId: string): Promise<{ entry: CmAsset | null; cm: Cached<CmData> | null; why: string | null; error: string | null }> => {
     const entry = CM_ASSETS[entryId] ?? null;
-    if (!cmEnabled) return { entry, cm: null, why: "Coin Metrics Community data is switched off on this server (COINMETRICS_COMMUNITY=off)", error: null };
+    if (!cmEnabled) return { entry, cm: null, why: coinMetricsOffReason(deps.env ?? process.env), error: null };
     if (!entry) return { entry, cm: null, why: "Coin Metrics' free tier does not cover this asset", error: null };
     const cm = await settle(coinMetrics.read(entry));
     return cm instanceof Error ? { entry, cm: null, why: `Coin Metrics could not be read: ${cm.message}`, error: cm.message }
@@ -403,15 +407,21 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
     /** R25 Network: activity, transactions, fees and — for proof-of-work chains — mining. */
     async network(instrumentId: string, identity: Extract<CryptoIdentity, { ok: true }>): Promise<OnchainAnalysis> {
       const id = identity.coingeckoId;
-      const [cmRead, feeRead, bg] = await Promise.all([readCm(identity.entryId),
+      const [cmRead, feeRead, bg, mp] = await Promise.all([readCm(identity.entryId),
         settle(fees.get(id, async () => normalizeChainFees(await getJson(fetcher, DL,
           `${DL_BASE}/summary/fees/${encodeURIComponent(id)}?dataType=dailyFees`, HEADERS, 20_000), id))),
-        identity.entryId === "BTC" && bgEnabled ? bgeometrics.read(["difficulty"]) : Promise.resolve(null)]);
+        identity.entryId === "BTC" && bgEnabled ? bgeometrics.read(["difficulty"]) : Promise.resolve(null),
+        // R26-B2: Bitcoin difficulty from mempool.space (every retarget since 2009) — personal-use flag, one request / 12 h.
+        identity.entryId === "BTC" && mempoolEnabled ? settle(mempool.read()) : Promise.resolve(null)]);
+      const mpOk = mp && !(mp instanceof Error) ? mp : null;
       const { panels, unavailable } = buildNetworkPanels({ entryName: identity.entryName, symbol: identity.entryId,
         cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
         fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null,
-        difficulty: bg?.data.difficulty ?? null,
-        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? `Coin Metrics' free tier has no difficulty; ${bgeometricsOffReason(deps.env ?? process.env)}` : null });
+        difficulty: mpOk?.value.difficulty ?? bg?.data.difficulty ?? null, difficultySource: mpOk ? "mempool" : "bgeometrics",
+        hashrateFallback: mpOk ? mpOk.value.hashrate.map(([t, h]): [number, number] => [t, h / 1e12]) : null,
+        difficultyWhy: mp instanceof Error ? `mempool.space could not be read: ${mp.message}`
+          : bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null)
+          : identity.entryId === "BTC" ? `Coin Metrics' free tier has no difficulty; mempool.space is read only with ANALYSIS_PERSONAL_USE=1 and ${bgeometricsOffReason(deps.env ?? process.env)}` : null });
       if (panels.length === 0) throw new SourceError(`No network data could be read for ${identity.entryName}: ${unavailable.map((u) => u.reason).slice(0, 2).join("; ")}`, "unavailable");
       const cmSrc = cmSource(cmRead);
       const dlSrc: AnalysisSource = { id: "defillama", name: DL, url: `https://defillama.com/chain/${encodeURIComponent(identity.entryName)}?fees=true`,
@@ -419,8 +429,12 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         fetchedAt: feeRead instanceof Error ? null : iso(feeRead.fetchedAt), stale: !(feeRead instanceof Error) && feeRead.stale,
         note: null, error: feeRead instanceof Error ? feeRead.message : null };
       const bgSrc = bgSource(bg);
+      const mpSrc: AnalysisSource | null = mp ? { id: MEMPOOL_SOURCE.id, name: MEMPOOL_SOURCE.name, url: MEMPOOL_SOURCE.url,
+        attribution: MEMPOOL_SOURCE.attribution, licence: MEMPOOL_SOURCE.licence,
+        fetchedAt: mp instanceof Error ? null : iso(mp.fetchedAt), stale: !(mp instanceof Error) && mp.stale,
+        note: !(mp instanceof Error) && mp.stale ? `older copy (refresh failed: ${mp.staleReason})` : null, error: mp instanceof Error ? mp.message : null } : null;
       return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
-        sources: [...(cmSrc ? [cmSrc] : []), dlSrc, ...(bgSrc ? [bgSrc] : [])] };
+        sources: [...(cmSrc ? [cmSrc] : []), dlSrc, ...(mpSrc && mpOk ? [mpSrc] : []), ...(bgSrc ? [bgSrc] : [])] };
     },
 
     /** R25 Ownership: addresses with balance and exchange holdings (Coin Metrics only). */
@@ -442,6 +456,6 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
       return { points: r.cm?.value.PriceUSD ?? null, source: r.cm ? cmSource(r) : null };
     },
 
-    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); bgeometrics.clear(); },
+    clear(): void { mempool.clear(); coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); bgeometrics.clear(); },
   };
 }

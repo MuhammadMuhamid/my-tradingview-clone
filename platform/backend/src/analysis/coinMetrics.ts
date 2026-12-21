@@ -31,6 +31,7 @@
  */
 import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./sourceCache";
 import { DAY_MS, type Point } from "./panels";
+import { PERSONAL_USE_OFF_REASON, analysisPersonalUse } from "./personalUse";
 
 export const CM_BASE = "https://community-api.coinmetrics.io/v4";
 export const CM_SOURCE = {
@@ -83,8 +84,18 @@ export const CM_ASSETS: Readonly<Record<string, CmAsset>> = Object.freeze({
     evidence: "catalog-v2/asset-metrics?assets=sol: community 1d = PriceUSD, CapMrktEstUSD, ReferenceRate*, volume only. Read 2026-12-21." },
 });
 
+/**
+ * R26-B2: CC BY-NC data is read only on a private personal-use workstation (`ANALYSIS_PERSONAL_USE=1`, personalUse.ts);
+ * `COINMETRICS_COMMUNITY=off` still switches it off there. Default (flag unset): not read.
+ */
 export function coinMetricsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.COINMETRICS_COMMUNITY ?? "on").toLowerCase() !== "off";
+  return analysisPersonalUse(env) && (env.COINMETRICS_COMMUNITY ?? "on").toLowerCase() !== "off";
+}
+
+/** Why Coin Metrics is not used on this server. */
+export function coinMetricsOffReason(env: Record<string, string | undefined> = process.env): string {
+  return !analysisPersonalUse(env) ? `Coin Metrics Community data (CC BY-NC 4.0) is not read on this server: ${PERSONAL_USE_OFF_REASON}`
+    : "Coin Metrics Community data is switched off on this server (COINMETRICS_COMMUNITY=off)";
 }
 
 export type CmData = Partial<Record<CmMetric, Point[]>>;

@@ -10,7 +10,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
-import { CM_ASSETS, coinMetricsEnabled, createCoinMetrics, parseCmRows } from "../src/analysis/coinMetrics";
+import { CM_ASSETS, coinMetricsEnabled, coinMetricsOffReason, createCoinMetrics, parseCmRows } from "../src/analysis/coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, drawdownFromHigh, normalizeChainFees } from "../src/analysis/onchainAnalysis";
 import { DAY_MS, toDaily, trailingMean, type Point } from "../src/analysis/panels";
 import {
@@ -47,8 +47,11 @@ test("Coin Metrics: one request per asset, cached; only catalogued community met
   assert.equal(CM_ASSETS.BTC!.proofOfWork, true);
   assert.equal(CM_ASSETS.ETH!.proofOfWork, false, "Ethereum is proof of stake: no mining metrics");
   assert.ok(!CM_ASSETS.ETH!.metrics.includes("HashRate"));
-  assert.equal(coinMetricsEnabled({ COINMETRICS_COMMUNITY: "off" }), false);
-  assert.equal(coinMetricsEnabled({}), true);
+  assert.equal(coinMetricsEnabled({ ANALYSIS_PERSONAL_USE: "1", COINMETRICS_COMMUNITY: "off" }), false);
+  assert.equal(coinMetricsEnabled({ ANALYSIS_PERSONAL_USE: "1" }), true);
+  // R26-B2: CC BY-NC data is not read unless the owner's personal-use flag is set (code default OFF).
+  assert.equal(coinMetricsEnabled({}), false);
+  assert.match(coinMetricsOffReason({}), /ANALYSIS_PERSONAL_USE=1/);
 });
 
 // ── formulas ───────────────────────────────────────────────────────────────
@@ -170,7 +173,7 @@ test("routes: network for Bitcoin from Coin Metrics + DefiLlama; ownership for S
     return json({}, 404);
   };
   const app = Fastify();
-  await app.register(instrumentAnalysisRoutes({ fetcher, env: {} }));
+  await app.register(instrumentAnalysisRoutes({ fetcher, env: { ANALYSIS_PERSONAL_USE: "1" } }));
   const btc = encodeURIComponent("instrument:v1:COINBASE:spot:BTC:USD:USD:spot");
   const net = await app.inject({ method: "GET", url: `/api/market/v1/analysis/network/${btc}` });
   assert.equal(net.statusCode, 200);
@@ -194,13 +197,87 @@ test("routes: Coin Metrics switched off → Bitcoin network shows only DefiLlama
   const fetcher: Fetcher = async (url) => url.includes("summary/fees/bitcoin")
     ? json({ name: "Bitcoin", gecko_id: "bitcoin", totalDataChart: [[D0 / 1000, 1], [D0 / 1000 + 86400, 2]] }) : json({}, 500);
   const app = Fastify();
-  await app.register(instrumentAnalysisRoutes({ fetcher, env: { COINMETRICS_COMMUNITY: "off" } }));
+  await app.register(instrumentAnalysisRoutes({ fetcher, env: { ANALYSIS_PERSONAL_USE: "1", COINMETRICS_COMMUNITY: "off" } }));
   const res = await app.inject({ method: "GET", url: `/api/market/v1/analysis/network/${encodeURIComponent("instrument:v1:COINBASE:spot:BTC:USD:USD:spot")}` });
   const body = res.json() as { panels: Array<{ key: string }>; unavailable: Array<{ key: string; reason: string }>; sources: Array<{ id: string }> };
   assert.deepEqual(body.panels.map((p) => p.key), ["fees"]);
   assert.match(body.unavailable.find((u) => u.key === "address_activity")!.reason, /switched off/);
   assert.ok(!body.sources.some((s) => s.id === "coinmetrics"));
   await app.close();
+});
+
+// ── R26-B2: personal-use gate and mempool.space ────────────────────────────
+
+import { createMempool, parseMempoolMining } from "../src/analysis/mempoolSpace";
+import { analysisPersonalUse } from "../src/analysis/personalUse";
+
+const MP_FIXTURE = { // shaped like https://mempool.space/api/v1/mining/hashrate/all (read 2026-12-21)
+  hashrates: [0, 1, 2, 3, 4].map((i) => ({ timestamp: (D0 + i * DAY_MS) / 1000, avgHashrate: 5e20 + i * 1e19 })),
+  difficulty: [{ time: (D0 - 3 * DAY_MS) / 1000, height: 1000, difficulty: 100, adjustment: 1 },
+    { time: (D0 + 2 * DAY_MS + 3_600_000) / 1000, height: 3016, difficulty: 110, adjustment: 1.1 }],
+  currentHashrate: 5e20, currentDifficulty: 110 };
+
+test("personal-use flag: default off; 1/true/on enable", () => {
+  assert.equal(analysisPersonalUse({}), false);
+  assert.equal(analysisPersonalUse({ ANALYSIS_PERSONAL_USE: "0" }), false);
+  for (const v of ["1", "true", "ON", " yes "]) assert.equal(analysisPersonalUse({ ANALYSIS_PERSONAL_USE: v }), true);
+});
+
+test("mempool.space: daily difficulty = value in effect at the end of each UTC day (step, never interpolated); hash rate daily", () => {
+  const m = parseMempoolMining(MP_FIXTURE);
+  assert.deepEqual(m.difficulty.map((p) => p[1]), [100, 100, 100, 100, 100, 110, 110, 110]);
+  assert.equal(m.difficulty[0]![0], D0 - 3 * DAY_MS);
+  assert.equal(m.difficulty[m.difficulty.length - 1]![0], D0 + 4 * DAY_MS, "forward-filled to the last hash-rate day");
+  assert.equal(m.difficulty.find((p) => p[0] === D0 + 2 * DAY_MS)![1], 110, "a retarget during the day counts at that day's end");
+  assert.equal(m.difficulty.find((p) => p[0] === D0 + DAY_MS)![1], 100);
+  assert.equal(m.hashrate.length, 5);
+  assert.throws(() => parseMempoolMining({ hashrates: [] }), /no mining record/);
+  assert.throws(() => parseMempoolMining({ hashrates: [], difficulty: [{ time: "x", difficulty: -1 }] }), /no difficulty events/);
+});
+
+test("mempool.space: one request per 12 h, served from the cache; refresh failure serves the last copy stale", async () => {
+  let calls = 0, fail = false, t = 1_000_000;
+  const fetcher: Fetcher = async (url) => { calls++; assert.match(url, /^https:\/\/mempool\.space\/api\/v1\/mining\/hashrate\/all$/); return fail ? new Response("x", { status: 500 }) : json(MP_FIXTURE); };
+  const mp = createMempool({ fetcher, now: () => t });
+  await mp.read(); await mp.read();
+  assert.equal(calls, 1);
+  t += 13 * 3_600_000; fail = true;
+  const r = await mp.read();
+  assert.equal(r.stale, true);
+  assert.equal(calls, 2);
+});
+
+test("routes: with the flag Bitcoin network gets mempool.space difficulty (attributed); without it nothing is requested from mempool or Coin Metrics", async () => {
+  const cmRows = Array.from({ length: 5 }, (_, i) => ({ time: new Date(D0 + i * DAY_MS).toISOString(), PriceUSD: "100", AdrActCnt: "5", TxCnt: "4", TxTfrCnt: "6",
+    FeeTotNtv: "1", IssTotUSD: "10", HashRate: "1000", AdrBalCnt: "9", SplyExNtv: "1", SplyCur: "10", FlowInExUSD: "2", FlowOutExUSD: "1" }));
+  const urls: string[] = [];
+  const fetcher: Fetcher = async (url) => {
+    urls.push(url);
+    if (url.includes("coinmetrics")) return json({ data: cmRows });
+    if (url.includes("mempool.space")) return json(MP_FIXTURE);
+    if (url.includes("summary/fees/bitcoin")) return json({ name: "Bitcoin", gecko_id: "bitcoin", totalDataChart: [[D0 / 1000, 1], [D0 / 1000 + 86400, 2]] });
+    return json({}, 404);
+  };
+  const btc = encodeURIComponent("instrument:v1:COINBASE:spot:BTC:USD:USD:spot");
+  const on = Fastify();
+  await on.register(instrumentAnalysisRoutes({ fetcher, env: { ANALYSIS_PERSONAL_USE: "1" } }));
+  const a = (await on.inject({ method: "GET", url: `/api/market/v1/analysis/network/${btc}` })).json() as
+    { panels: Array<{ key: string; sources: string[]; series: Array<{ key: string }> }>; unavailable: Array<{ key: string }>; sources: Array<{ id: string; attribution: string }> };
+  const hr = a.panels.find((p) => p.key === "hashrate")!;
+  assert.ok(hr.series.some((s) => s.key === "difficulty") && hr.sources.includes("mempool"));
+  assert.equal(a.sources.find((s) => s.id === "mempool")!.attribution, "Source: mempool.space");
+  assert.ok(!a.unavailable.some((u) => u.key === "difficulty"));
+  await on.close();
+  urls.length = 0;
+  const off = Fastify();
+  await off.register(instrumentAnalysisRoutes({ fetcher, env: {} }));
+  const b = (await off.inject({ method: "GET", url: `/api/market/v1/analysis/network/${btc}` })).json() as
+    { panels: Array<{ key: string }>; unavailable: Array<{ key: string; reason: string }>; sources: Array<{ id: string }> };
+  assert.ok(!urls.some((u) => u.includes("mempool.space") || u.includes("coinmetrics")), "default: no non-commercial source is requested");
+  assert.match(b.unavailable.find((u) => u.key === "address_activity")!.reason, /ANALYSIS_PERSONAL_USE=1/);
+  assert.match(b.unavailable.find((u) => u.key === "difficulty")?.reason ?? "", /ANALYSIS_PERSONAL_USE=1/);
+  assert.ok(!b.sources.some((s) => s.id === "mempool" || s.id === "coinmetrics"));
+  await off.close();
 });
 
 // ── news / social (second investigation) ───────────────────────────────────
