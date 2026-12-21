@@ -221,7 +221,7 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
       <section aria-label="Annual figures" className="space-y-2">
         <ViewHeading right={<span className="text-[12px] text-ink-faint">USD, as filed (10-K / 10-K/A) · latest {tableYears.length} fiscal years</span>}>Annual figures</ViewHeading>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-[13px]">
+          <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-[13px]">
             <thead><tr className="text-[12px] text-ink-muted">
               <th scope="col" className="sticky left-0 border-b border-border bg-surface px-2 py-1.5 text-left font-medium">Fiscal year ending</th>
               {tableYears.map((y) => <th key={y.periodEnd} scope="col" className="border-b border-border px-2 py-1.5 text-right font-medium tabular">{y.periodEnd}</th>)}

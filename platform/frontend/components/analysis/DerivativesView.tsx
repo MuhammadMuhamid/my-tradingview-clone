@@ -198,7 +198,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
         </ViewHeading>
         {rows.length === 0 ? <Notice tone="info">No reachable venue lists a perpetual on {label} right now.</Notice> : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-[13px]" data-derivatives-table="">
+            <table className="w-full min-w-[860px] border-collapse whitespace-nowrap text-[13px]" data-derivatives-table="">
               <thead><tr className="text-[12px] text-ink-muted">
                 {["Venue · contract", "Margin", "Mark", "Funding / interval", "Annualised", "Open interest", "OI (USD)", "24h volume (USD)", "Basis", "As of"].map((h, i) => (
                   <th key={h} scope="col" className={`border-b border-border px-2 py-1.5 font-medium ${i < 2 ? "text-left" : "text-right"}`}>{h}</th>))}
