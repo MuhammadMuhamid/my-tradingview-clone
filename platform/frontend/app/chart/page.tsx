@@ -587,7 +587,8 @@ export default function TvWorkspace() {
       lines.push({ id: "tester-trade-entry", price: t.entryPrice, color: chartInkMuted(), title: `#${t.tradeNo} ENTRY`, dashed: true });
       if (t.exitPrice !== null) {
         lines.push({ id: "tester-trade-exit", price: t.exitPrice, color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(),
-          title: `#${t.tradeNo} ${(t.exitReason ?? "EXIT").toUpperCase()}`, dashed: true });
+          // A script's own exit names can be sentences ("Close entry(s) order MACD Long"): the axis label keeps a word or two.
+          title: `#${t.tradeNo} ${((t.exitReason ?? "EXIT").length > 14 ? "EXIT" : t.exitReason ?? "EXIT").toUpperCase()}`, dashed: true });
       }
     }
     return lines;

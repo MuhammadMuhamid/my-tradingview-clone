@@ -543,18 +543,19 @@ export function PineEditor({
   // stepped across it.
   // R24 F: a neutral control on the shared tokens (hover is a state, never accent).
   const btn = "flex h-7 shrink-0 items-center rounded-md border border-control-border bg-transparent " +
-    "px-2 text-xs text-ink transition-colors hover:bg-state-hover";
+    "px-2 text-xs text-ink transition-colors hover:bg-state-hover max-sm:h-9 max-sm:px-3";
 
   return (
-    <div className="flex h-full min-h-0">
+    /* R25 (phones): the inputs / results column stacks under the editor instead of squeezing it to a sliver. */
+    <div className="flex h-full min-h-0 max-sm:flex-col">
       {/* ── editor column ── */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
           <select
             value={scriptId ?? ""}
             onChange={(e) => void open(e.target.value)}
             aria-label="Saved Pine script"
-            className="h-7 w-[220px] min-w-0 shrink truncate rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
+            className="h-7 w-[220px] min-w-0 shrink truncate rounded-md border max-sm:h-9 max-sm:w-full max-sm:basis-full border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
           >
             <option value="">+ New script</option>
             {/* R24 F: grouped as the Indicators dialog files them — the account's own first. */}
@@ -574,7 +575,7 @@ export function PineEditor({
             value={name}
             onChange={(e) => setName(e.target.value)}
             aria-label="Script name"
-            className="h-7 w-40 shrink-0 rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent"
+            className="h-7 w-40 shrink-0 rounded-md border border-control-border bg-transparent px-2 text-xs text-ink outline-none focus:border-accent max-sm:h-9 max-sm:w-32"
             placeholder="Script name"
           />
           {dirty && (
@@ -602,7 +603,7 @@ export function PineEditor({
             onClick={() => void run(true)}
             disabled={busy || runSymbol === null}
             title={applyTitle}
-            className="flex h-7 shrink-0 items-center rounded-md bg-accent px-2.5 text-xs font-semibold text-white transition-colors hover:bg-accent/90 disabled:opacity-40"
+            className="flex h-7 shrink-0 items-center rounded-md bg-accent px-2.5 text-xs font-semibold text-white transition-colors hover:bg-accent/90 disabled:opacity-40 max-sm:h-9"
           >
             {editingApplied ? "Update on chart" : "Add to chart"}
           </button>
@@ -619,13 +620,13 @@ export function PineEditor({
               {result.meta.kind}
             </span>
           )}
-          <span className="ml-auto text-[11px] tabular text-ink-faint" data-pine-caret>
+          <span className="ml-auto text-[11px] tabular text-ink-faint max-sm:hidden" data-pine-caret>
             Ln {caret.line}, Col {caret.col} · {displayTicker(symbol)} · {timeframe}
           </span>
         </div>
 
         {/* code surface */}
-        <div className="relative flex min-h-0 flex-1 bg-plot font-mono text-[13px] leading-[20px]">
+        <div className="relative flex min-h-[160px] flex-1 bg-plot font-mono text-[13px] leading-[20px]">
           <div ref={gutterRef}
             aria-hidden="true"
             className="min-w-[3.25rem] select-none overflow-hidden border-r border-border bg-surface px-2 py-2 text-right tabular text-ink-faint">
@@ -734,7 +735,7 @@ export function PineEditor({
       </div>
 
       {/* ── inputs / results column ── */}
-      <div className="w-[280px] shrink-0 overflow-y-auto border-l border-border bg-surface px-3 py-2">
+      <div className="w-[280px] shrink-0 overflow-y-auto border-l border-border bg-surface px-3 py-2 max-sm:max-h-[38%] max-sm:w-full max-sm:border-l-0 max-sm:border-t">
         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">Inputs</div>
         {fromSearch && (
           <p role="status" data-pine-from-search className="mb-2 text-[11px] text-ink-muted">

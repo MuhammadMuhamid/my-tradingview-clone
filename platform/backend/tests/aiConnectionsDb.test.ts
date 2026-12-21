@@ -295,6 +295,9 @@ test("AI connection tokens", async (t) => {
       // R24: the chart's instrument views — public reference reads at the candles' own scope (market:read).
       "GET /api/market/v1/analysis/crypto/:canonicalId", "GET /api/market/v1/analysis/filings/:canonicalId",
       "GET /api/market/v1/derivatives/:canonicalId", "GET /api/market/v1/compare",
+      // R25 §6: the analysis views' histories (Network, Ownership, Derivatives history) — same scope, GET only.
+      "GET /api/market/v1/analysis/network/:canonicalId", "GET /api/market/v1/analysis/ownership/:canonicalId",
+      "GET /api/market/v1/analysis/derivatives/:canonicalId",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {
