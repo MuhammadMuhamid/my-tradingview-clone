@@ -50,10 +50,102 @@ R25 measured max |difference| comes from `frontend/tests/r25IndicatorCompatibili
 | UT Bot Alerts | Pine → Library | Key value 1, ATR period 10, Heikin Ashi off | community v4 script, run unmodified through the Pine interpreter | Buy/Sell labels, bar colours | ATR(10) | **Checked against definition** (verbatim script; only the v4→v5 namespace port). Heikin Ashi = on uses `security(heikinashi…)`; check that path before relying on it |
 | Humble LinReg Candles | Pine → Library | signal 11 (SMA), linreg length 11 | verbatim script | LinReg candles + signal line | 11 bars | **Checked against definition** (verbatim) |
 | Matrix Series | Pine → Library | Smoother 5, S/R period 50, %100, price period 16, OB/OS ±200 | verbatim script | own pane candles + zones | – | **Checked against definition** (verbatim). Proprietary community script, no parity claim |
-| RSI / MACD / Bollinger Bands (Pine library copies) | Pine → Library | TradingView's own v6 sources, verbatim | as above | as TradingView | as TradingView | **Checked against definition** (TradingView's published source); the native studies above are the verified implementations |
+| RSI / MACD / Bollinger Bands / Supertrend (Pine library copies) | Pine → Library | TradingView's own v6 sources (RSI, MACD, BB) and the owner's v4 Supertrend, verbatim | as above | as TradingView | as TradingView | **Verified numerically**: every plotted bar equals the built-in study (≤1e-9 rel) — `backend/tests/r25PineLibraryParity.test.ts` |
 | Technical Ratings — `technical_ratings` | Indicators; Instrument → Technicals | the versioned public 26-input method (TECHNICALS_CONTRACT.md) | `technicalRatingsReference.test.ts` | gauge | – | **Verified** in R23 against the reference capture. **Unchanged in R25** (inputs and weighting untouched) |
 
-All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. Of these, 144 rows carry numeric evidence: the R25 test, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 76 are implemented from a published definition with no independent numeric reference in the repo.
+All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. After R25, 179 rows carry numeric evidence or a documented difference: the R25 tests, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 41 are implemented from a published definition with no independent numeric reference in the repo. Most of those 41 are drawing, profile, session and structure tools whose output is geometry, not a series.
+
+### A1. Measured differences (R25 tests, BINANCE:BTCUSDT 4h, 2,000 bars)
+
+**Batch 1** comes from `frontend/tests/r25IndicatorCompatibility.test.ts`. It checks default inputs, and every bar against textbook formulas.
+
+| Series (defaults unless stated) | Bars compared | Max abs diff | Max rel diff |
+|---|---|---|---|
+| SMA(9, close)|1992|1.89e-10|2.84e-15|
+| EMA(9, close)|1992|0.00e+0|0.00e+0|
+| SMA(20, close)|1981|2.11e-10|3.33e-15|
+| EMA(20, close)|1981|0.00e+0|0.00e+0|
+| SMA(50, close)|1951|1.60e-10|1.82e-15|
+| EMA(50, close)|1951|0.00e+0|0.00e+0|
+| SMA(200, close)|1801|3.20e-10|3.59e-15|
+| EMA(200, close)|1801|0.00e+0|0.00e+0|
+| MA default (EMA 50)|1951|0.00e+0|0.00e+0|
+| RSI(14) default|1986|0.00e+0|0.00e+0|
+| MACD line default|1975|0.00e+0|0.00e+0|
+| MACD signal default|1967|0.00e+0|0.00e+0|
+| MACD histogram default|1967|0.00e+0|0.00e+0|
+| BB basis default|1981|2.11e-10|3.33e-15|
+| BB upper default|1981|2.11e-10|3.29e-15|
+| BB lower default|1981|2.11e-10|3.37e-15|
+| ATR(14) default|1987|0.00e+0|0.00e+0|
+| Stoch %K (14,1,3) default|1987|1.43e-13|1.15e-13|
+| Stoch %D (14,1,3) default|1985|2.84e-13|5.08e-14|
+| Stoch %K (14,3,3)|1985|2.42e-13|3.44e-14|
+| Stoch %D (14,3,3)|1983|2.98e-13|2.81e-14|
+| VWAP session default|2000|2.91e-11|4.31e-16|
+| Supertrend(10,3) line default|1991|0.00e+0|0.00e+0|
+| ADX(14,14) default|1973|3.55e-14|1.08e-15|
+| +DI(14) after bar 230|1770|1.15e-8|9.90e-10|
+| −DI(14) after bar 230|1770|3.15e-8|9.90e-10|
+| VFI(130) default|1741|1.78e-13|6.78e-14|
+| VFI signal EMA(5) default|1737|1.56e-13|6.46e-14|
+
+- (info) vs Pine v5 ta.supertrend: 5/1991 bars differ
+- (info) +DI(14) warm-up: max rel diff 1.10e-2, converged (<1e-9) from bar 230
+- (info) −DI(14) warm-up: max rel diff 1.10e-2, converged (<1e-9) from bar 230
+
+**Batch 2** comes from `frontend/tests/r25IndicatorCompatibility2.test.ts`. Every bar is compared against definitions transcribed from TradingView's built-in scripts. Aroon and TRIX are pinned to OUR definition (§E-9, §E-10).
+
+| Series (defaults unless stated) | Bars compared | Max abs diff | Max rel diff |
+|---|---|---|---|
+| StochRSI %K|1971|2.27e-13|2.17e-13|
+| StochRSI %D|1969|3.27e-13|3.01e-13|
+| CCI(20)|1981|1.74e-10|3.55e-11|
+| Williams %R(14)|1987|1.42e-14|2.22e-16|
+| ROC(9)|1991|3.55e-15|2.23e-16|
+| Momentum(10)|1990|0.00e+0|0.00e+0|
+| CMO(9)|1991|1.42e-14|2.37e-16|
+| AO(5,34)|1967|2.26e-10|4.99e-11|
+| PPO line|1975|0.00e+0|0.00e+0|
+| PPO signal|1967|0.00e+0|0.00e+0|
+| PPO histogram|1967|0.00e+0|0.00e+0|
+| TSI line|1963|0.00e+0|0.00e+0|
+| TSI signal|1951|0.00e+0|0.00e+0|
+| UO(7,14,28)|1972|2.84e-14|4.38e-16|
+| EFI(13)|1987|0.00e+0|0.00e+0|
+| DPO(21)|1969|1.02e-10|2.41e-11|
+| Coppock(10,14,11)|1977|1.07e-14|7.60e-16|
+| OBV|1999|0.00e+0|0.00e+0|
+| MFI(14)|1985|2.56e-13|5.58e-14|
+| CMF(20)|1981|1.30e-15|1.30e-15|
+| Accumulation/Distribution|2000|9.09e-11|2.27e-12|
+| PVT|1999|0.00e+0|0.00e+0|
+| Volume Oscillator(5,10)|1991|7.11e-15|2.83e-16|
+| Donchian upper|1981|0.00e+0|0.00e+0|
+| Donchian lower|1981|0.00e+0|0.00e+0|
+| Donchian basis|1981|0.00e+0|0.00e+0|
+| Keltner basis|1981|0.00e+0|0.00e+0|
+| Keltner upper|1981|0.00e+0|0.00e+0|
+| Keltner lower|1981|0.00e+0|0.00e+0|
+| Bollinger %B|1981|3.07e-13|3.07e-13|
+| Bollinger BandWidth (×1)|1981|7.22e-16|7.22e-16|
+| StdDev(20)|1981|9.09e-13|4.22e-16|
+| Z-Score(20)|1981|1.23e-12|1.12e-12|
+| Envelope basis|1981|2.11e-10|3.33e-15|
+| Envelope upper|1981|2.18e-10|3.38e-15|
+| Envelope lower|1981|2.04e-10|3.28e-15|
+| VI+(14)|1986|0.00e+0|0.00e+0|
+| VI−(14)|1986|0.00e+0|0.00e+0|
+| Choppiness(14)|1986|0.00e+0|0.00e+0|
+| Ichimoku Conversion(9)|1992|0.00e+0|0.00e+0|
+| Ichimoku Base(26)|1975|0.00e+0|0.00e+0|
+| LinReg Curve(100)|1901|2.11e-10|3.27e-15|
+| Aroon Up(14) [length bars]|1987|7.11e-15|1.24e-16|
+| Aroon Down(14) [length bars]|1987|7.11e-15|1.24e-16|
+| TRIX(18) [classic %]|1948|1.11e-16|1.11e-16|
+
+- (info) Bollinger BandWidth scale ×1
+- (info) TRIX: |TradingView-form − 100 × ours| max 2.49e+0
 
 ## B. Strategies — properties and execution semantics
 
@@ -96,6 +188,26 @@ Note: the inert defaults equal TradingView's, but a real `/api/pine/run` always 
 
 ### B1. The 13 Pine built-in strategies (`backend/src/pine/library.ts:82-133`, entry `name` line / `source` line+1)
 
+**Signal and trade verification (controlled dataset).** Each of the 13 library strategies is byte-identical to a script in `backend/tests/pineCorrectness/scripts`. `librarySeed.test.ts` asserts this. Each script's plots and full closed-trade list (entry/exit bar, price, qty, profit, commission, ids) are compared bar by bar with an independent Python implementation (`tests/pineCorrectness/reference.py`: Pine reference indicator definitions plus TradingView's documented broker emulator). The fixture is 600 real BTCUSDT 4h bars. Mapping, all **PASS** in R25 (`pineCorrectness.test.ts`):
+
+| Library strategy | Corpus script | Trades on the fixture |
+|---|---|---|
+| EMA Crossover Strategy | s01_ema_cross | 13 |
+| RSI Mean Reversion Strategy (SL/TP) | s03_rsi_sl_tp | 11 |
+| Bollinger Breakout Strategy | s05_bb_breakout_stop | 16 |
+| Supertrend Strategy | s06_supertrend | 8 |
+| EMA Cross Partial Take-Profit Strategy | s12_partial_tp | 28 |
+| MTF Trend Filter Strategy | s19_mtf_trend_filter | 10 |
+| MACD Crossover Strategy | s20_macd_cross | 17 |
+| Channel Breakout Strategy | s21_channel_breakout | 10 |
+| Keltner Channel Breakout Strategy | s22_keltner_breakout | 8 |
+| Slow Stochastic Strategy | s23_stochastic_slow | 7 |
+| Momentum Strategy | s24_momentum | 40 |
+| Consecutive Up/Down Strategy | s25_consecutive_up | 18 |
+| Parabolic SAR Strategy | s26_parabolic_sar | 24 |
+
+The same corpus also verifies the emulator features those strategies rely on: pyramiding (s09), limit-entry cancel (s10), process-orders-on-close (s11), `strategy.order` (s13), close-immediately with slippage (s14), OCA (s15), trail price (s16) and stop-limit entries (s18).
+
 Common to all 13 unless stated: `//@version=5`; long-only (no short entries); **market** orders unless stated; fill **next bar open** (no POC declared); pyramiding undeclared → 1; slippage undeclared → **2 ticks platform default (TV 0)**; source = `close` unless stated.
 
 | # (line) | Canonical name (strategy() title) | Default inputs | Entry | Exit | Init cap | Sizing | Commission |
@@ -119,6 +231,12 @@ Fill detail per order type (Pine emulator): market → next open (+slippage agai
 **vs TradingView defaults / its own built-ins**: these are platform-authored examples (header comment "written for this platform (no third-party code)"), so they are NOT TradingView's built-in strategy scripts of the same name — e.g. TV's "MACD Strategy", "Supertrend Strategy", "Bollinger Bands Strategy", "Channel Breakout Strategy", "Keltner Channels Strategy", "Momentum Strategy", "Consecutive Up/Down Strategy", "Parabolic SAR Strategy", "Stochastic Slow Strategy" are long/short stop-order reversal systems with TV-default properties (1,000,000, fixed 1 contract, 0 commission). Ours are long-only, %-of-equity, 0.1% commission, mostly market-on-next-open. **A side-by-side TV comparison must paste OUR source into TV**, not use TV's same-named built-in. Four library names differ from the script title (#2, #3, #5, #6) — terminology fix candidate.
 
 ### B2. The 5 native engine strategies (`backend/src/engine/strategies/*`, broker `backend/src/engine/broker.ts`)
+
+**Verification status: checked against definition (not numerically vs TradingView).**
+- Each native strategy is a port of a Pine source (`ma_riskreward_strategy.pine`, `MTF_Confluence_Lean.pine` and others).
+- `strategyGolden.test.ts` pins its exact trades on a synthetic fixture. That is a regression net and, as its header says, not evidence about the strategy.
+- `liveParity.test.ts` and `mtfLeanLiveEvaluator.test.ts` show that the backtest and the live evaluator agree.
+- No native run has been compared trade-for-trade with a TradingView run of the original script. Use §C with the caveats in the native-broker list below.
 
 Common: **long-only** spot (no short path); one position at a time (pyramiding 1); sizing `qty_cash` (strategy.cash) or `qty_pct_equity>0` (compounding %equity) (`nativeRun.ts:241-247`); initial capital / commission % / slippage ticks come from the backtest row, route defaults **1,000 / 0.1 % per fill (venue default) / 2 ticks** (`api/routes/backtests.ts:37-39`); commission type always percent.
 
@@ -249,6 +367,12 @@ The established name always wins. Use TradingView's study title where one exists
 7. **Not available:** "Trendlines – JD", the owner's script (see §A).
 8. **No live TradingView side-by-side was run in this lane.** The TradingView-read-out parity rows date from 2026-09-13, `tradingViewNumericParity.test.ts`.
 
+9. **Aroon window (definition to confirm).** Ours uses `length` bars (range 100/length…100). `lib/ta/core.aroon` says TradingView's script is `ta.highestbars(high, length)`; the classical StockCharts definition uses `length + 1`. One TradingView read-out at a known bar decides it. It is pinned in the batch-2 test.
+10. **TRIX scale (Differs).** Ours is Hutson's classic `100 × ROC₁(EMA³(close))`. TradingView's TRIX plots `10000 × change(EMA³(ln close))`, about 100 × ours, with log smoothing; the measured |TV-form − 100 × ours| is ≤ 2.5. Ours also adds a signal line (9). It was not changed in R25 because TRIX alerts and screens read the same function. If parity is wanted, it needs the owner's decision.
+11. **Bollinger BandWidth scale (probable difference).** Ours plots `(upper − lower) / basis`, a ratio. TradingView's current "Bollinger BandWidth" script is believed to multiply by 100. Confirm with one read-out before changing it.
+12. **Envelopes default percent (probable difference).** Ours defaults to 2 %. TradingView's "Envelope" built-in is believed to default to 10 %. Confirm before changing it.
+13. **Not numerically verified in R25:** Parabolic SAR, Fisher Transform and Ichimoku's displaced spans (conversion and base lines are verified). These are state- and offset-dependent conventions; no independent reference was run.
+
 ## Appendix — every built-in study in the chart catalogue
 
 Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `defaultParams` and `warmup(defaults)`.
@@ -266,61 +390,61 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `vwap` | VWAP | volume | overlay | source=hlc3, anchor=session, sessionStart=00:00, tz=UTC, bandMode=stdev, mult1=1, mult2=2, mult3=3 | 0 | full history | **Verified numerically** (R25, every bar vs textbook ref); TradingView read-out parity: VWAP session |
 | `supertrend` | Supertrend | trend | overlay | period=10, multiplier=3, atrMethod=rma | 200 | full history | **Verified numerically** (R25, every bar vs textbook ref) |
 | `stoch` | Stochastic | momentum | pane | kLength=14, kSmooth=1, dSmooth=3 | 54 | windowed | **Verified numerically** (R25, every bar vs textbook ref) |
-| `stochrsi` | Stochastic RSI | momentum | pane | rsiLength=14, stochLength=14, kSmooth=3, dSmooth=3, source=close | 560 | windowed | Implemented from the published definition; not independently verified numerically |
+| `stochrsi` | Stochastic RSI | momentum | pane | rsiLength=14, stochLength=14, kSmooth=3, dSmooth=3, source=close | 560 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `volume` | Volume | volume | pane | showMa=true, maLength=20 | 60 | windowed | Implemented from the published definition; not independently verified numerically |
-| `obv` | On-Balance Volume | volume | pane | showMa=false, maLength=20 | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `obv` | On-Balance Volume | volume | pane | showMa=false, maLength=20 | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `adx` | ADX / DMI | trend | pane | diLength=14, adxLength=14 | 560 | windowed | **Verified numerically** (R25, every bar vs textbook ref); TradingView read-out parity: ADX(14,14) |
 | `kama` | Kaufman's Adaptive Moving Average | moving-average | overlay | length=10, fast=2, slow=30, source=close | 50 | full history | Implemented from the published definition; not independently verified numerically |
 | `mcginley` | McGinley Dynamic | moving-average | overlay | length=14, source=close | 70 | full history | Implemented from the published definition; not independently verified numerically |
-| `ichimoku` | Ichimoku Cloud | trend | overlay | conversion=9, base=26, spanB=52, displacement=26 | 234 | windowed | Implemented from the published definition; not independently verified numerically |
-| `aroon` | Aroon | trend | pane | length=14 | 42 | windowed | Implemented from the published definition; not independently verified numerically |
+| `ichimoku` | Ichimoku Cloud | trend | overlay | conversion=9, base=26, spanB=52, displacement=26 | 234 | windowed | Conversion/Base verified numerically (R25 batch 2); displaced spans not |
+| `aroon` | Aroon | trend | pane | length=14 | 42 | windowed | **Differs / to confirm**: pinned to length-bar window (§E-9) |
 | `psar` | Parabolic SAR | trend | overlay | start=0.02, increment=0.02, maximum=0.2 | 0 | full history | Implemented from the published definition; not independently verified numerically |
-| `vortex` | Vortex Indicator | trend | pane | length=14 | 42 | windowed | Implemented from the published definition; not independently verified numerically |
-| `linregcurve` | Linear Regression Curve | trend | overlay | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
+| `vortex` | Vortex Indicator | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `linregcurve` | Linear Regression Curve | trend | overlay | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregchannel` | Linear Regression Channel | trend | overlay | length=100, mult=2, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `envelopes` | Envelopes | trend | overlay | length=20, percent=2, maType=SMA, source=close | 400 | windowed | Implemented from the published definition; not independently verified numerically |
+| `envelopes` | Envelopes | trend | overlay | length=20, percent=2, maType=SMA, source=close | 400 | windowed | Formula verified (R25 batch 2); default 2 % vs TradingView 10 % to confirm (§E-12) |
 | `alma` | Arnaud Legoux Moving Average | moving-average | overlay | length=9, offset=0.85, sigma=6, source=close | 18 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `alligator` | Williams Alligator | trend | overlay | jawLength=13, jawOffset=8, teethLength=8, teethOffset=5, lipsLength=5, lipsOffset=3 | 260 | windowed | Implemented from the published definition; not independently verified numerically |
+| `alligator` | Williams Alligator | trend | overlay | jawLength=13, jawOffset=8, teethLength=8, teethOffset=5, lipsLength=5, lipsOffset=3 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `chandelier` | Chandelier Exit | trend | overlay | length=22, mult=3 | 440 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `chande_kroll` | Chande Kroll Stop | trend | overlay | p=10, x=1, q=9 | 380 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `volatility_stop` | Volatility Stop | trend | overlay | length=20, factor=2, source=close | 400 | full history | Verified numerically (TA-01 independent Python ref) |
-| `cci` | Commodity Channel Index | momentum | pane | length=20, source=hlc3 | 60 | windowed | Implemented from the published definition; not independently verified numerically |
-| `willr` | Williams %R | momentum | pane | length=14 | 42 | windowed | Implemented from the published definition; not independently verified numerically |
-| `roc` | Rate of Change | momentum | pane | length=9, source=close | 27 | windowed | Implemented from the published definition; not independently verified numerically |
-| `momentum` | Momentum | momentum | pane | length=10, source=close | 30 | windowed | Implemented from the published definition; not independently verified numerically |
-| `trix` | TRIX | momentum | pane | length=18, signal=9, source=close | 720 | windowed | Implemented from the published definition; not independently verified numerically |
-| `ppo` | Percentage Price Oscillator | momentum | pane | fast=12, slow=26, signal=9, source=close | 700 | windowed | Implemented from the published definition; not independently verified numerically |
-| `tsi` | True Strength Index | momentum | pane | long=25, short=13, signal=13, source=close | 760 | windowed | Implemented from the published definition; not independently verified numerically |
-| `uo` | Ultimate Oscillator | momentum | pane | len1=7, len2=14, len3=28 | 84 | windowed | Implemented from the published definition; not independently verified numerically |
-| `ao` | Awesome Oscillator | momentum | pane | fast=5, slow=34 | 102 | windowed | Implemented from the published definition; not independently verified numerically |
+| `cci` | Commodity Channel Index | momentum | pane | length=20, source=hlc3 | 60 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `willr` | Williams %R | momentum | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `roc` | Rate of Change | momentum | pane | length=9, source=close | 27 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `momentum` | Momentum | momentum | pane | length=10, source=close | 30 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `trix` | TRIX | momentum | pane | length=18, signal=9, source=close | 720 | windowed | **Differs**: classic % scale, TradingView plots ×100 of log form (§E-10) |
+| `ppo` | Percentage Price Oscillator | momentum | pane | fast=12, slow=26, signal=9, source=close | 700 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `tsi` | True Strength Index | momentum | pane | long=25, short=13, signal=13, source=close | 760 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `uo` | Ultimate Oscillator | momentum | pane | len1=7, len2=14, len3=28 | 84 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `ao` | Awesome Oscillator | momentum | pane | fast=5, slow=34 | 102 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `fisher` | Fisher Transform | momentum | pane | length=9 | 45 | full history | Implemented from the published definition; not independently verified numerically |
-| `cmo` | Chande Momentum Oscillator | momentum | pane | length=9, source=close | 27 | windowed | Implemented from the published definition; not independently verified numerically |
-| `dpo` | Detrended Price Oscillator | momentum | pane | length=21, source=close, centered=false | 63 | windowed | Implemented from the published definition; not independently verified numerically |
-| `coppock` | Coppock Curve | momentum | pane | longRoc=14, shortRoc=11, wmaLength=10, source=close | 72 | windowed | Implemented from the published definition; not independently verified numerically |
-| `efi` | Elder Force Index | volume | pane | length=13 | 260 | windowed | Implemented from the published definition; not independently verified numerically |
+| `cmo` | Chande Momentum Oscillator | momentum | pane | length=9, source=close | 27 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `dpo` | Detrended Price Oscillator | momentum | pane | length=21, source=close, centered=false | 63 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `coppock` | Coppock Curve | momentum | pane | longRoc=14, shortRoc=11, wmaLength=10, source=close | 72 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `efi` | Elder Force Index | volume | pane | length=13 | 260 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `smi` | Stochastic Momentum Index | momentum | pane | kLength=10, dLength=3, emaLength=3 | 320 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `connors_rsi` | Connors RSI | momentum | pane | rsiLength=3, streakLength=2, rankLength=100, source=close | 421 | windowed | Implemented from the published definition; not independently verified numerically |
-| `kst` | Know Sure Thing | momentum | pane | roc1=10, roc2=15, roc3=20, roc4=30, sma1=10, sma2=10, sma3=10, sma4=15, signal=9, source=close | 108 | windowed | Implemented from the published definition; not independently verified numerically |
+| `connors_rsi` | Connors RSI | momentum | pane | rsiLength=3, streakLength=2, rankLength=100, source=close | 421 | windowed | Verified numerically (TA-01 independent Python ref) |
+| `kst` | Know Sure Thing | momentum | pane | roc1=10, roc2=15, roc3=20, roc4=30, sma1=10, sma2=10, sma3=10, sma4=15, signal=9, source=close | 108 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `rvgi` | Relative Vigor Index | momentum | pane | length=10 | 32 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bop` | Balance of Power | momentum | pane |  | 1 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bull_bear_power` | Bull Bear Power | momentum | pane | length=13 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `bbpercent` | Bollinger %B | volatility | pane | length=20, mult=2, source=close | 80 | windowed | Implemented from the published definition; not independently verified numerically |
-| `bbwidth` | Bollinger Band Width | volatility | pane | length=20, mult=2, source=close | 80 | windowed | Implemented from the published definition; not independently verified numerically |
-| `keltner` | Keltner Channels | volatility | overlay | length=20, mult=2, atrLength=10 | 400 | windowed | Implemented from the published definition; not independently verified numerically |
-| `donchian` | Donchian Channels | volatility | overlay | length=20 | 40 | windowed | Implemented from the published definition; not independently verified numerically |
-| `chop` | Choppiness Index | volatility | pane | length=14 | 42 | windowed | Implemented from the published definition; not independently verified numerically |
+| `bbpercent` | Bollinger %B | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `bbwidth` | Bollinger Band Width | volatility | pane | length=20, mult=2, source=close | 80 | windowed | Verified vs ratio definition (R25 batch 2); TradingView ×100 scale to confirm (§E-11) |
+| `keltner` | Keltner Channels | volatility | overlay | length=20, mult=2, atrLength=10 | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `donchian` | Donchian Channels | volatility | overlay | length=20 | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `chop` | Choppiness Index | volatility | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `ulcer` | Ulcer Index | volatility | pane | length=14, source=close | 42 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `mass_index` | Mass Index | volatility | pane | length=10, emaLength=9 | 370 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `mfi` | Money Flow Index | volume | pane | length=14 | 42 | windowed | Implemented from the published definition; not independently verified numerically |
-| `cmf` | Chaikin Money Flow | volume | pane | length=20 | 40 | windowed | Implemented from the published definition; not independently verified numerically |
-| `ad` | Accumulation/Distribution | volume | pane |  | 0 | full history | Implemented from the published definition; not independently verified numerically |
-| `volosc` | Volume Oscillator | volume | pane | fast=5, slow=10 | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `pvt` | Price Volume Trend | volume | pane |  | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `mfi` | Money Flow Index | volume | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `cmf` | Chaikin Money Flow | volume | pane | length=20 | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `ad` | Accumulation/Distribution | volume | pane |  | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `volosc` | Volume Oscillator | volume | pane | fast=5, slow=10 | 200 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `pvt` | Price Volume Trend | volume | pane |  | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `vfi` | Volume Flow Indicator | volume | pane | length=130, coef=0.2, volumeCoef=2.5, signalLength=5, smoothVFI=false | 490 | windowed | **Verified numerically** (R25, every bar vs textbook ref) |
 | `chaikin_osc` | Chaikin Oscillator | volume | pane | fast=3, slow=10 | 200 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `eom` | Ease of Movement | volume | pane | length=14, divisor=10000 | 30 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `stdev` | Standard Deviation | statistics | pane | length=20, output=stdev, source=close | 40 | windowed | Implemented from the published definition; not independently verified numerically |
-| `zscore` | Z-Score | statistics | pane | length=20, source=close | 40 | windowed | Implemented from the published definition; not independently verified numerically |
+| `stdev` | Standard Deviation | statistics | pane | length=20, output=stdev, source=close | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `zscore` | Z-Score | statistics | pane | length=20, source=close | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `percentile` | Percentile Rank | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
 | `linregslope` | Linear Regression Slope | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
 | `rsquared` | R-Squared | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
