@@ -16,7 +16,7 @@ readable; where they were not, that is said, and the item is an owner decision b
 | DefiLlama API | chain TVL, chain fees (chain chosen by its `gecko_id`) | keyless | free, open API; attribution shown | Owner to confirm (no restrictive term found) |
 | OKX, Gate, Kraken Futures, Hyperliquid, Deribit public market data | per-venue OI, volume, funding history, Gate liquidations | keyless public endpoints; ≤ 1 h caches | each venue's API terms were not reviewed clause by clause in R25 | **Owner decision** before redistributing venue data |
 | SEC EDGAR (data.sec.gov) | company facts (10 FY + 12 quarters), filings feed | keyless; fair-access policy asks for a contact User-Agent | U.S. public-domain filings | Permitted; **D-3** (contact) unlocks all tickers, not only 29 |
-| GDELT DOC 2.0 API | crypto news index (headline + link) | keyless; 1 request / 5 s (server spaces ≥ 6 s; one query per asset, 3 h cache on disk; long 429 stretches → honest empty state with next try) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
+| GDELT DOC 2.0 API | news index (headline + link): crypto BTC/ETH/SOL and curated stocks AAPL/MSFT/NVDA/TSLA/AMZN/META (R25 OR-B: OR'd aliases, 30-day window, newest first) | keyless; 1 request / 5 s (server spaces ≥ 6 s; one query per subject, raw answer 3 h on disk; long 429 stretches → honest empty state with next try) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
 | Wikimedia pageviews REST | public attention (Social) | keyless, identifying User-Agent | pageview data CC0 | Permitted |
 
 Switches: `COINMETRICS_COMMUNITY=off` removes Coin Metrics; BGeometrics is off unless `BGEOMETRICS=on`. Missing panels say why.
@@ -41,7 +41,7 @@ created and no key requested (agents may not sign up). Results marked with an HT
 | OI, funding, liquidations | 5 venues funding, OKX+Gate OI, Gate liquidations | Binance/Bybit/KuCoin refuse this location (451/403/400302) — not bypassed; Coinglass/Coinalyze (keys) | Coinalyze free **key** or Coinglass paid for market-wide liquidations (owner) |
 | Ownership (balance bands, active supply, concentration) | addresses with balance, exchange holdings/flows (BTC/ETH) | CM paid; BGeometrics band endpoints (definitions undocumented; budget); Glassnode (paid) | Paid provider (owner) |
 | Social (rank, posts, dominance, sentiment) | public attention (Wikipedia views) | LunarCrush (paid), Santiment (free tier needs **key**, limited history), X/Reddit APIs (paid commercial), CoinGecko community data (null) | Santiment free key (owner) for social volume/sentiment |
-| News | GDELT index (crypto), SEC filings (stocks) | Publisher RSS (per-publisher terms), CryptoPanic (key), Messari news (key) | CryptoPanic or Messari key (owner) for curated crypto news |
+| News | GDELT index (crypto + curated stocks), SEC filings (stocks) | Publisher RSS — adapter built, all OFF (see §4), CryptoPanic (key), Messari news (key) | Owner: permission/licence for publisher RSS (§4) or a CryptoPanic/Messari key |
 | Equity financials | SEC facts: 10 FY, 12 quarters (derived Q4 marked), balance sheet, ROE, D/E, dividends | SEC frames API (cross-company; not needed per company) | D-3 SEC contact for all U.S. tickers; ETF holdings need N-PORT parsing or a provider |
 | Equity ownership | none built — News lists the company's own Form 4 filings | SEC Form 4 (insider transactions) and 13F-HR (institutional, quarterly, 45-day lag): public, same EDGAR source; needs parsing per filer | Build a holdings table from SEC (engineering); consolidated ownership % needs a licensed provider (owner) |
 
@@ -60,3 +60,30 @@ created and no key requested (agents may not sign up). Results marked with an HT
 4. **SEC contact** (D-3) and **CoinGecko terms** (D-4) — unchanged from earlier rounds.
 5. **Venue market-data terms** — confirm before redistributing venue data beyond the owner's own use.
 6. **Valuation models** — whether to show stock-to-flow / power-law curves as clearly labelled models.
+
+## 4. News (R25 OR-B, 2026-12-21)
+
+One normalized service (`backend/src/analysis/newsService.ts`): provider adapters → relevance → dedupe → newest-first pages.
+- **Relevance**: `headline` (an unambiguous alias in the title — Bitcoin/BTC, Solana/$SOL, AAPL/Apple Inc./Tim Cook; an
+  ambiguous alias — SOL, Apple, Tesla, Amazon, Meta, Ether — only with a context word in the same title), `tagged` (the
+  publisher's own asset tag feed), `mentions` (GDELT matched the asset in the text AND the outlet is a crypto specialist;
+  equities: headline only). Everything else is dropped. Dedupe: URL key (no www/utm/fragment/amp) then title fingerprint.
+- **Times**: `publishedAt` only when the publisher states it (RSS pubDate); GDELT's `seendate` is "first seen by GDELT".
+- **Untrusted input**: tags/entities/CDATA stripped, titles ≤ 300 chars, http(s) links without credentials, feeds ≤ 2 MB,
+  fixed feed URLs on allow-listed hosts, a cross-host redirect is refused, descriptions/bodies never read, rendered as text.
+- **Diagnosis (live, 2026-12-21 07:24 ET)**: old query `bitcoin sourcelang:english`, 7 d, maxrecords 250 → GDELT answered
+  **23** rows (thin index, not a cap); the headline rule kept **4** (newest 2026-12-17). GDELT then refused this host (429)
+  for every retry ≥ 8–25 s apart over 10+ minutes — the binding constraint is GDELT's coverage and rate limit, not filtering.
+
+Publisher feeds (`NEWS_RSS_FEEDS=coindesk,cointelegraph,decrypt`, default empty = none enabled). Terms read 2026-12-21:
+
+| Feed | URL(s) | Terms (current) | State |
+|---|---|---|---|
+| CoinDesk | coindesk.com/arc/outboundfeeds/rss/ (15 items) | Terms eff. 2026-10-30: "may not use, copy, reproduce, republish … the Content"; personal non-commercial use; no RSS clause | OFF — owner decision |
+| Cointelegraph | cointelegraph.com/rss/tag/{bitcoin,ethereum,solana} (30 each) | Undated ToS: personal non-commercial use; quoting with attribution; "redistribution … creation of independent content pipelines" restricted | OFF — owner decision |
+| Decrypt | decrypt.co/feed (37 items) | ToS 2020-10-12: RSS is part of the Services, "used only in a noncommercial manner"; no caching/archiving | OFF — owner decision |
+
+Not evaluated as usable: Google News / Yahoo Finance / Nasdaq RSS (personal-use terms), scraping of any site, paywalled
+sources. Measured projection if the three feeds were permitted (same morning, 7-day window): BTC 4 → 42 unique relevant
+headlines, newest 06:15 → 10:08 UTC today, 4 → 7 publishers; SOL tag feed newest 2026-12-17. Decision needed: written
+permission or a licence from a publisher, or a CryptoPanic/Messari key (§3 item 2).
