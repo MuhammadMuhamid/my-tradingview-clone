@@ -623,9 +623,10 @@ export default function TvWorkspace() {
     const t = inspectedTrade;
     if (!t) return [];
     const ink = chartInkMuted();
-    const out: ChartMarker[] = [{ id: "tester-trade-in", time: Math.floor(t.entryTime / 1000), position: "belowBar", shape: "square", color: ink, text: `#${t.tradeNo} in` }];
+    // R25 re-review: each label on the side AWAY from its trade arrow (entry ▲ is below the bar, exit ▼ above).
+    const out: ChartMarker[] = [{ id: "tester-trade-in", time: Math.floor(t.entryTime / 1000), position: "aboveBar", shape: "square", color: ink, text: `#${t.tradeNo} in` }];
     if (t.exitTime !== null) {
-      out.push({ id: "tester-trade-out", time: Math.floor(t.exitTime / 1000), position: "aboveBar", shape: "square",
+      out.push({ id: "tester-trade-out", time: Math.floor(t.exitTime / 1000), position: "belowBar", shape: "square",
         color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(), text: `#${t.tradeNo} out` });
     }
     return out;

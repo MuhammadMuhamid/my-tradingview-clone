@@ -1041,8 +1041,9 @@ export function headlineSummary(
     profitFactor: f.count > 0 && f.profitFactor !== null && Number.isFinite(f.profitFactor) ? f.profitFactor : null,
     profitFactorWhyNot: f.count === 0 ? "no closed trades" : f.profitFactor === null || !Number.isFinite(f.profitFactor)
       ? (f.wins > 0 ? "no losing trades" : "no gross profit or loss") : null,
-    avgTrade: stats?.expectancy ?? null,
-    avgTradePct: stats && stats.entries > 0
+    // R25 re-review: the average is in the headline's own unit — per entry, or per exit leg on a run that recorded only legs (a Pine run).
+    avgTrade: f.basis === "legs" ? (f.count > 0 ? m.netProfit / f.count : null) : stats?.expectancy ?? null,
+    avgTradePct: f.basis === "legs" ? (f.count > 0 && Number.isFinite(m.avgTradePct) ? m.avgTradePct : null) : stats && stats.entries > 0
       ? (() => { const xs = entriesOf(trades, commissionPct).map((e) => e.returnPct).filter(finite); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; })()
       : null,
     openPnl: open !== null && open !== 0 ? open : null,

@@ -1822,10 +1822,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 onClose={props.onClose}
               />
               {props.strategyLabel && !replayActive && (
-                <span className="pointer-events-none hidden max-w-[220px] shrink-0 items-center gap-1 truncate rounded border border-border px-1.5 text-[11px] text-ink-muted sm:inline-flex"
-                  data-tester-legend="" title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}`}>
-                  <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
-                  Tester: {props.strategyLabel}{indicators.trades && indicators.trades.length > 0 ? " · study marks hidden" : ""}
+                /* R25 re-review: sized to its content within the row (not a fixed 220 px), the hidden-study note its own chip. */
+                <span className="pointer-events-none hidden min-w-0 max-w-[40%] shrink items-center gap-1 sm:inline-flex" data-tester-legend=""
+                  title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}${indicators.trades && indicators.trades.length > 0
+                    ? ". A strategy study on this chart has its own trade marks; they are hidden while the tester's run is drawn." : ""}`}>
+                  <span className="inline-flex min-w-0 items-center gap-1 rounded border border-border px-1.5 text-[11px] text-ink-muted">
+                    <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
+                    <span className="truncate">Tester: {props.strategyLabel}</span>
+                  </span>
+                  {indicators.trades && indicators.trades.length > 0 && (
+                    <span className="shrink-0 rounded border border-border px-1 text-[10px] text-ink-faint" data-study-marks-hidden="">study marks hidden</span>
+                  )}
                 </span>
               )}
             </>}

@@ -610,6 +610,8 @@ export function StrategyTester({
   const cancelled = run?.status === "error" && (run as Backtest & { endReason?: string | null }).endReason === "cancelled";
   const [statusTone, statusText] = running
     ? ["run", run?.status === "queued" ? "Queued" : "Running"]
+    // R25 re-review: a failed start over a shown report — the report is the PREVIOUS run, said so.
+    : err && run?.status === "done" ? ["muted", "Previous run · completed"]
     : err ? ["bad", "Not started"]
       : cancelled ? ["muted", "Cancelled"]
         : run?.status === "error" ? ["bad", "Failed"]
@@ -817,7 +819,11 @@ export function StrategyTester({
       {(runRefusal !== null || (err && hasReport)) && (
         <div className="flex shrink-0 flex-wrap gap-x-3 border-b border-border px-3 py-1 text-xs">
           {runRefusal !== null && <span role="status" className="text-warn">{runRefusal}</span>}
-          {err && hasReport && <span role="alert" className="text-down" title={err.detail || undefined}>{err.headline}</span>}
+          {err && hasReport && (
+            <span role="alert" className="text-down" title={err.detail || undefined} data-start-failed="">
+              The new run was not started: {err.headline} <span className="text-ink-muted">Shown below: the previous completed run.</span>
+            </span>
+          )}
         </div>
       )}
 
