@@ -96,7 +96,8 @@ test("no saved choice: Overview over the starter list; a chosen view is saved an
   await settle(8);
 
   assert.equal(view("Overview").getAttribute("aria-pressed"), "true");
-  assert.deepEqual(headers(), ["Symbol", "Market", "Price", "24h %", "24h value", "Shariah", "Bias"]);
+  // R25 (pages review F2): a single-venue list has no Market column — the venue is stated once, in the page header's chip.
+  assert.deepEqual(headers(), ["Symbol", "Price", "24h %", "24h value", "Shariah", "Bias"]);
   assert.equal(screen.queryByRole("button", { name: "More columns" }) === null, true, "More columns belongs to the checklist grid");
   assert.deepEqual(rowNames(), ["BTC/USD"]);
   assert.match(document.body.textContent ?? "", /Shared list · view only/);
@@ -104,7 +105,7 @@ test("no saved choice: Overview over the starter list; a chosen view is saved an
   fireEvent.click(view("Performance"));
   await settle(4);
   assert.deepEqual(stored.puts, [{ columnSet: "performance" }]);
-  assert.deepEqual(headers(), ["Symbol", "Market", "Price", "24h %", "7d %", "30d %", "24h value", "Shariah"]);
+  assert.deepEqual(headers(), ["Symbol", "Price", "24h %", "7d %", "30d %", "24h value", "Shariah"]);
 
   fireEvent.click(view("Strategy checklist"));
   await settle(4);

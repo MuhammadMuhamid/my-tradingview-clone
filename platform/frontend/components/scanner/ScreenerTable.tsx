@@ -9,7 +9,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 
 import {
   COLUMNS, GROUPS, GROUP_INDICATOR, columnsFor, isNumericKind, rowMarketLabel, rowName, rowTicker, type GroupName,
@@ -65,6 +65,9 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
+/** R25 mobile: the purpose views' phone columns. */
+const PHONE_COLUMNS: ReadonlySet<string> = new Set(["symbol", "price", "change_24h", "shariah"]);
+
 export function ScreenerTable({
   snapshot,
   filters,
@@ -84,10 +87,17 @@ export function ScreenerTable({
   const [sorting, setSorting] = useState<SortingState>([{ id: "mtf_bull_pct", desc: true }]);
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  /*
+   * R25 (pages review F2): when every row is on one venue the Market column says the same thing
+   * thirty times — the venue is the page's market chip instead, and the column is dropped.
+   */
+  const singleVenue = useMemo(() => new Set(snapshot.rows.map((r) => rowMarketLabel(r))).size <= 1, [snapshot.rows]);
   const specs = useMemo(
-    () => columnsFor(columnSet, hiddenGroups, showExtras),
-    [columnSet, hiddenGroups, showExtras],
+    () => columnsFor(columnSet, hiddenGroups, showExtras).filter((s) => !(singleVenue && s.id === "market")),
+    [columnSet, hiddenGroups, showExtras, singleVenue],
   );
+  /** R25 mobile: in the purpose views a phone keeps the columns that answer "what, how much, may I": the rest drop. */
+  const phoneLow = useCallback((id: string) => !grid && !PHONE_COLUMNS.has(id), [grid]);
 
   /** Which timeframe each single-timeframe indicator's values came from. */
   const tfByIndicator = useMemo(() => {
@@ -130,10 +140,11 @@ export function ScreenerTable({
             spec={spec}
             row={row.original}
             series={seriesFor(row.original, spec)}
+            phoneLow={phoneLow(spec.id)}
           />
         ),
       })),
-    [specs, seriesFor],
+    [specs, seriesFor, phoneLow],
   );
 
   /*
@@ -267,7 +278,7 @@ export function ScreenerTable({
                      symbol column is sticky — Market, Price and 24h % used to stick at the left edge too. */
                   className={`select-none font-medium text-ink-muted ${isNumericKind(spec.kind) ? "text-right" : "text-left"} ${
                     spec.id === "symbol" ? "sticky-col" : ""
-                  }`}
+                  }${phoneLow(spec.id) ? " max-sm:hidden" : ""}`}
                 >
                   <button onClick={header.column.getToggleSortingHandler()}
                     className={`cursor-pointer hover:text-ink ${sorted ? "text-ink" : ""}`}
