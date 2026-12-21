@@ -10,6 +10,7 @@ import {
 } from "@/lib/barCountdown";
 import { PointFigurePrimitive } from "@/lib/pointFigurePrimitive";
 import { VolumeCandlePrimitive } from "@/lib/volumeCandlePrimitive";
+import { PriceTicksPrimitive } from "@/lib/priceAxisTicks";
 import {
   VOLUME_INSTANCE_ID, formatVolume, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
 } from "@/lib/volumeIndicator";
@@ -39,7 +40,7 @@ import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "
 import {
   baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
-  PRICE_AXIS_WIDTH, priceAxisWidthFor,
+  PRICE_AXIS_WIDTH, priceAxisWidthFor, chartInkMuted, CHART_FONT,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -1494,6 +1495,12 @@ export function CandleChart({
   /** Controlled if a caller supplied one; this chart's own otherwise. */
   const scale = priceScale ?? ownPriceScale;
   /*
+   * R25 C3: in the Regular and Logarithmic modes the main price axis's labels
+   * and the horizontal grid come from `PriceTicksPrimitive` (1-2-5 ticks,
+   * round values emphasised); the percentage modes keep the library's.
+   */
+  const customTicks = scale.mode === "normal" || scale.mode === "logarithmic";
+  /*
    * The fallback is the model's own default rather than an object literal
    * repeated here. The literal it replaces had already drifted once and would
    * have drifted again the moment a field was added.
@@ -1988,7 +1995,8 @@ export function CandleChart({
           style: chartGridLineStyle(settings.gridVertStyle),
         },
         horzLines: {
-          visible: settings.gridHorizontal,
+          // R25 C3: drawn by `PriceTicksPrimitive` at its own ticks while it owns the labels.
+          visible: settings.gridHorizontal && !customTicks,
           color: canvas.gridHorz,
           style: chartGridLineStyle(settings.gridHorzStyle),
         },
@@ -2132,7 +2140,7 @@ export function CandleChart({
       },
     });
   }, [
-    settings.gridVertical, settings.gridHorizontal, settings.showCrosshair,
+    settings.gridVertical, settings.gridHorizontal, settings.showCrosshair, customTicks,
     settings.scaleFontSize, settings.scalePlacement, settings.rightOffsetBars,
     settings.timeFormat24h, canvas.gridVert, settings.gridVertStyle,
     canvas.gridHorz, settings.gridHorzStyle,
@@ -5050,6 +5058,46 @@ export function CandleChart({
     });
   }, [chartReady, chartType, upColor, downColor, wickUpColor, wickDownColor, candleBody, candleWicks]);
 
+  /* R25 C3: the main axis's own tick labels + horizontal grid (`lib/priceAxisTicks`). */
+  const ticksRef = useRef<PriceTicksPrimitive | null>(null);
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series) return;
+    const primitive = new PriceTicksPrimitive();
+    ticksRef.current = primitive;
+    try { series.attachPrimitive(primitive); }
+    catch { ticksRef.current = null; return; }
+    return () => {
+      ticksRef.current = null;
+      try { series.detachPrimitive(primitive); }
+      catch { /* the series went away first; the primitive went with it */ }
+    };
+  }, [chartReady, chartType]);
+  useEffect(() => {
+    const chart = chartRef.current;
+    const primitive = ticksRef.current;
+    if (!chart) return;
+    const text = settings.scaleTextColor || chartInkMuted();
+    try {
+      // The library's own labels stand down (transparent) while the primitive draws them.
+      chart.priceScale("right").applyOptions({ textColor: customTicks ? "rgba(0,0,0,0)" : text });
+      chart.priceScale("left").applyOptions({ textColor: customTicks ? "rgba(0,0,0,0)" : text });
+    } catch { /* the chart went away between render and effect */ }
+    if (!primitive) return;
+    primitive.setStyle(customTicks ? {
+      text, fontSize: settings.scaleFontSize, fontFamily: CHART_FONT,
+      grid: { visible: settings.gridHorizontal, color: canvas.gridHorz, style: settings.gridHorzStyle },
+      format: (price: number) => fmtPriceAt(price, axisDigitsRef.current),
+      mode: scale.mode === "logarithmic" ? "log" : "linear",
+      lastPrice: () => {
+        const last = candlesRef.current[candlesRef.current.length - 1];
+        return settings.lastValueLabel && last ? last.close : null;
+      },
+    } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick re-reads the scale text token
+  }, [chartReady, chartType, customTicks, scale.mode, settings.scaleTextColor, settings.scaleFontSize,
+    settings.gridHorizontal, settings.gridHorzStyle, settings.lastValueLabel, canvas.gridHorz, themeTick]);
+
   const pnfRef = useRef<PointFigurePrimitive | null>(null);
   useEffect(() => {
     const series = seriesRef.current;
@@ -5403,7 +5451,7 @@ export function CandleChart({
         reference does wrap its values under the title in a genuinely narrow
         pane, as a group; the row below does the same.
       */}
-      <div ref={legendColumnRef} data-legend-column="" className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
+      <div ref={legendColumnRef} data-legend-column="" className="pointer-events-none absolute left-2 top-1 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
       {/*
         The pane's identity and its own controls, when a pane supplied them.
 
@@ -5622,7 +5670,7 @@ export function CandleChart({
         /* R25 (3B): a second row with its own air — 6px under the identity
            line — at a fixed height, so a quote arriving, going stale or
            missing never moves the legends below. */
-        <div data-quote-row="" className="mt-1 flex h-[30px] max-w-full items-center max-sm:h-10">
+        <div data-quote-row="" className="mt-0.5 flex h-[30px] max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
