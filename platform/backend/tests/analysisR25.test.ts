@@ -218,6 +218,8 @@ test("derivatives history: venues stacked, their total only on common days, part
   const liq = h.panels.find((p) => p.key === "liquidations")!;
   assert.equal(liq.series.find((s) => s.key === "liq_long")!.values.length, 3, "the day in progress is left out");
   assert.deepEqual(liq.series.find((s) => s.key === "liq_short")!.values, [-4, -4, -4]);
+  assert.deepEqual(liq.series.filter((s) => s.role === "metric").map((s) => s.label), ["Long (Gate)", "Short (Gate)"], "the one venue is named in the legend");
+  assert.ok(h.unavailable.some((u) => u.key === "oi_history_venues" && /Hyperliquid.*Deribit/.test(u.title)), "venues without OI history are named");
   const ratio = h.panels.find((p) => p.key === "oi_volume")!.series[0]!;
   assert.deepEqual(ratio.values, [0.5, 1], "OI ÷ volume on complete days only");
   assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000, deribit: null });
