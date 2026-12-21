@@ -1259,8 +1259,14 @@ select:not([multiple]):not([size]) {
 /* R25: a dialog's search field is cleared with Escape / the dialog's own controls, not WebKit's stray glyph. */
 [data-dialog-search]::-webkit-search-cancel-button,
 [data-dialog-search]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
-/* R25 (addendum 4 §1): a dialog's text roles — see `--ts-overlay-ink`. */
-.ts-dialog {
+/*
+ * R25 (addendum 4 §1): a dialog's — and a menu's — text roles, see
+ * `--ts-overlay-ink`. The reference's instrument menu (s110314) measures the
+ * same: rows and glyphs 184, section headers 140, the chosen row inverted.
+ */
+.ts-dialog,
+:is(.tv-workstation, .ts-app) :is(.tvc-menu, .tvc-popover),
+:is(.tvc-menu, .tvc-popover):is(.tv-workstation, .ts-app) {
   --ts-ink: var(--ts-overlay-ink);
   --ts-ink-rgb: var(--ts-overlay-ink-rgb);
 }
