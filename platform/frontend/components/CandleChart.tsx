@@ -2672,6 +2672,29 @@ export function CandleChart({
     syncPaneRangesRef.current(id, range);
   }, []);
 
+  /*
+   * R25 (final-1 #4): a crosshair placed FROM ANOTHER PANE (a study pane, a
+   * synced chart) shows only its vertical line here — the price it would
+   * anchor at (the bar's close) is a price nobody pointed at. The horizontal
+   * line and its label come back the moment the pointer is on this pane.
+   */
+  const syncedHorzHiddenRef = useRef(false);
+  const showSyncedHorz = useCallback((show: boolean): void => {
+    const chart = chartRef.current;
+    if (!chart || syncedHorzHiddenRef.current === !show) return;
+    syncedHorzHiddenRef.current = !show;
+    try { chart.applyOptions({ crosshair: { horzLine: { visible: show, labelVisible: show } } }); }
+    catch { /* the chart went away */ }
+  }, []);
+  useEffect(() => {
+    const host = containerRef.current;
+    if (!host) return;
+    const own = (): void => showSyncedHorz(true);
+    host.addEventListener("pointermove", own);
+    host.addEventListener("pointerenter", own);
+    return () => { host.removeEventListener("pointermove", own); host.removeEventListener("pointerenter", own); };
+  }, [chartReady, showSyncedHorz]);
+
   const indicatorPaneHover = useCallback((time: number | null) => {
     setIndicatorHoverTime((current) => current === time ? current : time);
     const chart = chartRef.current;
@@ -2688,8 +2711,9 @@ export function CandleChart({
       return;
     }
     const bar = list[index]!;
+    showSyncedHorz(false);
     chart.setCrosshairPosition(bar.close, (bar.openTime / 1000) as UTCTimestamp, series);
-  }, []);
+  }, [showSyncedHorz]);
 
   /**
    * The readout for one bar, taken from whichever series is actually drawn.
@@ -4516,6 +4540,8 @@ export function CandleChart({
    */
   /** The mirrored time on screen now, or null; see `crosshairSource`. */
   const mirroredRef = useRef<number | null>(null);
+  const showSyncedHorzRef = useRef<(show: boolean) => void>(() => {});
+  showSyncedHorzRef.current = showSyncedHorz;
   const chartTypeForMirror = useRef(chartType);
   chartTypeForMirror.current = chartType;
   const applyMirror = useCallback((crosshairTime: number | null): void => {
@@ -4550,6 +4576,7 @@ export function CandleChart({
         display, crosshairTime, (bar) => Math.floor(canonicalOpenTime(bar) / 1000));
       if (brickIndex < 0) { chart.clearCrosshairPosition(); return; }
       const brick = display[brickIndex]!;
+      showSyncedHorzRef.current(false);
       chart.setCrosshairPosition(
         brick.close, Math.floor(brick.openTime / 1000) as UTCTimestamp, series);
       return;
@@ -4566,6 +4593,7 @@ export function CandleChart({
     // so the readout describes the body on screen rather than one that is not.
     const drawn = chartTransform(chartType) === "heikinAshi"
       ? displayRef.current[found] : undefined;
+    showSyncedHorzRef.current(false);
     chart.setCrosshairPosition(
       drawn ? drawn.close : bar.close,
       Math.floor(bar.openTime / 1000) as UTCTimestamp,
@@ -5910,7 +5938,9 @@ export function CandleChart({
             className="flex flex-col items-center gap-px pb-1"
           >
             {!scaleShowsPrices(scale) && (
-              <span className="rounded bg-surface-2 px-1 text-[13px] font-semibold leading-[18px] text-ink">
+              /* R25 (final-1 #5): beside the axis foot, on the plot's edge — on the axis it sat on the lowest label. */
+              <span className={`absolute bottom-1 rounded bg-surface-2 px-1 text-[13px] font-semibold leading-[18px] text-ink ${
+                axisSide === "left" ? "left-full ml-1" : "right-full mr-1"}`}>
                 {priceScaleModeLabel(scale.mode)}
               </span>
             )}
@@ -6053,7 +6083,8 @@ export function CandleChart({
               <IndicatorPane
                 key={pane.id}
                 id={pane.id}
-                axisMinWidth={axisMinWidth}
+                /* R25 (final-1 #3): the main axis's MEASURED width (the library may round the estimate up), so the plots align to the pixel. */
+                axisMinWidth={Math.max(axisMinWidth, axisFoot.width)}
                 onOverlayFailures={reportOverlayFailures}
                 title={pane.title}
                 params={pane.params}

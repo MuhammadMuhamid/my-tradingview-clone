@@ -56,7 +56,7 @@ import {
 import { plotKey, type AppliedIndicator, type PineParams, type PlotLook } from "@/lib/indicators";
 import type { PineInputDef } from "@/lib/api";
 import {
-  resolutionsForRanges, visibilityRanges, type VisibilityRanges,
+  resolutionsForRanges, visibilityRanges, VISIBILITY_UNITS, type VisibilityRanges,
 } from "@/components/tv/DrawingSettingsModal";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
@@ -78,13 +78,7 @@ const PLOT_STYLES: { value: PlotDef["style"]; label: string }[] = [
   { value: "circles", label: "Circles" },
 ];
 
-/** The same per-unit rows the drawing dialog's Visibility tab draws. */
-const VISIBILITY_UNITS: { unit: "s" | "m" | "h" | "d"; label: string; max: number }[] = [
-  { unit: "s", label: "Seconds", max: 59 },
-  { unit: "m", label: "Minutes", max: 1439 },
-  { unit: "h", label: "Hours", max: 23 },
-  { unit: "d", label: "Days", max: 1 },
-];
+/* R25 (final-1 #2): the drawing dialog's Visibility rows themselves (incl. Weeks and Months), not a copy. */
 
 export interface NativeStudySettingsProps {
   /** The instance being edited, or null when the dialog is closed. */
