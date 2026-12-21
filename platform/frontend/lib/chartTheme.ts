@@ -21,7 +21,17 @@
 import { ColorType, CrosshairMode, LineStyle, type DeepPartial, type ChartOptions, type IChartApi } from "lightweight-charts";
 
 export const CHART_SURFACE = "#000000";
-export const CHART_GRID = "#181818";
+/**
+ * R25 (3A): ONE grid. The default canvas, every indicator pane, the split
+ * view's second chart and the tester's equity curve all draw this colour in
+ * this style (`--ts-chart-grid`; `--ts-chart-black-grid` is now only an alias
+ * of it). Before R25 the main chart drew `#141414` dotted 1-on-1-off while the
+ * other canvases drew `#181818` solid. The reference measures 48-grey dots at
+ * 1 on / 3 off (average ink 12); lightweight-charts has no 1/3 pattern, so the
+ * grid is its SparseDotted (1 on / 4 off) at #3b3b3b — the same average ink
+ * (11.8), each dot distinct rather than fused into a dim line.
+ */
+export const CHART_GRID = "#3b3b3b";
 export const CHART_BORDER = "#222222";
 export const CHART_TEXT = "#b8b8b8";
 export const CHART_TEXT_STRONG = "#dbdbdb";
@@ -179,6 +189,32 @@ export function volumePalette(up: string, down: string, ground = ""): (open: num
   return (open, close) => (close >= open ? upBar : downBar);
 }
 
+/** `#rrggbb` at `alpha`, as the `rgba()` a canvas fill takes; anything else is returned as it is. */
+export function withAlpha(color: string, alpha: number): string {
+  const hex = expand(color);
+  if (hex === null) return color;
+  return `rgba(${channel(hex, 1)},${channel(hex, 3)},${channel(hex, 5)},${alpha})`;
+}
+
+/**
+ * R25 series adapter: a Baseline chart's lines and fills from ONE up/down
+ * pair (the chart's own colours), so it can never disagree with the candles.
+ */
+export function baselineColors(up: string, down: string): {
+  topLineColor: string; topFillColor1: string; topFillColor2: string;
+  bottomLineColor: string; bottomFillColor1: string; bottomFillColor2: string;
+} {
+  return {
+    topLineColor: up, topFillColor1: withAlpha(up, 0.28), topFillColor2: withAlpha(up, 0.05),
+    bottomLineColor: down, bottomFillColor1: withAlpha(down, 0.05), bottomFillColor2: withAlpha(down, 0.28),
+  };
+}
+
+/** R25 series adapter: an Area chart's fill is its own line colour fading toward the plot. */
+export function areaFill(line: string): { topColor: string; bottomColor: string } {
+  return { topColor: withAlpha(line, 0.28), bottomColor: withAlpha(line, 0.02) };
+}
+
 /** The neutral a histogram falls back to before any direction is known. */
 export function chartMuted(): string {
   return cssToken("--ts-chart-muted", CHART_MUTED);
@@ -236,6 +272,11 @@ export function chartPositive(): string {
 
 export function chartNegative(): string {
   return cachedToken("--ts-negative", CHART_DOWN);
+}
+
+/** Caution on a canvas: an open position's entry, a level that is neither gain nor loss yet. */
+export function chartCaution(): string {
+  return cachedToken("--ts-caution", CHART_CAUTION);
 }
 
 /** The action accent on a canvas: a report's own series (equity, realized P&L). */
@@ -302,9 +343,35 @@ export function chartGridColor(): string {
   return cssToken("--ts-chart-grid", CHART_GRID);
 }
 
-/** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-plot` / `--ts-chart-black-grid`. */
+/**
+ * The grid's dash pattern for a stored grid style.
+ *
+ * R25: `dotted` on a GRID is the sparse dot (`LineStyle.SparseDotted`, 1 on /
+ * 4 off); 1-on-1-off dots fuse into a dim solid line on a 2x display, which
+ * is the "barely visible grid" the owner measured. Lines that are not the grid
+ * (crosshair, price lines, drawings) keep the library's ordinary patterns.
+ */
+export function chartGridLineStyle(style: "solid" | "dotted" | "dashed"): LineStyle {
+  return style === "solid" ? LineStyle.Solid
+    : style === "dotted" ? LineStyle.SparseDotted : LineStyle.Dashed;
+}
+
+/** The default grid style every canvas starts from (the `dotted` of `DEFAULT_CHART_SETTINGS`). */
+export const CHART_GRID_STYLE = LineStyle.SparseDotted;
+
+/** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-plot` / `--ts-chart-grid`. */
 export const CHART_BLACK_GROUND = "#000000";
-export const CHART_BLACK_GRID = "#141414";
+/** R25: no longer a second grid — the near-black canvas draws the one theme grid. */
+export const CHART_BLACK_GRID = CHART_GRID;
+
+/**
+ * R25: the `Graphite` canvas — a charcoal ground with a solid grid — as its
+ * own token pair. Since R24 made `--ts-surface` black, "graphite" drew the
+ * same black as Near-black and differed only by a 4-grey grid step: a choice
+ * that changed nothing visible.
+ */
+export const CHART_GRAPHITE_GROUND = "#131313";
+export const CHART_GRAPHITE_GRID = "#232323";
 
 /**
  * R23 A1: how strongly a MEASUREMENT fills its area — the ruler and the
@@ -328,7 +395,15 @@ export function nearBlackCanvas(): { ground: string; grid: string } | null {
   if (typeof document === "undefined" || document.documentElement.dataset.theme === "light") return null;
   return {
     ground: cssToken("--ts-plot", CHART_BLACK_GROUND),
-    grid: cssToken("--ts-chart-black-grid", CHART_BLACK_GRID),
+    grid: cssToken("--ts-chart-grid", CHART_GRID),
+  };
+}
+
+/** The graphite canvas's ground and grid in the current theme: charcoal on dark, a soft grey sheet on light. */
+export function graphiteCanvas(): { ground: string; grid: string } {
+  return {
+    ground: cssToken("--ts-chart-graphite-ground", CHART_GRAPHITE_GROUND),
+    grid: cssToken("--ts-chart-graphite-grid", CHART_GRAPHITE_GRID),
   };
 }
 
@@ -368,8 +443,8 @@ export function baseChartOptions(): DeepPartial<ChartOptions> {
       attributionLogo: false,
     },
     grid: {
-      vertLines: { color: grid },
-      horzLines: { color: grid },
+      vertLines: { color: grid, style: CHART_GRID_STYLE },
+      horzLines: { color: grid, style: CHART_GRID_STYLE },
     },
     crosshair: {
       mode: CrosshairMode.Normal,
@@ -407,7 +482,17 @@ export function baseChartOptions(): DeepPartial<ChartOptions> {
 
 /** Apply semantic canvas tokens immediately whenever the root theme changes. */
 export function subscribeChartTheme(chart: IChartApi): () => void {
-  const apply = (): void => chart.applyOptions(baseChartOptions());
+  /*
+   * Colours only: a theme change must not reset a grid STYLE the chart's own
+   * settings chose (a user's solid grid stayed sparse-dotted until the next
+   * settings edit).
+   */
+  const apply = (): void => {
+    const options = baseChartOptions();
+    if (options.grid?.vertLines) delete options.grid.vertLines.style;
+    if (options.grid?.horzLines) delete options.grid.horzLines.style;
+    chart.applyOptions(options);
+  };
   window.addEventListener("trading-scene-theme", apply);
   return () => window.removeEventListener("trading-scene-theme", apply);
 }

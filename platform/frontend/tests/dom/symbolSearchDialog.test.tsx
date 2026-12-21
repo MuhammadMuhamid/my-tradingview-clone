@@ -496,7 +496,8 @@ test("R4b-11 / R4b-12 / R4b-14 the glyphs, the hairline and the panel's edge", a
 
   // The panel's shadow is a STYLE: the arbitrary-value utility never resolved,
   // so the live panel read `box-shadow: none` over the backdrop.
-  assert.equal(dialog.style.boxShadow, "var(--ts-popover-shadow)");
+  // R25: the overlay family edge (1px ring) plus the shadow, as `.ts-dialog` draws it.
+  assert.equal(dialog.style.boxShadow, "0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow)");
   assert.ok(!dialog.className.includes("shadow-[var(--ts-popover-shadow)]"));
 
   // And each filter trigger is a 28px chip with 12px of padding.

@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import {
   APPEARANCE_VERSION, CANDLE_DOWN, CANDLE_UP, DEFAULT_CHART_SETTINGS, NEUTRAL_LINE,
   normalizeChartSettings, resetAppearance, restoreAppearanceBackup,
+  APPEARANCE_RESET_KEYS, isDefaultAppearance,
 } from "../lib/chartSettings";
+import {
+  areaFill, baselineColors, CHART_BLACK_GRID, CHART_GRID, CHART_GRID_STYLE, chartGridLineStyle, withAlpha,
+} from "../lib/chartTheme";
+import { LineStyle } from "lightweight-charts";
 
 test("R24: exact old default colours migrate once, with a backup", () => {
   const out = normalizeChartSettings({
@@ -88,7 +93,7 @@ for (const g of GENERATIONS) {
     const out = normalizeChartSettings(JSON.parse(JSON.stringify(blob)));
     for (const key of ["upColor", "borderUpColor", "wickUpColor", "bidColor"] as const) assert.equal(out[key], "#089981", `${g.name} ${key}`);
     for (const key of ["downColor", "borderDownColor", "wickDownColor", "askColor"] as const) assert.equal(out[key], "#f23645", `${g.name} ${key}`);
-    assert.equal(out.appearanceVersion, 4);
+    assert.equal(out.appearanceVersion, APPEARANCE_VERSION);
     assert.equal(out.volume, false, "volume was never chosen in this blob");
     // A second read is stable.
     assert.deepEqual(normalizeChartSettings(JSON.parse(JSON.stringify(out))), out);
@@ -114,4 +119,53 @@ test("R24c: the Volume indicator's defaults are TradingView's", () => {
   // A stored opacity choice round-trips; junk falls back.
   assert.equal(normalizeChartSettings({ volumeUpColor: "#26A69AFF" }).volumeUpColor, "#26a69aff");
   assert.equal(normalizeChartSettings({ volumeUpColor: "teal" }).volumeUpColor, "#26a69a80");
+});
+
+test("R25: Reset chart appearance returns every appearance key — colours, canvas, grid/crosshair patterns, candle parts, Volume colours — and nothing else", () => {
+  const custom = normalizeChartSettings({
+    upColor: "#00ff7f", downColor: "#ff00aa", gridVertStyle: "solid", gridHorzStyle: "dashed", crosshairStyle: "solid",
+    crosshairWidth: 3, canvasTone: "graphite", backgroundColor: "#112233", candleWicks: false,
+    volumeUpColor: "#11223380", lastValueLineStyle: "solid",
+    // Not appearance: must survive.
+    timeZone: "Asia/Tokyo", statusVolume: true, scalePlacement: "left", showTrading: false, renkoAtrPeriod: 21,
+  });
+  assert.equal(isDefaultAppearance(custom), false);
+  const reset = resetAppearance(custom);
+  for (const key of APPEARANCE_RESET_KEYS) {
+    assert.deepEqual(reset[key], DEFAULT_CHART_SETTINGS[key], `${key} back to its default`);
+  }
+  assert.equal(isDefaultAppearance(reset), true);
+  assert.deepEqual([reset.timeZone, reset.statusVolume, reset.scalePlacement, reset.showTrading, reset.renkoAtrPeriod],
+    ["Asia/Tokyo", true, "left", false, 21], "status line, scales, trading and type parameters are not appearance");
+  // Idempotent, and a normalized round trip keeps it the default.
+  assert.deepEqual(resetAppearance(reset), reset);
+  assert.equal(isDefaultAppearance(normalizeChartSettings(JSON.parse(JSON.stringify(reset)))), true);
+});
+
+test("R25 series adapters: Baseline and Area derive every colour from the chart's own pair / line", () => {
+  const b = baselineColors("#00ff7f", "#ff00aa");
+  assert.equal(b.topLineColor, "#00ff7f");
+  assert.equal(b.bottomLineColor, "#ff00aa");
+  assert.equal(b.topFillColor1, "rgba(0,255,127,0.28)");
+  assert.equal(b.bottomFillColor2, "rgba(255,0,170,0.28)");
+  const a = areaFill("#2962ff");
+  assert.deepEqual(a, { topColor: "rgba(41,98,255,0.28)", bottomColor: "rgba(41,98,255,0.02)" });
+  assert.equal(withAlpha("not-a-colour", 0.5), "not-a-colour");
+});
+
+test("R25 grid adapter: a dotted GRID is the sparse dot; solid and dashed are the library's own", () => {
+  assert.equal(chartGridLineStyle("dotted"), LineStyle.SparseDotted);
+  assert.equal(chartGridLineStyle("solid"), LineStyle.Solid);
+  assert.equal(chartGridLineStyle("dashed"), LineStyle.Dashed);
+  assert.equal(CHART_GRID_STYLE, chartGridLineStyle(DEFAULT_CHART_SETTINGS.gridVertStyle));
+  assert.equal(CHART_BLACK_GRID, CHART_GRID, "one grid colour");
+});
+
+test("R25 v5: the warm last-value grey of v4 becomes the neutral one, silently; a chosen grey is kept", () => {
+  const v4 = normalizeChartSettings({ appearanceVersion: 4, lastValueLineColor: "#8b8883", highLowColor: "#8b8883", upColor: "#089981" });
+  assert.equal(v4.lastValueLineColor, NEUTRAL_LINE);
+  assert.equal(v4.highLowColor, NEUTRAL_LINE);
+  assert.equal(v4.appearanceBackup, undefined, "a previous release's own default is not offered back as a 'restore'");
+  assert.equal(normalizeChartSettings({ appearanceVersion: 4, lastValueLineColor: "#777777" }).lastValueLineColor, "#777777");
+  assert.equal(NEUTRAL_LINE, "#8c8c8c");
 });

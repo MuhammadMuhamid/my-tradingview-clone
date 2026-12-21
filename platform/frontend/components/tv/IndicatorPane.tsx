@@ -11,7 +11,7 @@ import {
   canUpdateTail, overlayFailure, planSeriesMutation, plotValueAt, studyPriceFormat,
   type ChartDecoration, type ChartOverlay, type ChartPoint, type OverlayFailure,
 } from "@/lib/chartSeries";
-import { baseChartOptions, subscribeChartTheme } from "@/lib/chartTheme";
+import { baseChartOptions, chartGridLineStyle, subscribeChartTheme } from "@/lib/chartTheme";
 import {
   resolveBackgroundGradient, type ChartTimeZone, type DateFormatName, type LineStyleName,
   type ScaleButtonsMode,
@@ -380,6 +380,19 @@ export function IndicatorPane({
   }, [defaultHeight]);
   const height = controlledHeight ?? ownHeight;
   const [ready, setReady] = useState(0);
+  /*
+   * R25 review #1: bumped on a theme change. `subscribeChartTheme` re-applies
+   * the theme's base colours (background, grid) on the flip; the settings
+   * effect below depends on this so the user's own canvas colours go back on
+   * top in the same frame — before, a live switch left the pane on the theme's
+   * white while the price chart kept the user's background.
+   */
+  const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => {
+    const onTheme = (): void => setThemeTick((tick) => tick + 1);
+    window.addEventListener("trading-scene-theme", onTheme);
+    return () => window.removeEventListener("trading-scene-theme", onTheme);
+  }, []);
   const onHoverRef = useRef(onHover);
   onHoverRef.current = onHover;
   const onRangeRef = useRef(onRangeChange);
@@ -689,12 +702,12 @@ export function IndicatorPane({
           vertLines: {
             visible: gridVertical,
             ...(gridVertColor ? { color: gridVertColor } : {}),
-            style: paneLineStyle(gridVertStyle),
+            style: chartGridLineStyle(gridVertStyle),
           },
           horzLines: {
             visible: gridHorizontal,
             ...(gridHorzColor ? { color: gridHorzColor } : {}),
-            style: paneLineStyle(gridHorzStyle),
+            style: chartGridLineStyle(gridHorzStyle),
           },
         },
         crosshair: {
@@ -744,7 +757,7 @@ export function IndicatorPane({
     showCrosshair, crosshairColor, crosshairWidth, crosshairStyle,
     scaleTextColor, scaleLineColor, scaleFontSize,
     dateFormat, timeFormat24h, timeZone, noOverlappingLabels, ready,
-    intervalMs, dayOfWeekOnLabels,
+    intervalMs, dayOfWeekOnLabels, themeTick,
   ]);
 
   /*

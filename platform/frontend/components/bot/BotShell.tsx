@@ -46,8 +46,8 @@ export function BotShell({ section, title, description, actions, leading, childr
   return (
     <PageShell>
       <PageHeader title={title} description={description} actions={actions} leading={leading} tabs={
-        <nav aria-label="Execution Bot" className="flex w-full flex-wrap items-center justify-between gap-x-4">
-          <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 border-b border-border">
+          <nav aria-label="Execution Bot" className="flex gap-6">
             {BOT_TABS.map((tab) => {
               const current = tab.sections.includes(section);
               return (
@@ -57,11 +57,11 @@ export function BotShell({ section, title, description, actions, leading, childr
                 </Link>
               );
             })}
-          </div>
+          </nav>
           {/* R20-06: Journal is the Trading header's tab and Operations the System
               menu's; the duplicate links that sat here are gone (owner, 2026-12-18). */}
-          <span className="text-xs text-ink-faint">{LOCAL_TIME_NOTE}</span>
-        </nav>
+          <span className="pb-2 text-[12.5px] text-ink-faint">{LOCAL_TIME_NOTE}</span>
+        </div>
       } />
       {children}
     </PageShell>

@@ -81,14 +81,18 @@ export class SourceError extends Error {
   }
 }
 
-export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
+export type Fetcher = (url: string, init: { headers: Record<string, string>; signal: AbortSignal;
+  /** R25: a read that the source only offers as a POST query (Hyperliquid's info endpoint). Never a mutation. */
+  method?: "GET" | "POST"; body?: string }) => Promise<Response>;
 
 /** GET JSON with a timeout; a non-2xx answer becomes a `SourceError` naming the source. */
 export async function getJson(fetcher: Fetcher, source: string, url: string, headers: Record<string, string>,
-  timeoutMs = 12_000): Promise<unknown> {
+  timeoutMs = 12_000, query?: { body: unknown }): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetcher(url, { headers: { accept: "application/json", ...headers }, signal: AbortSignal.timeout(timeoutMs) });
+    response = await fetcher(url, { headers: { accept: "application/json", ...headers,
+      ...(query ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(timeoutMs),
+    ...(query ? { method: "POST" as const, body: JSON.stringify(query.body) } : {}) });
   } catch {
     throw new SourceError(`${source} did not answer`, "unavailable");
   }

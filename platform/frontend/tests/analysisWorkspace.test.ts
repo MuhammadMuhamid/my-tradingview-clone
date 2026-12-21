@@ -4,10 +4,17 @@ import assert from "node:assert/strict";
 import { analysisHref, analysisSections, marketKind, parseAnalysisLink, recordedOrigin, returnTarget } from "../lib/analysis/workspace";
 
 test("sections per market type", () => {
-  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
-  assert.deepEqual(analysisSections("SOLUSDT"), ["technicals", "seasonality", "asset", "derivatives"], "a bare ticker is a Binance spot pair");
+  // R25: on-chain sections follow the free sources' coverage (BTC/ETH: network + ownership; SOL: network only).
+  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), ["technicals", "seasonality", "asset", "network", "ownership", "news", "social", "derivatives"]);
+  assert.deepEqual(analysisSections("instrument:v1:KRAKEN:spot:XBT:USD:USD:spot"), ["technicals", "seasonality", "asset", "network", "ownership", "news", "social", "derivatives"]);
+  assert.deepEqual(analysisSections("SOLUSDT"), ["technicals", "seasonality", "asset", "network", "news", "social", "derivatives"], "a bare ticker is a Binance spot pair");
+  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
+  // Only where the server answers: OKX/Gate are verified venues; KuCoin is not; Kraken's Bitcoin is XBT.
+  assert.ok(analysisSections("instrument:v1:OKX:spot:BTC:USDT:USDT:spot").includes("network"));
+  assert.ok(!analysisSections("instrument:v1:KUCOIN:spot:BTC:USDT:USDT:spot").includes("network"));
+  assert.ok(!analysisSections("instrument:v1:KRAKEN:spot:BTC:USD:USD:spot").includes("network"));
   assert.deepEqual(analysisSections("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual"), ["technicals", "seasonality", "derivatives"]);
-  assert.deepEqual(analysisSections("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), ["technicals", "seasonality", "filings"]);
+  assert.deepEqual(analysisSections("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), ["technicals", "seasonality", "filings", "news"]);
   for (const id of ["instrument:v1:ARCA:etf:SPY:USD:USD:cash", "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",
     "instrument:v1:OANDA:commodity:XAU:USD:USD:cash"]) {
     assert.deepEqual(analysisSections(id), ["technicals", "seasonality"], id);
@@ -76,9 +83,9 @@ test("the registry declares every category, in order and groups, for every marke
 
 test("only genuinely available categories are offered — what each market has today", () => {
   const offered = (s: string) => offeredViews(s).map((v) => v.id);
-  assert.deepEqual(offered(SOL), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
-  assert.deepEqual(offered("BTCUSDT"), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
-  assert.deepEqual(offered(AAPL), ["chart", "fundamentals", "technicals", "seasonality"]);
+  assert.deepEqual(offered(SOL), ["chart", "fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
+  assert.deepEqual(offered("BTCUSDT"), ["chart", "fundamentals", "network", "derivatives", "ownership", "social", "technicals", "seasonality", "news"]);
+  assert.deepEqual(offered(AAPL), ["chart", "fundamentals", "technicals", "seasonality", "news"]);
   assert.deepEqual(offered(PERP), ["chart", "derivatives", "technicals", "seasonality"]);
   assert.deepEqual(offered(SPY), ["chart", "technicals", "seasonality"]);
   assert.deepEqual(offered(EURUSD), ["chart", "technicals", "seasonality"]);
@@ -94,10 +101,18 @@ test("Financials is the label for every market's fundamentals; reasons name the 
   assert.equal(instrumentView(SOL, "derivatives").section, "derivatives");
   assert.match(instrumentView(AAPL, "derivatives").reason ?? "", /options\/futures/);
   assert.equal(instrumentView(AAPL, "derivatives").ownerDecision, true);
-  assert.match(instrumentView(SOL, "network").reason ?? "", /on-chain data provider/);
-  assert.equal(instrumentView(SOL, "network").ownerDecision, true);
+  assert.equal(instrumentView(SOL, "network").section, "network");
+  assert.equal(instrumentView("BTCUSDT", "ownership").section, "ownership");
+  const DOGE = "instrument:v1:COINBASE:spot:DOGE:USD:USD:spot";
+  assert.match(instrumentView(DOGE, "network").reason ?? "", /free source/);
+  assert.equal(instrumentView(DOGE, "network").ownerDecision, true);
+  assert.match(instrumentView(PERP, "network").reason ?? "", /spot listing/);
   assert.match(instrumentView(AAPL, "network").reason ?? "", /crypto only/);
-  for (const id of ["ownership", "social", "news", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  for (const id of ["ownership", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  assert.equal(instrumentView(SOL, "social").section, "social");
+  assert.equal(instrumentView(AAPL, "news").section, "news");
+  assert.match(instrumentView(EURUSD, "news").reason ?? "", /No news source/);
+  assert.ok(instrumentView(AAPL, "social").reason);
   assert.equal(viewForSection("asset"), "fundamentals");
   assert.equal(viewForSection("filings"), "fundamentals");
   assert.equal(viewForSection("technicals"), "technicals");
@@ -105,10 +120,25 @@ test("Financials is the label for every market's fundamentals; reasons name the 
 
 test("chart chrome: one decision — every chart-only control hidden in any analysis view, all of it back on the chart", () => {
   assert.deepEqual(chartChrome("chart"),
-    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true });
+    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true, phoneChartNav: true, railPanels: "all" });
   assert.deepEqual(chartChrome(undefined), chartChrome("chart"));
   for (const id of ALL_IDS.filter((v) => v !== "chart") as Parameters<typeof chartChrome>[0][]) {
     assert.deepEqual(chartChrome(id),
-      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false }, String(id));
+      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false, phoneChartNav: false,
+        railPanels: ["watchlist", "technicals"] }, String(id));
   }
+});
+
+test("review G1-2: a crypto listing the server does NOT verify gets no Financials/Derivatives entry — they move to Not covered", () => {
+  const OKX = "instrument:v1:OKX:spot:BTC:USDT:USDT:spot";
+  const offered = (ctx: { cryptoVerified: boolean | null }) => offeredViews(OKX, ctx).map((v) => v.id);
+  assert.deepEqual(offered({ cryptoVerified: false }), ["chart", "technicals", "seasonality"]);
+  for (const id of ["fundamentals", "derivatives"] as const) assert.ok(offered({ cryptoVerified: true }).includes(id), id);
+  assert.deepEqual(offered({ cryptoVerified: null }), offered({ cryptoVerified: true }), "unknown: the market type decides");
+  const fin = instrumentView(OKX, "fundamentals", { cryptoVerified: false });
+  assert.equal(fin.available, false);
+  assert.match(fin.detail ?? "", /never matched by ticker/);
+  assert.doesNotMatch(fin.detail ?? "", /TS_UNDERLYING|_V1/, "no internal ids in user copy");
+  // A contract keeps its own venue figures whatever the spot identity says.
+  assert.equal(instrumentView(PERP, "derivatives", { cryptoVerified: false }).available, true);
 });

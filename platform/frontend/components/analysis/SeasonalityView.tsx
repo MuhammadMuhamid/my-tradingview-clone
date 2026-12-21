@@ -13,7 +13,8 @@ import { CancellableRequest, LatestRequest, isAbortError } from "@/lib/requestGu
 import { causeText, failureReason } from "@/lib/errorCopy";
 import { isEquityInstrumentId, isSessionMarketId, marketCalendarFor } from "@/lib/instrument";
 import {
-  MONTHS, SEASONALITY_BARS, seasonality, type MonthCell, type Seasonality, type YearPath,
+  MONTHS, SEASONALITY_BARS, averageEligible, averagePath, seasonality, templateLabel, valueAt,
+  type MonthCell, type Seasonality, type YearPath,
 } from "@/lib/analysis/seasonality";
 import { niceTicks, useWidth } from "@/components/analysis/charts";
 import { Notice } from "@/components/ui";
@@ -60,8 +61,6 @@ const pct = (v: number | null, digits = 1) => {
   const text = Math.abs(v).toFixed(digits);
   return Number(text) === 0 ? `${text}%` : `${v > 0 ? "+" : "−"}${text}%`;
 };
-const SLOTS = ["var(--ts-viz-1)", "var(--ts-viz-2)", "var(--ts-viz-3)"];
-const MAX_HIGHLIGHT = SLOTS.length;
 
 function shortDate(iso: string): string {
   return `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
@@ -111,154 +110,352 @@ export function SeasonalityView({ symbol, nowMs }: { symbol: string; nowMs?: num
   return <SeasonalityBody key={symbol} model={model} equity={isEquityInstrumentId(symbol)} session={isSessionMarketId(symbol)} />;
 }
 
+/*
+ * ── R25 §3E: the seasonal chart is the primary experience ──────────────────
+ *
+ * One line per calendar year (cumulative % from the previous year's last
+ * close, on one Jan–Dec axis), each year in its own data colour and
+ * individually shown or hidden from the legend; a range of years to compare
+ * (and to average); the average trajectory of the COMPLETE years in that
+ * range, drawn as its own series and labelled with which years it uses; a
+ * crosshair with every visible value at that date. The month-by-year table
+ * and statistics are the second mode (Chart | Table). Calculations are the
+ * R23 ones in lib/analysis/seasonality — nothing here recomputes a return.
+ */
+
+/** Categorical data-series colours (not chrome): distinct in dark and light. Year slot = recency. */
+const YEAR_COLOURS = ["#3b82f6", "#f97316", "#10b981", "#d946ef", "#eab308", "#06b6d4", "#ef4444", "#8b5cf6", "#84cc16", "#f59e0b"];
+const DEFAULT_YEARS = 6;
+
+function colourOf(year: number, newest: number): string {
+  return YEAR_COLOURS[((newest - year) % YEAR_COLOURS.length + YEAR_COLOURS.length) % YEAR_COLOURS.length]!;
+}
+
 function SeasonalityBody({ model, equity, session }: { model: Seasonality; equity: boolean; session: boolean }): ReactNode {
-  const latest = model.years[model.years.length - 1]!;
-  const lastComplete = [...model.years].reverse().find((y) => y.flags.length === 0);
-  // Colour follows the year: a slot is assigned when a year is picked and kept while it stays picked.
-  const [picked, setPicked] = useState<Array<{ year: number; slot: number }>>(() =>
-    [latest, lastComplete].filter((y, i, all): y is YearPath => !!y && all.findIndex((o) => o?.year === y.year) === i)
-      .map((y, slot) => ({ year: y.year, slot })));
-  const toggle = (year: number) => setPicked((current) => {
-    if (current.some((p) => p.year === year)) return current.filter((p) => p.year !== year);
-    if (current.length >= MAX_HIGHLIGHT) return current;
-    const used = new Set(current.map((p) => p.slot));
-    return [...current, { year, slot: [0, 1, 2].find((s) => !used.has(s))! }];
+  const allYears = model.years.filter((y) => y.points.length > 0);
+  const first = allYears[0]!.year, last = allYears[allYears.length - 1]!.year;
+  const [mode, setMode] = useState<"chart" | "table">("chart");
+  const [range, setRange] = useState<[number, number]>(() => [Math.max(first, last - DEFAULT_YEARS + 1), last]);
+  const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
+  const [showAverage, setShowAverage] = useState(true);
+  const [scale, setScale] = useState<"linear" | "log">("linear");
+  const inRange = allYears.filter((y) => y.year >= range[0] && y.year <= range[1]);
+  const visible = inRange.filter((y) => !hidden.has(y.year));
+  const eligible = averageEligible(allYears, range[0], range[1]);
+  const average = averagePath(eligible);
+  const toggle = (year: number) => setHidden((h) => {
+    const next = new Set(h);
+    if (next.has(year)) next.delete(year); else next.add(year);
+    return next;
   });
   const missing = model.years.reduce((n, y) => n + y.missingDays, 0);
   const excluded = model.cells.filter((c) => c.status === "excluded").length;
 
   return (
-    <div className="space-y-5">
-      <div className="space-y-1 text-[13px] text-ink-muted">
-        <p>
-          Completed daily closes from <b className="font-medium text-ink">{model.start}</b> to{" "}
-          <b className="font-medium text-ink">{model.end}</b>
-          {session ? " (market dates; closed days have no bar)" : " (UTC days)"}.
-          {" "}{equity ? "Split-adjusted prices; dividends not included." : "The listing's own prices, in its quote currency."}
-        </p>
+    <div className="space-y-4" data-seasonality-mode={mode}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="group" aria-label="Seasonality view" className="flex rounded-lg bg-surface-2 p-0.5">
+          {(["chart", "table"] as const).map((m) => (
+            <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
+              className={`tvc-control flex h-8 min-w-[72px] items-center justify-center rounded-md px-3 text-[13px] capitalize ${
+                mode === m ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+              {m}
+            </button>
+          ))}
+        </div>
         <p className="text-[12px] text-ink-faint">
-          Each year is measured from the previous year&apos;s last close. Months run from one month-end close to the next.
-          {model.formingExcluded && " Today's forming bar is left out."}
-          {missing > 0 && ` ${missing} day${missing === 1 ? "" : "s"} without a bar (not filled).`}
-          {excluded > 0 && ` ${excluded} month${excluded === 1 ? "" : "s"} excluded where a month-end close is missing.`}
-          {model.droppedBars > 0 && ` ${model.droppedBars} unusable bar${model.droppedBars === 1 ? "" : "s"} ignored.`}
-          {" "}Past patterns, not a forecast.
+          Daily closes {model.start} → {model.end}{session ? " (market dates)" : " (UTC)"} · {equity ? "split-adjusted, dividends excluded" : "this listing's own prices"} · history, not a forecast
         </p>
       </div>
 
-      <section aria-label="Annual paths">
-        <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Highlight years (up to three)">
-          {[...model.years].reverse().map((y) => {
-            const pick = picked.find((p) => p.year === y.year);
-            const note = yearNote(y);
-            return (
-              <button key={y.year} type="button" aria-pressed={!!pick} onClick={() => toggle(y.year)}
-                disabled={!pick && picked.length >= MAX_HIGHLIGHT}
-                title={note ? `${y.year}: ${note}` : `${y.year}: full year ${pct(y.returnPct)}`}
-                className="tvc-control flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-[12px] text-ink disabled:opacity-50">
-                <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full"
-                  style={{ background: pick ? SLOTS[pick.slot] : "var(--ts-ink-faint)", opacity: pick ? 1 : 0.5 }} />
-                <span className="tabular">{y.year}</span>
-                {note && <span className="text-ink-faint">· {y.flags.includes("current_year") ? "YTD" : "part"}</span>}
-              </button>
-            );
-          })}
-        </div>
-        <PathChart years={model.years} picked={picked} />
-      </section>
+      {mode === "chart" ? (
+        <>
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+            <div className="min-w-[240px] flex-1"><YearRange first={first} last={last} value={range} onChange={setRange} /></div>
+            <div role="group" aria-label="Scale" className="flex rounded-lg bg-surface-2 p-0.5"
+              title="Log: equal distances are equal multiples, so a +900 % year and a −90 % year read on comparable terms">
+              {(["linear", "log"] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={scale === m} onClick={() => setScale(m)}
+                  className={`tvc-control flex h-8 min-w-[64px] items-center justify-center rounded-md px-3 text-[13px] capitalize ${
+                    scale === m ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
+          <section aria-label="Seasonal performance" className="rounded-lg border border-border bg-surface p-2 sm:p-3">
+            <SeasonalChart years={visible} newest={last} average={showAverage ? average : null} scale={scale}
+              averageLabel={`Average ${eligible.length} yrs`} />
+          </section>
+          <Legend years={inRange} newest={last} hidden={hidden} onToggle={toggle}
+            onAll={() => setHidden(new Set())} onNone={() => setHidden(new Set(inRange.map((y) => y.year)))}
+            average={average} eligible={eligible} showAverage={showAverage} onAverage={() => setShowAverage((v) => !v)} />
+        </>
+      ) : (
+        <MonthTable model={model} />
+      )}
 
-      <MonthTable model={model} />
+      <details className="group text-[13px] text-ink-muted" data-seasonality-method="">
+        <summary className="flex w-max cursor-pointer list-none items-center gap-1.5 rounded-md px-1 py-1 text-ink-faint hover:text-ink">
+          <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">›</span>
+          How seasonality is calculated
+        </summary>
+        <ul className="mt-2 list-disc space-y-1 rounded-lg border border-border bg-surface-2 p-4 pl-8 leading-5">
+          <li>Completed daily closes of this listing only{equity ? " (split-adjusted; dividends not included)" : ""}; today&apos;s forming bar is left out{model.formingExcluded ? " (it exists and was excluded)" : ""}.</li>
+          <li>Each year is the cumulative change from the previous year&apos;s last close. A year without that close (the listing&apos;s first year, or a gap across the year end) starts from its own first close and is drawn dashed; so is the year in progress.</li>
+          <li>Years share one Jan–Dec axis by calendar date. 29 February is its own day; in other years the value there is 28 February&apos;s close — nothing is interpolated or filled{session ? "; closed market days simply have no bar" : ""}.</li>
+          <li>The average uses only COMPLETE calendar years inside the chosen range — never the year in progress or a part-year — and at least two of them; on each date it is the mean of those years&apos; values as of that date.</li>
+          <li>Units are percent change only — price levels are not comparable across years. The Log scale plots the growth
+            factor (1 + change), so equal distances are equal multiples; values and labels stay in percent.</li>
+          <li>Months run from one month-end close to the next; a month without both month-end closes is excluded with its reason, and only complete months enter the statistics.
+            {missing > 0 && ` ${missing} day${missing === 1 ? "" : "s"} without a bar (not filled).`}
+            {excluded > 0 && ` ${excluded} month${excluded === 1 ? "" : "s"} excluded.`}
+            {model.droppedBars > 0 && ` ${model.droppedBars} unusable bar${model.droppedBars === 1 ? "" : "s"} ignored.`}</li>
+          <li>History starts {model.start}{allYears[0]!.flags.includes("starts_late") ? " — the first bar this listing's provider has, so that year is a part-year" : ""}. Past patterns describe the past; they are not a forecast.</li>
+        </ul>
+      </details>
     </div>
   );
 }
 
-const CP = { left: 52, right: 92, top: 10, bottom: 24 };
-const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+/** A two-handle year range over the listing's history: pointer, touch and keyboard. */
+function YearRange({ first, last, value, onChange }: {
+  first: number; last: number; value: [number, number]; onChange: (v: [number, number]) => void;
+}): ReactNode {
+  const track = useRef<HTMLDivElement>(null);
+  const span = Math.max(1, last - first);
+  const pos = (year: number) => ((year - first) / span) * 100;
+  const yearAt = (clientX: number) => {
+    const box = track.current!.getBoundingClientRect();
+    return Math.round(first + Math.max(0, Math.min(1, (clientX - box.left) / box.width)) * span);
+  };
+  const set = (which: 0 | 1, year: number) => {
+    const v: [number, number] = [...value];
+    v[which] = which === 0 ? Math.min(year, value[1]) : Math.max(year, value[0]);
+    if (v[0] !== value[0] || v[1] !== value[1]) onChange(v);
+  };
+  const drag = (which: 0 | 1) => (e: React.PointerEvent<HTMLButtonElement>) => {
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture?.(e.pointerId);
+    const move = (ev: PointerEvent) => set(which, yearAt(ev.clientX));
+    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+  };
+  const key = (which: 0 | 1) => (e: React.KeyboardEvent) => {
+    const step = e.key === "ArrowLeft" || e.key === "ArrowDown" ? -1 : e.key === "ArrowRight" || e.key === "ArrowUp" ? 1 : 0;
+    if (e.key === "Home") { e.preventDefault(); set(which, first); }
+    else if (e.key === "End") { e.preventDefault(); set(which, last); }
+    else if (step) { e.preventDefault(); set(which, value[which] + step); }
+  };
+  if (first === last) return <p className="text-[12px] text-ink-faint">One calendar year of history ({first}).</p>;
+  const labels = span <= 10 ? Array.from({ length: span + 1 }, (_, i) => first + i)
+    : Array.from(new Set([first, ...Array.from({ length: 5 }, (_, i) => Math.round(first + (span * (i + 1)) / 6)), last]));
+  return (
+    <div className="px-3" data-year-range="">
+      <div className="relative h-5 text-[11px] tabular-nums text-ink-faint" aria-hidden="true">
+        {labels.map((y) => (
+          <span key={y} className={`absolute -translate-x-1/2 ${y >= value[0] && y <= value[1] ? "text-ink-muted" : ""}`} style={{ left: `${pos(y)}%` }}>{y}</span>
+        ))}
+      </div>
+      <div ref={track} className="relative h-8 cursor-pointer touch-none"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          const y = yearAt(e.clientX);
+          set(Math.abs(y - value[0]) <= Math.abs(y - value[1]) ? 0 : 1, y);
+        }}>
+        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-surface-3" />
+        <div className="absolute top-1/2 h-1 -translate-y-1/2 rounded-full bg-ink-muted"
+          style={{ left: `${pos(value[0])}%`, width: `${pos(value[1]) - pos(value[0])}%` }} />
+        {([0, 1] as const).map((which) => (
+          <button key={which} type="button" role="slider"
+            aria-label={which === 0 ? "First year" : "Last year"} aria-valuemin={first} aria-valuemax={last}
+            aria-valuenow={value[which]} aria-valuetext={String(value[which])}
+            onPointerDown={drag(which)} onKeyDown={key(which)}
+            className="absolute top-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full"
+            style={{ left: `${pos(value[which])}%` }}>
+            <span className="block h-4 w-4 rounded-full border-2 border-ink bg-surface shadow" />
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
-function PathChart({ years, picked }: { years: YearPath[]; picked: Array<{ year: number; slot: number }> }): ReactNode {
+function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligible, showAverage, onAverage }: {
+  years: YearPath[]; newest: number; hidden: ReadonlySet<number>; onToggle: (y: number) => void;
+  onAll: () => void; onNone: () => void;
+  average: { x: number; pct: number }[] | null; eligible: YearPath[]; showAverage: boolean; onAverage: () => void;
+}): ReactNode {
+  return (
+    <div className="space-y-2">
+      <div role="group" aria-label="Years shown" className="flex flex-wrap items-center gap-1.5">
+        {[...years].reverse().map((y) => {
+          const on = !hidden.has(y.year);
+          const note = yearNote(y);
+          const end = y.points[y.points.length - 1]!;
+          return (
+            <button key={y.year} type="button" aria-pressed={on} onClick={() => onToggle(y.year)} data-legend-year={y.year}
+              title={note ? `${y.year}: ${note}` : `${y.year}: full year ${pct(y.returnPct, 2)}`}
+              className={`tvc-control flex h-9 items-center gap-2 rounded-md border px-2.5 text-[13px] ${
+                on ? "border-border-strong text-ink" : "border-border text-ink-faint"}`}>
+              <span aria-hidden="true" className="inline-block h-[3px] w-4 rounded-full"
+                style={{ background: on ? colourOf(y.year, newest) : "currentColor", opacity: on ? 1 : 0.4 }} />
+              <span className="tabular-nums font-medium">{y.year}</span>
+              <span className={`tabular-nums ${on ? (end.pct >= 0 ? "text-up" : "text-down") : ""}`}>{pct(end.pct)}</span>
+              {note && <span className="text-[11px] text-ink-faint">{y.flags.includes("current_year") ? "YTD" : "part"}</span>}
+            </button>
+          );
+        })}
+        <button type="button" aria-pressed={showAverage && !!average} disabled={!average} onClick={onAverage} data-legend-average=""
+          title={average ? `Mean of ${eligible.map((y) => y.year).join(", ")}` : "Needs at least two complete years in the range"}
+          className={`tvc-control flex h-9 items-center gap-2 rounded-md border px-2.5 text-[13px] disabled:opacity-50 ${
+            showAverage && average ? "border-border-strong text-ink" : "border-border text-ink-faint"}`}>
+          <span aria-hidden="true" className="inline-block w-4 border-t-2 border-dashed border-current" />
+          Average
+        </button>
+        <span className="ml-1 flex items-center gap-1 text-[12px]">
+          <button type="button" onClick={onAll} className="tvc-control h-9 rounded-md px-2 text-ink-muted hover:text-ink">Show all</button>
+          <button type="button" onClick={onNone} className="tvc-control h-9 rounded-md px-2 text-ink-muted hover:text-ink">Hide all</button>
+        </span>
+      </div>
+      <p className="text-[12px] text-ink-faint" data-average-basis="">
+        {average
+          ? `Average: mean of the ${eligible.length} complete calendar years in the range (${eligible[0]!.year}–${eligible[eligible.length - 1]!.year}${
+            eligible.length < eligible[eligible.length - 1]!.year - eligible[0]!.year + 1 ? `, gaps: ${eligible.map((y) => y.year).join(", ")}` : ""}); part-years and the year in progress are not averaged.`
+          : `No average: it needs at least two complete calendar years in the range (${eligible.length} here).`}
+        {" "}Dashed lines: part-years.
+      </p>
+    </div>
+  );
+}
+
+const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
+const SP = { left: 8, right: 58, top: 14, bottom: 26 };
+
+/*
+ * Log scale: plots ln(1 + change) — the growth factor — so a year that rose 900 % and one that fell 90 % are
+ * drawn on comparable terms (equal distances = equal multiples). Labels stay in percent; values are unchanged.
+ */
+const LOG_TICKS = [-99, -95, -90, -80, -75, -50, -25, 0, 25, 50, 100, 200, 300, 500, 900, 1900, 4900, 9900];
+const toLog = (v: number) => Math.log(Math.max(1e-4, 1 + v / 100));
+
+function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" }: {
+  years: YearPath[]; newest: number; average: { x: number; pct: number }[] | null; averageLabel: string;
+  scale?: "linear" | "log";
+}): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
-  const height = 300;
-  const shown = years.filter((y) => y.points.length > 0);
-  // The scale fits the HIGHLIGHTED years (one outlier year must not flatten the rest); grey years are clipped to the plot.
-  const focus = shown.filter((yr) => picked.some((p) => p.year === yr.year));
-  const all = (focus.length ? focus : shown).flatMap((y) => y.points.map((p) => p.pct));
-  const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const w = Math.max(280, width);
+  const height = Math.round(Math.max(280, Math.min(520, w * 0.46)));
+  const log = scale === "log";
+  const f = (v: number) => (log ? toLog(v) : v);
+  const values = [...years.flatMap((y) => y.points.map((p) => f(p.pct))), ...(average ?? []).map((p) => f(p.pct))];
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
   const span = hi - lo || 1;
-  const yMin = lo - span * 0.05, yMax = hi + span * 0.05;
-  const w = Math.max(300, width), plotW = w - CP.left - CP.right, plotH = height - CP.top - CP.bottom;
-  const x = (d: number) => CP.left + (d / 365) * plotW;
-  const y = (v: number) => CP.top + (1 - (v - yMin) / (yMax - yMin)) * plotH;
-  const path = (yr: YearPath) => yr.points.map((p, i) => `${i ? "L" : "M"}${x(p.x).toFixed(1)},${y(p.pct).toFixed(1)}`).join("");
-  const highlighted = picked.map((p) => ({ ...p, path: shown.find((yr) => yr.year === p.year) }))
-    .filter((p): p is { year: number; slot: number; path: YearPath } => !!p.path);
-  // End labels, nudged apart so they never overlap.
-  const labels = highlighted.map((h) => ({ ...h, last: h.path.points[h.path.points.length - 1]! }))
+  const yMin = lo - span * 0.06, yMax = hi + span * 0.06;
+  const plotW = w - SP.left - SP.right, plotH = height - SP.top - SP.bottom;
+  const x = (d: number) => SP.left + (d / 365) * plotW;
+  /** Screen y for a PERCENT value (either scale). */
+  const y = (v: number) => SP.top + (1 - (f(v) - yMin) / (yMax - yMin)) * plotH;
+  const line = (pts: { x: number; pct: number }[]) => pts.map((p, i) => `${i ? "L" : "M"}${x(p.x).toFixed(1)},${y(p.pct).toFixed(1)}`).join("");
+  const ticks = log
+    ? (() => {
+      const inside = LOG_TICKS.filter((t) => toLog(t) >= yMin && toLog(t) <= yMax);
+      // Keep labels at least ~28px apart.
+      const kept: number[] = [];
+      // 0 % first (the baseline always carries its label), then outward.
+      for (const t of [...inside].sort((p, q) => Math.abs(toLog(p)) - Math.abs(toLog(q)))) {
+        if (kept.every((k) => Math.abs(y(k) - y(t)) >= 28)) kept.push(t);
+      }
+      return kept;
+    })()
+    : niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 70)));
+  /* A year is listed only over the dates it covers: a part-year before its first close, or the year in
+     progress after its latest close, has no value there. */
+  const covers = (v: YearPath, at: number) =>
+    at >= (v.basis === "prior_year_close" ? 0 : v.points[0]!.x) && (v.flags.length === 0 || at <= v.points[v.points.length - 1]!.x);
+  const tip = hover === null ? null : [
+    ...years.filter((v) => covers(v, hover)).map((v) => ({
+      key: String(v.year), label: String(v.year), colour: colourOf(v.year, newest), value: valueAt(v, hover)?.pct ?? null })),
+    ...(average ? [{ key: "avg", label: "Average", colour: "var(--ts-ink)", value: average[Math.round(hover)]!.pct as number | null }] : []),
+  ].filter((r) => r.value !== null).sort((a, b) => b.value! - a.value!);
+  // End labels: year + last value, nudged apart, kept inside the plot.
+  const ends = years.map((v) => ({ year: v.year, last: v.points[v.points.length - 1]! }))
     .sort((a, b) => y(a.last.pct) - y(b.last.pct));
   let prev = -Infinity;
-  const placed = labels.map((l) => { const ly = Math.max(y(l.last.pct), prev + 14); prev = ly; return { ...l, ly }; });
-  const near = (yr: YearPath) => {
-    if (hover === null) return null;
-    let best: YearPath["points"][number] | null = null;
-    for (const p of yr.points) if (!best || Math.abs(p.x - hover) < Math.abs(best.x - hover)) best = p;
-    return best && Math.abs(best.x - hover) <= 4 ? best : null;
-  };
-  const tip = hover === null ? [] : highlighted.map((h) => ({ ...h, at: near(h.path) })).filter((h) => h.at);
-  const ticks = niceTicks(yMin, yMax, 4);
+  const placed = ends.map((l) => { const ly = Math.min(SP.top + plotH, Math.max(y(l.last.pct), prev + 13)); prev = ly; return { ...l, ly }; });
 
   return (
-    <div ref={ref} className="relative w-full">
-      <svg width={w} height={height} role="img" className="block touch-pan-y"
-        aria-label={`Annual paths, percent change from the previous year's close, by day of year. Highlighted: ${highlighted.map((h) => `${h.year} ${pct(h.path.points.at(-1)!.pct)}`).join(", ") || "none"}.`}
+    <div ref={ref} className="relative w-full select-none">
+      <svg width={w} height={height} role="img" className="block touch-pan-y" data-seasonal-chart=""
+        aria-label={`Seasonal performance: cumulative percent change from the previous year's close, by date. ${
+          years.map((v) => `${v.year} ${pct(v.points.at(-1)!.pct)}`).join(", ") || "No year shown"}${average ? `; ${averageLabel}` : ""}.`}
         onPointerMove={(e) => {
           const box = e.currentTarget.getBoundingClientRect();
-          setHover(Math.max(0, Math.min(365, ((e.clientX - box.left - CP.left) / plotW) * 365)));
+          setHover(Math.max(0, Math.min(365, ((e.clientX - box.left - SP.left) / plotW) * 365)));
         }}
         onPointerLeave={() => setHover(null)}>
         {ticks.map((v) => (
           <g key={v}>
-            <line x1={CP.left} x2={w - CP.right} y1={y(v)} y2={y(v)} stroke="var(--ts-chart-grid)" />
-            <text x={CP.left - 6} y={y(v) + 3} textAnchor="end" fontSize={10} fill="var(--ts-ink-faint)">{pct(v, Math.abs(v) < 10 ? 1 : 0)}</text>
+            <line x1={SP.left} x2={w - SP.right} y1={y(v)} y2={y(v)} stroke="var(--ts-chart-grid)" />
+            <text x={w - SP.right + 6} y={y(v) + 4} fontSize={11} fill="var(--ts-ink-faint)">{pct(v, Math.abs(v) < 10 ? 1 : 0)}</text>
           </g>
         ))}
-        <line x1={CP.left} x2={w - CP.right} y1={y(0)} y2={y(0)} stroke="var(--ts-chart-muted)" />
         {MONTH_STARTS.map((d, m) => (
-          <text key={m} x={x(d + 15)} y={height - 8} textAnchor="middle" fontSize={10} fill="var(--ts-ink-faint)">
-            {w < 520 ? MONTHS[m]!.slice(0, 1) : MONTHS[m]}
-          </text>
-        ))}
-        <clipPath id="seasonality-plot"><rect x={CP.left} y={CP.top} width={plotW} height={plotH} /></clipPath>
-        <g clipPath="url(#seasonality-plot)">
-          {shown.filter((yr) => !picked.some((p) => p.year === yr.year)).map((yr) => (
-            <path key={yr.year} d={path(yr)} fill="none" stroke="var(--ts-ink-faint)" strokeOpacity={0.35} strokeWidth={1} />
-          ))}
-        </g>
-        {highlighted.map((h) => (
-          <path key={h.year} d={path(h.path)} fill="none" stroke={SLOTS[h.slot]} strokeWidth={2} strokeLinejoin="round"
-            strokeDasharray={h.path.flags.length ? "5 3" : undefined} data-year={h.year} />
-        ))}
-        {placed.map((l) => (
-          <g key={l.year}>
-            <circle cx={x(l.last.x)} cy={y(l.last.pct)} r={3} fill={SLOTS[l.slot]} />
-            <text x={w - CP.right + 6} y={l.ly + 3} fontSize={11} fill="var(--ts-ink)">
-              {l.year} <tspan fill="var(--ts-ink-muted)">{pct(l.last.pct)}</tspan>
+          <g key={m}>
+            {m > 0 && <line x1={x(d)} x2={x(d)} y1={SP.top} y2={SP.top + plotH} stroke="var(--ts-chart-grid)" strokeDasharray="2 4" />}
+            <text x={x(d + 15)} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--ts-ink-faint)">
+              {w < 520 ? MONTHS[m]!.slice(0, 1) : MONTHS[m]}
             </text>
           </g>
         ))}
-        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={CP.top} y2={CP.top + plotH} stroke="var(--ts-chart-crosshair)" strokeDasharray="3 3" />}
+        <line x1={SP.left} x2={w - SP.right} y1={y(0)} y2={y(0)} stroke="var(--ts-chart-muted)" />
+        <clipPath id="seasonal-plot"><rect x={SP.left} y={SP.top - 2} width={plotW + 4} height={plotH + 4} /></clipPath>
+        <g clipPath="url(#seasonal-plot)">
+          {years.map((v) => {
+            const current = v.flags.includes("current_year");
+            return (
+              <path key={v.year} d={line(v.points)} fill="none" stroke={colourOf(v.year, newest)} data-year={v.year}
+                strokeWidth={current ? 2.5 : 1.5} strokeLinejoin="round"
+                strokeDasharray={v.flags.length && !current ? "5 3" : undefined}
+                strokeOpacity={hover === null ? 1 : 0.85} />
+            );
+          })}
+          {average && (
+            <path d={line(average)} fill="none" stroke="var(--ts-ink)" strokeWidth={2.5} strokeDasharray="7 4"
+              strokeLinejoin="round" data-average="" />
+          )}
+          {years.filter((v) => v.flags.includes("current_year")).map((v) => {
+            const l = v.points[v.points.length - 1]!;
+            return <circle key={v.year} cx={x(l.x)} cy={y(l.pct)} r={4} fill={colourOf(v.year, newest)} />;
+          })}
+        </g>
+        {placed.map((l) => (
+          <text key={l.year} x={Math.min(x(l.last.x) + 6, w - SP.right - 34)} y={l.ly + 4} fontSize={11} fontWeight={600}
+            fill={colourOf(l.year, newest)} style={{ paintOrder: "stroke" }} stroke="var(--ts-surface)" strokeWidth={3}>
+            {l.year}
+          </text>
+        ))}
+        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={SP.top} y2={SP.top + plotH} stroke="var(--ts-chart-crosshair)" strokeDasharray="3 3" />}
       </svg>
-      {tip.length > 0 && (
-        <div role="status" className="pointer-events-none absolute top-1 rounded border border-border bg-surface px-2 py-1 text-[11px] text-ink shadow"
-          style={{ left: Math.min(Math.max(0, x(hover!) + 8), w - 150) }}>
+      {tip && tip.length > 0 && (
+        <div role="status" data-seasonal-tooltip=""
+          className="tvc-popover pointer-events-none absolute top-2 z-10 min-w-[150px] px-2.5 py-2 text-[12px] text-ink"
+          style={{ left: x(hover!) > w / 2 ? Math.max(0, x(hover!) - 170) : Math.min(x(hover!) + 12, w - 170) }}>
+          <div className="mb-1 font-medium">{templateLabel(Math.round(hover!))}</div>
           {tip.map((t) => (
-            <div key={t.year} className="flex items-center gap-1.5">
-              <span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: SLOTS[t.slot] }} />
-              <span className="text-ink-muted">{t.at!.date}</span> <b className="tabular font-medium">{pct(t.at!.pct, 2)}</b>
+            <div key={t.key} className="flex items-center justify-between gap-3 leading-5">
+              <span className="flex items-center gap-1.5">
+                <span aria-hidden="true" className="inline-block h-[3px] w-3 rounded-full" style={{ background: t.colour }} />
+                {t.label}
+              </span>
+              <b className="tabular-nums font-medium">{pct(t.value, 2)}</b>
             </div>
           ))}
         </div>
       )}
-      <p className="mt-1 text-[11px] text-ink-faint">Dashed: a part-year (starts late, ends early, or in progress). Grey: other years, cut at the edge of the scale, which fits the highlighted years.</p>
     </div>
   );
 }

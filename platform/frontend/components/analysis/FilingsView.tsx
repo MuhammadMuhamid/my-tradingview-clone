@@ -16,8 +16,9 @@ import { loadCandleWindow } from "@/lib/useCandleHistory";
 import { marketCalendarFor } from "@/lib/instrument";
 import { marketDay } from "@/lib/resolution";
 import { isoDay } from "@/lib/analysis/seasonality";
-import { Notice } from "@/components/ui";
-import { compact } from "@/components/analysis/charts";
+import { InfoTip, Notice } from "@/components/ui";
+import { AnnualBars, compact } from "@/components/analysis/charts";
+import { KeyFigures, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 
 const ROWS: Array<{ key: ConceptKey; label: string; eps?: boolean }> = [
@@ -33,6 +34,10 @@ const ROWS: Array<{ key: ConceptKey; label: string; eps?: boolean }> = [
   { key: "longTermDebtNoncurrent", label: "Long-term debt (non-current)" },
   { key: "currentAssets", label: "Current assets" },
   { key: "currentLiabilities", label: "Current liabilities" },
+  { key: "totalAssets", label: "Total assets" },
+  { key: "totalLiabilities", label: "Total liabilities" },
+  { key: "equity", label: "Shareholders' equity" },
+  { key: "dividendsPerShare", label: "Dividends declared per share", eps: true },
 ];
 
 const money = (v: number) => `${v < 0 ? "−" : ""}$${compact(Math.abs(v))}`;
@@ -98,7 +103,9 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
   const a = load.value;
   const years = a.overview.years;
   if (years.length === 0) return <Notice tone="info">{a.identity.name} has no annual (10-K) figures in SEC&apos;s company facts.</Notice>;
-  const v = val.status === "ready" ? valuationOf(a, val.value.close, val.value.splitSince) : null;
+  // A price that could not be read withholds the valuation with the reason (never "checking…" forever).
+  const v = val.status === "ready" ? valuationOf(a, val.value.close, val.value.splitSince)
+    : val.status === "error" || val.status === "refused" ? { ...valuationOf(a, null, null), reason: `this listing's daily closes could not be read (${val.reason})` } : null;
   const latest = years[0]!;
   const derived: Array<{ label: string; get: (y: typeof latest) => string; title: string }> = [
     { label: "Gross margin", get: (y) => pct(y.derived.grossMargin), title: "Gross profit ÷ revenue, same fiscal year" },
@@ -106,50 +113,127 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     { label: "Net margin", get: (y) => pct(y.derived.netMargin), title: "Net income ÷ revenue, same fiscal year" },
     { label: "Free cash flow", get: (y) => y.derived.freeCashFlow === null ? "—" : money(y.derived.freeCashFlow), title: "Operating cash flow − capital expenditure, same fiscal year" },
     { label: "Current ratio", get: (y) => y.derived.currentRatio === null ? "—" : `${y.derived.currentRatio.toFixed(2)}×`, title: "Current assets ÷ current liabilities, same balance-sheet date" },
+    { label: "Return on equity", get: (y) => pct(y.derived.returnOnEquity ?? null), title: "Net income ÷ shareholders' equity at the same fiscal year end (year-end equity; withheld when equity is not positive)" },
+    { label: "Debt to equity", get: (y) => y.derived.debtToEquity == null ? "—" : `${y.derived.debtToEquity.toFixed(2)}×`, title: "Long-term debt (incl. current portion) ÷ shareholders' equity, same balance-sheet date (withheld when equity is not positive)" },
   ];
 
-  return (
-    <div className="space-y-5">
-      <p className="text-[13px] text-ink-muted">
-        <b className="font-medium text-ink">{a.identity.name}</b> · SEC CIK {a.identity.cik} · {a.identity.ticker} on {a.identity.exchange}
-        {a.identity.fiscalYearEnd && ` · fiscal year ends ${a.identity.fiscalYearEnd.slice(0, 2)}/${a.identity.fiscalYearEnd.slice(2)}`}.{" "}
-        <span className="text-ink-faint">The registrant is confirmed by SEC&apos;s own record listing this ticker on this exchange.</span>
-      </p>
+  const tableYears = years.slice(0, 5);
+  const chartYears = [...years].reverse().map((y) => ({ key: y.periodEnd, label: `FY${y.periodEnd.slice(2, 4)}`,
+    values: {
+      revenue: y.values.revenue?.value ?? null, operatingIncome: y.values.operatingIncome?.value ?? null,
+      netIncome: y.values.netIncome?.value ?? null, fcf: y.derived.freeCashFlow,
+      assets: y.values.totalAssets?.value ?? null, liabilities: y.values.totalLiabilities?.value ?? null, equity: y.values.equity?.value ?? null,
+      gross: y.derived.grossMargin === null ? null : y.derived.grossMargin * 100,
+      operating: y.derived.operatingMargin === null ? null : y.derived.operatingMargin * 100,
+      net: y.derived.netMargin === null ? null : y.derived.netMargin * 100,
+    } }));
+  const fyLabel = `FY to ${latest.periodEnd}`;
+  const figures: KeyFigure[] = [
+    { key: "close", label: "Last completed close", value: v?.close ? `$${v.close.value.toFixed(2)}` : "—",
+      sub: v?.close ? `${v.close.date} · unadjusted` : v ? "no completed daily close" : "checking…" },
+    { key: "pe", label: "P/E", value: v?.pe == null ? "—" : v.pe.toFixed(1),
+      sub: latest.values.epsDiluted ? `÷ diluted EPS $${latest.values.epsDiluted.value} (${fyLabel})` : "no annual diluted EPS",
+      missing: v && v.pe === null && v.reason ? `withheld: ${v.reason}` : null },
+    { key: "market_value", label: "Market value", value: v?.marketValue == null ? "—" : money(v.marketValue),
+      sub: a.overview.sharesOutstanding ? `× ${compact(a.overview.sharesOutstanding.value)} shares (${a.overview.sharesOutstanding.asOf})` : undefined },
+    { key: "revenue", label: "Revenue", value: latest.values.revenue ? money(latest.values.revenue.value) : "—", sub: fyLabel },
+    { key: "net_income", label: "Net income", value: latest.values.netIncome ? money(latest.values.netIncome.value) : "—", sub: fyLabel,
+      tone: latest.values.netIncome && latest.values.netIncome.value < 0 ? "down" : undefined },
+    { key: "net_margin", label: "Net margin", value: pct(latest.derived.netMargin), sub: "net income ÷ revenue" },
+    { key: "fcf", label: "Free cash flow", value: latest.derived.freeCashFlow === null ? "—" : money(latest.derived.freeCashFlow), sub: "operating cash flow − capex" },
+    { key: "current_ratio", label: "Current ratio", value: latest.derived.currentRatio === null ? "—" : `${latest.derived.currentRatio.toFixed(2)}×`, sub: "current assets ÷ liabilities" },
+  ];
+  const source = { id: "sec", name: "SEC EDGAR", url: a.source.filingUrl ?? a.source.url, attribution: "Source: SEC EDGAR company facts",
+    licence: "U.S. public-domain filings; SEC fair-access policy", fetchedAt: a.source.fetchedAt, stale: a.source.stale, note: a.source.note, error: null };
+  const SLOT4 = "var(--ts-viz-4, light-dark(#8a5ae0, #a477f2))", SLOT5 = "var(--ts-viz-5, light-dark(#b08000, #c99400))";
+  // Fiscal quarter label from the period end ("Jun 26"); * marks a derived fourth quarter.
+  const quarterBars = [...(a.overview.quarters ?? [])].reverse().map((q) => {
+    const d = new Date(`${q.periodEnd}T00:00:00Z`);
+    const derived = Object.values(q.values).some((v) => v?.derived);
+    return { key: q.periodEnd, label: `${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${String(d.getUTCFullYear()).slice(2)}${derived ? "*" : ""}`,
+      values: { revenue: q.values.revenue?.value ?? null, operatingIncome: q.values.operatingIncome?.value ?? null, netIncome: q.values.netIncome?.value ?? null } };
+  });
 
-      <section aria-label="Valuation">
-        <h3 className="mb-1 text-[13px] font-semibold text-ink">Valuation</h3>
-        {!v ? <p role="status" className="text-[12px] text-ink-muted">Checking price and corporate actions…</p> : (
-          <dl className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-            <div><dt className="text-[12px] text-ink-muted">Last completed close</dt>
-              <dd className="tabular text-[18px] font-semibold text-ink">{v.close ? `$${v.close.value.toFixed(2)}` : "—"}</dd>
-              <dd className="text-[11px] text-ink-faint">{v.close ? `${v.close.date} · this listing, unadjusted` : ""}</dd></div>
-            <div><dt className="text-[12px] text-ink-muted">P/E (latest fiscal year)</dt>
-              <dd className="tabular text-[18px] font-semibold text-ink">{v.pe === null ? "—" : v.pe.toFixed(1)}</dd>
-              <dd className="text-[11px] text-ink-faint">{latest.values.epsDiluted ? `÷ diluted EPS $${latest.values.epsDiluted.value} (FY to ${latest.periodEnd})` : ""}</dd></div>
-            <div><dt className="text-[12px] text-ink-muted">Market value</dt>
-              <dd className="tabular text-[18px] font-semibold text-ink">{v.marketValue === null ? "—" : money(v.marketValue)}</dd>
-              <dd className="text-[11px] text-ink-faint">{a.overview.sharesOutstanding ? `× ${compact(a.overview.sharesOutstanding.value)} shares (cover page, ${a.overview.sharesOutstanding.asOf})` : ""}</dd></div>
-          </dl>
-        )}
-        {v?.reason && <p className="mt-1 text-[12px] text-ink-faint">Withheld: {v.reason}.</p>}
+  return (
+    <div className="space-y-8 pb-6" data-financials="company">
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <p className="flex items-center gap-1 text-[13px] text-ink-muted">
+            <b className="font-medium text-ink">{a.identity.name}</b>
+            <span>· {a.identity.ticker} on {a.identity.exchange}{a.identity.fiscalYearEnd && ` · fiscal year ends ${a.identity.fiscalYearEnd.slice(0, 2)}/${a.identity.fiscalYearEnd.slice(2)}`}</span>
+            <InfoTip label="how the company is identified">
+              SEC CIK {a.identity.cik}. The registrant is confirmed by SEC&apos;s own record listing this ticker on this exchange.
+              {a.overview.latestFiling && ` Latest filing: ${a.overview.latestFiling.form}, filed ${a.overview.latestFiling.filed}.`}
+            </InfoTip>
+          </p>
+          <SourceChip sources={[source]} />
+        </div>
+        <KeyFigures label={`${a.identity.name} key figures`} items={figures} />
+        <p className="text-[12px] text-ink-faint">Valuation uses this listing&apos;s last completed raw close against the latest annual filing, only when no split has happened since that fiscal year ended.</p>
       </section>
 
-      <section aria-label="Annual figures">
-        <h3 className="mb-1 text-[13px] font-semibold text-ink">Annual figures <span className="font-normal text-ink-faint">· USD, as filed (10-K / 10-K/A)</span></h3>
+      {chartYears.length > 1 && (
+        <div className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-2">
+          <figure className="min-w-0">
+            <figcaption className="mb-2">
+              <h3 className="text-[15px] font-semibold text-ink">Revenue, profit and free cash flow</h3>
+              <p className="text-[13px] text-ink-muted">Each fiscal year as filed in the annual report (10-K), USD.</p>
+            </figcaption>
+            <AnnualBars label="Revenue, operating income, net income and free cash flow by fiscal year" years={chartYears} format={money}
+              measures={[{ key: "revenue", label: "Revenue", colour: "var(--ts-viz-1)" }, { key: "operatingIncome", label: "Operating income", colour: "var(--ts-viz-3)" },
+                { key: "netIncome", label: "Net income", colour: SLOT4 }, { key: "fcf", label: "Free cash flow", colour: SLOT5 }]} />
+          </figure>
+          <figure className="min-w-0">
+            <figcaption className="mb-2">
+              <h3 className="text-[15px] font-semibold text-ink">Margins</h3>
+              <p className="text-[13px] text-ink-muted">Profit as a share of revenue, each from the same fiscal year.</p>
+            </figcaption>
+            <AnnualBars label="Gross, operating and net margin by fiscal year" years={chartYears} format={(x) => `${x.toFixed(0)}%`}
+              measures={[{ key: "gross", label: "Gross margin", colour: "var(--ts-viz-1)" }, { key: "operating", label: "Operating margin", colour: "var(--ts-viz-3)" },
+                { key: "net", label: "Net margin", colour: SLOT4 }]} />
+          </figure>
+          {quarterBars.length > 1 && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Quarterly revenue and profit</h3>
+                <p className="text-[13px] text-ink-muted">Three-month figures from quarterly reports, USD.{quarterBars.some((q) => q.label.endsWith("*")) && " * Fourth quarter = annual figure − the year's first three quarters (not filed on its own)."}</p>
+              </figcaption>
+              <AnnualBars label="Quarterly revenue, operating income and net income" years={quarterBars} format={money}
+                period={(l) => l.endsWith("*") ? `Quarter ending ${l.slice(0, -1)} (derived: annual − Q1..Q3)` : `Quarter ending ${l}`}
+                measures={[{ key: "revenue", label: "Revenue", colour: "var(--ts-viz-1)" }, { key: "operatingIncome", label: "Operating income", colour: "var(--ts-viz-3)" },
+                  { key: "netIncome", label: "Net income", colour: SLOT4 }]} />
+            </figure>
+          )}
+          {chartYears.some((y) => y.values.assets !== null || y.values.equity !== null) && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Balance sheet</h3>
+                <p className="text-[13px] text-ink-muted">Total assets, total liabilities and shareholders&apos; equity at each fiscal year end, as filed.</p>
+              </figcaption>
+              <AnnualBars label="Total assets, total liabilities and shareholders' equity by fiscal year" years={chartYears} format={money}
+                measures={[{ key: "assets", label: "Total assets", colour: "var(--ts-viz-1)" }, { key: "liabilities", label: "Total liabilities", colour: "var(--ts-viz-3)" },
+                  { key: "equity", label: "Shareholders' equity", colour: SLOT4 }]} />
+            </figure>
+          )}
+        </div>
+      )}
+
+      <section aria-label="Annual figures" className="space-y-2">
+        <ViewHeading right={<span className="text-[12px] text-ink-faint">USD, as filed (10-K / 10-K/A) · latest {tableYears.length} fiscal years</span>}>Annual figures</ViewHeading>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-[12px]">
-            <thead><tr className="text-ink-muted">
-              <th scope="col" className="sticky left-0 bg-surface px-2 py-1 text-left font-medium">Fiscal year ending</th>
-              {years.map((y) => <th key={y.periodEnd} scope="col" className="px-2 py-1 text-right font-medium tabular">{y.periodEnd}</th>)}
+          <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-[13px]">
+            <thead><tr className="text-[12px] text-ink-muted">
+              <th scope="col" className="sticky left-0 border-b border-border bg-surface px-2 py-1.5 text-left font-medium">Fiscal year ending</th>
+              {tableYears.map((y) => <th key={y.periodEnd} scope="col" className="border-b border-border px-2 py-1.5 text-right font-medium tabular">{y.periodEnd}</th>)}
             </tr></thead>
             <tbody>
-              {ROWS.filter((r) => years.some((y) => y.values[r.key])).map((r) => (
-                <tr key={r.key} className="border-t border-border">
-                  <th scope="row" className="sticky left-0 bg-surface px-2 py-1 text-left font-medium text-ink-muted">{r.label}</th>
-                  {years.map((y) => {
+              {ROWS.filter((r) => tableYears.some((y) => y.values[r.key])).map((r) => (
+                <tr key={r.key} className="border-b border-border">
+                  <th scope="row" className="sticky left-0 bg-surface px-2 py-1.5 text-left font-medium text-ink-muted">{r.label}</th>
+                  {tableYears.map((y) => {
                     const cell = y.values[r.key];
                     return <td key={y.periodEnd} title={cell ? filed(cell) : "not reported for this period"}
-                      className="px-2 py-1 text-right tabular text-ink">
+                      className="px-2 py-1.5 text-right tabular text-ink">
                       {cell ? (r.eps ? `$${cell.value.toFixed(2)}` : money(cell.value)) : "—"}
                       {cell?.revised && <sup className="text-warn" aria-label="revised">†</sup>}
                     </td>;
@@ -157,30 +241,20 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
                 </tr>
               ))}
               {derived.map((d) => (
-                <tr key={d.label} className="border-t border-border">
-                  <th scope="row" title={d.title} className="sticky left-0 bg-surface px-2 py-1 text-left font-medium text-ink-muted">{d.label}</th>
-                  {years.map((y) => <td key={y.periodEnd} className="px-2 py-1 text-right tabular text-ink-muted">{d.get(y)}</td>)}
+                <tr key={d.label} className="border-b border-border">
+                  <th scope="row" title={d.title} className="sticky left-0 bg-surface px-2 py-1.5 text-left font-medium text-ink-muted">{d.label}</th>
+                  {tableYears.map((y) => <td key={y.periodEnd} className="px-2 py-1.5 text-right tabular text-ink-muted">{d.get(y)}</td>)}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="mt-1 text-[11px] text-ink-faint">
+        <p className="text-[11.5px] text-ink-faint">
           Hover a figure for its form, filing date, accession and XBRL tag. † revised by a later filing or amendment.
           {a.overview.missing.length > 0 && ` Not shown: ${a.overview.missing.map((m) => `${m.label} (${m.reason})`).join("; ")}.`}
+          {" "}Figures as the company reported them; not audited or adjusted here. Not advice, and not a Shariah screening.
         </p>
       </section>
-
-      <footer className="space-y-1 border-t border-border pt-2 text-[11px] text-ink-faint">
-        <p>
-          Source: <a href={a.source.url} target="_blank" rel="noopener noreferrer" className="font-medium text-ink-muted underline">SEC EDGAR</a>
-          {a.source.filingUrl && <> · <a href={a.source.filingUrl} target="_blank" rel="noopener noreferrer" className="underline">latest filing</a></>}
-          {a.overview.latestFiling && ` (${a.overview.latestFiling.form}, ${a.overview.latestFiling.filed})`}
-          {` · read ${a.source.fetchedAt.slice(0, 16).replace("T", " ")} UTC`}
-          {a.source.note && <span className="text-warn"> · {a.source.note}</span>}
-        </p>
-        <p>Figures as the company reported them; not audited or adjusted here. Not advice, and not a Shariah screening — those use your own adopted equity facts.</p>
-      </footer>
     </div>
   );
 }

@@ -11,7 +11,7 @@
  * probability, a recommendation to transact or Shariah clearance, and nothing
  * here places, stages or arms anything.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Resolution } from "@/lib/resolution";
 import { parseResolution } from "@/lib/resolution";
 import type { Candle } from "@/lib/types";
@@ -24,7 +24,12 @@ import {
   PIVOT_PERIOD_LABEL, PIVOT_ROWS, autoPivotPeriod, previousCompletedPeriod, standardPivotTable,
 } from "@/lib/technicals/pivots";
 import { quotedDecimals } from "@/lib/native/shared";
-import { displaySymbol, volumeIsTickCount } from "@/lib/instrument";
+import { displaySymbol, isSessionMarketId, marketCalendarFor, volumeIsTickCount } from "@/lib/instrument";
+import { marketDay } from "@/lib/resolution";
+import { usePriceTick } from "@/lib/instrumentTick";
+import { autoAxisDigits } from "@/lib/priceTick";
+import { EQUITY_ADJUSTMENT_LABEL, type EquityAdjustment } from "@/lib/equityAdjustment";
+import { RatingGauge } from "@/components/technicals/RatingGauge";
 
 export const TECHNICALS_TIMEFRAMES: readonly { id: Resolution; label: string }[] = [
   { id: "1m", label: "1m" }, { id: "5m", label: "5m" }, { id: "15m", label: "15m" },
@@ -71,8 +76,10 @@ export function technicalsModel(
   };
 }
 
-export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "panel" }: {
+export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "panel", adjustment }: {
   symbol: string;
+  /** The chart pane's price series for a stock/ETF (R25 review T-1); omitted → split-adjusted. */
+  adjustment?: EquityAdjustment;
   defaultTimeframe?: Resolution | string | null;
   /**
    * "panel": the chart's 360px side panel. "wide": the full chart area or the
@@ -86,15 +93,25 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "pan
   const [preview, setPreview] = useState(false);
   const ms = parseResolution(timeframe)?.ms ?? 86_400_000;
   const period = autoPivotPeriod(ms);
-  const data = useTechnicals(symbol, timeframe, period);
-  const model = useMemo(
-    () => (data.status === "ready"
-      ? technicalsModel(data.bars, data.pivotBars, timeframe, nowMs ?? Date.now(), preview)
-      : null),
-    [data, timeframe, preview, nowMs]);
+  const data = useTechnicals(symbol, timeframe, period, true, adjustment);
+  const tick = usePriceTick(symbol);
+  const model = useMemo(() => {
+    if (data.status !== "ready") return null;
+    const m = technicalsModel(data.bars, data.pivotBars, timeframe, nowMs ?? Date.now(), preview);
+    // R25 review T-4: prices at the instrument's published tick (US equities: cents), not digits inferred from prints.
+    const last = data.bars.length ? data.bars[data.bars.length - 1]!.close : null;
+    return { ...m, decimals: tick !== null || isSessionMarketId(symbol) ? autoAxisDigits(tick, last, symbol) : m.decimals };
+  }, [data, timeframe, preview, nowMs, tick, symbol]);
   const tickVolume = volumeIsTickCount(symbol);
 
   const wide = variant === "wide";
+  if (wide) {
+    return (
+      <TechnicalsWorkspace symbol={symbol} timeframe={timeframe} onTimeframe={setTimeframe} data={data} model={model}
+        adjustment={data.adjustment}
+        preview={preview} onPreview={setPreview} tickVolume={tickVolume} />
+    );
+  }
 
   return (
     <div className={wide ? "flex flex-col" : "flex min-h-0 flex-1 flex-col"} data-testid="technicals-view" data-variant={variant}>
@@ -344,6 +361,337 @@ function MethodNotes({ open = false }: { open?: boolean }) {
         <li>Computed from up to {TECHNICALS_BARS} bars of this listing; long averages are seeded from the first bars loaded. Exact parity with any other platform is not claimed.</li>
       </ul>
       <p className="mt-1.5 text-ink-faint">{METHOD.disclaimer} Informational only — not an alert or execution signal.</p>
+    </details>
+  );
+}
+
+// ── R25 §3D: the wide Technicals workspace ──────────────────────────────────
+//
+// Hierarchy, top to bottom: the timeframe and what bar the ratings describe;
+// three gauges (summary largest, centre); one essential qualification with the
+// full method behind "How ratings are calculated"; the oscillator and
+// moving-average tables side by side when the workspace is wide enough
+// (stacked otherwise — container-driven, so the right panel being open
+// counts); pivots as their own section below. Same model, same numbers as
+// the chart's side panel.
+
+const TF_TITLE: Record<string, string> = {
+  "1m": "1 minute", "5m": "5 minutes", "15m": "15 minutes", "30m": "30 minutes", "1h": "1 hour", "2h": "2 hours",
+  "4h": "4 hours", "1d": "1 day", "1W": "1 week", "1M": "1 month",
+};
+
+/** The chip's own label ("1D", not "1d"), everywhere the timeframe is named. */
+function tfLabel(t: Resolution): string {
+  return TECHNICALS_TIMEFRAMES.find((x) => x.id === t)?.label ?? t;
+}
+
+/**
+ * R25 review T-6: a session market's pivot period named by its session ("Fri 18 Dec session",
+ * "week of 14 Dec", "Nov 2026"), not by UTC bar boundaries; crypto keeps the UTC range.
+ */
+function pivotPeriodName(symbol: string, prev: { openTime: number; closeTime: number }, period: Resolution): string {
+  if (!isSessionMarketId(symbol)) return `${formatUtc(prev.openTime)} to ${formatUtc(prev.closeTime + 1)}`;
+  const day = new Date(marketDay(prev.openTime, marketCalendarFor(symbol)) * 86_400_000);
+  const dd = day.getUTCDate(), mon = day.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  if (period === "1d") return `${day.toLocaleString("en-GB", { weekday: "short", timeZone: "UTC" })} ${dd} ${mon} session`;
+  if (period === "1W") return `week of ${dd} ${mon}`;
+  return day.toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** "Relative Strength Index (14)" → name and settings, the way the tables show them. */
+export function splitConstituentName(name: string): { label: string; settings: string } {
+  const m = /^(.*?) \(([^)]*)\)$/.exec(name);
+  return m ? { label: m[1]!, settings: m[2]! } : { label: name, settings: "" };
+}
+
+function formatNumber(v: number, decimals: number): string {
+  const s = Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return v < 0 ? `−${s}` : s;
+}
+
+/**
+ * The workspace's own width (not the viewport's): the chart's right panel or a
+ * phone both narrow it. No container-query plugin in this build, so measured.
+ */
+export function useBoxWidth(): [React.RefObject<HTMLDivElement>, number] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(1200);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setWidth(el.getBoundingClientRect().width || 1200);
+    read();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, preview, onPreview, tickVolume, adjustment }: {
+  adjustment: EquityAdjustment | undefined;
+  symbol: string;
+  timeframe: Resolution;
+  onTimeframe: (t: Resolution) => void;
+  data: ReturnType<typeof useTechnicals>;
+  model: (ReturnType<typeof technicalsModel>) | null;
+  preview: boolean;
+  onPreview: (v: boolean) => void;
+  tickVolume: boolean;
+}): ReactNode {
+  const [box, width] = useBoxWidth();
+  const row = width >= 620;
+  const twoTables = width >= 900;
+  return (
+    <div ref={box} className="flex flex-col" data-testid="technicals-view" data-variant="wide" data-layout={row ? "row" : "stack"}>
+      <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div role="group" aria-label="Technicals timeframe" className="-mx-1 flex max-w-full flex-wrap items-center gap-0.5 px-1">
+          {TECHNICALS_TIMEFRAMES.map((t) => (
+            <button key={t.id} type="button" aria-pressed={t.id === timeframe} title={TF_TITLE[t.id]}
+              onClick={() => onTimeframe(t.id)}
+              className={`tvc-control flex h-10 min-w-[44px] shrink-0 items-center justify-center rounded-md px-2.5 text-[14px] tabular-nums ${
+                t.id === timeframe ? "bg-state-active font-semibold text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"}`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        {model && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-faint" data-testid="technicals-asof">
+            <span>
+              <span className="text-ink-muted">{model.ratings.confirmed ? "Closed" : "Forming (preview)"} {tfLabel(timeframe)} bar</span>
+              {" "}{isSessionMarketId(symbol) && (timeframe === "1d" || timeframe === "1W" || timeframe === "1M") && model.ratings.asOf !== null
+                ? `(${pivotPeriodName(symbol, { openTime: model.ratings.asOf, closeTime: model.ratings.asOf }, timeframe)})`
+                : `opened ${formatUtc(model.ratings.asOf)}`} · {model.ratings.bars} bars · {displaySymbol(symbol)}
+              {adjustment && <span data-price-basis=""> · {EQUITY_ADJUSTMENT_LABEL[adjustment]} prices</span>}
+            </span>
+            {model.formingExists && (
+              <label className="flex cursor-pointer items-center gap-1.5 text-ink-muted">
+                <input type="checkbox" checked={preview} onChange={(e) => onPreview(e.target.checked)} />
+                Forming bar
+              </label>
+            )}
+          </div>
+        )}
+      </div>
+
+      {data.status === "loading" && (
+        <div role="status" className="flex h-[320px] items-center justify-center text-[14px] text-ink-faint">
+          Loading {displaySymbol(symbol)} {timeframe} bars…
+        </div>
+      )}
+      {data.status === "error" && (
+        <div role="alert" className="mt-6 flex flex-wrap items-center gap-3 text-[14px]" title={data.errorDetail ?? undefined}>
+          <span className="text-down">Technicals unavailable: {data.error}</span>
+          <button type="button" onClick={data.retry}
+            className="tvc-control h-9 rounded-md border border-border-strong px-3 text-[13px] text-ink">Try again</button>
+        </div>
+      )}
+
+      {model && model.ratings.bars === 0 && (
+        <div role="status" data-technicals-empty="" className="flex h-[240px] flex-col items-center justify-center gap-2 text-center text-[14px] text-ink-muted">
+          <p>No {tfLabel(timeframe)} bars are available for this listing from its price provider right now.</p>
+          <p className="text-[12px] text-ink-faint">Try a longer timeframe, or come back when the market has traded.</p>
+        </div>
+      )}
+
+      {model && model.ratings.bars > 0 && (
+        <>
+          <div data-testid="technicals-groups"
+            className={`mt-6 grid items-start justify-items-center ${row ? "grid-cols-[1fr_1.25fr_1fr] gap-x-4" : "grid-cols-2 gap-x-3 gap-y-6"}`}>
+            <div className={`flex w-full justify-center ${row ? "order-1 pt-8" : "order-2"}`}>
+              <RatingGauge title="Oscillators" score={model.ratings.osc.score} category={model.ratings.osc.category}
+                counts={model.ratings.osc} withheldLabel="Incomplete" />
+            </div>
+            <div className={`flex w-full justify-center ${row ? "order-2" : "order-1 col-span-2"}`}>
+              <RatingGauge title="Summary" size="main" score={model.ratings.summary.score} category={model.ratings.summary.category}
+                counts={model.ratings.summary} testId="technicals-summary" />
+            </div>
+            <div className={`order-3 flex w-full justify-center ${row ? "pt-8" : ""}`}>
+              <RatingGauge title="Moving averages" score={model.ratings.ma.score} category={model.ratings.ma.category}
+                counts={model.ratings.ma} withheldLabel="Incomplete" />
+            </div>
+          </div>
+          {model.ratings.bars < MIN_BARS && (
+            <p className="mt-4 text-center text-[13px] text-ink-faint">
+              {model.ratings.bars} {tfLabel(timeframe)} bars are available from this listing&apos;s price provider; the method needs at least {MIN_BARS}, so
+              inputs without enough bars have no value and the summary is withheld.
+            </p>
+          )}
+
+          <div className="mx-auto mt-6 max-w-[760px] text-center text-[13px] leading-5 text-ink-muted" data-technicals-qualification="">
+            26 public inputs vote buy, neutral or sell; each group is the mean of its votes and the summary is the mean
+            of the two groups. Technical conditions only — not a forecast, advice or Shariah clearance.
+          </div>
+          <MethodDisclosure />
+
+          <div className={`mt-8 grid gap-x-10 gap-y-8 ${twoTables ? "grid-cols-2" : "grid-cols-1"}`}>
+            <WideConstituentTable title="Oscillators" ratings={model.ratings} group="osc" decimals={2}
+              priceDecimals={model.decimals} compact={width < 560} />
+            <div>
+              <WideConstituentTable title="Moving averages" ratings={model.ratings} group="ma" decimals={model.decimals}
+                priceDecimals={model.decimals} compact={width < 560} />
+              {tickVolume && (
+                <p className="mt-2 text-[12px] text-ink-faint">VWMA here weights by tick volume (quote updates), not traded volume.</p>
+              )}
+            </div>
+          </div>
+
+          <WidePivots model={model} decimals={model.decimals} symbol={symbol} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function WideConstituentTable({ title, ratings, group, decimals, priceDecimals, compact = false }: {
+  title: string; ratings: TechnicalRatings; group: "ma" | "osc"; decimals: number; priceDecimals: number;
+  /** Phone width: settings ride after the name instead of taking a column, so Action never scrolls away. */
+  compact?: boolean;
+}): ReactNode {
+  const rows = ratings.constituents.filter((c) => c.group === group);
+  const g = group === "ma" ? ratings.ma : ratings.osc;
+  return (
+    <section aria-label={title} className="min-w-0">
+      <div className="flex items-baseline justify-between gap-3 border-b border-border-strong pb-2">
+        <h3 className="text-[16px] font-semibold text-ink">{title}</h3>
+        <span className="text-[12px] tabular-nums text-ink-faint">
+          {g.sell} sell · {g.neutral} neutral · {g.buy} buy{g.missing > 0 ? ` · ${g.missing} without a value` : ""}
+        </span>
+      </div>
+      <div className="overflow-x-auto">
+        <table className={`w-full border-collapse text-[14px] ${compact ? "" : "min-w-[420px]"}`}>
+          <caption className="sr-only">{title}</caption>
+          <thead>
+            <tr className="text-[12px] text-ink-faint">
+              <th scope="col" className="h-9 text-left font-normal">Name</th>
+              {!compact && <th scope="col" className="h-9 pl-3 text-left font-normal">Settings</th>}
+              <th scope="col" className="h-9 pl-3 text-right font-normal">Value</th>
+              <th scope="col" className={`h-9 pl-3 text-right font-normal ${compact ? "w-[64px]" : "w-[84px]"}`}>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((c) => {
+              const { label, settings } = splitConstituentName(c.name);
+              const d = PRICE_UNIT_INPUTS.has(c.id) ? Math.max(priceDecimals, 2) : decimals;
+              return (
+                <tr key={c.id} className="border-t border-border">
+                  <th scope="row" className="h-10 pr-2 text-left font-normal leading-tight text-ink" title={c.rule}>
+                    {label}{compact && settings && <span className="ml-1 whitespace-nowrap text-[12px] tabular-nums text-ink-faint">{settings}</span>}
+                  </th>
+                  {!compact && <td className="h-10 whitespace-nowrap pl-3 text-left tabular-nums text-ink-faint">{settings || "—"}</td>}
+                  <td className="h-10 whitespace-nowrap pl-3 text-right tabular-nums text-ink-muted">
+                    {c.value === null ? "—" : formatNumber(c.value, d)}
+                  </td>
+                  <td className={`h-10 pl-3 text-right font-medium ${c.vote === null ? "text-ink-faint" : VOTE_CLASS[voteKey(c.vote)]}`}
+                    title={c.vote === null ? "Not enough bars or valid input yet — not counted as neutral" : undefined}>
+                    {c.vote === null ? "—" : VOTE_LABEL[voteKey(c.vote)]}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+const PIVOT_TITLE: Record<string, string> = { Classic: "Classic", Fibonacci: "Fibonacci", Camarilla: "Camarilla", Woodie: "Woodie", DeMark: "DeMark" };
+
+function WidePivots({ model, decimals, symbol }: { model: ReturnType<typeof technicalsModel>; decimals: number; symbol: string }): ReactNode {
+  const { pivots, pivotSource, period } = model;
+  return (
+    <section aria-label="Pivot points" className="mt-10 min-w-0">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border-strong pb-2">
+        <h3 className="text-[16px] font-semibold text-ink">Pivots</h3>
+        {pivots && pivotSource && (
+          <p className="text-[12px] text-ink-faint" data-testid="pivot-basis">
+            {PIVOT_PERIOD_LABEL[period]} pivots from the last completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} bar
+            ({pivotPeriodName(symbol, pivotSource.prev, period)}){
+            pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}{partialNote(pivotSource.prev)}. Not part of the rating.
+          </p>
+        )}
+      </div>
+      {!pivots || !pivotSource ? (
+        <p className="mt-3 text-[14px] text-ink-faint">No completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} period is available yet.</p>
+      ) : (
+        /* Review T-5: on a phone the methods scroll sideways under a sticky Pivot column, with a fade at the edge. */
+        <div className="overflow-x-auto" data-pivots-scroll=""
+          style={{ maskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)",
+            WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)" }}>
+          <table className="w-full min-w-[560px] border-collapse text-[14px] tabular-nums">
+            <caption className="sr-only">Pivot points</caption>
+            <thead>
+              <tr className="text-[12px] text-ink-faint">
+                <th scope="col" className="sticky left-0 h-9 bg-surface text-left font-normal">Pivot</th>
+                {pivots.map((c) => (
+                  <th key={c.method} scope="col" className="h-9 pl-3 text-right font-normal" title={c.unavailable}>
+                    {PIVOT_TITLE[c.method] ?? c.method}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {PIVOT_ROWS.map((row) => (
+                <tr key={row} className={`border-t border-border ${row === "P" ? "bg-surface-2" : ""}`}>
+                  <th scope="row" className={`sticky left-0 h-10 pl-2 pr-3 text-left ${row === "P" ? "bg-surface-2 font-semibold text-ink" : "bg-surface font-medium text-ink-muted"}`}>{row}</th>
+                  {pivots.map((c) => {
+                    const v = c.levels[row];
+                    return (
+                      <td key={c.method} className="h-10 pl-3 text-right text-ink-muted">
+                        {v === undefined ? <span className="text-ink-faint">—</span> : formatNumber(v, decimals)}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The full method, collapsed: what the published rules fix, and where this implementation chose. */
+function MethodDisclosure(): ReactNode {
+  return (
+    <details className="group mx-auto mt-2 w-full max-w-[760px] text-[13px] text-ink-muted" data-testid="technicals-method">
+      <summary className="mx-auto flex w-max cursor-pointer list-none items-center gap-1.5 rounded-md px-2 py-1 text-ink-faint hover:text-ink">
+        <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">›</span>
+        How ratings are calculated
+      </summary>
+      <div className="mt-3 space-y-3 rounded-lg border border-border bg-surface-2 p-4 text-left leading-5">
+        <div>
+          <h4 className="font-medium text-ink">Published method</h4>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            <li>15 moving-average inputs (SMA and EMA 10/20/30/50/100/200, Ichimoku base line, VWMA 20, Hull MA 9) and 11
+              oscillators each vote buy (+1), neutral (0) or sell (−1).</li>
+            <li>Each group is the mean of its votes; the summary is the mean of the two groups — so each group carries half the
+              summary, whatever its size.</li>
+            <li>Strong sell below −0.5, sell to −0.1, neutral −0.1 to +0.1, buy to +0.5, strong buy above. The gauges&apos; arcs are
+              drawn at exactly these boundaries.</li>
+            <li>Per-input conditions from the <a className="underline" href={METHOD.primarySource} target="_blank" rel="noreferrer">Technical
+              Ratings</a> article (checked {METHOD.checked}); ADX follows that article where the Screener help differs.</li>
+          </ul>
+        </div>
+        <div>
+          <h4 className="font-medium text-ink">Trading Scene interpretation (documented, not certified)</h4>
+          <ul className="mt-1 list-disc space-y-1 pl-5">
+            <li>{METHOD.trendRule} — for Stochastic RSI and Bull Bear Power; the public rules do not define the trend.</li>
+            <li>{METHOD.aoRule}. {METHOD.cciSource}. Ichimoku compares the cloud drawn at the evaluated bar (no future values).</li>
+            <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
+            <li>Computed from up to {TECHNICALS_BARS} bars of this listing; long averages are seeded from the first bars loaded.
+              Exact parity with any other platform is not claimed.</li>
+            <li>Prices: the same series the chart draws — for a stock or ETF its pane&apos;s adjustment (split-adjusted by default),
+              so a split never reads as a crash. Crypto and FX have no adjustment.</li>
+            <li>Pivots use the previous completed period: daily for timeframes up to 15m, weekly for 30m–4h, monthly for 1D and longer.
+              They are not part of the rating.</li>
+          </ul>
+        </div>
+        <p className="text-ink-faint">{METHOD.disclaimer} Informational only — not an alert or execution signal.</p>
+      </div>
     </details>
   );
 }

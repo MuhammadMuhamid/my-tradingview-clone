@@ -527,8 +527,12 @@ export const CANDLE_UP = "#089981";
 export const CANDLE_DOWN = "#f23645";
 
 /** R24 (owner, round 2): candles are TradingView's own default pair, #089981 / #F23645, measured on the reference captures. The R24 interim pair #1aa385 / #eb4452 is retired below. */
-/** R24: the neutral reference-line grey (last value, previous close, high/low) — was a blue-grey #758696. */
-export const NEUTRAL_LINE = "#8b8883";
+/**
+ * The neutral reference-line grey (last value, previous close, high/low) — was
+ * a blue-grey #758696 (R24), then a warm #8b8883 that read as a tint in the
+ * otherwise neutral R24 theme (R25 review #9); now the muted-text neutral 140.
+ */
+export const NEUTRAL_LINE = "#8c8c8c";
 
 /**
  * ── R24: retiring old DEFAULT colours, versioned ──────────────────────────
@@ -542,7 +546,7 @@ export const NEUTRAL_LINE = "#8b8883";
  * are moved; any other colour was chosen and is kept. Each replaced value is
  * recorded in `appearanceBackup` so Chart settings can restore it.
  */
-export const APPEARANCE_VERSION = 4;
+export const APPEARANCE_VERSION = 5;
 /*
  * R24c: EVERY candle default this frontend ever shipped, mined from the full
  * git history of every file that seeded a stored chart colour (`chartSettings`
@@ -559,7 +563,9 @@ export const APPEARANCE_VERSION = 4;
  */
 export const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#15967e", "#1aa385"] as const;
 export const LEGACY_DOWN = ["#ef5350", "#f6465d", "#e8414e", "#eb4452"] as const;
-const LEGACY_LINE = ["#758696"];
+const LEGACY_LINE = ["#758696", "#8b8883"];
+/** R25 v5: a previous release's own neutral, never a user's choice — replaced without a restore entry. */
+const UNRECORDED_LEGACY = new Set(["#8b8883"]);
 
 /** R24c: TradingView's Volume indicator defaults — #26A69A / #EF5350 at 50 %, MA #2196F3, MA length 20. */
 export const VOLUME_UP = "#26a69a80";
@@ -589,7 +595,7 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
     const legacy: readonly string[] = role === "up" ? LEGACY_UP : role === "down" ? LEGACY_DOWN : LEGACY_LINE;
     if (!legacy.includes(lower)) continue;
     next[key] = role === "up" ? CANDLE_UP : role === "down" ? CANDLE_DOWN : NEUTRAL_LINE;
-    backup[key] = v;
+    if (!UNRECORDED_LEGACY.has(lower)) backup[key] = v;
   }
   /*
    * An earlier migration's backup holds the user's ORIGINAL colours; a later
@@ -608,12 +614,36 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
   return next;
 }
 
-/** Every colour back to the current defaults; every other setting untouched. */
+/**
+ * R25 (3A): everything that decides how the chart LOOKS — every colour plus
+ * the canvas tone, the grid and crosshair patterns, the candle parts and the
+ * Volume indicator's colours. `resetAppearance` returns exactly these keys to
+ * the defaults; status-line content, scales, trading marks, chart-type
+ * parameters, the price scale, drawings, studies and layouts are not chart
+ * appearance and are never touched.
+ */
+export const APPEARANCE_RESET_KEYS: readonly (keyof ChartSettings)[] = [
+  ...(APPEARANCE_COLOR_KEYS as readonly (keyof ChartSettings)[]),
+  "candleBody", "candleBorders", "candleWicks",
+  "gridStyle", "gridVertStyle", "gridHorzStyle", "crosshairStyle", "crosshairWidth",
+  "canvasTone", "backgroundGradient",
+  "lastValueLineStyle", "lastValueLineWidth",
+  "volumeUpColor", "volumeDownColor", "volumeMaColor",
+];
+
+/** The chart's appearance back to the current defaults; every other setting untouched. */
 export function resetAppearance(settings: ChartSettings): ChartSettings {
   const next = { ...settings } as Record<string, unknown>;
-  for (const key of APPEARANCE_COLOR_KEYS) next[key] = (DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>)[key];
+  for (const key of APPEARANCE_RESET_KEYS) next[key] = (DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>)[key];
   delete next.appearanceBackup;
   return next as unknown as ChartSettings;
+}
+
+/** True when `resetAppearance` would change nothing — the chart already wears the defaults. */
+export function isDefaultAppearance(settings: ChartSettings): boolean {
+  const defaults = DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>;
+  const current = settings as unknown as Record<string, unknown>;
+  return !settings.appearanceBackup && APPEARANCE_RESET_KEYS.every((key) => current[key] === defaults[key]);
 }
 
 /** The colours the R24 migration replaced, put back (and the record of them dropped). */

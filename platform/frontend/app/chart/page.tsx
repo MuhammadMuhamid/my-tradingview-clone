@@ -1,4 +1,5 @@
 "use client";
+import { chartCaution, chartNegative, chartPositive } from "@/lib/chartTheme";
 import type { LevelKind } from "@/components/tv/LevelAlertModal";
 import type { MaLine } from "@/lib/movingAverages";
 import { applyTemplateTo } from "@/lib/indicatorTemplates";
@@ -35,7 +36,7 @@ import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart"
 import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
 import dynamic from "next/dynamic";
-import type { InstrumentViewId } from "@/lib/analysis/workspace";
+import { isInstrumentViewId, type InstrumentViewId } from "@/lib/analysis/workspace";
 import { chartChrome } from "@/lib/analysis/chartChrome";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { ChartWorkspace } from "@/components/tv/ChartWorkspace";
@@ -113,6 +114,7 @@ import {
   type SymbolInfo, type Trade,
 } from "@/lib/types";
 import { fmtPrice } from "@/lib/format";
+import { chartInkMuted } from "@/lib/chartTheme";
 import { formatInstrumentPrice } from "@/lib/instrumentTick";
 import type { ChartOverlay } from "@/lib/chartSeries";
 import { dataWindowSeriesRows, dataWindowStudies } from "@/lib/dataWindow";
@@ -204,7 +206,8 @@ function openingPanel(): ChartPanel {
   const stored = recall(PANEL_KEY);
   if (stored === PANEL_CLOSED) return null;
   const known = PANELS.find((p) => p === stored);
-  return known ?? DEFAULT_PANEL;
+  // R25: Technicals is the in-place view now, never a side panel (an old stored choice reopens the default).
+  return known && known !== "technicals" ? known : DEFAULT_PANEL;
 }
 
 function rememberPanel(panel: ChartPanel): void {
@@ -284,9 +287,67 @@ export default function TvWorkspace() {
    * Page state only — the panes stay mounted underneath, so "Chart" returns
    * to exactly the same chart; nothing here is written to the layout.
    */
-  const [instrumentView, setInstrumentView] = useState<InstrumentViewId>("chart");
+  const [instrumentView, setInstrumentViewState] = useState<InstrumentViewId>("chart");
+  const instrumentViewRef = useRef(instrumentView);
+  instrumentViewRef.current = instrumentView;
+  /** True when THIS page pushed the history entry the open view lives on (so Back to chart pops it). */
+  const viewPushed = useRef(false);
+  /*
+   * R25 review G1-6: the open view lives in the URL (`/chart?view=technicals`), so the browser's
+   * Back returns to the chart instead of leaving /chart, a reload reopens the view, and a view can
+   * be linked. Opening from the chart PUSHES one entry; switching between views REPLACES it; Back
+   * to chart pops the entry this page pushed (or, for a loaded link, replaces it).
+   */
+  const openInstrumentView = useCallback((next: InstrumentViewId) => {
+    const current = instrumentViewRef.current;
+    if (next === current) return;
+    const url = new URL(window.location.href);
+    if (next === "chart") {
+      if (viewPushed.current) { viewPushed.current = false; window.history.back(); }
+      else { url.searchParams.delete("view"); window.history.replaceState(null, "", url); }
+    } else {
+      url.searchParams.set("view", next);
+      if (current === "chart") { window.history.pushState(null, "", url); viewPushed.current = true; }
+      else window.history.replaceState(null, "", url);
+    }
+    setInstrumentViewState(next);
+  }, []);
+  useEffect(() => {
+    const fromUrl = (): InstrumentViewId => {
+      const v = new URLSearchParams(window.location.search).get("view");
+      return v && isInstrumentViewId(v) ? v : "chart";
+    };
+    // A loaded `?view=` link opens that view; history steps follow the URL.
+    const initial = fromUrl();
+    if (initial !== "chart") setInstrumentViewState(initial);
+    const onPop = () => { viewPushed.current = false; setInstrumentViewState(fromUrl()); };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+  const setInstrumentView = openInstrumentView;
   /** R25: which chart chrome this view keeps — one decision every surface reads. */
   const chrome = chartChrome(instrumentView);
+  /*
+   * R25 review G1-3/G1-7: opening a view closes any chart panel (order ticket, indicators, moving
+   * averages, object tree, …); the watchlist stays beside a view only where there is room for both
+   * (≥ 1024px), so a tablet's view is not squeezed to a strip. Escape anywhere returns to the chart
+   * unless a popover, dialog, menu or text field has it first.
+   */
+  useEffect(() => {
+    if (!chrome.analysis) return;
+    setPanel((p) => (p === "watchlist" && window.innerWidth >= 1024 ? p : null));
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable)) return;
+      // An open overlay (dialog, menu, listbox) or the coverage note takes its own Escape first.
+      const open = ["dialog", "alertdialog", "menu", "listbox"].map((r) => `[role=${r}]`).join(", ");
+      if (document.querySelector(`${open}, #analysis-coverage`)) return;
+      openInstrumentView("chart");
+    };
+    window.addEventListener("keydown", onEsc);
+    return () => window.removeEventListener("keydown", onEsc);
+  }, [chrome.analysis, openInstrumentView]);
   /*
    * What an analysis view covers is also INERT (no focus, no clicks, out of
    * the accessibility tree) — set on the element rather than as a JSX prop,
@@ -298,7 +359,10 @@ export default function TvWorkspace() {
     for (const el of Array.from(chartRegionRef.current?.children ?? [])) {
       if (!el.hasAttribute("data-instrument-view-host")) el.toggleAttribute("inert", chrome.analysis);
     }
-  }, [chrome.analysis]);
+    // The phone keeps no empty band for a chart-tool bar that a view does not draw.
+    const root = chartRegionRef.current?.closest<HTMLElement>(".tv-workstation");
+    if (root) root.style.paddingBottom = chrome.phoneChartNav ? "" : "0px";
+  }, [chrome.analysis, chrome.phoneChartNav]);
 
   /*
    * B-08: each pane's last window, kept BESIDE the workspace state.
@@ -518,17 +582,30 @@ export default function TvWorkspace() {
   const [properties, setProperties] = useState<StrategyProperties>(DEFAULT_PROPERTIES);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [openTrade, setOpenTrade] = useState<OpenTrade | null>(null);
+  /** R25: the trade inspected in the Strategy Tester — its entry and exit levels are drawn while it is. */
+  const [inspectedTrade, setInspectedTrade] = useState<Trade | null>(null);
 
-  /** Live SL / TP / entry levels for a still-running position. */
+  /** Live SL / TP / entry levels for a still-running position, and the inspected trade's entry / exit. */
   const priceLines = useMemo<ChartPriceLine[]>(() => {
-    if (!openTrade) return [];
-    const lines: ChartPriceLine[] = [
-      { price: openTrade.entryPrice, color: "#f0b90b", title: "ENTRY", dashed: true },
-    ];
-    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: "#089981", title: "TP" });
-    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: "#f23645", title: "SL" });
+    const lines: ChartPriceLine[] = [];
+    if (openTrade) {
+      // R25 review #8: the theme's own roles, not literals — TP/SL are GAIN/LOSS
+      // (`--ts-positive/-negative`) and the entry is caution.
+      lines.push({ price: openTrade.entryPrice, color: chartCaution(), title: "ENTRY", dashed: true });
+      if (openTrade.target !== null) lines.push({ price: openTrade.target, color: chartPositive(), title: "TP" });
+      if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: chartNegative(), title: "SL" });
+    }
+    if (inspectedTrade) {
+      const t = inspectedTrade;
+      lines.push({ id: "tester-trade-entry", price: t.entryPrice, color: chartInkMuted(), title: `#${t.tradeNo} ENTRY`, dashed: true });
+      if (t.exitPrice !== null) {
+        lines.push({ id: "tester-trade-exit", price: t.exitPrice, color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(),
+          // A script's own exit names can be sentences ("Close entry(s) order MACD Long"): the axis label keeps a word or two.
+          title: `#${t.tradeNo} ${((t.exitReason ?? "EXIT").length > 14 ? "EXIT" : t.exitReason ?? "EXIT").toUpperCase()}`, dashed: true });
+      }
+    }
     return lines;
-  }, [openTrade]);
+  }, [openTrade, inspectedTrade]);
 
   /*
    * ── FG-01: the right side of the screen was empty ─────────────────────────
@@ -3480,12 +3557,20 @@ export default function TvWorkspace() {
       )}
 
       {toolsOpen && chrome.drawingRail && (
+        /*
+          R25 (phone, 390×844 touch): the sheet used to run the full height of
+          the screen, over the phone nav, so the Draw tab that opened it was
+          underneath it and nothing closed it again; and it stayed open over
+          the left of the plot while the user drew. It now stops above the
+          nav, and picking a tool closes it so the stroke has the whole chart.
+        */
         <div
           role="dialog"
           aria-label="Drawing tools"
-          className="fixed inset-y-0 left-0 z-40 flex md:hidden"
+          className="fixed left-0 top-0 z-40 flex bottom-[calc(var(--ts-phone-nav-height)+env(safe-area-inset-bottom))] md:hidden"
         >
-          <DrawingToolbar {...drawingToolbarProps} />
+          <DrawingToolbar {...drawingToolbarProps}
+            onTool={(next: Parameters<typeof setTool>[0]) => { setTool(next); setToolsOpen(false); }} />
         </div>
       )}
 
@@ -3599,6 +3684,7 @@ export default function TvWorkspace() {
           onTrades={setTrades}
           onOpenTrade={setOpenTrade}
           onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
+          onInspectTrade={setInspectedTrade}
           startTime={pineStartTime}
           endTime={pineEndTime}
           indicatorCount={activeIndicatorList.length}
@@ -3621,13 +3707,28 @@ export default function TvWorkspace() {
         />
       </div>
       {instrumentView !== "chart" && (
-        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
+        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView}
+          adjustment={activeAdjustment} />
       )}
       </div>
 
       <ChartSidePanel
+        phoneChartNav={chrome.phoneChartNav}
+        railPanels={chrome.railPanels}
+        onOpenAnalysis={(s) => {
+          if (!sameSymbol(s, symbol)) changePaneSymbol(active.id, s);
+          openInstrumentView("technicals");
+        }}
         panel={sidePanel}
-        onPanel={setPanel}
+        onPanel={(next) => {
+          /*
+           * R25 review G1-5: the rail's Technicals is the in-place Technicals VIEW, not a second
+           * Technicals panel beside it — one Technicals per window.
+           */
+          const value = typeof next === "function" ? next(panel) : next;
+          if (value === "technicals") { openInstrumentView(instrumentView === "technicals" ? "chart" : "technicals"); return; }
+          setPanel(next);
+        }}
         onClosePanel={() => setPanel(null)}
         symbol={symbol}
         interval={interval}

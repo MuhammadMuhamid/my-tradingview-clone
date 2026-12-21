@@ -561,7 +561,7 @@ export default function ScannerPage() {
       <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-surface">
         <header className="border-b border-border bg-surface px-4 pb-3 pt-4 sm:px-6">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">Market Screener</h1>
+            <h1 className="text-[20px] font-semibold leading-[26px] tracking-[-0.01em] text-ink">Market Screener</h1>
             <Chip>{marketLabel}</Chip>
             <select value={category} onChange={(event) => setCategory(event.target.value as WorkstationCategory)}
               className="scanner-select" aria-label="Screener market category">
@@ -621,7 +621,7 @@ export default function ScannerPage() {
         */}
         <div className="mb-3">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">Market Screener</h1>
+            <h1 className="text-[20px] font-semibold leading-[26px] tracking-[-0.01em] text-ink">Market Screener</h1>
             <Chip>{marketLabel}</Chip>
           </div>
           {/*
@@ -835,21 +835,21 @@ export default function ScannerPage() {
           </div>
         )}
 
-        {spotCategory && listNote && <p role="status" className="mt-1 text-xs text-ink-muted" data-screener-list-note>{listNote}</p>}
+        {spotCategory && listNote && <p role="status" className="mt-1 text-[12.5px] text-ink-muted" data-screener-list-note>{listNote}</p>}
         {spotCategory && ownListGone && (
-          <p role="status" className="mt-1 text-xs text-warn">
+          <p role="status" className="mt-1 text-[12.5px] text-warn">
             Your chosen list no longer exists, so the starter list is shown. Choose another list or make a new one.
           </p>
         )}
         {spotCategory && !onStarter && mineError && (
-          <p role="alert" title={mineError} className="mt-1 text-xs text-down">
+          <p role="alert" title={mineError} className="mt-1 text-[12.5px] text-down">
             Your list could not be scored. {shortReason(mineError)}{" "}
             <button className="underline" disabled={mineStartedAt !== null} onClick={() => void loadMine(true)}>Try again</button>
           </p>
         )}
         {/* R22-04: a scan that could not read every market says which provider, and offers a bounded retry. */}
         {spotCategory && ownList && !mineError && unread.length > 0 && (
-          <p role="status" className="mt-1 text-xs text-warn" data-screener-unread>
+          <p role="status" className="mt-1 text-[12.5px] text-warn" data-screener-unread>
             Not all market data could be read in this scan: {unread.map(([venue, count]) =>
               `${venue} (${count} market${count === 1 ? "" : "s"})`).join(", ")}. Those rows show what was read and are
             marked; a marker&apos;s help gives the reason.{" "}
@@ -859,7 +859,7 @@ export default function ScannerPage() {
           </p>
         )}
         {spotCategory && ownList && ownList.skipped.length > 0 && (
-          <details className="mt-1 text-xs text-ink-muted" data-screener-skipped>
+          <details className="mt-1 text-[12.5px] text-ink-muted" data-screener-skipped>
             <summary className="cursor-pointer">{ownList.skipped.length} on this list {ownList.skipped.length === 1 ? "is" : "are"} not scored</summary>
             <ul className="mt-1 space-y-0.5">
               {ownList.skipped.map((item) => (
@@ -869,14 +869,14 @@ export default function ScannerPage() {
           </details>
         )}
         {spotCategory && !shariahStatuses && shariahError && (
-          <p role="alert" className="mt-1 text-xs text-warn">
+          <p role="alert" className="mt-1 text-[12.5px] text-warn">
             Shariah classifications could not be read, so the status column and Shariah Mode are
             not shown here. This screen only reports them — buying is gated by the server either
             way. <span className="text-ink-faint" title={shariahError}>{shortReason(shariahError)}</span>
           </p>
         )}
         {spotCategory && shariahStatuses && (
-          <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-ink-muted">
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-[12.5px] text-ink-muted">
             <span>
               {/* R23 D2: "OFF" ran into the next sentence ("Shariah Mode is OFF Screener rows …"). */}
               Shariah Mode is {shariahMode === "enforce" ? <span className="text-up">ON</span> : "OFF"}
@@ -901,7 +901,7 @@ export default function ScannerPage() {
             )}
           </p>
         )}
-        {spotCategory && busy && busy !== "Refreshing" && <p role="status" className="mt-1 text-xs text-ink-muted">{busy}…</p>}
+        {spotCategory && busy && busy !== "Refreshing" && <p role="status" className="mt-1 text-[12.5px] text-ink-muted">{busy}…</p>}
         {/*
           TVP8: this was `Scanner: {error}` — the raw thrown message with a
           three-letter prefix, and no sentence a reader can act on. The cause
@@ -909,11 +909,11 @@ export default function ScannerPage() {
         */}
         {/* An own list scored with its own settings does not depend on the shared table, so its failure is not said there. */}
         {spotCategory && error && (onStarter || !viewSnapshot) && (
-          <p role="alert" title={error} className="mt-1 text-xs text-down">
+          <p role="alert" title={error} className="mt-1 text-[12.5px] text-down">
             The Screener did not answer. {shortReason(error)}
           </p>
         )}
-        {spotCategory && snapshot?.last_refresh_error && !state.exchangeWide && <p role="alert" className="mt-1 text-xs text-down">Last refresh: {snapshot.last_refresh_error}</p>}
+        {spotCategory && snapshot?.last_refresh_error && !state.exchangeWide && <p role="alert" className="mt-1 text-[12.5px] text-down">Last refresh: {snapshot.last_refresh_error}</p>}
         {spotCategory && state.exchangeWide && (
           <div className="mt-2" data-screener-exchange-wide>
             <Notice tone="warn" role="status">
@@ -928,7 +928,7 @@ export default function ScannerPage() {
         {spotCategory && (snapshot?.unverified_symbols.length ?? 0) > 0 && (
           <div role="status" aria-live="polite">
             {snapshot?.unverified_symbols.map((item) => (
-              <p key={item.raw} className="mt-1 text-xs text-warn">Unverified {item.raw} — {item.note}</p>
+              <p key={item.raw} className="mt-1 text-[12.5px] text-warn">Unverified {item.raw} — {item.note}</p>
             ))}
           </div>
         )}

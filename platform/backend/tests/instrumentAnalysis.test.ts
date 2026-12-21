@@ -16,6 +16,7 @@ import {
   annualValues, cikFromTickerFile, normalizeCompanyFacts, parseStockListing, secTicker, verifyRegistrant,
 } from "../src/analysis/secFilings";
 import { SourceCache, SourceError } from "../src/analysis/sourceCache";
+import { underlyingOf } from "../src/shariah/underlyingIdentity";
 import { instrumentAnalysisRoutes } from "../src/api/routes/instrumentAnalysis";
 
 const COINBASE_BTC = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
@@ -57,9 +58,16 @@ test("crypto identity refusals: unmapped venue code, unmapped venue, derivative,
   assert.equal(doge.ok, false);
   assert.equal(!doge.ok && doge.code, "no_verified_identity");
   assert.match(!doge.ok ? doge.reason : "", /never matched by ticker/);
-  // "BTC" on a venue the mapping does not cover is not assumed to be Bitcoin.
+  // "BTC" on a venue no evidence covers is not assumed to be Bitcoin.
+  const kucoin = resolveCryptoAsset("instrument:v1:KUCOIN:spot:BTC:USDT:USDT:spot");
+  assert.equal(!kucoin.ok && kucoin.code, "no_verified_identity");
+  // R25 (P-43): OKX and Gate reach the asset for REFERENCE data by their own metadata — the Shariah mapping is unchanged.
   const okx = resolveCryptoAsset("instrument:v1:OKX:spot:BTC:USDT:USDT:spot");
-  assert.equal(!okx.ok && okx.code, "no_verified_identity");
+  assert.equal(okx.ok && okx.coingeckoId, "bitcoin");
+  assert.match(okx.ok ? okx.mappingVersion : "", /analysis venue extension/);
+  assert.match(okx.ok ? okx.evidence : "", /index-components/);
+  assert.equal(resolveCryptoAsset("instrument:v1:GATEIO:spot:SOL:USDT:USDT:spot").ok && "ok", "ok");
+  assert.equal(underlyingOf("OKX", "BTC"), null, "the Shariah cross-venue mapping is not widened");
   // Kraken's own code is XBT; a "BTC" code on Kraken is not in the evidence.
   assert.equal(resolveCryptoAsset("instrument:v1:KRAKEN:spot:BTC:USD:USD:spot").ok, false);
   const perp = resolveCryptoAsset("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual");
@@ -116,7 +124,9 @@ test("assembled crypto facts: dominance and mcap/TVL derived; provenance, units 
   assert.match(get("dominance").reason!, /rate limit/);
   assert.equal(get("tvl").value, 540_710_710.53);
   assert.equal(get("tvl").source, "DefiLlama");
-  assert.ok(Math.abs(get("mcap_tvl").value! - 935_321_911_330 / 540_710_710.53) < 1e-6);
+  // R25 review: market cap ÷ DeFi TVL is only for smart-contract platforms; for Bitcoin it is withheld with the reason.
+  assert.equal(get("mcap_tvl").value, null);
+  assert.match(get("mcap_tvl").reason ?? "", /not meaningful for Bitcoin/);
   assert.match(get("price_aggregate").note!, /not this listing's quote/);
   assert.match(get("volume_24h").note!, /not this listing's volume/);
   assert.equal(out.series.marketCap?.points.length, 2);
@@ -324,10 +334,13 @@ test("routes: crypto facts with attribution; refusals are 422 with the reason; n
     assert.equal(body.identity.entryId, "BTC");
     assert.equal(body.series.tvl.points.length, 2);
     assert.equal(body.sources[0].attribution, "Powered by CoinGecko");
-    assert.equal(seen.length, 5);
+    // R25: five reference reads + one Coin Metrics Community read + four BGeometrics metrics (Bitcoin only) for the history panels.
+    assert.equal(seen.length, 10);
+    assert.equal(seen.filter((u) => u.includes("community-api.coinmetrics.io")).length, 1);
+    assert.equal(seen.filter((u) => u.includes("bitcoin-data.com")).length, 4);
     // Second read: served from cache, no upstream request.
     await app.inject({ method: "GET", url: `/api/market/v1/analysis/crypto/${encodeURIComponent(KRAKEN_XBT)}` });
-    assert.equal(seen.length, 5, "Kraken XBT and Coinbase BTC share one cached asset record");
+    assert.equal(seen.length, 10, "Kraken XBT and Coinbase BTC share one cached asset record");
     const refused = await app.inject({ method: "GET",
       url: `/api/market/v1/analysis/crypto/${encodeURIComponent("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot")}` });
     assert.equal(refused.statusCode, 422);
@@ -376,5 +389,55 @@ test("routes: an unreachable source is a 502 with the reason, not a guessed valu
     const res = await app.inject({ method: "GET", url: `/api/market/v1/analysis/filings/${encodeURIComponent(AAPL)}` });
     assert.equal(res.statusCode, 502);
     assert.match(res.json().error, /SEC EDGAR answered HTTP 503/);
+  } finally { await app.close(); }
+});
+
+test("R25 SEC: return on equity and debt to equity from the same fiscal year end; withheld when equity is not positive", () => {
+  const base = (equity: number) => ({ facts: { "us-gaap": {
+    NetIncomeLoss: { units: { USD: [fy("2025-09-28", "2026-09-26", 100)] } },
+    StockholdersEquity: { units: { USD: [inst("2026-09-26", equity)] } },
+    LongTermDebt: { units: { USD: [inst("2026-09-26", 50)] } },
+    Assets: { units: { USD: [inst("2026-09-26", 900)] } },
+  } } });
+  const y = normalizeCompanyFacts(base(400), 10).years[0]!;
+  assert.equal(y.derived.returnOnEquity, 0.25);
+  assert.equal(y.derived.debtToEquity, 0.125);
+  assert.equal(y.values.totalAssets?.value, 900);
+  const neg = normalizeCompanyFacts(base(-10), 10).years[0]!;
+  assert.equal(neg.derived.returnOnEquity, null);
+  assert.equal(neg.derived.debtToEquity, null);
+});
+
+test("R25 SEC quarters: three-month values only; Q4 = annual − Q1..Q3 only when they tile the year, marked derived", async () => {
+  const { quarterlyOverview } = await import("../src/analysis/secFilings");
+  const q = (start: string, end: string, val: number, form = "10-Q") => ({ start, end, val, form, filed: "2026-08-01", accn: "a", fp: "Q", fy: 2026 });
+  const gaap = { RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [
+    q("2025-09-28", "2025-12-27", 100), q("2025-12-28", "2026-03-28", 90), q("2026-03-29", "2026-06-27", 80),
+    q("2025-09-28", "2026-06-27", 270), // nine-month year-to-date: not a quarter
+    fy("2025-09-28", "2026-09-26", 400),
+  ] } }, NetIncomeLoss: { units: { USD: [q("2026-03-29", "2026-06-27", 20), fy("2025-09-28", "2026-09-26", 90)] } } };
+  const out = quarterlyOverview(gaap);
+  assert.deepEqual(out.map((x) => x.periodEnd), ["2026-09-26", "2026-06-27", "2026-03-28", "2025-12-27"]);
+  assert.deepEqual(out[0]!.values.revenue, { value: 130, form: "10-K", filed: "2026-11-03", derived: true });
+  assert.equal(out[0]!.values.netIncome, undefined, "net income lacks Q1–Q3: no Q4 is derived");
+  assert.equal(out[1]!.values.revenue!.value, 80);
+});
+
+test("R25 routes: identity answers from the curated mapping alone — no upstream read", async () => {
+  const seen: string[] = [];
+  const app = Fastify();
+  await app.register(instrumentAnalysisRoutes({ fetcher: stubFetcher({}, seen) }));
+  try {
+    const ok = await app.inject({ method: "GET", url: `/api/market/v1/analysis/identity/${encodeURIComponent(KRAKEN_XBT)}` });
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual(ok.json().crypto, { ok: true, entryId: "BTC", entryName: ok.json().crypto.entryName });
+    const okx = await app.inject({ method: "GET",
+      url: `/api/market/v1/analysis/identity/${encodeURIComponent("instrument:v1:OKX:spot:BTC:USDT:USDT:spot")}` });
+    assert.equal(okx.statusCode, 200);
+    assert.equal(okx.json().crypto.ok, okx.json().crypto.code === undefined, "a typed answer either way");
+    const stock = await app.inject({ method: "GET",
+      url: `/api/market/v1/analysis/identity/${encodeURIComponent("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash")}` });
+    assert.equal(stock.json().crypto.ok, false);
+    assert.equal(seen.length, 0, "nothing upstream is read");
   } finally { await app.close(); }
 });

@@ -32,8 +32,9 @@ const DEFAULT_SLIPPAGE_TICKS = 2;
  */
 function Group({ title, children, className = "" }: { title: string; children: React.ReactNode; className?: string }) {
   return (
-    <fieldset className={`min-w-0 space-y-2 ${className}`}>
-      <legend className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-ink-muted">{title}</legend>
+    <fieldset className={`min-w-0 ${className}`}>
+      {/* R25 (pages review F1): the groups stay fieldsets for a screen reader; visually the fields are one row, no micro-label. */}
+      <legend className="sr-only">{title}</legend>
       {children}
     </fieldset>
   );
@@ -241,21 +242,26 @@ export function BacktestForm({
 
   return (
     <Card>
-      <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"} />
-      <div className="space-y-4 p-4">
-        {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
-        {!several && <MarketDataNotice symbol={symbol} markets={markets} />}
-        {onQueuedBatch && (
+      {/*
+        R25 (pages review F1): one compact form. The one-or-several choice sits in the header; the six
+        fields that define a test are one row; capital, parameters and engine are one line of
+        disclosures; Run sits with the one-line plan it will send. No micro-labels, no boxes in the box.
+      */}
+      <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"}
+        right={onQueuedBatch && (
+          <Select aria-label="Markets" className="w-full sm:w-[220px]" value={several ? "several" : "one"} onChange={(e) => {
+            const on = e.target.value === "several";
+            setSeveral(on);
+            setErr(null);
+            if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
+          }}>
+            <option value="one">One market</option>
+            <option value="several">Several markets — the same settings on each</option>
+          </Select>
+        )} />
+      <div className="space-y-3 p-4">
+        {onQueuedBatch && several && (
           <div className="space-y-2">
-            <Select aria-label="Markets" value={several ? "several" : "one"} onChange={(e) => {
-              const on = e.target.value === "several";
-              setSeveral(on);
-              setErr(null);
-              if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
-            }}>
-              <option value="one">One market</option>
-              <option value="several">Several markets — the same settings on each</option>
-            </Select>
             {several && (<>
               <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={busy}
                 cap={batchLimit} />
@@ -273,9 +279,9 @@ export function BacktestForm({
           how it is checked, with how much and at what cost. The strategy's
           own parameters stay one disclosure away below.
         */}
-        <div className="grid gap-x-6 gap-y-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="grid gap-x-3 gap-y-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Group title="Strategy and market">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
           <Field label="Strategy">
             {/*
               Re-seed the draft when the strategy changes. Carrying the previous
@@ -320,7 +326,7 @@ export function BacktestForm({
         </div>
         </Group>
         <Group title="Dates and validation">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <Field label="Start date">
             <TextInput type="date" value={start} max={isoDaysAgo(1)} onChange={(e) => setStart(e.target.value)} />
           </Field>
@@ -341,16 +347,19 @@ export function BacktestForm({
         </div>
         </Group>
         </div>
+        {/* RES-01: Binance answers 451 from some regions; say so before the run, not after. */}
+        {!several && <MarketDataNotice symbol={symbol} markets={markets} />}
+        <div className="flex flex-col gap-y-1 border-t border-border pt-2">
         {/*
           R24 F: the capital and execution assumptions as a summary line that
           says what will be charged, with the fields one click away ("Change")
           — not a defaults sentence above the form repeating them, then the
           fields, then the planned run. Open from the start on a re-run preset.
         */}
-        <details className="group rounded-md border border-border/70" open={execOpen}
+        <details className="group" open={execOpen}
           onToggle={(e) => setExecOpen((e.currentTarget as HTMLDetailsElement).open)}>
-          <summary className="flex cursor-pointer select-none flex-wrap items-baseline gap-x-2 px-3 py-2 text-xs text-ink-muted hover:text-ink">
-            <span className="font-semibold uppercase tracking-wide text-ink-muted">Capital and execution</span>
+          <summary className="flex min-h-10 cursor-pointer select-none flex-wrap items-center gap-x-2 text-[13px] text-ink-muted hover:text-ink sm:min-h-8">
+            <span className="font-medium text-ink-muted">Capital and execution</span>
             <span data-backtest-defaults className="text-ink">
               {execSummary}
             </span>
@@ -358,8 +367,8 @@ export function BacktestForm({
             <span className="text-accent group-open:hidden">Change</span>
             <span className="hidden text-accent group-open:inline">Done</span>
           </summary>
-          <div className="border-t border-border/70 p-3">
-        <Group title="Capital and execution" className="[&>legend]:sr-only">
+          <div className="pb-2 pt-1">
+        <Group title="Capital and execution">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <Field label={`Initial capital${currencySuffix}`}>
             <TextInput type="number" min={1} step="any" value={Number.isFinite(capital) ? capital : ""}
@@ -416,11 +425,12 @@ export function BacktestForm({
           and the Backtester application is where parameter spaces, optimizers
           and walk-forward research live.
         */}
-        <details className="group rounded-md border border-border/70">
-          <summary className="cursor-pointer select-none px-3 py-2 text-xs font-medium uppercase tracking-wide text-ink-faint hover:text-ink">
-            {preset ? "Strategy parameters — the earlier run's values" : "Strategy parameters — defaults apply unless changed"}
+        <details className="group">
+          <summary className="flex min-h-10 cursor-pointer select-none items-center text-[13px] text-ink-muted hover:text-ink sm:min-h-8">
+            <span className="font-medium">Strategy parameters</span>&nbsp;
+            <span className="text-ink-faint">{preset ? "— the earlier run's values" : "— defaults apply unless changed"}</span>
           </summary>
-          <div className="border-t border-border/70 p-3">
+          <div className="pb-2 pt-1">
             <ParamForm strategyKey={strategyKey} value={params} onChange={setParams} />
           </div>
         </details>
@@ -430,12 +440,12 @@ export function BacktestForm({
           market, so they are one disclosure (summary line visible), not a
           second box repeating what the planned-run line below already says.
         */}
-        <details aria-label="Research assumptions" className="group rounded-md border border-border/70" data-run-assumptions-detail>
-          <summary className="cursor-pointer select-none px-3 py-2 text-xs text-ink-muted hover:text-ink">
-            <span className="font-medium uppercase tracking-wide text-ink-faint">Engine and data</span>{" "}
+        <details aria-label="Research assumptions" className="group" data-run-assumptions-detail>
+          <summary className="flex min-h-10 cursor-pointer select-none flex-wrap items-center gap-x-1 text-[13px] text-ink-muted hover:text-ink sm:min-h-8">
+            <span className="font-medium">Engine and data</span>{" "}<span className="text-ink-faint">·</span>{" "}
             {(several ? researchAssumptions(batch[0] ?? symbol) : researchAssumptions(symbol)).slice(0, 2).join(" · ")}
           </summary>
-          <div className="space-y-1 border-t border-border/70 px-3 py-2 text-xs leading-5 text-ink">
+          <div className="space-y-1 pb-2 text-[12.5px] leading-5 text-ink">
             {several ? [...new Set(batch.map((s) => researchAssumptions(s).join(" · ")))].map((line) => (
               <p key={line}>{line}</p>
             )) : <p>{researchAssumptions(symbol).join(" · ")}</p>}
@@ -443,6 +453,7 @@ export function BacktestForm({
               Provider data is fetched through the instrument contract when supported; a new range may take a moment.</p>
           </div>
         </details>
+        </div>
 
         {pinePick && (
           <Notice>
@@ -461,7 +472,7 @@ export function BacktestForm({
 
         {/* C-09: affordable once, perhaps not after a loss — said before running. */}
         {hint && !pinePick && (
-          <p data-order-size-hint className="rounded-md border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+          <p data-order-size-hint className="text-[12.5px] leading-snug text-warn">
             {hint}
           </p>
         )}
@@ -475,8 +486,15 @@ export function BacktestForm({
           R23 D4: the run about to be queued, in one line, read from the same
           state the request is built from — so what is said is what is sent.
         */}
-        <p data-planned-run hidden={pinePick !== null} className="rounded-md bg-surface-2 px-3 py-2 text-xs text-ink-muted">
-          <span className="font-semibold text-ink">Planned run:</span>{" "}
+        <div className="flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center">
+        <div className="order-2 flex shrink-0 items-center gap-3 sm:order-1">
+          <Button variant="primary" onClick={submit} disabled={busy || pinePick !== null || (!several && marketPending)}>
+            {busy ? "Queuing…" : !several && marketPending ? "Finding a market this server can read…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
+          </Button>
+        </div>
+        {/* The run about to be sent, read from the same state as the request: one quiet line beside Run, not a box. */}
+        <p data-planned-run hidden={pinePick !== null} className="order-1 min-w-0 text-[12.5px] leading-snug text-ink-faint sm:order-2">
+          <span className="font-medium text-ink-muted">Planned run:</span>{" "}
           {strategies.find((x) => x.key === strategyKey)?.name ?? strategyKey}
           {" · "}{several ? `${batch.length} market${batch.length === 1 ? "" : "s"}` : symbol ? runSymbolLabel(symbol) : "no market chosen"}
           {" · "}{timeframe} · {start} → {end} (UTC) · validation last {Math.round(validation * 100)}%
@@ -485,11 +503,6 @@ export function BacktestForm({
           {" · "}{several && !feeEdited ? "each venue's fee" : charged.pct !== null && Number.isFinite(charged.pct) ? `${charged.pct}% per fill` : "venue fee"}
           {" · "}{Number.isFinite(slippageTicks) ? slippageTicks : "—"} ticks slippage
         </p>
-
-        <div className="flex items-center gap-3">
-          <Button variant="primary" onClick={submit} disabled={busy || pinePick !== null || (!several && marketPending)}>
-            {busy ? "Queuing…" : !several && marketPending ? "Finding a market this server can read…" : several ? `Run backtest on ${batch.length} market${batch.length === 1 ? "" : "s"}` : "Run backtest"}
-          </Button>
         </div>
       </div>
     </Card>

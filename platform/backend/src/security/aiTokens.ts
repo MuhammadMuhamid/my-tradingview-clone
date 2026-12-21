@@ -136,6 +136,11 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/market/v1/analysis/filings/:canonicalId", "market:read"],
   ["GET /api/market/v1/derivatives/:canonicalId", "market:read"],
   ["GET /api/market/v1/compare", "market:read"],
+  // R25 §6 (P-55): the analysis views' histories (Network, Ownership, Derivatives history) — the same public
+  // reference reads the browser makes for any signed-in account (`instrumentAnalysis.ts`). GET only, no new scope.
+  ["GET /api/market/v1/analysis/network/:canonicalId", "market:read"],
+  ["GET /api/market/v1/analysis/ownership/:canonicalId", "market:read"],
+  ["GET /api/market/v1/analysis/derivatives/:canonicalId", "market:read"],
   ["GET /api/layouts", "workspace:read"],
   ["GET /api/layouts/:id", "workspace:read"],
   ["GET /api/chart-state/panes", "workspace:read"],

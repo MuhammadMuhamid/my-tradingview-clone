@@ -30,7 +30,11 @@ after(closeBrowser);
 
 const dock = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="toolbar"][aria-label="Chart workspace dock"]');
 const strip = (): HTMLElement | null => document.querySelector<HTMLElement>('[role="tablist"][aria-label="Bottom workstation"]');
-const selectedTab = (): string => (strip()?.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").trim();
+// R25: the open strip's tabs carry the same full / one-word labels as the dock bar (phones show the short one).
+const selectedTab = (): string => {
+  const tab = strip()?.querySelector('[role="tab"][aria-selected="true"]');
+  return ((tab?.querySelector("[data-tab-full]") ?? tab)?.textContent ?? "").trim();
+};
 const source = (): HTMLTextAreaElement => screen.getByRole("textbox", { name: /^Script source/ }) as HTMLTextAreaElement;
 /** Pine requests that EXECUTE or WRITE (not the as-you-type compile or reads). */
 const pineActions = () => server.calls.filter((c) => c.path.startsWith("/api/pine") && c.method !== "GET"

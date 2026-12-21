@@ -44,8 +44,20 @@ import { splitAlpha, withAlpha } from "@/lib/colorAlpha";
  * ground; that is what an outer edge needs. Dividers INSIDE a card keep
  * `border-border`, where `#2e2e2e` on `#0f0f0f` reads perfectly well.
  */
+/*
+ * ── R25: a card is a PANEL, not an outline ─────────────────────────────────
+ *
+ * The owner rejected "thin outlined boxes": every group on every page was a
+ * 1px rectangle on the black page, so a page read as a stack of identical
+ * wireframes and nothing told the reader which box mattered. A panel is now a
+ * filled surface one step up from the page (`surface-2`) with only a soft
+ * edge (`--ts-line-soft`) that keeps it from dissolving on the white page in
+ * light; the hairlines INSIDE it (`border-border`) do the dividing. Lists and
+ * tables that are a page's main subject sit in a `Section` instead — unboxed,
+ * full width, introduced by a heading.
+ */
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div className={`rounded-md border border-border-strong bg-surface ${className}`}>{children}</div>;
+  return <div data-panel="" className={`rounded-md border border-[var(--ts-line-soft)] bg-surface-2 ${className}`}>{children}</div>;
 }
 
 /*
@@ -61,15 +73,15 @@ export function CardHeader({ title, right, description }: {
   description?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
+    <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2">
       {/* The heading stays a direct child of the header row unless there is a line under it:
           callers (and their tests) find the card as the heading's grandparent. */}
       {description ? (
         <div className="min-w-0">
-          <h2 className="text-[16px] font-semibold text-ink">{title}</h2>
+          <h2 className="text-[15px] font-semibold text-ink">{title}</h2>
           <p className="mt-0.5 text-[13px] leading-snug text-ink-muted">{description}</p>
         </div>
-      ) : <h2 className="text-[16px] font-semibold text-ink">{title}</h2>}
+      ) : <h2 className="text-[15px] font-semibold text-ink">{title}</h2>}
       {right}
     </div>
   );
@@ -132,7 +144,7 @@ export function PageShell({
     <div
       role={role}
       aria-label={ariaLabel}
-      className={`ts-app w-full ${max} space-y-4 px-4 py-4 sm:px-6 sm:py-5 ${className}`}
+      className={`ts-app w-full ${max} space-y-5 px-4 py-4 sm:px-6 sm:py-5 ${className}`}
     >
       {children}
     </div>
@@ -147,7 +159,7 @@ export function PageShell({
  * really a toolbar label wearing an `h1`. A reader moving between two pages
  * read two different products.
  */
-export function PageHeader({ title, description, actions, leading, meta, about, aboutLabel = "How this page works", tabs }: {
+export function PageHeader({ title, description, actions, leading, meta, about, aboutLabel = "Details", tabs }: {
   title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
@@ -175,43 +187,151 @@ export function PageHeader({ title, description, actions, leading, meta, about, 
   about?: ReactNode;
   aboutLabel?: string;
   /**
-   * R24 F: the page's own view strip (Bot's Overview · Bots · Exchange
-   * accounts, Research's tasks, Profile's sections). It sits on the header's
-   * hairline, so a page has one edge under its header, not two.
+   * The page's own views (Execution Bot's Overview · Bots · Exchange accounts,
+   * Shariah's views, Profile's sections), as a `TabStrip` of `PAGE_TAB`s. The
+   * strip carries the header's one hairline.
    */
   tabs?: ReactNode;
 }) {
   /*
-   * R24 F: one compact header band for every page — the title with its state
-   * chips on the same line, one muted sentence, actions at the right.
+   * ── R25 page grammar: the header is a toolbar row, not a hero ────────────
    *
-   * R24c (owner: "make it like TradingView"): the title is TradingView's page
-   * title — 22px semibold (measured: a 15px cap height) — not an 18px label; the explanation is 14px; the
-   * page's views sit under it as TV's pill chips (`PAGE_TAB`); and there is no
-   * hairline under the band — TV's pages separate by whitespace, and the
-   * first card or table header supplies the edge.
+   * The owner rejected R24's header (22px title, a paragraph, pill tabs on a
+   * second row, then the page): on every page the first ~170px said what the
+   * page was three times before it showed anything. The section and its
+   * tabs are already named in the top bar, so the page header is ONE row:
+   * the page's title with its live state chips, and its primary action at
+   * the right. At most one muted sentence under it, and the long explanation
+   * one click away ("Details"). Views of the page are underline tabs on the
+   * header's hairline — pills are for filters and presets only.
    */
   return (
-    <header data-page-header className={tabs ? "pb-1" : "pb-2"}>
-      <div className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${tabs ? "pb-3" : ""}`}>
-      {/* `min-w-[min(100%,18rem)]`: on a phone the actions wrap under the title instead of squeezing it to a column. */}
-      <div className="flex min-w-[min(100%,18rem)] flex-1 items-center gap-3">
-        {leading}
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">{title}</h1>
+    <header data-page-header className="space-y-1.5">
+      <div className="flex min-h-[36px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        {/* `min-w-[min(100%,18rem)]`: on a phone the actions wrap under the title instead of squeezing it to a column. */}
+        <div className="flex min-w-[min(100%,18rem)] flex-1 items-center gap-3">
+          {leading}
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-[20px] font-semibold leading-[26px] tracking-[-0.01em] text-ink">{title}</h1>
             {meta && <div data-page-meta className="flex flex-wrap items-center gap-1.5">{meta}</div>}
           </div>
-          {description && (
-            <p className="mt-1.5 max-w-[96ch] text-[14px] leading-[20px] text-ink-muted">{description}</p>
-          )}
-          {about && <Disclosure summary={aboutLabel} className="mt-2 max-w-[96ch]">{about}</Disclosure>}
         </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
-      </div>
-      {tabs && <div data-page-tabs className="flex flex-wrap items-end justify-between gap-x-4">{tabs}</div>}
+      {description && (
+        <p className="max-w-[110ch] text-[13.5px] leading-[20px] text-ink-muted">{description}</p>
+      )}
+      {about && <Disclosure summary={aboutLabel} className="max-w-[110ch]">{about}</Disclosure>}
+      {tabs && <div data-page-tabs className="pt-1">{tabs}</div>}
     </header>
+  );
+}
+
+/**
+ * R25: a section of a page — a heading on the page's own ground with a
+ * hairline under it, then its content. No box. The page's MAIN subject (the
+ * Journal's entries, the alerts list, a results table) is a Section, so it
+ * reads as the page rather than as one more card; controls that belong
+ * together sit in a `Card` panel.
+ */
+export function Section({ title, count, description, actions, children, className = "", flush = false, id }: {
+  title: ReactNode;
+  /** A count beside the title ("12"), quieter than the title. */
+  count?: ReactNode;
+  /** One muted line under the title. */
+  description?: ReactNode;
+  actions?: ReactNode;
+  children: ReactNode;
+  className?: string;
+  /** No gap above the content: a table whose header row sits right on the hairline. */
+  flush?: boolean;
+  id?: string;
+}) {
+  const headingId = useId();
+  return (
+    <section data-section="" id={id} aria-labelledby={headingId} className={className}>
+      <div className="flex min-h-[36px] flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-border pb-2">
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-2">
+            <h2 id={headingId} className="text-[16px] font-semibold leading-[22px] text-ink">{title}</h2>
+            {count !== undefined && count !== null && <span className="text-[13px] tabular text-ink-faint">{count}</span>}
+          </div>
+          {description && <p className="mt-0.5 text-[13px] leading-snug text-ink-muted">{description}</p>}
+        </div>
+        {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      </div>
+      <div className={flush ? "" : "pt-3"}>{children}</div>
+    </section>
+  );
+}
+
+/** One figure in a `StatRow`. */
+export interface Stat {
+  label: ReactNode;
+  value: ReactNode;
+  /** A quieter line under the value ("of no limit", "12 known outcomes"). */
+  sub?: ReactNode;
+  tone?: "up" | "down" | "warn" | "accent" | "muted";
+  help?: string;
+  key?: string;
+}
+
+/**
+ * R25: the page's state at a glance — a band of figures divided by hairlines
+ * (Execution Bot's halt / entries / open trades, the Journal's totals,
+ * Operations' health). It replaces both the prose status sentence and the
+ * grid of oversized bordered zero-tiles. The cells wrap on a narrow window;
+ * `-ml-px`/`-mt-px` tuck each row's leading rule under the clipped edge.
+ */
+export function StatRow({ items, label, className = "" }: {
+  items: readonly Stat[];
+  /** The band's accessible name ("Your trading at a glance"). */
+  label?: string;
+  className?: string;
+}) {
+  // accent-is-meaning: `accent` tones a figure that IS something (paper), never a selection.
+  const tone = (t: Stat["tone"]) => t === "up" ? "text-up" : t === "down" ? "text-down" : t === "warn" ? "text-warn"
+    : t === "accent" ? "text-accent" : t === "muted" ? "text-ink-muted" : "text-ink";
+  return (
+    <dl data-stat-row="" aria-label={label}
+      className={`flex flex-wrap overflow-hidden rounded-lg border border-[var(--ts-line-soft)] bg-surface-2 ${className}`}>
+      {items.map((s, i) => (
+        <div key={s.key ?? i} {...(s.help === undefined ? {} : { "data-help": s.help })}
+          className="-ml-px -mt-px min-w-[150px] flex-1 border-l border-t border-border px-4 py-3">
+          <dt className="text-[12.5px] leading-[16px] text-ink-muted">{s.label}</dt>
+          <dd className={`mt-1 text-[18px] font-semibold leading-[24px] tabular ${tone(s.tone)}`}>{s.value}</dd>
+          {s.sub !== undefined && s.sub !== null && s.sub !== false && (
+            <dd className="mt-0.5 text-[12.5px] leading-[16px] text-ink-faint">{s.sub}</dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * R25: a settings row — the label and its help in a left column, the control
+ * in the right, every row on the same two edges. Settings pages (Profile,
+ * a bot's settings, Computers) used label-above fields of random widths,
+ * which made a form read as a heap.
+ */
+export function FormRow({ label, help, children, htmlFor }: {
+  label: ReactNode;
+  help?: ReactNode;
+  children: ReactNode;
+  /** The control's id, so the label is its accessible name. */
+  htmlFor?: string;
+}) {
+  return (
+    <div data-form-row=""
+      className="grid gap-x-8 gap-y-1.5 border-b border-border py-3.5 last:border-b-0 sm:grid-cols-[minmax(160px,240px)_minmax(0,1fr)]">
+      <div className="sm:pt-1.5">
+        {htmlFor ? <label htmlFor={htmlFor} className="text-[14px] font-medium text-ink">{label}</label>
+          : <div className="text-[14px] font-medium text-ink">{label}</div>}
+        {help && <p className="mt-0.5 max-w-[42ch] text-[12.5px] leading-snug text-ink-muted">{help}</p>}
+      </div>
+      <div className="min-w-0">{children}</div>
+    </div>
   );
 }
 
@@ -284,7 +404,7 @@ export function Disclosure({ summary, children, defaultOpen, open, onToggle, cla
     <details className={`group/disclosure ${className}`}
       {...(open === undefined ? (defaultOpen ? { open: true } : {}) : { open })}
       onToggle={onToggle ? (e) => onToggle((e.currentTarget as HTMLDetailsElement).open) : undefined}>
-      <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 text-[12px] text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+      <summary className="inline-flex cursor-pointer select-none list-none items-center gap-1 text-[13px] text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
         <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5"
           aria-hidden="true" className="shrink-0 transition-transform group-open/disclosure:rotate-90">
           <path d="M3.5 2l3 3-3 3" />
@@ -312,17 +432,62 @@ export const TABLE = {
   th: "px-3 whitespace-nowrap",
   row: "border-b border-border/70 last:border-b-0 hover:bg-state-hover",
   td: "px-3 align-middle",
+  /*
+   * R25 mobile: a wide table on a phone scrolls sideways with its identity
+   * column held (sticky, on the page's ground), so a row is never a price with
+   * no name. Put on the `<table>`.
+   */
+  stickyFirst: "[&_:is(th,td):first-child]:sticky [&_:is(th,td):first-child]:left-0 [&_:is(th,td):first-child]:z-[1] "
+    + "[&_:is(th,td):first-child]:bg-surface sm:[&_:is(th,td):first-child]:static sm:[&_:is(th,td):first-child]:bg-transparent",
 } as const;
 
 /**
- * R24c: a page's own views or sections (Execution Bot's Overview · Bots ·
- * Exchange accounts, Shariah's views, Profile's sections, Research's tasks),
- * as TradingView draws them on its pages: outlined pill chips, the current one
- * the inverted chip. The state is read from `aria-pressed` / `aria-selected` /
- * `aria-current="page"` (globals.css `.ts-pill`), so the look and the
- * announced state are one fact. One class, so the four strips cannot drift.
+ * R25 mobile (addendum 2 §4, review F5): a wide table becomes a stack of compact
+ * row cards below `md` — CSS only, so each row is still ONE element with one set
+ * of controls (no duplicated phone list for tests or screen readers to trip on).
+ * `lead` is the row's name (first, full width), `end` pushes the row's action
+ * right, `hide` drops a column a phone can live without. The header row hides.
  */
-export const PAGE_TAB = "ts-pill";
+export const STACK = {
+  table: "max-md:block max-md:!min-w-0",
+  head: "max-md:hidden",
+  body: "max-md:block",
+  row: "max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:py-2.5",
+  cell: "max-md:!p-0",
+  lead: "max-md:order-first max-md:basis-full max-md:!max-w-none max-md:text-[15px] max-md:font-medium",
+  end: "max-md:ml-auto",
+  hide: "max-md:hidden",
+} as const;
+
+/**
+ * R25: a page's own views (Execution Bot's Overview · Bots · Exchange
+ * accounts, Shariah's views, Profile's sections, a card's Open trades · Trade
+ * history) are UNDERLINE tabs on a hairline (`TabStrip`). R24c drew them as
+ * the same outlined pills as the Screener's filter presets, so a reader could
+ * not tell "go to another view" from "filter this list". Pills (`Segmented`,
+ * `.ts-pill`) are filters and presets only. The state is read from
+ * `aria-selected` / `aria-pressed` / `aria-current="page"`, so the look and the
+ * announced state are one fact.
+ */
+export const PAGE_TAB = "-mb-px inline-flex h-10 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent "
+  + "px-0.5 text-[14px] text-ink-muted hover:text-ink "
+  + "aria-selected:border-ink aria-selected:font-medium aria-selected:text-ink "
+  + "aria-pressed:border-ink aria-pressed:font-medium aria-pressed:text-ink "
+  + "aria-[current=page]:border-ink aria-[current=page]:font-medium aria-[current=page]:text-ink";
+
+/** The hairline a row of `PAGE_TAB`s sits on. */
+export function TabStrip({ children, label, role, className = "" }: {
+  children: ReactNode;
+  label: string;
+  /** `tablist` for in-page views; omit for a strip of links (rendered as `nav`). */
+  role?: "tablist";
+  className?: string;
+}) {
+  const cls = `no-scrollbar flex items-end gap-6 overflow-x-auto border-b border-border ${className}`;
+  return role === "tablist"
+    ? <div role="tablist" aria-label={label} className={cls}>{children}</div>
+    : <nav aria-label={label} className={cls}>{children}</nav>;
+}
 
 /**
  * R24c: an instrument's ticker as TradingView's tables print it — a small
@@ -386,7 +551,7 @@ export function Notice({ tone = "info", children, onDismiss, role }: {
  */
 export function Loading({ children = "Loading…" }: { children?: ReactNode }) {
   return (
-    <p role="status" className="px-4 py-4 text-sm text-ink-faint">{children}</p>
+    <p role="status" className="py-4 text-sm text-ink-faint [[data-panel]_&]:px-4">{children}</p>
   );
 }
 
@@ -511,7 +676,7 @@ export function Button({
       {...(title === undefined ? {} : { title })}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium disabled:opacity-[var(--ts-disabled-opacity)] disabled:cursor-not-allowed ${styles} ${className}`}
+      className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium sm:h-[34px] sm:min-h-0 disabled:opacity-[var(--ts-disabled-opacity)] disabled:cursor-not-allowed ${styles} ${className}`}
     >
       {children}
     </button>
@@ -554,7 +719,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, d
           className={filled
             ? `tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
               value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`
-            : `${PAGE_TAB} disabled:cursor-not-allowed disabled:opacity-50`}>
+            : "ts-pill min-h-10 sm:min-h-0 disabled:cursor-not-allowed disabled:opacity-50"}>
           {o.label}
         </button>
       ))}
@@ -581,7 +746,7 @@ export function LinkButton({ href, children, variant = "default", className = ""
   }[variant];
   return (
     <Link href={href} {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium ${styles} ${className}`}>
+      className={`inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium sm:h-[34px] sm:min-h-0 ${styles} ${className}`}>
       {children}
     </Link>
   );
@@ -659,9 +824,9 @@ export function StatusBadge({ status, label }: {
 export function Field({ label, children, help }: { label: string; children: ReactNode; help?: string }) {
   return (
     <label className="flex flex-col gap-1">
-      <span className="text-xs font-medium text-ink-muted">{label}</span>
+      <span className="text-[13px] font-medium text-ink-muted">{label}</span>
       {children}
-      {help && <span className="text-xs text-ink-faint">{help}</span>}
+      {help && <span className="text-[12px] leading-snug text-ink-faint">{help}</span>}
     </label>
   );
 }
@@ -690,8 +855,13 @@ export function Field({ label, children, help }: { label: string; children: Reac
  * hairline over a lighter fill — and a primitive nobody can import is a
  * primitive that gets retyped slightly differently thirteen times.
  */
-export const FIELD = "min-h-[34px] rounded-md border border-control-border bg-transparent px-2.5 "
-  + "text-sm text-ink outline-none focus:border-accent";
+/*
+ * R25 mobile (owner addendum 2 §4): 40px on a phone — a touch target, and 16px
+ * type so iOS does not zoom the page when the field takes focus; the desktop
+ * 34px / 14px from `sm` up.
+ */
+export const FIELD = "min-h-10 rounded-md border border-control-border bg-transparent px-2.5 "
+  + "text-base text-ink outline-none focus:border-accent sm:min-h-[34px] sm:text-sm";
 
 export function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={`${FIELD} ${props.className ?? ""}`} />;
@@ -707,26 +877,27 @@ export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
 }
 
 /*
- * R23 V2: an empty list is a line, not a room. `py-10` and centred text made
- * every empty card ~100px of bordered nothing (the owner's Automations
- * screenshot: two enormous empty tables); the sentence now sits where the
- * list's first row would, in the card's own gutter.
+ * R23 V2: an empty list is a line, not a room — a bare sentence sits where
+ * the list's first row would.
+ *
+ * R25: an empty state that names something offers ONE next step, under the
+ * sentence that explains it. R24 put the title on the left and its buttons at
+ * the far right edge of a 1400px card, so the eye read a sentence, crossed a
+ * void, and found two equal buttons. Now: title, one or two lines of why,
+ * then the action (a primary and at most a quiet secondary) right beneath.
  */
 export function Empty({ children, title, action }: {
   children?: ReactNode;
-  /**
-   * R24 F: an empty state names what is missing and offers the next step —
-   * "No automations yet" + [New automation] — instead of a sentence alone.
-   */
   title?: ReactNode;
   action?: ReactNode;
 }) {
-  if (!title && !action) return <div className="px-4 py-4 text-sm text-ink-muted">{children}</div>;
+  // Inside a panel the state takes the panel's 16px gutter; on a Section it starts at the heading's edge.
+  if (!title && !action) return <div className="py-4 text-[14px] text-ink-muted [[data-panel]_&]:px-4">{children}</div>;
   return (
-    <div data-empty className="flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-4">
-      <div className="min-w-0 flex-1 basis-[320px]">
-        {title && <p className="text-sm font-medium text-ink">{title}</p>}
-        {children && <div className={`${title ? "mt-0.5 " : ""}text-[13px] leading-snug text-ink-muted`}>{children}</div>}
+    <div data-empty className="flex flex-col items-start gap-3 py-7 [[data-panel]_&]:px-5">
+      <div className="max-w-[70ch]">
+        {title && <p className="text-[16px] font-semibold leading-[22px] text-ink">{title}</p>}
+        {children && <div className={`${title ? "mt-1 " : ""}text-[14px] leading-[21px] text-ink-muted`}>{children}</div>}
       </div>
       {action && <div className="flex flex-wrap items-center gap-2">{action}</div>}
     </div>
@@ -939,6 +1110,14 @@ export function Checkbox({ checked, onChange, label, disabled = false, id }: {
       >
         <path d="M2 6.2l2.8 2.8L10 3.6" />
       </svg>
+      {/*
+        R25 mobile (review F6): on a phone the 18px box answers a 40px touch. A transparent hit area over
+        and around it toggles the same state; `preventDefault` stops a wrapping <label> toggling it twice.
+        Keyboard and screen readers still use the input itself.
+      */}
+      <span aria-hidden="true" data-checkbox-hit=""
+        onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
+        className="absolute -inset-[11px] cursor-pointer sm:hidden" />
     </span>
   );
 }

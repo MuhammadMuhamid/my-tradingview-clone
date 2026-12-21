@@ -47,6 +47,12 @@ export type ChartPanel =
   | "watchlist" | "alerts" | "objects" | "indicators" | "ma" | "manual" | "correlation" | "technicals" | null;
 
 export interface ChartSidePanelProps {
+  /** R25: false while an instrument-analysis view covers the chart (`chartChrome().phoneChartNav`). */
+  phoneChartNav?: boolean;
+  /** R25: open a listing's in-place analysis workspace (the watchlist details' Analysis button). */
+  onOpenAnalysis?: (symbol: string) => void;
+  /** R25: the rail entries the current view keeps (`chartChrome().railPanels`); "all" on the chart. */
+  railPanels?: "all" | readonly string[];
   panel: ChartPanel;
   onPanel: (update: (current: ChartPanel) => ChartPanel) => void;
   onClosePanel: () => void;
@@ -136,6 +142,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
   const helpMenuRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const isMobile = useIsMobile();
+  const railAllows = (id: string): boolean =>
+    props.railPanels === undefined || props.railPanels === "all" || props.railPanels.includes(id);
   // OWNER17 ACCT-C: the ticket and Automations are every account's own.
   const canTrade = useCanTrade();
 
@@ -263,6 +271,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
               onOpenInNewPane={props.onOpenSymbolInNewPane}
               onAddAlert={props.onAddSymbolAlert}
               onAddCompare={props.onAddSymbolCompare}
+              onOpenAnalysis={props.onOpenAnalysis}
               canOpenNewPane={props.canOpenNewPane ?? false}
               replayActive={props.replayActive}
               /* R7-14: the gutter grip closes the panel. The rail cell still
@@ -384,6 +393,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
     */}
     {!isMobile && <div data-side-rail="true"
       className="hidden w-[46px] shrink-0 flex-col items-center border-l border-border bg-surface pb-1 pt-[1px] md:flex">
+      {railAllows("watchlist") && (
       <button
         onClick={() => props.onPanel((p) => (p === "watchlist" ? null : "watchlist"))}
         className={railBtn(props.panel === "watchlist")}
@@ -403,7 +413,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M9.2 9.2h9.6M9.2 13.2h6" />
         </svg>
       </button>
-      {canTrade && (
+      )}
+      {canTrade && railAllows("alerts") && (
       <button
         onClick={() => props.onPanel((p) => (p === "alerts" ? null : "alerts"))}
         disabled={props.replayBlocksLiveActions}
@@ -428,6 +439,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         </svg>
       </button>
       )}
+      {railAllows("objects") && (
       <button
         onClick={() => props.onPanel((p) => (p === "objects" ? null : "objects"))}
         className={railBtn(props.panel === "objects")}
@@ -447,6 +459,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M14 13.4l9.4 5.2-9.4 5.2-9.4-5.2z" />
         </svg>
       </button>
+      )}
+      {railAllows("indicators") && (
       <button
         onClick={() => props.onPanel((p) => (p === "indicators" ? null : "indicators"))}
         className={railBtn(props.panel === "indicators")}
@@ -460,6 +474,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         </svg>
         {props.indicatorCount > 0 && <RailBadge count={props.indicatorCount} />}
       </button>
+      )}
+      {railAllows("ma") && (
       <button
         onClick={() => props.onPanel((p) => (p === "ma" ? null : "ma"))}
         className={railBtn(props.panel === "ma")}
@@ -473,6 +489,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         </svg>
         {props.maAlerts.length > 0 && <RailBadge count={props.maAlerts.length} />}
       </button>
+      )}
+      {railAllows("correlation") && (
       <button
         onClick={() => props.onPanel((p) => (p === "correlation" ? null : "correlation"))}
         className={railBtn(props.panel === "correlation")}
@@ -486,8 +504,10 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M11 4v20M18 4v20M4 11h20M4 18h20" />
         </svg>
       </button>
+      )}
       {/* R23 C1 Technicals sits with the analysis cells, after the contracted Watchlist /
           Automations / Object tree order (UI contract §7d; waveD D-03). */}
+      {railAllows("technicals") && (
       <button
         onClick={() => props.onPanel((p) => (p === "technicals" ? null : "technicals"))}
         className={railBtn(props.panel === "technicals")}
@@ -500,7 +520,8 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           <path d="M5 19a9 9 0 0 1 18 0" /><path d="M14 19l4-5" /><circle cx="14" cy="19" r="1" />
         </svg>
       </button>
-      {canTrade && (
+      )}
+      {canTrade && railAllows("manual") && (
       <button
         onClick={() => props.onPanel((p) => (p === "manual" ? null : "manual"))}
         disabled={props.replayBlocksLiveActions}
@@ -596,7 +617,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         )}
       </div>
     )}
-    <nav data-phone-nav
+    {props.phoneChartNav !== false && <nav data-phone-nav
       className="fixed inset-x-0 bottom-0 z-30 flex min-h-[var(--ts-phone-nav-height)] items-stretch justify-around border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
       {([
         ["tools", "Draw", props.toolsOpen, () => { setMoreOpen(false); props.onToolsOpen(!props.toolsOpen); props.onClosePanel(); },
@@ -639,7 +660,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           )}
         </button>
       ))}
-    </nav>
+    </nav>}
 
     </>
   );

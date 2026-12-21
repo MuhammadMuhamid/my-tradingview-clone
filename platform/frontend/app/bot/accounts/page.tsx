@@ -126,11 +126,13 @@ function AccountsView() {
       {blocked && <Notice tone="warn">{blocked}</Notice>}
       {panel && accountsCap !== "yes" && <Notice tone="warn">{capabilityNote(accountsCap, "Listing exchange accounts from Trading Scene")}</Notice>}
 
+      {/* R25: the connected accounts are the page's subject (left); adding one is the side panel (right). */}
+      <div className="grid items-start gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_380px]">
       <Card>
         <CardHeader title={accounts.state === "ok" ? `Connected accounts (${accounts.data.length})` : "Connected accounts"} />
         {accounts.state === "loading" && <Loading>Reading the accounts…</Loading>}
         {accounts.state === "error" && <div className="p-3"><Notice tone="error" role="alert">The accounts could not be read from the Bot. Reload to try again.</Notice></div>}
-        {accounts.state === "ok" && accounts.data.length === 0 && <Empty>No accounts connected yet.</Empty>}
+        {accounts.state === "ok" && accounts.data.length === 0 && <Empty title="No accounts connected yet.">Add one on the right: you name it here and paste the key on the Bot&apos;s own page, so it never passes through Trading Scene.</Empty>}
         {accounts.state === "ok" && accounts.data.length > 0 && <ul className="divide-y divide-border" aria-label="Exchange accounts">
           {accounts.data.map((a) => (
             <li key={a.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3" data-account={a.id}>
@@ -158,7 +160,7 @@ function AccountsView() {
         <div className="space-y-3 px-4 py-3">
           {enroll !== "yes" && panel && <Notice tone="warn">{enrollmentNote(enroll, "Adding an account through the Bot's page")}</Notice>}
           <Field label="Account name">
-            <TextInput value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="My Binance" className="w-64" />
+            <TextInput value={name} onChange={(e) => setName(e.target.value)} maxLength={64} placeholder="My Binance" className="w-full" />
           </Field>
           <label className="flex items-center gap-2 text-sm text-ink">
             <Checkbox checked={testnet} onChange={(v) => { setTestnet(v); setMainnetTyped(""); }} label="Use Binance testnet" />
@@ -167,9 +169,10 @@ function AccountsView() {
           {!testnet && <MainnetConfirm value={mainnetTyped} onChange={setMainnetTyped} />}
           <Button variant="primary" disabled={!canEnroll || !nameOk || (!testnet && !mainnetOk)}
             onClick={() => setDialog({ type: "add" })}>Continue on the Bot…</Button>
-          <p className="text-xs text-ink-faint">You leave Trading Scene for the Bot&apos;s own page, paste the key there, and come back here.</p>
+          <p className="text-[12.5px] text-ink-faint">You leave Trading Scene for the Bot&apos;s own page, paste the key there, and come back here.</p>
         </div>
       </Card>
+      </div>
 
       <StepUpDialog open={dialog?.type === "add"} title="Add an exchange account" confirmLabel="Open the Bot's page" tier="fresh" autoSubmit
         onCancel={close}

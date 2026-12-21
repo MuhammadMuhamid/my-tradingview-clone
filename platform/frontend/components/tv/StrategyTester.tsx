@@ -1,21 +1,22 @@
 "use client";
 import { isEquityAdjustment, strategySeriesNote, type EquityAdjustment } from "@/lib/equityAdjustment";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
-import { displayTicker } from "@/lib/instrument";
-import { StrategyReportView, useReportModel, type ReportView } from "@/components/report/StrategyReport";
+import { displayTicker, displayVenue } from "@/lib/instrument";
+import { KeyMetricCards, ReportTabBar, ReportWorkspace, useReportModel, type ReportTab } from "@/components/report/StrategyReport";
 import { RunWindows } from "@/components/RunWindows";
-import { Button, PopoverButton, Segmented, StatusBadge } from "@/components/ui";
+import { Button, PopoverButton } from "@/components/ui";
 import { ApiError, api, isBuiltinScript, researchApi, type PineScript } from "@/lib/api";
+import { useElementWidth } from "@/lib/useElementWidth";
 import { recall, remember } from "@/lib/browserStorage";
 import { pineRunRange, pineRunSymbol } from "@/lib/indicators";
 import { isChartPineRun, pineRunAsBacktest } from "@/lib/pineTesterRun";
 import type { TesterPick } from "@/lib/scriptCatalogue";
 import type { Backtest, Interval, OpenTrade, Strategy, StrategyParams, Trade } from "@/lib/types";
 import { DEFAULT_PROPERTIES, type StrategyProperties } from "./StrategySettingsModal";
-import { fmtUtcStamp } from "@/lib/format";
+import { fmtNum, fmtUtcStamp } from "@/lib/format";
 import { runCurrency } from "@/lib/strategyReport";
 import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument";
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
@@ -61,7 +62,7 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
  */
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
-  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest,
+  properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest, onInspectTrade,
 }: {
   symbol: string;
   /** OWNER17 CH-01: the series the chart draws for a stock/ETF (undefined elsewhere). */
@@ -84,9 +85,16 @@ export function StrategyTester({
   height?: number;
   /** R20-03A: scroll the focused chart to a time (a trade row's "Chart"). */
   onJumpTo?: (timeMs: number) => void;
+  /** R25: the trade being inspected, so the chart can mark it (null: none). */
+  onInspectTrade?: (trade: Trade | null) => void;
 }) {
-  /** R24: the report (one scrolling page) or the list of trades — the reference's chart / table toggle. */
-  const [view, setView] = useState<ReportView>("report");
+  /** R25: the workstation's view (Overview / Performance / Trades analysis / List of trades / Properties). */
+  const [tab, setTab] = useState<ReportTab>("overview");
+  /** R25: the inspected trade (its leg number), shared by the curve and the list. */
+  const [selectedTrade, setSelectedTrade] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const width = useElementWidth(wrapRef);
   /*
    * R24 F: a Pine strategy (built-in or the account's own) can be the tester's
    * selection. Null: the layout's server-engine strategy (`strategy`).
@@ -321,7 +329,10 @@ export function StrategyTester({
       if (attachSeq.current !== token) return;
       if (!result.ok) {
         const first = result.errors[0];
-        setErr({ headline: first ? `The script stopped at line ${first.line}: ${first.message}` : "The script could not be run.", detail: "" });
+        // R25: a time limit is the engine's, not a line of the script ("stopped at line 1" read as a script error).
+        setErr({ headline: !first ? "The script could not be run."
+          : /took longer than|timed? ?out/i.test(first.message) ? `The Pine engine did not finish in time: ${first.message}. A shorter period or a coarser timeframe runs faster.`
+            : `The script stopped at line ${first.line}: ${first.message}`, detail: "" });
         return;
       }
       const bt = pineRunAsBacktest(result, {
@@ -336,7 +347,7 @@ export function StrategyTester({
       setRun(bt);
       setTrades(rows);
       onTrades(rows);
-      setView("report");
+      setTab("overview");
     } catch (e) {
       if (attachSeq.current !== token) return;
       setErr(e instanceof ApiError && e.detail && (e.code === "pine_strategy_market" || e.status === 400 || e.status === 422)
@@ -359,7 +370,7 @@ export function StrategyTester({
         requestFor(strategy.key, backtestSymbol, backtestTimeframe, startDate, endDate));
       if (attachSeq.current !== token) return;
       setRun(bt);
-      setView("report");
+      setTab("overview");
     } catch (e) {
       if (attachSeq.current === token) setErr(describeAction(e, "run the backtest"));
     }
@@ -413,7 +424,7 @@ export function StrategyTester({
     if (attachSeq.current !== token) return;
     if (!reuse) return void launch(startDate, endDate);
     setErr(null);
-    setView("report");
+    setTab("overview");
     await show(reuse, token).catch(() => { /* the run is shown; its trades load on the next visit */ });
   };
 
@@ -427,6 +438,37 @@ export function StrategyTester({
     void autoRun(requestedRange.start, requestedRange.end);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestedRange, strategy]);
+
+  /*
+   * R25: one inspected trade for the curve, the list and the chart. Picking
+   * one (a row, a dot on the curve) tells the chart page, which marks its
+   * entry and exit; another run clears it.
+   */
+  const tradesRef = useRef(trades);
+  tradesRef.current = trades;
+  const selectTrade = useCallback((key: string | null) => {
+    setSelectedTrade(key);
+    const t = key === null ? null : tradesRef.current.find((x) => String(x.tradeNo) === key) ?? null;
+    onInspectTrade?.(t);
+  }, [onInspectTrade]);
+  const runId = run?.id ?? null;
+  useEffect(() => { setSelectedTrade(null); onInspectTrade?.(null); }, [runId, onInspectTrade]);
+  // Leaving the tester (another dock view, Replay) takes the inspected trade's lines off the chart.
+  useEffect(() => () => { onInspectTrade?.(null); }, [onInspectTrade]);
+
+  /** R25: stop a stored run the server is still running (it ends as cancelled, said in the body). */
+  const cancel = async (): Promise<void> => {
+    if (!run) return;
+    setCancelling(true);
+    try {
+      const fresh = await researchApi.cancelBacktest(run.id);
+      setRun(fresh);
+    } catch (e) {
+      setErr(describeAction(e, "cancel the run"));
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const m = run?.metrics ?? null;
   /*
@@ -470,27 +512,52 @@ export function StrategyTester({
     + `${properties.qtyType === "percent_of_equity" ? `${properties.qtyValue ?? 100}% of equity per entry` : `${(properties.qtyValue ?? properties.qtyCash).toLocaleString()} cash per entry`} · `
     + `${properties.commissionPct === DEFAULT_PROPERTIES.commissionPct && legacyTicker === null ? "the venue's default fee" : `${properties.commissionPct}% fee per fill`} · `
     + `${properties.slippageTicks} ticks slippage`;
-  const tradesLabel = `List of trades${trades.length ? ` (${trades.length})` : ""}`;
 
   /*
-   * R24 (owner round 2): the reference's tester grammar. One controls row —
-   * strategy chip, report / trades toggle, testing-period chip (presets and
-   * custom dates inside), capital chip (what the next run is charged, and the
-   * way to change it), settings — with our run state, Research link and Run
-   * at its right; under it ONE scrolling report (no tabs), filling the
-   * dock's height. Empty, running and failed states fill the same space.
+   * R25 (owner: "a complete analytical workstation, not a form with stats
+   * attached"). Three layers, each with one job:
+   *   1. the identity bar — WHAT runs (strategy, its properties, the market)
+   *      and on WHAT terms (testing period, capital, the executed
+   *      assumptions), with the run's state and Run / Cancel at its end;
+   *   2. the report bar — the workstation's views, and the run's links;
+   *   3. the headline strip (always in view), then the chosen view filling
+   *      the dock: the curve large on Overview, every metric on Performance,
+   *      the distributions on Trades analysis, the inspectable list of trades.
+   * Every control keeps one line: what does not fit the dock's measured
+   * width is folded into the chip beside it, never wrapped or clipped.
    */
-  const plotHeight = height ? Math.max(200, Math.min(600, height - 175)) : 300;
   const shownCapital = run ? run.initialCapital : properties.initialCapital;
   const shownCurrency = run ? runCurrency(run) : null;
-  const chip = "tvc-control flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-sm text-ink";
+  const w = width || 1200;
+  /* R25 (owner: phones 390/430, tablet 768): under 640px the bars stack — strategy, properties and Run on one line; dates and capital on the next; touch-sized (36px) controls. */
+  const narrow = (width || 1200) < 640;
+  const chip = `tvc-control flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-ink`;
+  const hasReport = Boolean(m && run && model);
+  const venue = displayVenue(symbol);
+  const market = `${displayTicker(symbol)} · ${timeframe}${venue ? ` · ${venue}` : ""}`;
+  /** The executed assumptions of the report shown (else the next run's), compact. */
+  const assumptions = run && run.status === "done"
+    ? `${fmtNum(run.commissionPct, run.commissionPct < 0.1 ? 3 : 2)}% fee · ${run.slippageTicks} tick${run.slippageTicks === 1 ? "" : "s"} slippage · ${sizingText(run.params, run.executionTruth?.sizing)}`
+    : pineMode && Object.keys(pineOverrides).length === 0 ? "script's strategy() terms"
+      : `${properties.commissionPct === DEFAULT_PROPERTIES.commissionPct && legacyTicker === null ? "venue fee" : `${properties.commissionPct}% fee`} · ${properties.slippageTicks} ticks · ${
+        properties.qtyType === "percent_of_equity" ? `${properties.qtyValue ?? 100}% equity` : `${compactAmount(properties.qtyValue ?? properties.qtyCash)} cash`}`;
+  const tested = run && run.status === "done" && model ? `${fmtDay(model.startMs)} → ${fmtDay(model.endMs)}` : null;
+  const cancelled = run?.status === "error" && (run as Backtest & { endReason?: string | null }).endReason === "cancelled";
+  const [statusTone, statusText] = running
+    ? ["run", run?.status === "queued" ? "Queued" : "Running"]
+    : err ? ["bad", "Not started"]
+      : cancelled ? ["muted", "Cancelled"]
+        : run?.status === "error" ? ["bad", "Failed"]
+          : run?.status === "done" ? ["good", m && m.totalTrades === 0 ? "Completed · no trades" : "Completed"]
+            : ["muted", "Not run"];
+  const computed = run?.finishedAt ? fmtUtcStamp(run.finishedAt) : null;
   return (
-    <div className="flex flex-col bg-plot" style={height ? { height } : undefined} data-strategy-tester="">
-      {/* ── controls: what will run, and Run ── */}
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-2 py-1.5" data-tester-setup="">
-        <label className={`${chip} relative min-w-0 max-w-[170px] font-medium lg:max-w-[220px]`} title={selectedName}>
-          <ChartGlyph />
-          <span className="min-w-0 truncate">{selectedName}</span>
+    <div ref={wrapRef} className="flex flex-col bg-plot" style={height ? { height } : undefined} data-strategy-tester="" data-tester-width={w}>
+      {/* ── 1. identity bar: what runs, on what terms, and Run ── */}
+      <div className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1.5 py-1.5" : "h-11 overflow-hidden"}`} data-tester-setup="">
+        <label className={`${chip} relative min-w-0 font-semibold ${narrow ? "order-1 flex-1" : ""}`} style={{ maxWidth: narrow ? undefined : w >= 1100 ? 260 : w >= 820 ? 210 : 160 }} title={`${selectedName} — change strategy`}>
+          <StrategyGlyph />
+          <span className="min-w-0 truncate" data-tester-strategy="">{selectedName}</span>
           <Caret />
           {/*
             R24 E/F: one picker for every strategy this account can test. The
@@ -525,18 +592,26 @@ export function StrategyTester({
             )}
           </select>
         </label>
-        <Segmented filled label="Report view" value={view} onChange={setView}
-          options={[
-            { value: "report" as const, label: <><ChartGlyph /><span className="sr-only">Report</span></>, title: "Report: curve, metrics and analysis" },
-            { value: "trades" as const, label: <><TableGlyph /><span className="sr-only">{tradesLabel}</span></>, title: tradesLabel },
-          ]} />
-        <PopoverButton label="Testing period" title={`Testing period ${start} → ${end} (UTC) — the next run's dates`}
+        <button
+          onClick={() => onOpenSettings(pineMode ? { name: pineScript.name } : undefined)}
+          aria-label="Strategy settings"
+          title="Strategy properties: inputs, capital, order size, commission, slippage"
+          className={`tvc-control flex shrink-0 items-center justify-center rounded-md text-ink-muted hover:text-ink ${narrow ? "order-2 h-9 w-9" : "h-8 w-8"}`}
+        >
+          <GearGlyph />
+        </button>
+        {w >= 820 && (
+          <span className="shrink-0 truncate px-1 text-xs text-ink-muted" data-tester-market="" title={`Tested on the chart's market and timeframe: ${market}`}>{market}</span>
+        )}
+        {narrow ? <span aria-hidden="true" className="order-4 h-0 basis-full" /> : <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />}
+        <div className={narrow ? "order-5 min-w-0" : "contents"}>
+        <PopoverButton label="Testing period" title={`Testing period ${start} → ${end} (UTC) — the next run's dates${tested ? `; the report shown covers ${tested}` : ""}`}
           className={chip} popoverClassName="w-[340px] p-1"
           popover={(close) => (
-            <div className="text-sm" data-testing-period="">
+            <div className="whitespace-normal text-sm" data-testing-period="">
               <div className="flex items-center justify-between px-3 pb-1 pt-2">
                 <span className="font-medium text-ink">Testing period</span>
-                <span className="text-xs text-ink-faint">UTC</span>
+                <span className="text-xs text-ink-faint">UTC · the next run</span>
               </div>
               {/*
                 R20-03A: presets for the NEXT run. They only set the dates;
@@ -562,22 +637,33 @@ export function StrategyTester({
                   <input type="date" value={end} aria-label="Backtest end date"
                     onChange={(e) => setEnd(e.target.value)} className={inputBox} />
                 </div>
+                {tested && <p className="text-xs text-ink-faint">The report shown ran over {tested} (the bars it covered).</p>}
               </div>
             </div>
           )}>
           <CalendarGlyph />
-          <span data-testing-period-text="">{fmtRangeDate(start, true)}<span className="hidden lg:inline">, {start.slice(0, 4)}</span> — {fmtRangeDate(end)}</span>
+          <span data-testing-period-text="" className="tabular">{w < 1000 ? `${start} → ${end}` : `${fmtRangeDate(start)} — ${fmtRangeDate(end)}`}</span>
           <Caret />
         </PopoverButton>
-        <PopoverButton label="Capital and execution" title="Capital, sizing, fees and slippage of the next run"
-          className={chip} popoverClassName="w-[320px] p-3"
+        </div>
+        <div className={narrow ? "order-6" : "contents"}>
+        <PopoverButton label="Capital and execution" title="Initial capital, order size, commission and slippage — of the report shown and of the next run"
+          className={chip} popoverClassName="w-[340px] p-3"
           popover={(close) => (
-            <div className="space-y-2 text-sm" data-capital-popover="">
+            <div className="space-y-2 whitespace-normal text-sm" data-capital-popover="">
               <div className="font-medium text-ink">Capital and execution</div>
-              <p className="text-xs text-ink-muted" data-planned-run-summary="">Next run: {planned}.</p>
-              {run && (
-                <p className="text-xs text-ink-faint">The report shown keeps its own: see Settings and assumptions at its end.</p>
+              {run && run.status === "done" && (
+                <dl className="space-y-0.5 text-xs" data-executed-assumptions="">
+                  <div className="pb-0.5 text-ink-muted">The report shown ran with</div>
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Initial capital</dt><dd className="tabular text-ink">{fmtNum(run.initialCapital, 0)}{shownCurrency ? ` ${shownCurrency}` : ""}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Order size</dt><dd className="tabular text-ink">{sizingText(run.params, run.executionTruth?.sizing)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Commission</dt><dd className="tabular text-ink">{run.commissionPct}% per fill</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Slippage</dt><dd className="tabular text-ink">{run.slippageTicks} tick{run.slippageTicks === 1 ? "" : "s"}</dd></div>
+                  {tested && <div className="flex justify-between gap-3"><dt className="text-ink-muted">Bars covered</dt><dd className="tabular text-ink">{tested} UTC</dd></div>}
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Account</dt><dd className="text-ink">cash, long only, no leverage</dd></div>
+                </dl>
               )}
+              <p className="text-xs text-ink-muted" data-planned-run-summary="">Next run: {planned}.</p>
               <Button variant="ghost" onClick={() => { close(); onOpenSettings(pineMode ? { name: pineScript.name } : undefined); }}>
                 Change in strategy settings…
               </Button>
@@ -589,41 +675,56 @@ export function StrategyTester({
             ? <span className="text-ink-muted">Script&apos;s capital</span>
             : <span className="tabular">{compactAmount(shownCapital)}</span>}
           {shownCurrency && <span className="text-xs text-ink-muted">{shownCurrency}</span>}
+          {w >= 1300 && <span className="text-xs text-ink-muted" data-tester-assumptions="">· {assumptions}</span>}
           <Caret />
         </PopoverButton>
-        <button
-          onClick={() => onOpenSettings(pineMode ? { name: pineScript.name } : undefined)}
-          aria-label="Strategy settings"
-          title="Strategy settings"
-          className="tvc-control flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:text-ink"
-        >
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" />
-          </svg>
-        </button>
-        <div className="ml-auto flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-1">
-          {run && !chartRun && (
-            <span title={run.finishedAt ? `Result computed ${fmtUtcStamp(run.finishedAt)}` : undefined} className="inline-flex">
-              <StatusBadge status={run.status} />
+        </div>
+        <div className={`ml-auto flex shrink-0 items-center gap-2 pl-2 ${narrow ? "order-3" : ""}`}>
+          {running && run && !pineMode && (run.status === "queued" || run.status === "running") && (
+            <button type="button" onClick={() => void cancel()} disabled={cancelling}
+              title="Stop this run on the server" data-cancel-run=""
+              className={`tvc-control flex ${narrow ? "h-9" : "h-8"} items-center rounded-md border border-border px-2.5 text-[13px] text-ink disabled:opacity-50`}>
+              {cancelling ? "Cancelling…" : "Cancel"}
+            </button>
+          )}
+          {/* accent-is-meaning: Run is the tester's primary action, not a selection state */}
+          <button className={`flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40`}
+            onClick={() => void launch()}
+            disabled={!canRun}
+            title={runTitle}
+            data-run-state={runState}
+          >
+            {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
+            {running ? "Running…" : w >= 820 ? "Run backtest" : "Run"}
+          </button>
+        </div>
+      </div>
+      {/* ── 2. report bar: the workstation's views, and where the run lives ── */}
+      <div className={`flex shrink-0 items-center gap-2 border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1 py-1" : "h-10"}`}>
+        {hasReport
+          ? <div className={narrow ? "w-full" : "min-w-0"}><ReportTabBar tab={tab} onChange={setTab} tradeCount={trades.length} short={w < 1000} /></div>
+          : <span className="min-w-0 truncate px-1 text-xs text-ink-faint">{selectedName} · {market}</span>}
+        <div className={`flex shrink-0 items-center gap-3 whitespace-nowrap ${narrow ? "w-full px-1 [&>a:first-of-type]:ml-auto" : "ml-auto"}`} data-tester-runbar="">
+          {settingsDiffer && (
+            <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-settings-differ=""
+              title="Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run. Changing the chart's settings never re-runs a stored result.">
+              <span aria-hidden="true">●</span>{w >= 1250 ? "Settings changed since this run" : w >= 1000 ? "Settings changed" : "Changed"}
             </span>
           )}
+          <span className="inline-flex items-center gap-1.5 text-xs" data-run-status={statusTone}
+            title={computed ? `Result computed ${computed}${chartRun ? " · Pine run, not stored" : ""}` : undefined}>
+            {statusTone === "run"
+              ? <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-border border-t-ink-muted" />
+              : <span aria-hidden="true" className={`h-2 w-2 rounded-full ${statusTone === "good" ? "bg-up" : statusTone === "bad" ? "bg-down" : "bg-ink-faint"}`} />}
+            <span className={statusTone === "bad" ? "text-down" : "text-ink"}>{statusText}</span>
+            {w >= 1200 && computed && !running && <span className="tabular text-ink-faint">computed {computed.slice(computed.startsWith(new Date().toISOString().slice(0, 10)) ? 11 : 0)}</span>}
+          </span>
           {chartRun && (
             <span className="rounded border border-border px-1.5 py-0.5 text-[11px] text-ink-muted" data-chart-run=""
               title="A Pine strategy run on the Pine engine for this chart. It is not stored: Research → Optimize stores Pine runs.">
-              Pine run · not stored
+              {w >= 900 ? "Pine run · not stored" : "Pine"}
             </span>
           )}
-          {run?.finishedAt && (() => {
-            // When this result was computed: a run reattached later may predate bars on the chart.
-            const stamp = fmtUtcStamp(run.finishedAt);
-            const today = stamp.startsWith(new Date().toISOString().slice(0, 10));
-            return (
-              <span className="hidden whitespace-nowrap text-xs tabular text-ink-faint 2xl:inline" title={`Result computed ${stamp}`}>
-                computed {today ? stamp.slice(11) : stamp}
-              </span>
-            );
-          })()}
           {run && !chartRun && (
             /* accent-is-meaning: a link to this run in Research, not a selection state */
             <Link href={`/research/${run.id}`} title={`Open run ${run.id} in Research — the same stored result, full page`}
@@ -636,76 +737,68 @@ export function StrategyTester({
             className="text-xs text-accent underline-offset-2 hover:underline">
             All runs
           </Link>
-          <button
-            onClick={() => void launch()}
-            disabled={!canRun}
-            title={runTitle}
-            data-run-state={runState}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
-            {running ? "Running…" : "Run backtest"}
-          </button>
         </div>
       </div>
       {/* A refusal is said where Run is; a failure too while a report is shown (otherwise the body says it). */}
-      {(runRefusal !== null || (err && m && run && model)) && (
-        <div className="flex flex-wrap gap-x-3 border-b border-border px-3 py-1 text-xs">
+      {(runRefusal !== null || (err && hasReport)) && (
+        <div className="flex shrink-0 flex-wrap gap-x-3 border-b border-border px-3 py-1 text-xs">
           {runRefusal !== null && <span role="status" className="text-warn">{runRefusal}</span>}
-          {err && m && run && model && <span role="alert" className="text-down" title={err.detail || undefined}>{err.headline}</span>}
+          {err && hasReport && <span role="alert" className="text-down" title={err.detail || undefined}>{err.headline}</span>}
         </div>
       )}
 
-      {/* ── body: one scrolling report ── */}
-      <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
-        {!(m && run && model) ? (
-          <TesterState running={running} run={run} err={err} name={selectedName}
-            market={`${displayTicker(symbol)} ${timeframe}`} planned={planned} pine={pineMode} />
-        ) : (
-          <div className={view === "trades" ? "" : "px-3 py-3"} data-tester-report="">
-            {view === "trades" && trades.length > 0 && (
-              <div className="flex items-center justify-end gap-3 border-b border-border px-3 py-1" data-trades-bar="">
-                <span className="mr-auto text-xs text-ink-muted">{tradesLabel}</span>
-                {exportNote?.runId === run.id && <span role="status" className="text-xs text-ink-faint">{exportNote.text}</span>}
-                {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
-                <button type="button" title="Download every trade as a CSV file"
-                  onClick={() => setExportNote({ runId: run.id, text: downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
-                    ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file." })}
-                  className="tvc-control flex h-7 items-center rounded px-2 text-xs text-ink-muted hover:text-ink">
-                  Export trades (CSV)
-                </button>
+      {/* ── 3. headline strip, then the chosen view ── */}
+      {!(m && run && model) ? (
+        <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
+          <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled} strategyChosen={pineMode || strategy !== null}
+            market={market} planned={planned} pine={pineMode} />
+        </div>
+      ) : (
+        <>
+          <div className="shrink-0 px-2 pt-2" data-tester-headline="">
+            <KeyMetricCards bt={{ ...run, metrics: m }} model={model} trades={trades} columns={w >= 1000 ? 6 : w >= 720 ? 5 : narrow ? "scroll" : 3}
+              dense={!narrow && (height ?? 600) < 520} />
+            {series && (
+              <div className="flex flex-wrap gap-x-4 px-1 pt-1.5">
+                {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
+                {series && (
+                  <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
+                    title={series.differs ?? undefined}>
+                    Prices: <span className="text-ink">{series.value}</span>, regular session
+                    {series.differs && <span className="text-warn"> · {series.differs}</span>}
+                  </p>
+                )}
               </div>
             )}
-            <StrategyReportView bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model}
-              view={view} plotHeight={plotHeight} {...(loadRunCandles ? { loadCandles: loadRunCandles } : {})}
-              {...(onJumpTo ? { onJump: (t: Trade) => onJumpTo(t.entryTime) } : {})}
-              notices={(settingsDiffer || series) ? (
-                <div className="space-y-1">
-                  {settingsDiffer && (
-                    <p className="text-xs text-warn" data-settings-differ>
-                      Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run.
-                    </p>
-                  )}
-                  {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
-                  {series && (
-                    <p className="text-xs text-ink-muted" data-strategy-series={series.differs ? "differs" : "same"}
-                      title={series.differs ?? undefined}>
-                      Prices: <span className="text-ink">{series.value}</span>, regular session
-                      {series.differs && <span className="text-warn"> · {series.differs}</span>}
-                    </p>
-                  )}
-                </div>
-              ) : null}
+          </div>
+          <div key={tab} className={`min-h-0 flex-1 ${(tab === "overview" || tab === "trades") && !narrow ? "overflow-hidden" : "overflow-y-auto"}`}
+            data-tester-body="" data-tester-report="">
+            <ReportWorkspace tab={tab} bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model}
+              width={w} selectedTrade={selectedTrade} onSelectTrade={selectTrade}
+              {...(loadRunCandles ? { loadCandles: loadRunCandles } : {})}
+              {...(onJumpTo ? { onShowOnChart: (t: Trade) => { selectTrade(String(t.tradeNo)); onInspectTrade?.(t); onJumpTo(t.entryTime); } } : {})}
               windows={chartRun ? null : (
                 <RunWindows segments={run.segments} execution={run.executionTruth}
                   initialCapital={run.initialCapital} stressRunId={run.stressRunId} />
               )}
               settingsNote={chartRun
                 ? "This Pine run was computed for this chart and is not stored; the Pine engine runs a documented subset of Pine v5."
-                : "The stored run, its trades and its settings are the same on the Research page."} />
+                : "The stored run, its trades and its settings are the same on the Research page."}
+              tradeActions={trades.length > 0 ? (
+                <>
+                  {exportNote?.runId === run.id && <span role="status" className="text-xs text-ink-faint">{exportNote.text}</span>}
+                  {/* R22-06: the same CSV export the Research page offers, built from the rows shown. */}
+                  <button type="button" title="Download every trade as a CSV file"
+                    onClick={() => setExportNote({ runId: run.id, text: downloadText(tradesCsvName(run), tradesCsv(trades, run.commissionPct))
+                      ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.` : "This browser could not save the file." })}
+                    className="tvc-control flex h-7 items-center rounded-md border border-border px-2.5 text-xs text-ink">
+                    Export CSV
+                  </button>
+                </>
+              ) : undefined} />
           </div>
-        )}
-      </div>
+        </>
+      )}
     </div>
   );
 }
@@ -717,24 +810,42 @@ function fmtRangeDate(iso: string, noYear = false): string {
     : d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(noYear ? {} : { year: "numeric" }), timeZone: "UTC" });
 }
 
+/** "2026-03-21" from epoch ms (UTC). */
+function fmtDay(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+/** The order size a run recorded, in words ("10% of equity", "1,000 cash") — the engine's executed sizing first. */
+function sizingText(params: StrategyParams, executed?: { mode?: string; value?: number } | null): string {
+  if (executed && typeof executed.value === "number" && Number.isFinite(executed.value)) {
+    if (executed.mode === "fixed_cash") return `${fmtNum(executed.value, 0)} cash per entry`;
+    if (/pct|percent/.test(executed.mode ?? "")) return `${fmtNum(executed.value, executed.value % 1 === 0 ? 0 : 2)}% of equity`;
+  }
+  const pct = Number(params.qty_pct_equity ?? 0);
+  if (Number.isFinite(pct) && pct > 0) return `${fmtNum(pct, pct % 1 === 0 ? 0 : 2)}% of equity`;
+  const cash = Number(params.qty_cash ?? NaN);
+  return Number.isFinite(cash) && cash > 0 ? `${fmtNum(cash, 0)} cash per entry` : "strategy's own sizing";
+}
+
 /** "1K", "100K", "2.5M" — the capital chip's amount. */
 function compactAmount(n: number): string {
   return new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 }
 
+const StrategyGlyph = () => (
+  <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 text-ink-muted">
+    <path d="M2.5 13.5l4-5 3 3 6-7" /><path d="M12 4.5h3.5V8" />
+  </svg>
+);
+const GearGlyph = () => (
+  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+    <circle cx="12" cy="12" r="3" />
+    <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 11-4 0v-.09a1.65 1.65 0 00-1-1.51 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 110-4h.09a1.65 1.65 0 001.51-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06a1.65 1.65 0 001.82.33h0a1.65 1.65 0 001-1.51V3a2 2 0 114 0v.09a1.65 1.65 0 001 1.51h0a1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82v0a1.65 1.65 0 001.51 1H21a2 2 0 110 4h-.09a1.65 1.65 0 00-1.51 1z" />
+  </svg>
+);
 const Caret = () => (
   <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0 text-ink-muted">
     <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.3" />
-  </svg>
-);
-const ChartGlyph = () => (
-  <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0">
-    <path d="M2.5 13.5l4-5 3 3 6-7" /><path d="M2.5 16h13" />
-  </svg>
-);
-const TableGlyph = () => (
-  <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-    <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 7h13M2.5 11h13M7 3v12" />
   </svg>
 );
 const CalendarGlyph = () => (
@@ -754,10 +865,19 @@ const CoinGlyph = () => (
  * keeps the engine's words one hover away; with no run yet, the planned run
  * is spelled out so Run is not a leap.
  */
-function TesterState({ running, run, err, name, market, planned, pine }: {
+function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true }: {
   running: boolean; run: Backtest | null; err: FailureCopy | null;
-  name: string; market: string; planned: string; pine: boolean;
+  name: string; market: string; planned: string; pine: boolean; cancelled?: boolean; strategyChosen?: boolean;
 }) {
+  if (cancelled && !running) {
+    return (
+      <div role="status" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="cancelled">
+        <p className="text-sm font-medium text-ink">This run was cancelled before it finished.</p>
+        <p className="text-xs text-ink-muted">{name} · {market} · nothing from it is shown or counted.</p>
+        <p className="text-xs text-ink-faint">Press Run backtest to start it again.</p>
+      </div>
+    );
+  }
   if (running) {
     return (
       <div role="status" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-6 text-center" data-tester-state="running">
@@ -777,6 +897,14 @@ function TesterState({ running, run, err, name, market, planned, pine }: {
           {err?.headline ?? run?.error}
         </p>
         <p className="text-xs text-ink-faint">Change the dates, market or settings and press Run backtest again.</p>
+      </div>
+    );
+  }
+  if (!strategyChosen) {
+    return (
+      <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="no-strategy">
+        <p className="text-sm text-ink">No strategy is selected for {market}.</p>
+        <p className="max-w-[640px] text-xs text-ink-muted">Pick one in the strategy menu at the top left. If the menu is empty, the strategy list has not been read from the server yet — it is asked for again when the chart reloads.</p>
       </div>
     );
   }

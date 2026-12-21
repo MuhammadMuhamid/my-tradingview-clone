@@ -38,3 +38,28 @@ test("pages older ranges until the window is deep enough, newest-first contiguou
     (api as { candlesRange: unknown }).candlesRange = original;
   }
 });
+
+test("R25 review T-2: an EMPTY window (weekend / pre-open 1m) is paged back from now; the adjustment rides along", async () => {
+  const t0 = 1_800_000_000_000;
+  const STEP1 = 60_000;
+  const one = (t: number): Candle => ({ openTime: t, closeTime: t + STEP1 - 1, open: 1, high: 1, low: 1, close: 1, volume: 1 } as Candle);
+  // The last session ended two days before "now": 390 one-minute bars, nothing since.
+  const lastClose = t0 - 2 * 86_400_000;
+  const all = Array.from({ length: 390 }, (_, i) => one(lastClose - (389 - i) * STEP1));
+  const seen: Array<{ to: number; adjustment: string }> = [];
+  const original = api.candlesRange;
+  (api as { candlesRange: unknown }).candlesRange = async (_s: string, _i: string, from: number, to: number, limit: number,
+    _sig: unknown, _p: unknown, adjustment: string) => {
+    seen.push({ to, adjustment });
+    return all.filter((c) => c.openTime >= from && c.openTime <= to).slice(-limit);
+  };
+  try {
+    const out = await reachDepth(AAPL, "1m", 1000, [], new AbortController().signal, "split", t0);
+    assert.ok(out.length > 0, "the last session's bars are found, not 'Only 0 bars exist'");
+    assert.equal(out.at(-1)!.openTime, all.at(-1)!.openTime);
+    assert.ok(seen[0]!.to < t0, "the first read ends now and looks back");
+    assert.ok(seen.every((c) => c.adjustment === "split"), "paging reads the chart's adjusted series");
+  } finally {
+    (api as { candlesRange: unknown }).candlesRange = original;
+  }
+});

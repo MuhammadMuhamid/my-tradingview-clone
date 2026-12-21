@@ -16,15 +16,17 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Button, Card, CardHeader, Empty, Select, StatusBadge, TextInput } from "@/components/ui";
+import { Button, Empty, Section, Select, STACK, StatusBadge, TextInput } from "@/components/ui";
 import { runFailure } from "@/lib/backtestFigures";
-import { researchApi, type RunHistoryItem, type RunState } from "@/lib/api";
+import { api, researchApi, type RunHistoryItem, type RunState } from "@/lib/api";
+import { runOutcome, type OutcomeSources } from "@/components/research/runOutcome";
 import { describeAction } from "@/lib/errorCopy";
-import { fmtAgo, fmtDate, UTC_DATE_NOTE } from "@/lib/format";
+import { fmtAgo, fmtDate, fmtPct, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import { marketLabel } from "@/lib/researchMarkets";
 
 const POLL_MS = 5_000;
-const linkCls = "text-accent underline-offset-2 hover:underline";
+// R25: a row's Reopen is a 40px target on a phone (review F6).
+const linkCls = "inline-flex min-h-10 items-center text-accent underline-offset-2 hover:underline md:min-h-0";
 
 /** The state in words, and the badge colour it borrows. */
 export const STATE_WORDS: Record<RunState, { label: string; badge: string }> = {
@@ -158,6 +160,28 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
 
   useEffect(() => { void readFirst(); }, [readFirst]);
 
+  /*
+   * R25 (pages review): each row's outcome — read from the lists the Research pages already serve.
+   * A list that cannot be read leaves its rows' outcome blank ("—"), never a guessed figure.
+   */
+  const [sources, setSources] = useState<OutcomeSources>({ backtests: new Map(), searches: new Map(), stress: new Map() });
+  const readOutcomes = useCallback(async () => {
+    const [b, o, st] = await Promise.all([
+      api.listBacktests().catch(() => []),
+      researchApi.listOptimizations().then((x) => x.runs).catch(() => []),
+      api.listStressRuns().catch(() => []),
+    ]);
+    if (!live.current) return;
+    setSources({
+      backtests: new Map(b.map((x) => [x.id, x])),
+      searches: new Map(o.map((x) => [x.id, x.best ?? null])),
+      stress: new Map(st.map((x) => [x.id, x])),
+    });
+  }, []);
+  useEffect(() => { void readOutcomes(); }, [readOutcomes]);
+  const runsKey = (runs ?? []).map((r) => `${r.id}:${r.state}`).join(",");
+  useEffect(() => { if (runsKey) void readOutcomes(); }, [runsKey, readOutcomes]);
+
   // Follow the runs that are still going, from the server's state only.
   const active = (runs ?? []).some((r) => ACTIVE.has(r.state));
   useEffect(() => {
@@ -185,23 +209,21 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
   };
 
   return (
-    <Card>
-      <CardHeader title="Run history" right={
-        <span className="text-xs text-ink-faint">Saved on the server: the same on every device you sign in on.</span>
-      } />
-      {note && <p data-recipes-note className="border-b border-border px-4 py-2 text-xs text-ink-muted">{note}</p>}
+    /* R25: everything the account ran is the Results task's subject — a full-width Section, dense one-line rows. */
+    <Section title="Run history" flush description="Saved on the server: the same on every device you sign in on.">
+      {note && <p data-recipes-note className="border-b border-border py-2 text-[13px] text-ink-muted">{note}</p>}
       {failed && runs === null ? (
-        <div role="alert" className="px-4 py-6 text-sm text-down">
+        <div role="alert" className="py-6 text-sm text-down">
           {failed} This is not a statement that you have no runs.
         </div>
       ) : runs === null ? (
-        <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading your runs…</div>
+        <div role="status" className="py-6 text-sm text-ink-faint">Loading your runs…</div>
       ) : runs.length === 0 ? (
-        <Empty>No runs yet. Backtests, searches and analyses you start appear here, wherever you start them.</Empty>
+        <Empty title="No runs yet">Backtests, searches and analyses you start appear here, wherever you start them.</Empty>
       ) : (<>
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2" role="group" aria-label="Filter run history">
+        <div className="flex flex-wrap items-center gap-2 border-b border-border py-2" role="group" aria-label="Filter run history">
           <TextInput aria-label="Filter runs" placeholder="Filter by strategy, market or id" value={text}
-            onChange={(e) => setText(e.target.value)} className="max-w-xs" />
+            onChange={(e) => setText(e.target.value)} className="w-72 max-w-full" />
           <Select aria-label="Kind" className="max-w-[11rem]" value={kind} onChange={(e) => setKind(e.target.value as KindFilter)}>
             <option value="all">All kinds</option>
             <option value="backtest">Backtests</option>
@@ -217,30 +239,31 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
             <option value="cancelled">Cancelled</option>
           </Select>
           {(kind !== "all" || stateFilter !== "all" || text.trim()) && (
-            <span className="text-xs text-ink-faint" role="status" data-history-filter-count>
+            <span className="text-[12.5px] text-ink-faint" role="status" data-history-filter-count>
               {runs.filter((r) => matchesHistoryFilter(r, kind, stateFilter, text)).length} of the {runs.length} loaded runs match
               {next ? " · older runs are not searched until loaded" : ""}
             </span>
           )}
         </div>
         <div className="relative overflow-x-auto">
-          <table className="ts-page-table w-full min-w-[980px] tabular" aria-label="Run history">
-            <thead>
-              <tr className="border-b border-border text-left text-xs text-ink-muted">
-                <th className="px-4 py-2 font-medium">Kind</th>
-                <th className="px-4 py-2 font-medium">Strategy or script</th>
-                <th className="px-4 py-2 font-medium">Market</th>
-                <th className="px-4 py-2 font-medium">TF</th>
-                <th className="px-4 py-2 font-medium" title={UTC_DATE_NOTE}>Dates (UTC)</th>
-                <th className="px-4 py-2 font-medium">Status</th>
-                <th className="px-4 py-2 font-medium">Last update</th>
-                <th className="px-4 py-2 font-medium">Where it ran</th>
-                <th className="px-4 py-2 font-medium"><span className="sr-only">Reopen</span></th>
+          <table className={`ts-page-table w-full min-w-[1080px] tabular ${STACK.table}`} aria-label="Run history">
+            <thead className={STACK.head}>
+              <tr className="border-b border-border text-left">
+                <th className="px-2 py-2 pl-1">Kind</th>
+                <th className="px-2 py-2">Strategy or script</th>
+                <th className="px-2 py-2">Market</th>
+                <th className="px-2 py-2">TF</th>
+                <th className="whitespace-nowrap px-2 py-2" title={UTC_DATE_NOTE}>Dates (UTC)</th>
+                <th className="px-2 py-2">Status</th>
+                <th className="px-2 py-2 text-right" title="Backtest: net result. Search: the rank-1 setting's net on the first part. Stress: the worst window's net.">Outcome</th>
+                <th className="whitespace-nowrap px-2 py-2">Last update</th>
+                <th className="whitespace-nowrap px-2 py-2">Where it ran</th>
+                <th className="px-2 py-2"><span className="sr-only">Reopen</span></th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className={STACK.body}>
               {runs.length > 0 && !runs.some((r) => matchesHistoryFilter(r, kind, stateFilter, text)) && (
-                <tr data-history-no-match><td colSpan={9} className="px-4 py-4 text-sm text-ink-faint">
+                <tr data-history-no-match><td colSpan={10} className="px-1 py-4 text-sm text-ink-faint">
                   No loaded run matches these filters.{next ? " Older runs may — load them below." : ""}
                 </td></tr>
               )}
@@ -249,28 +272,39 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                 const progress = progressWords(r);
                 const label = `${kindWords(r)} ${whatRan(r)} ${marketWords(r)} ${r.timeframe ?? ""} from ${fmtDate(r.createdAt)}`;
                 return (
-                  <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className="border-b border-border/50">
-                    <td className="px-4 py-2 text-ink-muted">{kindWords(r)}</td>
-                    <td className="px-4 py-2">{whatRan(r)}</td>
-                    <td className="px-4 py-2 font-medium" title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
-                    <td className="px-4 py-2 text-ink-muted">{r.timeframe ?? "—"}</td>
-                    <td className="px-4 py-2 text-ink-muted">
+                  <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className={`border-b border-border/50 hover:bg-state-hover ${STACK.row}`}>
+                    <td className={`whitespace-nowrap px-2 py-2 pl-1 text-ink-muted ${STACK.cell}`}>{kindWords(r)}</td>
+                    <td className={`min-w-[200px] max-w-[340px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="line-clamp-2" title={whatRan(r)}>{whatRan(r)}</span></td>
+                    <td className={`whitespace-nowrap px-2 py-2 font-medium text-ink ${STACK.cell}`} title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
+                    <td className={`px-2 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe ?? "—"}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell}`}>
                       {r.startTime && r.endTime ? `${fmtDate(r.startTime)} → ${fmtDate(r.endTime)}` : "—"}
                     </td>
-                    <td className="px-4 py-2">
-                      <StatusBadge status={words.badge} label={words.label} />
-                      {progress && <div className="mt-1 text-xs text-ink-faint">{progress}</div>}
+                    <td className={`px-2 py-2 ${STACK.cell}`}>
+                      <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <StatusBadge status={words.badge} label={words.label} />
+                        {progress && <span className="whitespace-nowrap text-[12.5px] text-ink-faint">{progress}</span>}
+                      </span>
                       {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
                         <div className="mt-1 line-clamp-2 max-w-[260px] text-xs text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
                       )}
                     </td>
-                    <td className="px-4 py-2 text-ink-faint" title={r.updatedAt ?? undefined}>
+                    <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`} data-run-outcome>
+                      {(() => {
+                        const o = runOutcome(r, sources);
+                        return <>
+                          <span className={o.net === null ? "text-ink-faint" : signClass(o.net)}>{o.net === null ? "—" : fmtPct(o.net)}</span>
+                          {o.detail && <span className="block text-[12px] text-ink-faint">{o.detail}</span>}
+                        </>;
+                      })()}
+                    </td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink-faint ${STACK.cell} ${STACK.hide}`} title={r.updatedAt ?? undefined}>
                       {r.updatedAt ? fmtAgo(r.updatedAt) : "—"}
                       {/* OWNER17:CMP-08: a run that should be moving and has not changed for a while says so. */}
                       {isQuiet(r, Date.now()) && <div data-run-quiet className="text-xs text-warn">no update for a while</div>}
                     </td>
-                    <td className="px-4 py-2 text-ink-muted">{whereWords(r)}</td>
-                    <td className="px-4 py-2 text-right">
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell} ${STACK.hide}`}>{whereWords(r)}</td>
+                    <td className={`px-2 py-2 text-right ${STACK.cell} ${STACK.end}`}>
                       {r.kind === "search" && onOpenSearch ? (
                         /* accent-is-meaning: a link-styled control that reopens this run, not a selection */
                         <button type="button" className={linkCls} aria-label={`Reopen ${label}`} onClick={() => onOpenSearch(r.id)}>Reopen</button>
@@ -287,14 +321,14 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
               })}
             </tbody>
           </table>
-          {failed && <p role="alert" className="px-4 py-2 text-xs text-down">{failed}</p>}
+          {failed && <p role="alert" className="py-2 text-[13px] text-down">{failed}</p>}
           {next && (
-            <div className="px-4 py-2">
+            <div className="py-2">
               <Button variant="ghost" disabled={more} onClick={() => void loadOlder()}>{more ? "Loading…" : "Show older runs"}</Button>
             </div>
           )}
         </div>
       </>)}
-    </Card>
+    </Section>
   );
 }

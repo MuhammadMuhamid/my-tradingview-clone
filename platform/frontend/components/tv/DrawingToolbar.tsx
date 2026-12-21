@@ -1296,7 +1296,12 @@ export function DrawingToolbar({
         "pointer-events-none absolute left-full top-[7px] z-[60] ml-[1px] hidden h-[24px] "
         + "items-center whitespace-nowrap rounded-[4px] px-[7px] "
         + "bg-[var(--ts-tooltip-bg)] text-[14px] leading-none text-white "
-        + (flyout !== null ? "" : trigger === "peer" ? "peer-hover/cell:flex" : "group-hover/tip:flex")
+        // Hover-capable pointers only (R25): a tap on a phone leaves the
+        // emulated :hover stuck on the cell, and the pill stayed over the
+        // chart for the whole stroke that followed.
+        + (flyout !== null ? "" : trigger === "peer"
+          ? "[@media(hover:hover)]:peer-hover/cell:flex"
+          : "[@media(hover:hover)]:group-hover/tip:flex")
       }
     >{label}</span>
   );
@@ -1334,7 +1339,8 @@ export function DrawingToolbar({
       data-open={flyout === id ? "true" : undefined}
       className={
         "absolute right-0 top-[2px] flex h-[34px] w-[11px] items-center justify-center "
-        + "group/tip rounded-[4px] text-ink opacity-0 transition-none group-hover:opacity-100 "
+        // R25 review #7: the chevron is a utility glyph — rest at the icon role, ink when hovered / open.
+        + "group/tip rounded-[4px] text-icon hover:text-ink data-[open=true]:text-ink opacity-0 transition-none group-hover:opacity-100 "
         + "focus-visible:opacity-100 data-[open=true]:opacity-100 "
         + "hover:bg-state-hover data-[open=true]:bg-state-hover "
         + COARSE_STRIP

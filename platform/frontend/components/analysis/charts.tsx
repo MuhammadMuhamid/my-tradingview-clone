@@ -107,3 +107,75 @@ export function MiniLineChart({ points, label, format, height = 180, color = "va
     </div>
   );
 }
+
+/**
+ * R25: grouped bars per fiscal year (a company's annual figures as filed) —
+ * one group per year, one bar per measure, negative values below the zero
+ * line, hover/focus for the year's values. Colours: the categorical slots in
+ * fixed order; text in the text inks.
+ */
+export function AnnualBars({ years, measures, label, format, period = (l) => `Fiscal year ${l}` }: {
+  /** The tooltip's heading for one group ("Fiscal year FY26", "Quarter ending Jun 26"). */
+  period?: (label: string) => string;
+  /** Oldest first. */
+  years: Array<{ key: string; label: string; values: Record<string, number | null> }>;
+  measures: Array<{ key: string; label: string; colour: string }>;
+  label: string;
+  format: (v: number) => string;
+}): ReactNode {
+  const [ref, width] = useWidth<HTMLDivElement>(560);
+  const [hover, setHover] = useState<number | null>(null);
+  const height = 240, pad = { left: 64, right: 12, top: 12, bottom: 26 };
+  const all = years.flatMap((y) => measures.map((m) => y.values[m.key])).filter((v): v is number => v !== null && Number.isFinite(v));
+  if (years.length === 0 || all.length === 0) return null;
+  const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
+  const ticks = niceTicks(lo, hi, 4);
+  const yMin = Math.min(lo, ticks[0] ?? lo), yMax = Math.max(hi, ticks[ticks.length - 1] ?? hi);
+  const w = Math.max(280, width), plotW = w - pad.left - pad.right, plotH = height - pad.top - pad.bottom;
+  const y = (v: number) => pad.top + (1 - (v - yMin) / (yMax - yMin || 1)) * plotH;
+  const group = plotW / years.length, inner = Math.min(group * 0.72, measures.length * 26), bw = inner / measures.length;
+  const h = hover !== null ? years[hover] : null;
+  return (
+    <div ref={ref} className="relative w-full" data-annual-bars="">
+      <svg width={w} height={height} role="img" tabIndex={0} aria-label={`${label}, fiscal years ${years[0]!.label} to ${years[years.length - 1]!.label}`}
+        onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); const i = Math.floor((e.clientX - b.left - pad.left) / group); setHover(i >= 0 && i < years.length ? i : null); }}
+        onPointerLeave={() => setHover(null)} onBlur={() => setHover(null)}
+        onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setHover((c) => Math.min(years.length - 1, Math.max(0, (c ?? years.length) + (e.key === "ArrowLeft" ? -1 : 1)))); } }}
+        className="block rounded outline-none focus-visible:ring-1 focus-visible:ring-ring">
+        {ticks.map((v) => (
+          <g key={v}>
+            <line x1={pad.left} x2={w - pad.right} y1={y(v)} y2={y(v)} stroke={v === 0 ? "var(--ts-ink-faint)" : "var(--ts-chart-grid)"} strokeWidth={1} />
+            <text x={pad.left - 8} y={y(v) + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)">{format(v)}</text>
+          </g>
+        ))}
+        {years.map((yr, i) => (
+          <g key={yr.key}>
+            {hover === i && <rect x={pad.left + i * group} y={pad.top} width={group} height={plotH} fill="var(--ts-ink-faint)" fillOpacity={0.08} />}
+            {measures.map((m, k) => {
+              const v = yr.values[m.key];
+              if (v === null || v === undefined) return null;
+              const x0 = pad.left + i * group + (group - inner) / 2 + k * bw;
+              return <rect key={m.key} x={x0 + 1} y={Math.min(y(v), y(0))} width={Math.max(1, bw - 2)} height={Math.max(1, Math.abs(y(v) - y(0)))} rx={2} fill={m.colour} />;
+            })}
+            <text x={pad.left + i * group + group / 2} y={height - 8} textAnchor="middle" fontSize={11} fill="var(--ts-ink-muted)">{yr.label}</text>
+          </g>
+        ))}
+      </svg>
+      {h && hover !== null && (
+        <div role="status" className="tvc-popover pointer-events-none absolute top-2 z-10 w-[220px] px-2.5 py-1.5 text-[12px] text-ink"
+          style={{ left: Math.min(w - 224, Math.max(0, pad.left + hover * group + group / 2 + (hover > years.length / 2 ? -232 : 12))) }}>
+          <div className="mb-1 font-medium text-ink-muted">{period(h.label)}</div>
+          {measures.map((m) => (
+            <div key={m.key} className="flex justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-ink-muted"><span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: m.colour }} />{m.label}</span>
+              <b className="tabular font-medium">{h.values[m.key] === null || h.values[m.key] === undefined ? "not reported" : format(h.values[m.key]!)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-1.5 flex flex-wrap gap-x-4 text-[12px] text-ink-muted">
+        {measures.map((m) => <span key={m.key} className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-[3px] w-3 rounded-full" style={{ background: m.colour }} />{m.label}</span>)}
+      </div>
+    </div>
+  );
+}

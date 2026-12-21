@@ -2,7 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import { AccountPage } from "@/components/AccountPage";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Empty, LinkButton, PageShell, PageHeader, Notice, Loading } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, LinkButton, PageShell, PageHeader, Notice, Loading, Section } from "@/components/ui";
 import { DeploymentForm } from "@/components/DeploymentForm";
 import { AlertFeed } from "@/components/AlertFeed";
 import { EditAlertModal } from "@/components/tv/EditAlertModal";
@@ -211,18 +211,19 @@ function AutomationsView() {
         R23 D3: one status line — what this account has, what the installation does with it, and what
         each mode means — instead of a prose header plus a separate full-width runner paragraph.
       */}
+      {/* R25: the status line is the page's at-a-glance panel — the count large, what each mode means as its legend. */}
       <div role="status" data-automations-status
-        className="flex flex-col gap-1 rounded-md border border-border bg-surface px-4 py-2.5 text-sm">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+        className="flex flex-col gap-1.5 rounded-lg border border-[var(--ts-line-soft)] bg-surface-2 px-4 py-3 text-[14px]">
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
           <span data-automations-count><span className="text-ink-muted">Yours: {deps.length} saved · </span>
-            <span className="font-medium text-ink">{automationsHeadline(activeCount, runner)}</span>
+            <span className="text-[16px] font-semibold text-ink">{automationsHeadline(activeCount, runner)}</span>
             {activeCount > 0 && <span className="text-ink-muted">{` · ${activePaper} paper, ${activeLive} live${activeOff > 0 ? `, ${activeOff} signals only` : ""}`}</span>}</span>
           {/* Off and halted are already in the count's own words ("· runner off", "· trading halted"). */}
           {!runnerOff(runner) && runner?.state !== "halted" && <span data-runner-state={runner?.state ?? "unknown"}>
             <span className="text-ink-muted">Strategy runner: </span><span className="font-medium text-ink">{runnerPhrase(runner, isOperator)}</span></span>}
-          <span className="text-xs text-ink-faint">Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only</span>
+          <span className="text-[12.5px] text-ink-faint sm:ml-auto">Paper simulates fills · Live sends real Spot orders to the execution bot · Off records signals only</span>
         </div>
-        {runnerOff(runner) && <p data-runner-off className="text-xs text-ink-muted">{RUNNER_OFF_NOTICE}</p>}
+        {runnerOff(runner) && <p data-runner-off className="text-[13px] text-warn">{RUNNER_OFF_NOTICE}</p>}
       </div>
       <StaleNotice state={freshness} />
       {actionError && (
@@ -334,8 +335,8 @@ function AutomationsView() {
         </Card>
       )}
 
-      <Card>
-        <CardHeader title="Automations" right={<span className="text-xs text-ink-faint">{deps.length}</span>} />
+      {/* R25: the automations are the page's subject — a Section on the page's ground, not a boxed card. */}
+      <Section title="Saved automations" count={deps.length} flush>
         {/*
           A list that has never been answered is not an empty list. On a first
           load that failed, this printed "No deployments yet. Create one to
@@ -344,7 +345,7 @@ function AutomationsView() {
           because the first one had become invisible.
         */}
         {deps.length === 0 && freshness.lastOkAt === null && freshness.lastError !== null ? (
-          <div role="alert" className="px-4 py-8 text-center text-sm text-down">
+          <div role="alert" className="py-8 text-sm text-down">
             Automations could not be read, so this is not a statement that you have none.
           </div>
         ) : deps.length === 0 && freshness.lastOkAt === null ? (
@@ -358,7 +359,7 @@ function AutomationsView() {
             Nothing is automated yet. Start with Paper: it runs the strategy on live bars and simulates every fill without sending an order.
             {nothingYet ? " Its buy and sell signals are listed here once it is active." : ""}</Empty>
         ) : (
-          <div className="divide-y divide-border">
+          <div className="divide-y divide-border border-b border-border">
             {deps.map((d) => (
               /*
                 Two lines with a hierarchy, not one wrapping row of nine equal
@@ -366,11 +367,11 @@ function AutomationsView() {
                 first; what it is currently DOING is the quieter line beneath.
               */
               <div key={d.id}>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-col gap-x-3 gap-y-2 py-3 pl-1 pr-0.5 sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="min-w-0 sm:flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <DeploymentStatusBadge status={d.status} runner={runner} />
-                    <span className="font-medium text-ink">{d.symbol}</span>
+                    <span className="text-[15px] font-semibold text-ink">{d.symbol}</span>
                     <span className="text-sm text-ink-muted">{d.timeframe}</span>
                     {/* accent-is-meaning: `paper` is what this deployment IS, and the
                         one badge a reader must never miss. Not a selection. */}
@@ -395,7 +396,7 @@ function AutomationsView() {
                         : d.delivery}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs">
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 text-[13px]">
                     {d.buyQuoteQty != null && (
                       <span className="text-ink-muted">buy {d.buyQuoteQty} USDT</span>
                     )}
@@ -413,20 +414,21 @@ function AutomationsView() {
                     )}
                   </div>
                   </div>
-                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-                  <Button onClick={() => setTimelineDeploymentId((current) => current === d.id ? null : d.id)}
+                  {/* R25 mobile: on a phone the row's actions take their own line, left-aligned, 40px tall. */}
+                  <div className="flex flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0 sm:justify-end">
+                  <Button variant="ghost" onClick={() => setTimelineDeploymentId((current) => current === d.id ? null : d.id)}
                     aria-expanded={timelineDeploymentId === d.id}>
                     {timelineDeploymentId === d.id ? "Hide timeline" : "Timeline"}
                   </Button>
                   {d.delivery === "paper" && (
-                    <Button onClick={() => void openPaper(d.id)} disabled={busy !== null}>
+                    <Button variant="ghost" onClick={() => void openPaper(d.id)} disabled={busy !== null}>
                       Paper results
                     </Button>
                   )}
                   {!d.ownerUserId && isInstallationOwner && (
                     <Button onClick={() => claim(d)} disabled={busy !== null}>Claim as mine</Button>
                   )}
-                  <Button onClick={() => setEditing(d)} disabled={busy !== null}>Edit</Button>
+                  <Button variant="ghost" onClick={() => setEditing(d)} disabled={busy !== null}>Edit</Button>
                   <Button
                     variant={d.status === "active" ? "default" : "primary"}
                     onClick={() => void toggle(d)}
@@ -444,19 +446,18 @@ function AutomationsView() {
             ))}
           </div>
         )}
-      </Card>
+      </Section>
 
       <ActivationDialog deployment={activationTarget} runner={runner}
         onClose={closeActivation} onSettled={onActivationSettled} />
 
-      {!nothingYet && <Card>
-        {/* "Alert telemetry" beside a separate Alerts page read as the
-            notification alerts. These are the automations' own signals. */}
-        <CardHeader title="Strategy signals" right={<span className="text-xs text-ink-faint"
+      {/* "Alert telemetry" beside a separate Alerts page read as the
+          notification alerts. These are the automations' own signals. */}
+      {!nothingYet && <Section title="Strategy signals" flush count={<span
           data-help="Buy and sell signals your automations produced, newest first. Price and indicator notifications are on the Alerts page.">
-          last {alerts.length} · updates every 5 s</span>} />
+          last {alerts.length} · updates every 5 s</span>}>
         <AlertFeed alerts={alerts} />
-      </Card>}
+      </Section>}
 
       <EditAlertModal
         deployment={editing}

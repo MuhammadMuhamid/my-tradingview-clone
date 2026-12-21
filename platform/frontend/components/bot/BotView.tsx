@@ -65,9 +65,9 @@ const connectionIsOff = (error: unknown) =>
 
 function Figure({ label, value, className = "text-ink" }: { label: string; value: string; className?: string }) {
   return (
-    <div className="min-w-0 px-4 py-3">
-      <div className="text-xs text-ink-muted">{label}</div>
-      <div className={`mt-1 text-sm font-semibold tabular ${className}`}>{value}</div>
+    <div className="min-w-0 border-l border-border px-4 py-3 first:border-l-0">
+      <div className="text-[12.5px] text-ink-muted">{label}</div>
+      <div className={`mt-1 text-[18px] font-semibold leading-[24px] tabular ${className}`}>{value}</div>
     </div>
   );
 }
@@ -75,7 +75,7 @@ function Figure({ label, value, className = "text-ink" }: { label: string; value
 function Pill({ children, tone }: { children: string; tone: "warn" | "down" | "neutral" }) {
   const skin = tone === "warn" ? "border-warn/30 bg-warn/10 text-warn"
     : tone === "down" ? "border-down/30 bg-down/10 text-down" : "border-border bg-surface-2 text-ink-muted";
-  return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${skin}`}>{children}</span>;
+  return <span className={`inline-flex h-6 items-center rounded-full border px-2.5 text-[12.5px] font-medium ${skin}`}>{children}</span>;
 }
 
 /**
@@ -274,9 +274,9 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
   // R22-05: one trades card, shown with the account's own activity on the overview (before the installation section).
   const tradesCard = !off && <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          {/* R24c: the card's two views are the page's pill chips (`PAGE_TAB`), as TradingView draws views. */}
-          <div role="group" aria-label="Trades" className="flex gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-2 border-b border-border px-4 pt-1">
+          {/* R25: the card's two views are underline tabs (`PAGE_TAB`) on the card's hairline; pills are filters. */}
+          <div role="group" aria-label="Trades" className="flex gap-6">
             {(["active", "closed"] as const).map((value) => (
               <button key={value} type="button" aria-pressed={tab === value}
                 onClick={() => showTrades({ tab: value })} className={PAGE_TAB}>
@@ -284,11 +284,11 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
               </button>
             ))}
           </div>
-          {tab === "closed" && tradeArchive === "yes" && <label className="flex items-center gap-2 text-xs text-ink-muted">
+          {tab === "closed" && tradeArchive === "yes" && <label className="flex items-center gap-2 self-center py-1.5 text-[13px] text-ink-muted">
             <Checkbox checked={showArchived} onChange={(value) => showTrades({ showArchived: value })} label="Show archived" />
             <span>Show archived</span>
           </label>}
-          {bots && bots.length > 1 && <label className="flex items-center gap-2 text-xs text-ink-muted">
+          {bots && bots.length > 1 && <label className="flex items-center gap-2 self-center py-1.5 text-[13px] text-ink-muted">
             Bot
             <Select className="min-h-11 sm:min-h-0" value={botId} onChange={(event) => showTrades({ botId: event.target.value })}>
               <option value="">All bots</option>
@@ -372,21 +372,21 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         installation-wide status and switches the operator holds.
       */}
       {overview && <>
-      <PersonalControlsCard disabledReason={commandsBlocked} />
+      <PersonalControlsCard disabledReason={commandsBlocked} dryRunChip={!summary} />
       {tradesCard}
       <ExecutionNotificationsCard />
       <section aria-labelledby="bot-installation-heading" data-bot-installation className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-t border-border pt-4">
+      <div className="flex flex-wrap items-end justify-between gap-2 border-b border-border pb-2 pt-2">
         <div>
-          <h2 id="bot-installation-heading" className="text-sm font-semibold text-ink">Whole installation</h2>
-          <p className="mt-1 text-xs text-ink-muted">
+          <h2 id="bot-installation-heading" className="text-[16px] font-semibold text-ink">Whole installation</h2>
+          <p className="mt-0.5 text-[13px] text-ink-muted">
             {isOperator ? "You operate these switches for every account on this installation."
               : "Set by the operator for every account, including yours. Shown read-only."}
           </p>
         </div>
         {/* R23 D3: the operator's emergency switch is never folded; what it stops is said beside it. */}
         {isOperator && <div className="flex flex-wrap items-center gap-2" data-installation-emergency>
-          <span className="text-xs text-ink-muted">Bot halt · {halted === null ? "unknown" : halted ? "halted" : "not halted"} — stops every account&apos;s automated Bot orders; TP/SL is not checked while halted</span>
+          <span className="text-[13px] text-ink-muted">Bot halt · {halted === null ? "unknown" : halted ? "halted" : "not halted"} — stops every account&apos;s automated Bot orders; TP/SL is not checked while halted</span>
           {halted !== false && <Button disabled={!canOperate} title={commandsBlocked ?? undefined}
             onClick={() => setDialog({ type: "resume" })}>Resume Bot…</Button>}
           <Button variant="danger" disabled={!canOperate} title={commandsBlocked ?? undefined}
@@ -417,13 +417,13 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
             {" "}TP/SL protection is NOT being checked.
           </Notice>}
           <p className="text-sm text-ink">{HALT_SCOPE_TEXT}</p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-md border border-border p-3">
+          <div className="grid grid-cols-1 gap-x-8 gap-y-3 border-t border-border pt-3 sm:grid-cols-2">
+            <div>
               <h3 className="text-sm font-semibold text-ink">Bot halt <span className="font-normal text-ink-muted">· {halted === null ? "unknown" : halted ? "halted" : "not halted"}</span></h3>
               <p className="mt-1 text-xs text-ink-muted">{BOT_HALT_BLOCKS}</p>
               <p className="mt-1 text-xs text-ink-faint">{isOperator ? "Switched with Halt Bot, above." : "Switched by the operator on this page."}</p>
             </div>
-            <div className="rounded-md border border-border p-3">
+            <div className="sm:border-l sm:border-border sm:pl-8">
               <h3 className="text-sm font-semibold text-ink">Platform halt <span className="font-normal text-ink-muted">· {panel?.platformHalt ? (panel.platformHalt.halted ? "halted" : "not halted") : "unknown"}</span></h3>
               <p className="mt-1 text-xs text-ink-muted">{PLATFORM_HALT_BLOCKS}</p>
               <p className="mt-1 text-xs text-ink-faint">A separate switch, on <Link href="/operations" className="underline">Operations</Link>.</p>
@@ -454,7 +454,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
 
       {!overview && tradesCard}
 
-      <footer className="space-y-1 border-t border-border pt-3 text-xs text-ink-faint">
+      <footer className="space-y-1 border-t border-border pt-3 text-[12.5px] text-ink-faint">
         <p>{RECOVERY_NOTE}</p>
         {trades && trades.rows.length > 0 && <p>{trades.total} {tab === "active" ? "open" : "closed"} trade{trades.total === 1 ? "" : "s"} ·
           P&amp;L is net of the fees the Bot recorded from the fills.</p>}

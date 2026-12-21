@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Modal } from "@/components/Modal";
 import { GROUPS, Icon } from "./DrawingToolbar";
 import {
-  buildCommands, rankCommands, runCommand, sectionCommands,
+  buildCommands, rankCommands, readCommandRecents, recordCommandRecent, runCommand, sectionCommands,
   type Command, type CommandContext, type CommandHandlers, type CommandKind,
 } from "@/lib/commandPalette";
 import { isMacPlatform } from "@/lib/shortcuts";
@@ -76,6 +76,8 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
   const [favourites, setFavourites] = useState<string[]>([]);
+  /** R25: the empty query's first section — what this user actually ran last. */
+  const [recents, setRecents] = useState<string[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -92,8 +94,8 @@ export function CommandPalette({
       canNavigate ? allNavLinks().filter((link) => link.href !== "/chart") : []),
     [mac, replayActive, drawingSelected, canNavigate]);
   const sections = useMemo(
-    () => sectionCommands(rankCommands(commands, query, favourites), query, favourites),
-    [commands, query, favourites]);
+    () => sectionCommands(rankCommands(commands, query, favourites), query, favourites, 80, recents),
+    [commands, query, favourites, recents]);
   /** The rows in the order the cursor walks them — section by section, as drawn. */
   const results = useMemo(() => sections.flatMap((section) => section.rows), [sections]);
 
@@ -102,6 +104,7 @@ export function CommandPalette({
     setQuery("");
     setCursor(0);
     setFavourites(readFavourites());
+    setRecents(readCommandRecents());
     // The field, not the first row: a palette exists to be typed into.
     const id = window.setTimeout(() => inputRef.current?.focus(), 0);
     // The rail's star changes the same drawing list while this is open.
@@ -138,6 +141,7 @@ export function CommandPalette({
     // Close first, so the dialog's focus restoration lands before the action
     // opens its own dialog or moves focus (a page, a panel, the ticket).
     onClose();
+    setRecents(recordCommandRecent(command.id));
     runCommand(command, handlers);
   };
 
@@ -169,13 +173,16 @@ export function CommandPalette({
       title="Search tool or function"
       /* R24b: the reference's palette is ~510 wide; its body is edge-to-edge
          (`!p-0` — a plain `p-0` loses to the Modal's own `px-5`). */
-      panelClassName="!max-w-[520px] w-[min(520px,calc(100vw-32px))]"
-      contentClassName="!p-0"
+      /* R25 (3J): ONE height for every state (suggestions, results, none), so the
+         dialog never jumps or re-centres as the user types; only the list scrolls. */
+      panelClassName="!max-w-[520px] w-[min(520px,calc(100vw-32px))] !h-[min(560px,calc(100dvh-64px))]"
+      contentClassName="!p-0 !overflow-hidden"
+      sheet
     >
-      <div onKeyDown={onKeyDown}>
+      <div onKeyDown={onKeyDown} className="flex h-full min-h-0 flex-col">
         {/* R24b: the reference's search row — borderless, full-bleed, a step
             above the sheet, a hairline above and below it; no field box. */}
-        <div className="flex h-[44px] items-center gap-2.5 border-y border-border bg-ink/[0.025] px-5">
+        <div className="flex h-[44px] shrink-0 items-center gap-2.5 border-y border-border bg-ink/[0.025] px-5 max-sm:h-[52px]">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" className="shrink-0 text-ink-faint" aria-hidden="true">
             <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
@@ -187,6 +194,13 @@ export function CommandPalette({
             placeholder="Drawings, indicators, chart actions, pages…"
             aria-label="Search tool or function"
             data-dialog-search=""
+            /* R25: a phone keyboard with a search key, no auto-capitalised first letter. */
+            type="search"
+            inputMode="search"
+            enterKeyHint="go"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
             role="combobox"
             aria-expanded
             aria-autocomplete="list"
@@ -201,12 +215,13 @@ export function CommandPalette({
           id="command-palette-results"
           role="listbox"
           aria-label="Results"
-          className="max-h-[min(520px,62dvh)] overflow-y-auto pb-2"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-2"
         >
           {results.length === 0 && (
-            <p role="status" className="px-3 py-6 text-center text-sm text-ink-muted">
-              Nothing matches “{query}”. Try a tool, a study or an action — “trend”, “rsi”, “replay”.
-            </p>
+            <div role="status" data-palette-state="no-results" className="px-6 py-10 text-center">
+              <p className="text-[15px] text-ink">No tool or function matches “{query.trim()}”</p>
+              <p className="mt-1.5 text-[13px] text-ink-faint">Try a drawing, a study or an action — “trend”, “rsi”, “replay”.</p>
+            </div>
           )}
           {sections.map((section) => (
             <div key={section.group} role="group" aria-label={section.group}>
@@ -229,7 +244,7 @@ export function CommandPalette({
                     onClick={() => choose(command)}
                     /* The keyboard cursor is the HOVER grey, as the reference's palette draws it —
                        not the inverted chip a picker uses for "the value you are on" (R23 S3). */
-                    className={`mx-1.5 flex min-h-[42px] cursor-pointer items-center gap-3
+                    className={`mx-1.5 flex min-h-[42px] cursor-pointer items-center gap-3 max-sm:min-h-[48px]
                       rounded-[var(--ts-workstation-radius,4px)] px-3.5 text-[15px] text-ink ${
                       at === cursor ? "bg-state-hover" : ""}`}
                   >
@@ -241,7 +256,7 @@ export function CommandPalette({
                         ? `Remove ${command.label} from favourites`
                         : `Add ${command.label} to favourites`}
                       aria-pressed={isFavourite}
-                      className={`shrink-0 hover:text-ink ${isFavourite ? "text-warn" : "text-ink-faint"}`}
+                      className={`-m-1.5 flex h-7 w-7 shrink-0 items-center justify-center hover:text-ink max-sm:h-9 max-sm:w-9 ${isFavourite ? "text-warn" : "text-ink-faint"}`}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" strokeWidth="1.5"
                         fill={isFavourite ? "currentColor" : "none"} stroke="currentColor"
@@ -264,6 +279,12 @@ export function CommandPalette({
               })}
             </div>
           ))}
+          {/* R25 (3J): the empty state stays quiet — recent, favourites (or a few suggestions) and one line of help. */}
+          {query.trim() === "" && (
+            <p data-palette-state="empty" className="px-5 pb-2 pt-4 text-[13px] text-ink-faint">
+              Type to search drawings, indicators, chart actions and pages.
+            </p>
+          )}
         </div>
       </div>
     </Modal>

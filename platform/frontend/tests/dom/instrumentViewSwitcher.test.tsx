@@ -14,13 +14,14 @@ import { InstrumentViewSwitcher } from "@/components/analysis/InstrumentViewSwit
 import { InstrumentViewHost } from "@/components/analysis/InstrumentViewHost";
 import { clearTechnicalsMemo } from "@/lib/useTechnicals";
 import { clearSectionMemo } from "@/components/analysis/useSectionLoad";
+import { clearViewContextCache } from "@/lib/analysis/useViewContext";
 import type { InstrumentViewId } from "@/lib/analysis/workspace";
 
 const SOL = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
 const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
 
 beforeEach(() => {
-  resetBrowser(); clearTechnicalsMemo(); clearSectionMemo();
+  resetBrowser(); clearTechnicalsMemo(); clearSectionMemo(); clearViewContextCache();
   for (const id of [SOL, AAPL]) {
     server.setCandles(providerSymbolOf(id)!, "1h", compactSeries(1000, { intervalMs: 3_600_000, base: id === SOL ? 60 : 300 }));
     server.setCandles(providerSymbolOf(id)!, "1d", compactSeries(60, { intervalMs: 86_400_000, base: id === SOL ? 60 : 300 }));
@@ -51,9 +52,9 @@ test("the switcher is labelled with the active view, groups its rows and marks t
   assert.equal(menu.querySelector('[data-view="fundamentals"]')!.textContent, "Financials");
   // R25: only what SOL genuinely has is offered — no inert "Not connected" rows mixed in.
   assert.deepEqual([...menu.querySelectorAll("[data-view]")].map((el) => el.getAttribute("data-view")),
-    ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+    ["chart", "fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
   assert.equal(menu.querySelector("[aria-disabled]"), null);
-  assert.doesNotMatch(menu.textContent ?? "", /Not connected|Network|Social|News|Community|Ownership/);
+  assert.doesNotMatch(menu.textContent ?? "", /Not connected|Community|Ownership/);
   assert.equal(document.querySelector("[data-instrument-view-host]"), null);
 });
 
@@ -91,14 +92,27 @@ test("the workspace answers 'why is X not here?' from the registry, without offe
   render(<HostOnly symbol={SOL} v="technicals" />);
   const host = document.querySelector<HTMLElement>("[data-instrument-view-host]")!;
   assert.deepEqual([...host.querySelectorAll("[data-view-chip]")].map((el) => el.getAttribute("data-view-chip")),
-    ["fundamentals", "derivatives", "technicals", "seasonality"]);
+    ["fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
   assert.equal(host.querySelector('[data-view-chip="technicals"]')!.getAttribute("aria-selected"), "true");
-  fireEvent.click(within(host).getByRole("button", { name: /Not covered \(5\)/ }));
+  fireEvent.click(within(host).getByRole("button", { name: /Not covered for SOLUSDT: 2 views/ }));
   const note = within(host).getByRole("region", { name: /Views not available for SOLUSDT/ });
   assert.deepEqual([...note.querySelectorAll("[data-coverage-view]")].map((el) => el.getAttribute("data-coverage-view")),
-    ["network", "ownership", "social", "news", "community"]);
-  assert.match(note.textContent ?? "", /No on-chain data provider connected/);
+    ["ownership", "community"]);
+  assert.match(note.textContent ?? "", /No free holder data for this asset/);
   assert.equal(note.querySelectorAll("button").length, 0, "nothing in the note opens a view");
+});
+
+test("review G1-2: when the server does not verify the listing's asset, Financials and Derivatives are not offered", async () => {
+  server.routes.set(`GET /api/market/v1/analysis/identity/${encodeURIComponent(SOL)}`, () => ({
+    instrumentId: SOL, crypto: { ok: false, code: "no_verified_identity", reason: "not mapped" } }));
+  render(<Harness symbol={SOL} />);
+  await settle(4);
+  fireEvent.click(screen.getByRole("button", { name: /Instrument view/ }));
+  const menu = screen.getByRole("menu");
+  assert.deepEqual([...menu.querySelectorAll("[data-view]")].map((el) => el.getAttribute("data-view")),
+    ["chart", "technicals", "seasonality"]);
+  assert.equal(server.callsTo("/analysis/identity/").length, 1, "one static identity read");
+  assert.equal(server.callsTo("/analysis/crypto/").length, 0, "no reference-facts read to decide the menu");
 });
 
 function HostOnly({ symbol, v }: { symbol: string; v: Exclude<InstrumentViewId, "chart"> }) {

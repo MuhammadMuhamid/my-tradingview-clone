@@ -282,7 +282,8 @@ test("R24 analysis tools on the real Platform routes", async (t) => {
   await t.test("a Look-only connection is offered the three read-only analysis tools", async () => {
     assert.deepEqual(connection.scopes.sort(), ["market:read", "scripts:read", "workspace:read"]);
     const tools = (await client.listTools()).tools.filter((x) => x.name.startsWith("analysis_"));
-    assert.deepEqual(tools.map((x) => x.name).sort(), ["analysis_reference", "analysis_seasonality", "analysis_technicals"]);
+    // R25 adds analysis_history (tests/mcpR25Db.test.ts) at the same scope.
+    assert.deepEqual(tools.map((x) => x.name).sort(), ["analysis_history", "analysis_reference", "analysis_seasonality", "analysis_technicals"]);
     for (const x of tools) {
       assert.equal(x.annotations?.readOnlyHint, true, x.name);
       assert.equal(x.annotations?.destructiveHint, false, x.name);

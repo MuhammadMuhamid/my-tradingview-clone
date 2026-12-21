@@ -44,7 +44,7 @@ const FOCUSABLE =
  */
 export function Modal({
   title, open, onClose, children, footer, wide = false, panelClassName = "", contentClassName = "",
-  headerClassName = "", footerClassName = "", scrollBody = true,
+  headerClassName = "", footerClassName = "", scrollBody = true, sheet = false,
 }: {
   title: ReactNode;
   open: boolean;
@@ -82,6 +82,8 @@ export function Modal({
    * against a class of the same specificity that comes later in the sheet.
    */
   scrollBody?: boolean;
+  /** R25: on a phone (< 640px) this dialog is a full-height sheet rather than a floating card. */
+  sheet?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   /** Whatever had focus before the dialog opened, so it can be given back. */
@@ -211,7 +213,7 @@ export function Modal({
      * giving up the portal, which is what keeps a modal out of the chart's
      * stacking and overflow contexts.
      */
-    <div className="tv-workstation pointer-events-auto fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div className={`tv-workstation pointer-events-auto fixed inset-0 z-50 flex items-center justify-center ${sheet ? "p-0 sm:p-4" : "p-3 sm:p-4"}`}>
       {/*
         The backdrop is presentational: closing by clicking it is a convenience,
         and the labelled close button plus Escape are the accessible paths, so it
@@ -231,7 +233,13 @@ export function Modal({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`relative flex max-h-[92vh] w-full ${wide ? "max-w-[750px]" : "max-w-lg"} flex-col rounded-[var(--ts-dialog-radius)] ts-dialog bg-popover outline-none ${panelClassName}`}
+        data-sheet={sheet ? "" : undefined}
+        /* R25 (3J): the overlay material is `.ts-dialog` (translucent + blur,
+           opaque under reduced transparency). A `sheet` dialog is a full-height
+           sheet on a phone — its own scrolling body and pinned footer within
+           the dynamic viewport, so the virtual keyboard never strands it. */
+        className={`relative flex max-h-[92vh] w-full ${wide ? "max-w-[750px]" : "max-w-lg"} flex-col rounded-[var(--ts-dialog-radius)] ts-dialog outline-none ${panelClassName} ${
+          sheet ? "max-sm:!h-[100dvh] max-sm:!max-h-[100dvh] max-sm:!w-full max-sm:!max-w-none max-sm:!rounded-none" : ""}`}
       >
         <div className={`flex items-center justify-between px-5 py-3 ${headerClassName}`}>
           <h2 id={titleId} className="text-[20px] font-medium leading-8 text-ink">{title}</h2>

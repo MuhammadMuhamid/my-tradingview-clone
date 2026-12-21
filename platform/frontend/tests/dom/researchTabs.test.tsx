@@ -14,6 +14,8 @@ import {
 import { assertPresent, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import ResearchPage from "@/app/research/page";
 import { resetSessionForTests } from "@/lib/session";
+import { Nav } from "@/components/Nav";
+import { replaceSearch } from "@/lib/locationSearch";
 import { fmtDate } from "@/lib/format";
 import type { Backtest, Strategy } from "@/lib/types";
 
@@ -26,12 +28,20 @@ function Route({ children }: { children: ReactNode }) {
     <AppRouterContext.Provider value={ROUTER as never}>
       <PathnameContext.Provider value="/research">
         <PathParamsContext.Provider value={{}}>
-          <SearchParamsContext.Provider value={new URLSearchParams() as never}>{children}</SearchParamsContext.Provider>
+          <SearchParamsContext.Provider value={new URLSearchParams() as never}><Nav />{children}</SearchParamsContext.Provider>
         </PathParamsContext.Provider>
       </PathnameContext.Provider>
     </AppRouterContext.Provider>
   );
 }
+
+/*
+ * R25: Research's five tasks are the top bar's tabs (Nav's "This page" strip), as every section's are;
+ * the page itself no longer draws a second strip. These read and click that strip.
+ */
+const taskStrip = () => screen.getByRole("navigation", { name: "This page" });
+const taskTabs = () => within(taskStrip()).getAllByRole("link");
+const taskTab = (name: string | RegExp) => within(taskStrip()).getByRole("link", { name });
 
 const STRATEGIES: Strategy[] = [
   { id: 1, key: "ma_rr_v9", name: "MA + R:R v9", description: null, pineSource: null },
@@ -77,10 +87,10 @@ const text = () => (document.body.textContent ?? "").replace(/\s+/g, " ");
 test("Research has five task tabs, each with its purpose, and Backtest shows its defaults", async () => {
   serve();
   await mount();
-  const tabs = screen.getAllByRole("tab").map((t) => t.textContent);
+  const tabs = taskTabs().map((t) => t.textContent);
   // OWNER17:CMP-08: Computers (the account's own computers) is every account's fifth tab.
   assert.deepEqual(tabs, ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
-  assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Backtest").getAttribute("aria-current"), "page");
   assert.match(text(), /Test one set of settings: replays it over past prices, including fees/);
   const defaults = assertPresent(document.querySelector("[data-backtest-defaults]"), "the defaults line");
   // R24 F: the defaults are the capital-and-execution disclosure's summary, read from the form's own state.
@@ -90,7 +100,9 @@ test("Research has five task tabs, each with its purpose, and Backtest shows its
   assert.equal(map.querySelector("a"), null, "no link out of Trading Scene here");
   assert.doesNotMatch(map.textContent ?? "", /this Mac only|127\.0\.0\.1/);
 
-  fireEvent.click(screen.getByRole("tab", { name: "Stress" }));
+  // R25: the bar's Stress tab is the Stress page itself; an older `?tab=stress` address still opens the summary here.
+  assert.equal(taskTab("Stress").getAttribute("href"), "/stress");
+  replaceSearch(new URLSearchParams("tab=stress"));
   await settle(4);
   assert.match(text(), /Test in the worst market periods/);
   assert.equal(screen.getByRole("link", { name: "Open Stress" }).getAttribute("href"), "/stress", "/stress keeps working");
@@ -105,7 +117,7 @@ test("Research has five task tabs, each with its purpose, and Backtest shows its
 test("Optimize states the exact count and the plan before running, with the caution in plain words", async () => {
   serve();
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   assert.match(text(), /Find better settings: tries many settings and ranks them\. The top one is partly luck/);
   const defaults = assertPresent(document.querySelector("[data-optimize-defaults]"), "visible defaults");
@@ -145,7 +157,7 @@ test("R20-03: the review shows the server's own split of the dates, to the minut
       holdout: { start: "2026-12-01T00:00:00.000Z", end: "2026-12-18T23:59:59.999Z" },
     } }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   await new Promise((r) => setTimeout(r, 350));
   await settle(4);
@@ -168,7 +180,7 @@ test("Optimize states this account's own limits: settings, varied settings, cand
   server.routes.set("POST /api/optimizer/runs/preview", async (body, url) => ({
     ...(await preview(body, url) as object), maxBudget: 1500, limits: RAISED }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   const budget = screen.getByRole("spinbutton", { name: "Most settings to test" });
   assert.equal(budget.getAttribute("max"), "1500");
@@ -190,7 +202,7 @@ test("until the server states the account's limits, the form names no number and
   serve();
   // No limits route: an older server, or the read failed.
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   assert.equal(screen.getByRole("spinbutton", { name: "Most settings to test" }).getAttribute("max"), null);
   assert.doesNotMatch(text(), /Most settings to test \(/);
@@ -245,7 +257,7 @@ test("a search's own link without a tab (/research?run=…, as before Research h
   window.history.replaceState(null, "", `/research?run=${RUN}`);
   await mount();
   await settle(4);
-  assert.equal(screen.getByRole("tab", { name: /^Optimize/ }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab(/^Optimize/).getAttribute("aria-current"), "page");
   assert.ok(screen.getByRole("table", { name: "Tested settings, ranked" }), "the search is shown");
   assert.match(window.location.search, /tab=optimize/);
 });
@@ -256,7 +268,7 @@ test("Advanced recipes: an honest sentence when Research is not running, and for
   server.routes.set("GET /api/research/optimize/recipes", () => new Response(JSON.stringify({ error: DOWN, code: "research_unavailable" }), {
     status: 503, headers: { "content-type": "application/json" } }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(4);
   const details = screen.getByText("Advanced research recipes").closest("details")!;
   details.open = true;
@@ -274,7 +286,7 @@ test("R20-03: the Backtest tab's recipe link opens Optimize's recipe section; th
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "research recipes under Optimize" }));
   await settle(8);
-  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Optimize").getAttribute("aria-current"), "page");
   assert.equal(window.location.hash, "#research-recipes");
   const details = assertPresent(document.getElementById("research-recipes"), "the recipe section") as HTMLDetailsElement;
   assert.equal(details.open, true, "the recipe section opens on arrival");
@@ -287,7 +299,7 @@ test("R20-03: the Backtest tab's recipe link opens Optimize's recipe section; th
   await mount();
   fireEvent.click(screen.getByRole("button", { name: "Computers" }));
   await settle(4);
-  assert.equal(screen.getByRole("tab", { name: "Computers" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Computers").getAttribute("aria-current"), "page");
 });
 
 test("R20-03: the backtest list names a market as ticker · venue; the canonical id is the tooltip", async () => {
@@ -309,7 +321,7 @@ test("a strategy with no recipe says so, and Find better settings still works fo
   ] }));
   server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(4);
   fireEvent.change(screen.getByRole("combobox", { name: "Strategy to optimize" }), { target: { value: "msb_st" } });
   const details = screen.getByText("Advanced research recipes").closest("details")!;
@@ -440,8 +452,8 @@ test("ACCT-A: an ordinary account has the same Research as the owner account: fi
   window.history.replaceState(null, "", `/research?tab=optimize&run=${RUN_ID}`);
   await mount();
   await settle(6);
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
-  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
+  assert.deepEqual(taskTabs().map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
+  assert.equal(taskTab("Optimize").getAttribute("aria-current"), "page");
   assert.match(document.querySelector("[data-research-private-note]")?.textContent ?? "", /private to your account/);
   assert.doesNotMatch(text(), /administrator|standard account/i, "no tier wording anywhere on the page");
   assert.equal((screen.getByRole("combobox", { name: "Strategy to optimize" }) as HTMLSelectElement).value, "ma_rr_v9",
@@ -468,7 +480,7 @@ test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queue
     window.history.replaceState(null, "", "/research?tab=backtest");
     await mount();
     await settle(6);
-    assert.equal(screen.getByRole("tab", { name: "Backtest" }).getAttribute("aria-selected"), "true");
+    assert.equal(taskTab("Backtest").getAttribute("aria-current"), "page");
     assert.match(text(), /Test one set of settings/);
     assertPresent(screen.queryByRole("link", { name: "ETHUSDT" }), "the account's own run is listed");
     assert.ok(server.callsTo("/api/strategies").length > 0, "ACCT-A: strategies come from the catalog every account reads");
@@ -478,10 +490,10 @@ test("RESFIN-01: an ordinary account's Backtest tab lists its own runs and queue
     assert.equal((sent as Record<string, unknown> | null)?.strategyKey, "ma_rr_v9");
     assert.deepEqual(pushed, ["/research/99999999-2222-4333-8444-555555555555"], "the run opens its own page");
     // Choosing Optimize and back keeps the tab in the address for a reload.
-    fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+    fireEvent.click(taskTab("Optimize"));
     await settle(2);
     assert.match(window.location.search, /tab=optimize/);
-    fireEvent.click(screen.getByRole("tab", { name: "Backtest" }));
+    fireEvent.click(taskTab("Backtest"));
     await settle(2);
     assert.doesNotMatch(window.location.search, /tab=/, "ACCT-A: Backtest is every account's landing tab");
   } finally {
@@ -528,7 +540,8 @@ test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon 
   fireEvent.click(screen.getByRole("button", { name: /^Test \d+ settings?$/ }));
   await settle(6);
   assert.doesNotMatch(text(), /No search yet/, "the list still says there is no search while one runs above it");
-  assert.match(text(), /tested 1 of 2/);
+  // R25: the list is a table; its Tested column reads "1 of 2".
+  assert.match(text(), /Tested.*1 of 2/);
 });
 
 
@@ -652,7 +665,7 @@ test("cap: a grid over the budget is sampled with its seed named, and a budget o
       objectiveText: "Overall score = in-sample net result % − worst drop %." };
   });
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(4);
   fireEvent.change(screen.getByRole("spinbutton", { name: "Most settings to test" }), { target: { value: "200" } });
   await new Promise((r) => setTimeout(r, 350));
@@ -779,7 +792,7 @@ test("recipes are presets: Use in the form fills market, timeframe, dates and co
   ] }));
   server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(4);
   const details = screen.getByText("Advanced research recipes").closest("details")!;
   details.open = true;
@@ -1024,9 +1037,9 @@ test("market data: a server Binance refuses (HTTP 451) says so on Backtest and O
   const symbol = screen.getAllByRole("combobox").find((c) => [...(c as HTMLSelectElement).options].some((o) => o.value === "SOLUSDT"));
   assert.ok(symbol, "Binance markets stay selectable");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(4);
-  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]')?.getAttribute("data-market-data-notice"), "refused_here");
 });
 
 test("market data: a server that reaches Binance shows no notice", async () => {
@@ -1055,21 +1068,22 @@ test("UX-02 market data: a search priced from another provider does not carry th
     dataSource: { venueId: "X", venueLabel: "X", providerId, providerLabel: providerId, providerSymbol: "SOL-USD" },
   }));
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
   await settle(4);
   assert.match(text(), new RegExp(`Prices from ${providerId}`), "the preview names the provider");
-  assert.equal(document.querySelector("[data-market-data-notice]"), null, "no Binance warning above a Coinbase-priced search");
+  // R25 (pages review F4): the Backtest panel stays mounted (hidden) once opened, so the check reads the Optimize panel.
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]'), null, "no Binance warning above a Coinbase-priced search");
 
   cleanup();
   providerId = "binance-spot";
   await mount();
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
   await settle(4);
-  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]')?.getAttribute("data-market-data-notice"), "refused_here");
 });
 
 test("RESBT-02 market data: on a 451 host whose forms start on Coinbase, the notice names Coinbase's source, not Binance's refusal", async () => {
@@ -1089,7 +1103,7 @@ test("RESBT-02 market data: on a 451 host whose forms start on Coinbase, the not
   assert.equal(document.querySelector("[data-market-data-notice]"), null, "no Binance sentence above a Coinbase backtest");
   assert.match(document.querySelector("[data-market-source]")?.textContent ?? "",
     /^Prices from Coinbase Exchange Spot\. History: as far back as it publishes/);
-  fireEvent.click(screen.getByRole("tab", { name: "Optimize" }));
+  fireEvent.click(taskTab("Optimize"));
   await settle(6);
   assert.equal(document.querySelector("[data-market-data-notice]"), null, "nor above a Coinbase search");
   assert.equal(document.querySelector("[data-market-source]")?.getAttribute("data-market-source"), "COINBASE");

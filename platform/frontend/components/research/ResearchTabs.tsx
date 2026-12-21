@@ -7,8 +7,8 @@
  * `aria-pressed` grammar as the header's section tabs, so it needs no new
  * shared primitive; local to Research.
  */
-import { useEffect, useState } from "react";
 import { PAGE_TAB } from "@/components/ui";
+import { pushSearch, replaceSearch, useLocationSearch } from "@/lib/locationSearch";
 
 export const RESEARCH_TABS = ["backtest", "optimize", "stress", "results", "computers"] as const;
 export type ResearchTab = (typeof RESEARCH_TABS)[number];
@@ -32,25 +32,24 @@ export function isResearchTab(v: string | null | undefined): v is ResearchTab {
 }
 
 /**
- * The open tab, kept in `?tab=` so a link or a reload lands on it. Read from
- * `window.location` after mount (as the page already does for `?from=`), so no
- * Suspense boundary is needed for one optional value.
+ * The open tab, kept in `?tab=` so a link or a reload lands on it.
+ *
+ * R25: the tabs themselves are the top bar's (`Nav`, `SECTION_TABS["/research"]`),
+ * so the open tab FOLLOWS the address (`useLocationSearch`) instead of being
+ * read once at mount: a bar tab rewrites `?tab=` in place and this re-reads it.
  */
 export function useResearchTab(
   /** The tab with no `?tab=` (OWNER17:ACCT-A: every account has every tab). */
   fallback: ResearchTab = "backtest",
-): [ResearchTab, (t: ResearchTab) => void] {
-  const [tab, setTab] = useState<ResearchTab>(fallback);
-  useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get("tab");
-    if (isResearchTab(t)) setTab(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  const choose = (t: ResearchTab) => {
-    setTab(t);
-    const url = new URL(window.location.href);
-    if (t === fallback) url.searchParams.delete("tab"); else url.searchParams.set("tab", t);
-    window.history.replaceState(window.history.state, "", url.toString());
+): [ResearchTab, (t: ResearchTab, opts?: { replace?: boolean }) => void] {
+  const search = useLocationSearch();
+  const asked = new URLSearchParams(search).get("tab");
+  const tab: ResearchTab = isResearchTab(asked) ? asked : fallback;
+  // A reader's switch is a history entry (Back returns to the previous task); a redirect the page makes itself replaces.
+  const choose = (t: ResearchTab, opts?: { replace?: boolean }) => {
+    const next = new URLSearchParams(window.location.search);
+    if (t === fallback) next.delete("tab"); else next.set("tab", t);
+    (opts?.replace ? replaceSearch : pushSearch)(next);
   };
   return [tab, choose];
 }

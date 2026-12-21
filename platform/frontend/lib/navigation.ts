@@ -134,34 +134,50 @@ export function primaryFor(path: string): NavLink | null {
 }
 
 /**
- * Whether a section tab is the page at `path` (a pathname, no query). A tab
- * that names a page's `?tab=` is never current from the pathname alone; the
- * strip is not drawn on that page anyway (see `PAGES_WITH_OWN_TABS`).
+ * Whether a section tab is the page at `path` (a pathname) with the query
+ * `search` ("?tab=optimize", or "" when unknown).
+ *
+ * R25: Research's task tabs moved from the page into the top bar, so a tab
+ * that names a `?tab=` is current when the address carries that tab, and the
+ * bare tab of the same page (Backtest, `/research`) is current when the
+ * address carries none of its siblings' tabs. Without `search` a `?tab=` tab
+ * is never current from the pathname alone (the pre-R25 rule).
  */
-export function isTabCurrent(tab: NavLink, path: string): boolean {
+export function isTabCurrent(tab: NavLink, path: string, search?: string, siblings?: readonly NavLink[]): boolean {
   if (tab.aliases?.some((a) => under(path, a))) return true;
-  return !tab.href.includes("?") && under(path, tab.href);
+  const [base, query] = tab.href.split("?");
+  if (query !== undefined) {
+    if (search === undefined || path !== base) return false;
+    const want = new URLSearchParams(query).get("tab");
+    return !!want && new URLSearchParams(search).get("tab") === want;
+  }
+  if (!under(path, tab.href)) return false;
+  // A bare tab on a page whose siblings are `?tab=` views of it: current unless one of them is.
+  if (search !== undefined && siblings && siblings.some((t) => t !== tab && t.href.includes("?") && pathOf(t.href) === tab.href)) {
+    // Any other view named in the address (an older `?tab=stress` link too) means this bare view is not the one shown.
+    const named = new URLSearchParams(search).get("tab");
+    return !named || named === "backtest";
+  }
+  return true;
 }
 
 /**
- * Pages that draw their own task tabs, so the header strip would repeat them.
+ * Pages whose header shows no section strip.
  *
- * JOURNEYS-C: the administrator's /research showed "Quick backtest · Stress
- * analysis · Optimizer results" in the header above the page's own "Backtest ·
- * Optimize · Stress · Results": two strips naming the same places. The page's
- * tabs are the complete set, so on that page they are the only strip. /stress
- * and /optimizers have no tabs of their own and keep the header strip.
+ * UX-03: a single backtest (/research/<id>) is one result, not a task, and has
+ * its own "← Backtests" link; the strip there was a second way back that lit
+ * a different place.
  *
- * UX-03: a single backtest (/research/<id>) showed the strip too, with
- * "Quick backtest" lit because `/research/<id>` starts with `/research/`. That
- * page is one result, not a task, and has its own "← Backtests" link; the
- * strip there was a second way back that named a different place.
+ * R25: /research itself shows the strip now. Its task tabs used to be pills
+ * inside the page (so the header strip was suppressed there), which put
+ * Research's sub-navigation in a different place from every other section's
+ * — Trading's in the bar, Research's in the page, Execution Bot's in both.
  */
-const PAGES_WITH_OWN_TABS: readonly string[] = ["/research"];
+const DETAIL_PAGES_WITHOUT_STRIP: readonly string[] = ["/research/"];
 
 /** The tab strip a path should show, or null when its destination has none. */
 export function sectionTabsFor(path: string): readonly NavLink[] | null {
-  if (PAGES_WITH_OWN_TABS.some((p) => under(path, p))) return null;
+  if (DETAIL_PAGES_WITHOUT_STRIP.some((p) => path.startsWith(p))) return null;
   const primary = primaryFor(path);
   if (!primary) return null;
   return SECTION_TABS[primary.href] ?? null;
@@ -232,7 +248,10 @@ const BARE_PAGE_TITLES: Readonly<Record<string, string>> = {
  */
 export function pageNameFor(path: string): string | null {
   if (path === "/chart" || path.startsWith("/chart/")) return null;
-  const tab = sectionTabsFor(path)?.find((t) => isTabCurrent(t, path));
+  const tabs = sectionTabsFor(path);
+  // A page whose tabs are `?tab=` views of it (Research) is named by its section, not by one view.
+  const queryViews = tabs?.some((t) => t.href.includes("?") && pathOf(t.href) === path);
+  const tab = queryViews ? undefined : tabs?.find((t) => isTabCurrent(t, path));
   return tab?.label
     ?? primaryFor(path)?.label
     ?? allNavLinks().find((l) => under(path, pathOf(l.href)))?.label

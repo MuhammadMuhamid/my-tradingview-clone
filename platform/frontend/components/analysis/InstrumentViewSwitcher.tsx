@@ -19,6 +19,7 @@ import {
   type InstrumentViewEntry, type InstrumentViewGroup, type InstrumentViewId,
 } from "@/lib/analysis/workspace";
 import { displayTicker } from "@/lib/instrument";
+import { useViewContext } from "@/lib/analysis/useViewContext";
 
 /** 16px glyphs, one stroke family; original Trading Scene drawings. */
 export function ViewGlyph({ id, size = 16 }: { id: InstrumentViewId; size?: number }): ReactNode {
@@ -55,8 +56,9 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const edgeClamp = useEdgeClamp(menuRef, open);
-  const views = offeredViews(symbol);
-  const current = instrumentView(symbol, view);
+  const ctx = useViewContext(symbol);
+  const views = offeredViews(symbol, ctx);
+  const current = instrumentView(symbol, view, ctx);
   const ticker = displayTicker(symbol);
 
   useEffect(() => {

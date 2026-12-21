@@ -9,11 +9,12 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { fireEvent, within } from "@testing-library/react";
-import { closeBrowser, resetBrowser, settle } from "./harness/env";
-import { mountChart } from "./harness/chart";
+import { closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
+import { drag, mountChart, press, selectTool } from "./harness/chart";
+import { drawingStore } from "@/lib/drawingStore";
 import { clearTechnicalsMemo } from "@/lib/useTechnicals";
 
-beforeEach(() => { resetBrowser(); clearTechnicalsMemo(); });
+beforeEach(() => { resetBrowser(); clearTechnicalsMemo(); server.setDefaultCandles(compactSeries(600)); });
 after(closeBrowser);
 
 const CHART_ONLY = ["compare", "timeframe", "chartType", "more"];
@@ -59,4 +60,57 @@ test("an analysis view hides every chart-only control and covers rail, panes and
   assert.deepEqual(controls(root), before, "every chart control is back");
   assert.equal(chart.pane(0), pane, "the very same pane element — nothing remounted");
   assert.equal(root.querySelector("[data-chart-column]")!.hasAttribute("inert"), false);
+});
+
+test("review G1-1: Delete / Backspace / ⌘S in an analysis view never touch the hidden chart's selected drawing", async () => {
+  const chart = await mountChart();
+  await selectTool(chart.container, "Trendline");
+  await drag(chart.plot, [300, 260], [520, 380]);
+  const symbol = "SOLUSDT";
+  assert.equal(drawingStore.get(symbol).length, 1, "a selected trend line");
+  fireEvent.click(within(chart.container).getByRole("button", { name: /Instrument view/ }));
+  fireEvent.click(chart.container.querySelector('[data-instrument-view-menu] [data-view="seasonality"]')!);
+  await settle();
+  await press("Backspace", {}, document.body);
+  await press("Delete", {}, document.body);
+  assert.equal(drawingStore.get(symbol).length, 1, "the drawing survives keys pressed in the view");
+  fireEvent.click(within(chart.container).getByRole("button", { name: "Back to Chart" }));
+  await settle();
+  assert.equal(drawingStore.get(symbol).length, 1);
+  await press("Delete", {}, document.body);
+  assert.equal(drawingStore.get(symbol).length, 0, "back on the chart, Delete is the chart's again");
+});
+
+test("review G1-3/4/5/6/8: rail keeps Watchlist + Technicals (which IS the view); URL carries the view; Escape anywhere returns", async () => {
+  const chart = await mountChart();
+  const root = chart.container;
+  const rail = () => root.querySelector<HTMLElement>("[data-side-rail]");
+  const railLabels = () => [...(rail()?.querySelectorAll("button[aria-label]") ?? [])].map((b) => b.getAttribute("aria-label"));
+  assert.ok(railLabels().includes("Indicators"), "the chart's rail has its chart entries");
+  // The rail's Technicals opens the in-place view — not a second Technicals panel.
+  const tech = [...rail()!.querySelectorAll<HTMLElement>("button")].find((b) => /Technicals/i.test(b.getAttribute("aria-label") ?? ""))!;
+  fireEvent.click(tech);
+  await settle();
+  assert.ok(root.querySelector("[data-instrument-view-host='technicals']"));
+  assert.equal(root.querySelector("aside[aria-label='Technicals']"), null, "no Technicals side panel beside the view");
+  assert.equal(new URLSearchParams(window.location.search).get("view"), "technicals", "the view is in the URL");
+  for (const gone of ["Indicators", "Moving averages", "Object tree and Data window", "Manual order", "Automations"]) {
+    assert.ok(!railLabels().some((l) => l?.startsWith(gone)), `${gone} is not offered in a view`);
+  }
+  assert.ok(railLabels().includes("Watchlist"));
+  assert.equal(root.querySelector("[data-phone-nav]"), null, "the phone's chart-tool bar is not drawn in a view");
+  // Escape with focus on the page body (not inside the view) returns to the chart.
+  (document.activeElement as HTMLElement | null)?.blur();
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  await settle();
+  assert.equal(root.querySelector("[data-instrument-view-host]"), null);
+  assert.equal(new URLSearchParams(window.location.search).get("view"), null);
+});
+
+test("review G1-6: a loaded /chart?view=seasonality link opens that view", async () => {
+  window.history.replaceState(null, "", "/chart?view=seasonality");
+  const chart = await mountChart();
+  await settle();
+  assert.ok(chart.container.querySelector("[data-instrument-view-host='seasonality']"));
+  window.history.replaceState(null, "", "/chart");
 });

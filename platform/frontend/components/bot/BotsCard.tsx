@@ -10,7 +10,7 @@
  */
 import Link from "next/link";
 import { useState } from "react";
-import { Button, Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, StatusBadge, LinkButton } from "@/components/ui";
 import type { BotViewBot } from "@/lib/api";
 import { signClass } from "@/lib/format";
 import { fmtDuration, pairsPreview, tradesCap } from "./botLogic";
@@ -64,14 +64,15 @@ export function BotsCard({ bots, canCommand, commandsBlocked, canManage, manageN
             </Button>
           ))}
         </div>}
-        {canManage && <Link href="/bot/bots/new" className="inline-flex h-[34px] items-center rounded-md border border-control-border px-3 text-sm font-medium text-ink tvc-control">Create bot</Link>}
+        {canManage && bots.length > 0 && <LinkButton href="/bot/bots/new" variant="primary">Create bot</LinkButton>}
       </div>} />
       {bots.length === 0 ? (
-        <Empty>
-          <span className="block">No bots yet.</span>
+        /* R25: the empty state says what a bot is for and offers the one next step under it. */
+        <Empty title="No bots yet."
+          action={canManage ? <LinkButton href="/bot/bots/new" variant="primary">Create a signal bot</LinkButton> : undefined}>
           {canManage
-            ? <Link href="/bot/bots/new" className="mt-2 inline-flex h-[34px] items-center rounded-md border border-control-border px-3 text-sm font-medium text-ink tvc-control">Create a signal bot</Link>
-            : <span className="mt-1 block text-xs">{manageNote ?? "Creating bots from Trading Scene needs a newer Bot."}</span>}
+            ? "A signal bot acts on the signals sent to it — simulated while the Bot is in dry run, otherwise Binance Spot orders — within the limits and switches on Overview."
+            : <span className="block">{manageNote ?? "Creating bots from Trading Scene needs a newer Bot."}</span>}
         </Empty>
       ) : shown.length === 0 ? <Empty>No {filter} bots.</Empty> : (
         <>
