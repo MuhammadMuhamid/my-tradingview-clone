@@ -1005,7 +1005,8 @@ function WorkstationRow({ onToggle, unsaved }: { onToggle: () => void; unsaved: 
       </span>
       <span className="flex min-w-0 flex-1 flex-col">
         <span>Workstation dock</span>
-        <span className="truncate text-[12px] leading-4 text-ink-faint">Positions · Strategy Tester · Pine Editor</span>
+        {/* R25 owner 0713 #3: wraps to a second line within the row rather than truncating ("Strategy Te…" at 1440). */}
+        <span data-workstation-row-sub="" className="line-clamp-2 break-words text-[12px] leading-4 text-ink-faint">Positions · Strategy Tester · Pine Editor</span>
       </span>
       {unsaved && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
       {hint && <span aria-hidden="true" className="shrink-0 text-[12px] text-ink-faint max-sm:hidden">{hint}</span>}

@@ -75,6 +75,16 @@ test("R25 C4: a closed dock draws no launcher; ⋯ opens it, and reopening resto
   assert.equal(selectedTab(), "Strategy Tester", "reopening restores the view that was open");
 });
 
+test("R25 owner 0713 #3: the ⋯ workstation row's subtitle wraps within the row instead of truncating", async () => {
+  await mountChart();
+  await settle();
+  const sub = (await workstationRow()).querySelector<HTMLElement>("[data-workstation-row-sub]");
+  assert.ok(sub, "the row carries its subtitle");
+  assert.equal(sub.textContent, "Positions · Strategy Tester · Pine Editor");
+  assert.ok(!sub.classList.contains("truncate"), "the subtitle is not cut to one line with an ellipsis");
+  assert.ok(sub.classList.contains("line-clamp-2"), "it may take a second line within the row");
+});
+
 test("maximize restores the previous height; the resize handle keeps its bounds from the keyboard", async () => {
   await mountChart();
   await settle();
