@@ -5535,7 +5535,10 @@ export function CandleChart({
               never breaks between `H` and `L`, and clips if even its own line
               is too short (contract §9).
             */
-            className="flex max-w-full flex-nowrap items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[13px] leading-[20px] tabular text-ink-muted">
+            /* R25 (finish-1): in a small pane the values take their own line, so the identity line —
+               mark · ticker · interval · status dot — never wraps its dot. */
+            className={`flex max-w-full flex-nowrap items-baseline gap-x-2 overflow-hidden whitespace-nowrap text-[13px] leading-[20px] tabular text-ink-muted ${
+              paneSize === "small" || paneSize === "tiny" ? "basis-full" : ""}`}>
             {/*
               Named here only when nothing above named them. A pane passes an
               `identity` slot whose whole job is to say which instrument and

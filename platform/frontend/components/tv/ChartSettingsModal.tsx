@@ -418,12 +418,27 @@ export function ChartSettingsModal(props: {
       */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row sm:gap-5">
         <nav aria-label="Chart settings sections"
+          role="tablist"
+          aria-orientation="vertical"
+          /* R25 (finish-1): the section list is a tab list — arrows move AND select, Home/End jump. */
+          onKeyDown={(e) => {
+            const keys = ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Home", "End"];
+            if (!keys.includes(e.key)) return;
+            e.preventDefault();
+            const at = TABS.findIndex((t) => t.id === tab);
+            const next = e.key === "Home" ? 0 : e.key === "End" ? TABS.length - 1
+              : (at + (e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : -1) + TABS.length) % TABS.length;
+            setTab(TABS[next]!.id);
+            const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+            buttons[next]?.focus();
+            buttons[next]?.scrollIntoView?.({ block: "nearest", inline: "center" });
+          }}
           /* R25 phone: a scrolling strip with an edge fade, so a clipped "Scales a…" reads as "more this way". */
           className="no-scrollbar flex w-full shrink-0 gap-1 overflow-x-auto pb-1
             [mask-image:linear-gradient(to_right,#000_82%,transparent)] sm:[mask-image:none]
             sm:block sm:w-[206px] sm:overflow-x-visible sm:pb-0">
           {TABS.map((item) => (
-            <button key={item.id} role="tab" aria-selected={tab === item.id}
+            <button key={item.id} role="tab" aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1}
               onClick={(e) => { setTab(item.id); e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "center" }); }}
               /*
                 Selected is the neutral chip `.tvc-control[aria-selected]`
