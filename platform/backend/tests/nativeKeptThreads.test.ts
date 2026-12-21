@@ -223,3 +223,21 @@ test("review F5: a kept thread that dies of memory is retried once on a fresh th
   assert.equal(nativeThreadState().oomRetries, s1.oomRetries, "no retry for a fresh thread");
 });
 
+test("review F4: two searches alternating on idle threads each keep their own thread's feeds", async () => {
+  if (BACKTEST_MAX_CONCURRENT < 2) return;
+  const a = syntheticInput("msb_st", "1h", 800, { qty_cash: 100 });
+  const b = syntheticInput("msb_st", "1h", 800, { qty_cash: 100 });
+  for (const f of [...a.feeds, ...b.feeds]) markSharedFeed(f);
+  await endIdleNativeThreads();
+  // Two threads, one per search.
+  await Promise.all([runNativeInWorker(a, undefined, undefined, { scope: "search-A" }),
+    runNativeInWorker(b, undefined, undefined, { scope: "search-B" })]);
+  const s0 = nativeThreadState();
+  for (let i = 0; i < 3; i++) {
+    await runNativeInWorker(a, undefined, undefined, { scope: "search-A" });
+    await runNativeInWorker(b, undefined, undefined, { scope: "search-B" });
+  }
+  const s1 = nativeThreadState();
+  assert.equal(s1.feedsSent - s0.feedsSent, 0, "nothing re-sent: each search found its own thread");
+  assert.equal(s1.feedsReused - s0.feedsReused, 6 * a.feeds.length);
+});

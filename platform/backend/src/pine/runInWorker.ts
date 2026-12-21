@@ -723,7 +723,13 @@ async function inKeptNativeThread(
   if (!(await backtestPool.acquire(signal))) return { outcome: { kind: "aborted" }, reused: false };
   let releaseWhenGone: Promise<void> | null = null;
   try {
-    let thread: KeptThread | null = fresh ? null : idleNativeThreads.pop() ?? null;
+    // R26 review F4: an idle thread already holding this scope first, so two searches on two lanes do not
+    // keep clearing each other's kept feeds and signals; otherwise the most recently parked one.
+    let thread: KeptThread | null = null;
+    if (!fresh) {
+      const mine = scope === null ? -1 : idleNativeThreads.findIndex((t) => t.scope === scope);
+      thread = (mine >= 0 ? idleNativeThreads.splice(mine, 1)[0] : idleNativeThreads.pop()) ?? null;
+    }
     const reused = thread !== null && thread.runs > 0;
     let loaded: Promise<boolean>;
     if (thread) {
