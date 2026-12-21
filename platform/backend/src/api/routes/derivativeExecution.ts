@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../../config";
 import { canonicalJson, derivativeBotRequest, ManualBotError, type ManualBotRequestInput } from "../../manualTrading/client";
 import * as liveSafety from "../../repositories/liveSafety";
+import { assertOpeningNotHalted, type ExecutionControls } from "../../operations/newExposureHalt";
 import { assertShariahScopeAllowed, ShariahExposureBlockedError,
   type ShariahGateDeps } from "../../shariah/gate";
 
@@ -110,6 +111,8 @@ export async function derivativeExecutionRoutes(app: FastifyInstance, dependenci
   resolveIntent?: typeof liveSafety.resolveIntent;
   /** Mode reader, so the scope refusal is provable without a database. */
   shariah?: ShariahGateDeps;
+  /** R25 audit L-1: the halt/pause read (installation + this account), injectable for tests. */
+  executionControls?: (account: string) => Promise<ExecutionControls>;
 } = {}): Promise<void> {
   const botRequest = dependencies.botRequest ?? derivativeBotRequest;
   const claimIntent = dependencies.claimIntent ?? liveSafety.claimIntent;
@@ -127,6 +130,9 @@ export async function derivativeExecutionRoutes(app: FastifyInstance, dependenci
     const barTime = Number(body.barTime); if (!Number.isSafeInteger(barTime) || barTime <= 0) throw new ManualBotError("barTime must be a positive integer", 400);
     const parsed = parseCommand(body);
     const reducing = parsed.reduceOnly === true || parsed.closePosition === true;
+    // R25 audit L-1: a halt or pause refuses an opening here; reduceOnly/closePosition still goes.
+    await assertOpeningNotHalted({ opening: !reducing, account: userIdOf(req),
+      read: dependencies.executionControls });
     /*
      * This asked the SPOT registry about the base asset and opened a derivative
      * position on its answer — so a short on an ELIGIBLE asset passed. That is
