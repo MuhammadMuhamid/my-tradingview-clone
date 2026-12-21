@@ -3617,6 +3617,7 @@ export default function TvWorkspace() {
       </div>
 
       <ChartSidePanel
+        phoneChartNav={chrome.phoneChartNav}
         panel={sidePanel}
         onPanel={setPanel}
         onClosePanel={() => setPanel(null)}
