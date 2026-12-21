@@ -320,7 +320,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Open Trading → Automations and press + New automation.",
       "Choose the strategy, the market, the timeframe, its settings and the buy size in USDT.",
       "Choose how it delivers: Paper (simulate fills — no orders) is the safe place to start.",
-      "Save it. It is created paused — nothing starts yet.",
+      "Press Create automation. It is created paused — nothing starts yet.",
       "To start it, press Activate, read the dialog and tick the box. For a live automation, the dialog says that real orders of that size will be sent.",
       "Watch it with its Timeline; a paper automation also has Paper results.",
     ],
@@ -370,7 +370,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Open Trading → Execution Bot and find Your risk limits, in the Your trading card.",
       "Press Edit my limits….",
       "Set Max total exposure (USDT), Max open trades and the Daily-loss limit (USDT). Leave a field empty to use the installation's value.",
-      "Save. Each limit then shows how much is used of it.",
+      "Press Save my limits. Each limit then shows how much is used of it.",
     ],
     example: "Set a Daily-loss limit of 200 USDT: if realised losses in the rolling window reach 200, your halt turns on by itself.",
     more: [
@@ -415,7 +415,8 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "Your Profile holds your account details, sign-in security and connected apps.",
     steps: [
       "Open Profile.",
-      "Under Two-factor sign-in, verify your email address first if asked.",
+      "Under Two-factor sign-in, verify your email address first if asked (Send verification email).",
+      "Press Set up two-factor sign-in (you may be asked for your password).",
       "Scan the QR code with an authenticator app (Apple Passwords, Google Authenticator, Microsoft Authenticator, 1Password or similar).",
       "Type the 6-digit code it shows and press Turn on.",
       "Save your recovery codes with Download .txt, then press I've saved them.",
@@ -424,7 +425,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     more: [
       "With two-factor on, every sign-in asks for a fresh 6-digit code after your password.",
       "Some Execution Bot actions ask for your code again before they run.",
-      "To stop using it, choose Turn off and confirm with a current code.",
+      "To stop using it, choose Turn off, then Turn off two-factor with a current code. New recovery codes replaces the old ones.",
     ],
     advanced: [
       "Any RFC 6238 (TOTP) authenticator app works.",
