@@ -37,7 +37,7 @@ export const ALERT_TYPE_FILTERS: ReadonlyArray<{
   { value: "ma_vs_ma", label: "MA vs MA", scopeLabel: "MA-vs-MA alerts" },
   { value: "sr_zone", label: "Support / resistance", scopeLabel: "S/R alerts" },
   { value: "pivot_level", label: "Pivot levels", scopeLabel: "Pivot alerts" },
-  { value: "fib_level", label: "Auto fib levels", scopeLabel: "Fib alerts" },
+  { value: "fib_level", label: "Auto Fib levels", scopeLabel: "Fib alerts" },
   { value: "msb", label: "Market structure breaks", scopeLabel: "MSB alerts" },
   { value: "order_block", label: "Order block zones", scopeLabel: "Order block alerts" },
   { value: "liquidity_swing", label: "Liquidity swing levels", scopeLabel: "Liquidity alerts" },

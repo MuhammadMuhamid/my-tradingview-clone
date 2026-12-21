@@ -36,7 +36,7 @@ import {
 
 export const bbPercentBStudy: NativeStudyDef = {
   id: "bbpercent",
-  name: "Bollinger %B",
+  name: "Bollinger Bands %b",
   aliases: ["%B", "percent b", "bollinger bands %b", "bollinger %b"],
   category: "volatility",
   overlay: false,
@@ -65,11 +65,11 @@ export const bbPercentBStudy: NativeStudyDef = {
 
 export const bbWidthStudy: NativeStudyDef = {
   id: "bbwidth",
-  name: "Bollinger Band Width",
+  name: "Bollinger BandWidth",
   aliases: ["BBW", "band width", "squeeze", "bollinger bandwidth"],
   category: "volatility",
   overlay: false,
-  description: "Band width as a fraction of the basis — a squeeze reads as a trough.",
+  description: "Band width as a percentage of the basis — a squeeze reads as a trough.",
   inputs: [
     lengthInput(20),
     { kind: "number", key: "mult", title: "Std dev", defval: 2, min: 0.001, max: 50, integer: false, step: 0.1 },
@@ -243,7 +243,7 @@ export const cmfStudy: NativeStudyDef = {
 
 export const adStudy: NativeStudyDef = {
   id: "ad",
-  name: "Accumulation / Distribution",
+  name: "Accumulation/Distribution",
   aliases: ["A/D", "accumulation", "distribution", "accumulation distribution", "ADL", "accumulation/distribution line"],
   category: "volume",
   overlay: false,
@@ -304,30 +304,32 @@ export const pvtStudy: NativeStudyDef = {
 export const vfiStudy: NativeStudyDef = {
   id: "vfi",
   name: "Volume Flow Indicator",
-  aliases: ["VFI"],
+  aliases: ["VFI", "LazyBear VFI", "Volume Flow Indicator [LazyBear]"],
   category: "volume",
   overlay: false,
-  description: "Cutoff-filtered, volume-capped money flow: noise and spikes both bounded.",
+  description: "LazyBear's VFI: cutoff-filtered, volume-capped money flow, with its EMA signal line.",
+  // The reference script's inputs and defaults (platform/indicators2.rtf).
   inputs: [
-    lengthInput(130),
-    { kind: "number", key: "coef", title: "Cutoff coefficient", defval: 0.2, min: 0.01, max: 10, integer: false, step: 0.05 },
-    { kind: "number", key: "volumeCoef", title: "Volume cap", defval: 2.5, min: 0.1, max: 20, integer: false, step: 0.1 },
-    { kind: "number", key: "smooth", title: "Smoothing", defval: 3, min: 1, max: 500, integer: true },
+    { kind: "number", key: "length", title: "VFI length", defval: 130, min: 2, max: 2000, integer: true },
+    { kind: "number", key: "coef", title: "Coef", defval: 0.2, min: 0.01, max: 10, integer: false, step: 0.05 },
+    { kind: "number", key: "volumeCoef", title: "Max. vol. cutoff", defval: 2.5, min: 0.1, max: 20, integer: false, step: 0.1 },
+    { kind: "number", key: "signalLength", title: "Signal length", defval: 5, min: 1, max: 500, integer: true },
+    { kind: "boolean", key: "smoothVFI", title: "Smooth VFI", defval: false },
   ],
-  plots: [{ id: "vfi", title: "VFI", style: "line", color: ACCENT, width: 2 }],
+  plots: [
+    { id: "vfi", title: "VFI", style: "line", color: "#4caf50", width: 2 },
+    { id: "vfima", title: "EMA of VFI", style: "line", color: "#ff9800", width: 1 },
+  ],
   levels: [zeroLevel],
   precision: 4,
-  warmup: (p) => num(p, "length", 130) * 3,
+  warmup: (p) => num(p, "length", 130) * 3 + num(p, "signalLength", 5) * 20,
   compute: ({ candles, params }) => {
     const { high, low, close, volume } = ohlcv(candles);
-    return {
-      plots: {
-        vfi: volumeFlowIndicator(
-          high, low, close, volume,
-          num(params, "length", 130), num(params, "coef", 0.2),
-          num(params, "volumeCoef", 2.5), num(params, "smooth", 3)),
-      },
-    };
+    const out = volumeFlowIndicator(
+      high, low, close, volume,
+      num(params, "length", 130), num(params, "coef", 0.2), num(params, "volumeCoef", 2.5),
+      num(params, "signalLength", 5), bool(params, "smoothVFI", false));
+    return { plots: { vfi: out.vfi, vfima: out.vfima } };
   },
 };
 

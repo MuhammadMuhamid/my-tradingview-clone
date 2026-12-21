@@ -1050,7 +1050,8 @@ export function bollingerBandWidth(
     const u = b.upper[i]!;
     const l = b.lower[i]!;
     if (Number.isNaN(u) || Number.isNaN(l) || Number.isNaN(m) || m === 0) return NaN;
-    return finite((u - l) / m);
+    // ×100, as TradingView's built-in "Bollinger BandWidth" plots it (R25 COMPAT).
+    return finite(((u - l) / m) * 100);
   });
 }
 
@@ -1227,16 +1228,23 @@ export function momentum(src: number[], len: number): number[] {
   return out;
 }
 
-/** TRIX: the rate of change of a triple-smoothed EMA, in percent. */
+/**
+ * TRIX, as TradingView's built-in script defines it (R25 COMPAT):
+ * `10000 × change(EMA(EMA(EMA(ln src, len), len), len))` — the one-bar change
+ * of a triple-smoothed LOG price, in basis points. (Hutson's classic form,
+ * 100 × ROC₁ of the triple EMA of price, is ≈ 1/100 of this; this product
+ * follows the chart users compare against.) NaN for a non-positive price.
+ */
 export function trix(src: number[], len: number): number[] {
-  const e3 = ema(ema(ema(src, len), len), len);
+  const logSrc = src.map((v) => (v > 0 ? Math.log(v) : NaN));
+  const e3 = ema(ema(ema(logSrc, len), len), len);
   const n = e3.length;
   const out = new Array<number>(n).fill(NaN);
   for (let i = 1; i < n; i++) {
     const prev = e3[i - 1]!;
     const v = e3[i]!;
-    if (Number.isNaN(prev) || Number.isNaN(v) || prev === 0) continue;
-    out[i] = finite(((v - prev) / prev) * 100);
+    if (Number.isNaN(prev) || Number.isNaN(v)) continue;
+    out[i] = finite((v - prev) * 10000);
   }
   return out;
 }
@@ -1363,7 +1371,10 @@ export function fisherTransform(
      * pinned at its extreme rather than an oscillator.
      */
     const raw = h === l ? 0 : (m - l) / (h - l) - 0.5;
-    value = Math.max(-0.999, Math.min(0.999, 0.66 * raw + 0.67 * value));
+    // TradingView's `round_`: anything beyond ±0.99 BECOMES ±0.999 (R25 COMPAT;
+    // a clamp at ±0.999 left (0.99, 0.999) untouched and drifted from it).
+    const v = 0.66 * raw + 0.67 * value;
+    value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
     const prevFish = fish;
     fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
     line[i] = finite(fish);
@@ -1572,21 +1583,19 @@ export function aroon(high: number[], low: number[], len: number): Aroon {
   const down = new Array<number>(n).fill(NaN);
   if (len < 1) return { up, down, oscillator: subSeries(up, down) };
   /*
-   * `length` bars, not `length + 1`.
-   *
-   * TradingView's built-in is `100 * (ta.highestbars(high, length) + length) /
-   * length`, whose range is [100/length, 100] — it never reaches zero. The
-   * classical StockCharts definition looks back over `length + 1` bars and does
-   * reach zero. They are different indicators at exactly the extremes Aroon
-   * exists to flag, and this product's posture is parity with the chart a user
-   * is comparing against.
+   * `length + 1` bars — TradingView's built-in script (R25 COMPAT, from its
+   * published source): `100 * (ta.highestbars(high, length + 1) + length) /
+   * length`, the classical (StockCharts) window, range 0…100. An earlier
+   * version used `length` bars on the belief that the built-in did; public
+   * copies of the built-in's source show `length + 1`. Ties: the most recent
+   * bar (strict comparison scanning from the newest).
    */
-  outer: for (let i = len - 1; i < n; i++) {
+  outer: for (let i = len; i < n; i++) {
     let hiIdx = 0;
     let loIdx = 0;
     let hi = -Infinity;
     let lo = Infinity;
-    for (let k = 0; k < len; k++) {
+    for (let k = 0; k <= len; k++) {
       const h = high[i - k]!;
       const l = low[i - k]!;
       if (Number.isNaN(h) || Number.isNaN(l)) continue outer;
@@ -1600,80 +1609,72 @@ export function aroon(high: number[], low: number[], len: number): Aroon {
 }
 
 /**
- * Parabolic SAR.
+ * Parabolic SAR, as Pine's `ta.sar` (the Pine v5 reference manual's
+ * `pine_sar`) and so TradingView's built-in "Parabolic SAR" compute it
+ * (R25 COMPAT; the earlier version was the classic Wilder variant — direction
+ * seeded from the first highs, clamp before the flip test, flip to the old
+ * extreme — which disagreed with TradingView on up to 5 % of the price):
  *
- * Genuinely stateful: the stop accelerates toward price while the trend holds
- * and flips to the other side of the recent extreme when price crosses it. The
- * clamp against the previous two bars' extremes is part of the definition, not
- * a safety measure — without it the stop can jump inside the current bar's
- * range and flip on noise.
+ *   bar 1:  close > close[1] ? (long, extreme = high, sar = low[1])
+ *                            : (short, extreme = low, sar = high[1])
+ *   sar += af · (extreme − sar)
+ *   flip when the bar trades through it: sar = max(high, extreme) going short,
+ *     min(low, extreme) going long; extreme = that bar's other side; af = start
+ *   otherwise a new extreme accelerates af by `increment`, capped at `maximum`
+ *   finally clamp to the previous two bars' lows (long) / highs (short)
+ *
+ * Genuinely stateful. A gap (an na bar) RESTARTS the machine: the next clean
+ * bar is na and the one after re-seeds as bar 1 — carrying state across a
+ * missing bar would read the na through the two-bar clamp.
  */
 export function parabolicSar(
-  high: number[], low: number[], start: number, increment: number, maximum: number
+  high: number[], low: number[], start: number, increment: number, maximum: number,
+  close: number[] = [],
 ): number[] {
   const n = high.length;
   const out = new Array<number>(n).fill(NaN);
-  if (n < 2) return out;
-  let long = high[1]! >= high[0]!;
+  let result = NaN;
+  let extreme = NaN;
   let af = start;
-  let extreme = long ? high[0]! : low[0]!;
-  let sar = long ? low[0]! : high[0]!;
-  for (let i = 1; i < n; i++) {
+  let long = false;
+  let seg = -1; // first bar of the current gap-free run
+  for (let i = 0; i < n; i++) {
     const h = high[i]!;
     const l = low[i]!;
-    /*
-     * A gap RESTARTS the state machine rather than carrying it across.
-     *
-     * Skipping only the output leaves the next bar to read the na bar through
-     * the two-bar clamp below, which poisons `sar` permanently: one missing bar
-     * silently ends the indicator for the rest of the series.
-     */
-    if (Number.isNaN(h) || Number.isNaN(l)) {
-      out[i] = NaN;
-      sar = NaN;
-      extreme = NaN;
+    const c = close[i] ?? (h + l) / 2;
+    if (Number.isNaN(h) || Number.isNaN(l) || Number.isNaN(c)) { seg = -1; continue; }
+    if (seg < 0) { seg = i; continue; }
+    let firstTrendBar = false;
+    if (i === seg + 1) {
+      const prevClose = close[i - 1] ?? (high[i - 1]! + low[i - 1]!) / 2;
+      long = c > prevClose;
+      extreme = long ? h : l;
+      result = long ? low[i - 1]! : high[i - 1]!;
+      firstTrendBar = true;
       af = start;
-      continue;
     }
-    if (Number.isNaN(sar) || Number.isNaN(extreme)) {
-      // Re-seed from the first clean bar after the gap. The first value is
-      // still na: a stop needs a prior bar to have accelerated from.
-      long = true;
-      extreme = h;
-      sar = l;
-      out[i] = NaN;
-      continue;
-    }
-    const prevLow = low[i - 1]!;
-    const prevHigh = high[i - 1]!;
-    if (Number.isNaN(prevLow) || Number.isNaN(prevHigh)) { out[i] = NaN; continue; }
-    const prevLow2 = i >= 2 && !Number.isNaN(low[i - 2]!) ? low[i - 2]! : prevLow;
-    const prevHigh2 = i >= 2 && !Number.isNaN(high[i - 2]!) ? high[i - 2]! : prevHigh;
-    sar = sar + af * (extreme - sar);
+    result = result + af * (extreme - result);
     if (long) {
-      sar = Math.min(sar, prevLow, prevLow2);
-      if (l < sar) {
-        long = false;
-        sar = extreme;
-        extreme = l;
-        af = start;
-      } else if (h > extreme) {
-        extreme = h;
-        af = Math.min(af + increment, maximum);
+      if (result > l) {
+        firstTrendBar = true; long = false;
+        result = Math.max(h, extreme); extreme = l; af = start;
       }
-    } else {
-      sar = Math.max(sar, prevHigh, prevHigh2);
-      if (h > sar) {
-        long = true;
-        sar = extreme;
-        extreme = h;
-        af = start;
-      } else if (l < extreme) {
-        extreme = l;
-        af = Math.min(af + increment, maximum);
-      }
+    } else if (result < h) {
+      firstTrendBar = true; long = true;
+      result = Math.min(l, extreme); extreme = h; af = start;
     }
-    out[i] = finite(sar);
+    if (!firstTrendBar) {
+      if (long) { if (h > extreme) { extreme = h; af = Math.min(af + increment, maximum); } }
+      else if (l < extreme) { extreme = l; af = Math.min(af + increment, maximum); }
+    }
+    if (long) {
+      result = Math.min(result, low[i - 1]!);
+      if (i > seg + 1) result = Math.min(result, low[i - 2]!);
+    } else {
+      result = Math.max(result, high[i - 1]!);
+      if (i > seg + 1) result = Math.max(result, high[i - 2]!);
+    }
+    out[i] = finite(result);
   }
   return out;
 }
@@ -1897,50 +1898,57 @@ export function priceVolumeTrend(close: number[], volume: number[]): number[] {
 }
 
 /**
- * Volume Flow Indicator.
+ * Volume Flow Indicator [LazyBear] — the owner's reference script
+ * (platform/indicators2.rtf), transcribed statement for statement; the same
+ * definition the Screener scores with (screener/backend/app/indicators/vfi.py):
  *
- * Cutoff-filtered, volume-capped money flow: intrabar moves smaller than a
- * volatility-scaled threshold are ignored, and a single outsized volume bar is
- * capped so it cannot dominate the series. Both are part of the definition.
+ *   typical = hlc3;  inter = log(typical) − log(typical[1])
+ *   vinter  = stdev(inter, 30)              (population σ, a FIXED 30)
+ *   cutoff  = coef · vinter · close         (price units)
+ *   vave    = sma(volume, length)[1]        (the PREVIOUS bar's average)
+ *   vc      = volume < vave·vcoef ? volume : vave·vcoef
+ *   mf      = typical − typical[1]
+ *   vcp     = mf > cutoff ? vc : mf < −cutoff ? −vc : 0
+ *   vfi     = ma(sum(vcp, length) / vave, 3) — ma() is the identity unless
+ *             smoothVFI (default false), then SMA 3
+ *   vfima   = ema(vfi, signalLength)
+ *
+ * Pine's na comparisons are false, so while `cutoff` is na the flow is 0 —
+ * kept, because it decides which early windows exist.
+ *
+ * R25 COMPAT: replaces an earlier variant (σ over `length`, log-return cutoff,
+ * EMA-3 smoothing always on, no signal line) that drew a different curve.
  */
 export function volumeFlowIndicator(
   high: number[], low: number[], close: number[], volume: number[],
-  len: number, coef: number, volumeCoef: number, smoothLen: number
-): number[] {
+  len: number, coef: number, volumeCoef: number, signalLen = 5, smoothVfi = false,
+): { vfi: number[]; vfima: number[] } {
   const n = close.length;
   const typical = hlc3(high, low, close);
   const inter = new Array<number>(n).fill(NaN);
   for (let i = 1; i < n; i++) {
     const a = typical[i]!;
     const b = typical[i - 1]!;
-    if (!(a > 0) || !(b > 0)) continue;
-    inter[i] = Math.log(a) - Math.log(b);
+    if (a > 0 && b > 0) inter[i] = Math.log(a) - Math.log(b);
   }
-  const cutoff = stdev(inter, len).map((v) => (Number.isNaN(v) ? NaN : v * coef));
+  const vinter = stdev(inter, 30);
   const volAvg = sma(volume, len);
-  const raw = new Array<number>(n).fill(NaN);
-  for (let i = 1; i < n; i++) {
-    const c = cutoff[i]!;
-    const avg = volAvg[i - 1];
-    const move = inter[i]!;
+  const vcp = new Array<number>(n).fill(NaN);
+  const vave = new Array<number>(n).fill(NaN);
+  for (let i = 0; i < n; i++) {
+    const avg = i > 0 ? volAvg[i - 1]! : NaN;
+    vave[i] = avg;
+    const cutoff = coef * vinter[i]! * close[i]!;
+    const vmax = avg * volumeCoef;
     const v = volume[i]!;
-    if (Number.isNaN(c) || avg === undefined || Number.isNaN(avg) ||
-        Number.isNaN(move) || Number.isNaN(v)) {
-      continue;
-    }
-    const capped = Math.min(v, avg * volumeCoef);
-    raw[i] = move > c ? capped : move < -c ? -capped : 0;
+    const vc = v < vmax ? v : vmax; // na vmax → na, as Pine's iff
+    const mf = i > 0 ? typical[i]! - typical[i - 1]! : NaN;
+    vcp[i] = mf > cutoff ? vc : mf < -cutoff ? -vc : 0;
   }
-  const sumRaw = rollSum(raw, len);
-  const normalised = sumRaw.map((v, i) => {
-    // The PREVIOUS bar's average, matching the cap above. Katsanos's VFI uses
-    // `sma(volume, length)[1]` for both; using the current bar's here made the
-    // two disagree systematically whenever volume was trending.
-    const avg = volAvg[i - 1];
-    if (avg === undefined || Number.isNaN(v) || Number.isNaN(avg) || avg === 0) return NaN;
-    return finite(v / avg);
-  });
-  return ema(normalised, smoothLen);
+  const sums = rollSum(vcp, len);
+  const raw = sums.map((v, i) => div(v, vave[i]!));
+  const vfi = smoothVfi ? sma(raw, 3) : raw;
+  return { vfi, vfima: ema(vfi, signalLen) };
 }
 
 // ── Structure and levels ────────────────────────────────────────────────────

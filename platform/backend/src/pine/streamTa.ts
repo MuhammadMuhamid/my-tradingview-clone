@@ -284,11 +284,10 @@ export class Dmi {
 /**
  * ta.sar(start, inc, max) — Pine reference port.
  *
- * Seeds on bar_index 1 from the close-to-close direction (core.ts
- * `parabolicSar` seeds from the high-to-high direction and orders its
- * reversal/clamp steps differently, so the two disagree on early bars and on
- * every bar after a reversal). Reads the chart's own bar arrays by index,
- * exactly as the reference reads `high[1]`, `low[2]`, `bar_index`.
+ * Seeds on bar_index 1 from the close-to-close direction. Since R25 COMPAT
+ * core.ts `parabolicSar` (the chart study) implements the same reference, so
+ * the two agree bar for bar on gap-free data. Reads the chart's own bar arrays
+ * by index, exactly as the reference reads `high[1]`, `low[2]`, `bar_index`.
  */
 export class Sar {
   private result = NaN;

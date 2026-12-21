@@ -110,7 +110,7 @@ export const trixStudy: NativeStudyDef = {
   aliases: ["triple exponential"],
   category: "momentum",
   overlay: false,
-  description: "The rate of change of a triple-smoothed EMA.",
+  description: "The one-bar change of a triple-smoothed EMA of log price, in basis points.",
   inputs: [
     lengthInput(18),
     { kind: "number", key: "signal", title: "Signal length", defval: 9, min: 1, max: 500, integer: true },

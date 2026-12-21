@@ -190,12 +190,12 @@ export const psarStudy: NativeStudyDef = {
   unbounded: true,
   warmup: () => 0,
   compute: ({ candles, params }) => {
-    const { high, low } = ohlcv(candles);
+    const { high, low, close } = ohlcv(candles);
     return {
       plots: {
         sar: parabolicSar(
           high, low, num(params, "start", 0.02),
-          num(params, "increment", 0.02), num(params, "maximum", 0.2)),
+          num(params, "increment", 0.02), num(params, "maximum", 0.2), close),
       },
     };
   },
@@ -325,14 +325,15 @@ export const linregChannelStudy: NativeStudyDef = {
 
 export const envelopesStudy: NativeStudyDef = {
   id: "envelopes",
-  name: "Envelopes",
-  aliases: ["envelope", "moving average envelope", "ENV"],
+  name: "Envelope",
+  aliases: ["envelopes", "moving average envelope", "ENV"],
   category: "trend",
   overlay: true,
   description: "A moving average displaced by a fixed percentage either side.",
   inputs: [
     lengthInput(20),
-    { kind: "number", key: "percent", title: "Percent", defval: 2, min: 0.01, max: 100, integer: false, step: 0.1 },
+    // TradingView's "Envelope" default is 10 % (R25 COMPAT; was 2).
+    { kind: "number", key: "percent", title: "Percent", defval: 10, min: 0.01, max: 100, integer: false, step: 0.1 },
     { kind: "select", key: "maType", title: "Type", defval: "SMA", options: MA_TYPE_OPTIONS },
     sourceInput,
   ],
@@ -347,7 +348,7 @@ export const envelopesStudy: NativeStudyDef = {
     const src = resolveSource(candles, str(params, "source", "close"), sources);
     const { volume } = ohlcv(candles);
     const e = envelopes(
-      src, num(params, "length", 20), num(params, "percent", 2),
+      src, num(params, "length", 20), num(params, "percent", 10),
       str(params, "maType", "SMA") as GenericMaType, volume);
     return { plots: { upper: e.upper, basis: e.middle, lower: e.lower } };
   },

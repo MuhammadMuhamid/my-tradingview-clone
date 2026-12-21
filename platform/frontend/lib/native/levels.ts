@@ -160,7 +160,9 @@ export const pivotPointsStudy: NativeStudyDef = {
   description: "Traditional, Fibonacci, Woodie, Classic or Camarilla levels for each period.",
   inputs: [
     {
-      kind: "select", key: "type", title: "Type", defval: "Fibonacci",
+      // TradingView's (and the owner's reference script's) default: Traditional,
+      // Pivots timeframe Auto (R25 COMPAT; was Fibonacci / Daily).
+      kind: "select", key: "type", title: "Type", defval: "Traditional",
       options: [
         { value: "Traditional", label: "Traditional" },
         { value: "Fibonacci", label: "Fibonacci" },
@@ -169,7 +171,7 @@ export const pivotPointsStudy: NativeStudyDef = {
         { value: "Camarilla", label: "Camarilla" },
       ],
     },
-    { kind: "select", key: "anchor", title: "Pivots Timeframe", defval: "1d", options: PIVOT_TIMEFRAMES },
+    { kind: "select", key: "anchor", title: "Pivots Timeframe", defval: "auto", options: PIVOT_TIMEFRAMES },
     { kind: "number", key: "lookBack", title: "Number of Pivots Back", defval: 15, min: 1, max: 5000, integer: true },
     { kind: "boolean", key: "showLabels", title: "Show Labels", defval: true },
     { kind: "boolean", key: "showPrices", title: "Show Prices", defval: true },
@@ -187,10 +189,10 @@ export const pivotPointsStudy: NativeStudyDef = {
   warmup: () => 0,
   unbounded: true,
   compute: ({ candles, params, interval, styles }) => {
-    const typeName = str(params, "type", "Fibonacci");
-    const type: PivotType = isPivotType(typeName) ? typeName : "Fibonacci";
+    const typeName = str(params, "type", "Traditional");
+    const type: PivotType = isPivotType(typeName) ? typeName : "Traditional";
     const intervalMs = (INTERVAL_MS as Record<string, number>)[interval] ?? 60_000;
-    const period = pivotPeriodFor(str(params, "anchor", "1d"), intervalMs);
+    const period = pivotPeriodFor(str(params, "anchor", "auto"), intervalMs);
     const lookBack = Math.max(1, Math.round(num(params, "lookBack", 15)));
     const showLabels = bool(params, "showLabels", true);
     const showPrices = bool(params, "showPrices", true);
@@ -433,7 +435,7 @@ export const fibPlotId = (value: number): string =>
  */
 export const autoFibStudy: NativeStudyDef = {
   id: "auto_fib",
-  name: "Auto fib retracement",
+  name: "Auto Fib Retracement",
   aliases: ["fib", "fibonacci", "auto fib", "auto fib retracement", "retracement"],
   category: "levels",
   overlay: true,

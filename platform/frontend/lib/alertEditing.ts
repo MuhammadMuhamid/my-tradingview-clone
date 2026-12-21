@@ -104,7 +104,7 @@ export const ALERT_FAMILY_LABELS: Record<ConditionKind, string> = {
   ma_vs_ma: "MA cross",
   sr_zone: "Support / resistance",
   pivot_level: "Pivot level",
-  fib_level: "Auto fib level",
+  fib_level: "Auto Fib level",
   msb: "Market structure break",
   order_block: "Order block zone",
   liquidity_swing: "Liquidity swing level",
