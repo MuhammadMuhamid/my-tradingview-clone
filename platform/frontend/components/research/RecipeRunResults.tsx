@@ -16,9 +16,12 @@ import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeR
 import { describeAction } from "@/lib/errorCopy";
 import { displayTicker } from "@/lib/instrument";
 import { fmtDate, fmtNum, fmtPct } from "@/lib/format";
+import { drawdownText } from "@/lib/backtestFigures";
 
 const FINISHED = new Set(["completed", "stopped", "failed"]);
 const pct = (n: number | null) => (n === null ? "—" : fmtPct(n));
+/** R25: a drawdown is a loss, stated as the rest of the app states it ("-6.24%", never "+6.24%"). */
+const dd = (n: number | null) => (n === null ? "—" : drawdownText(Math.abs(n), (v) => fmtNum(v)));
 const num = (n: number | null, d = 2) => (n === null ? "—" : fmtNum(n, d));
 const inputsText = (inputs: Record<string, unknown>) =>
   Object.entries(inputs).slice(0, 12).map(([k, v]) => `${k} ${String(v)}`).join(", ") || "—";
@@ -45,7 +48,7 @@ function MetricCells({ m }: { m: ResearchRecipeMetrics | null }) {
   return (
     <>
       <td className="px-2 py-1 text-right">{m ? pct(m.netPct) : "—"}</td>
-      <td className="px-2 py-1 text-right">{m ? pct(m.ddPct) : "—"}</td>
+      <td className="px-2 py-1 text-right">{m ? dd(m.ddPct) : "—"}</td>
       <td className="px-2 py-1 text-right">{m ? num(m.trades, 0) : "—"}</td>
     </>
   );
@@ -141,7 +144,7 @@ export function RecipeRunResults({ runId }: { runId: string }) {
                 <MetricCells m={b.metrics} />
                 <MetricCells m={b.outOfSample ?? null} />
                 <td className="px-2 py-1 text-right">{b.full ? pct(b.full.netPct) : "—"}</td>
-                <td className="px-2 py-1 text-right">{b.full ? pct(b.full.ddPct) : "—"}</td>
+                <td className="px-2 py-1 text-right">{b.full ? dd(b.full.ddPct) : "—"}</td>
                 <td className="px-2 py-1 text-ink-muted">{inputsText(b.inputs)}</td>
               </tr>
             ))}
