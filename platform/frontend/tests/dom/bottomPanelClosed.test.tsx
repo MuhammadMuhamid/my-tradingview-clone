@@ -71,7 +71,10 @@ test("FG-04 / R23 D6 — a collapsed panel leaves one compact dock row, not the 
     + "where the reference carries one");
   const dock = chart.container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Chart workspace dock"]');
   assert.ok(dock, "the collapsed panel leaves no discoverable way back");
-  assert.equal(dock.className.includes("h-7"), true, "the dock row is compact (28px)");
+  // R25 C4: a closed dock takes no height; its entry sits IN the range row (28px), or — with no
+  // range row on the pane — behind the corner button, the toolbar kept for keyboard / screen readers.
+  assert.equal(dock.className.includes("h-[28px]") || dock.className.includes("sr-only"), true, "the dock entry is in the range row or behind the corner button");
+  assert.equal(chart.container.querySelector<HTMLElement>("[data-dock]")?.getAttribute("data-dock"), "collapsed");
   assert.equal(chart.container.querySelectorAll('[role="tab"]').length > 0
     && [...chart.container.querySelectorAll('[role="tab"]')].some((t) => /Pine Editor|Strategy Tester/.test(t.textContent ?? "")), false,
     "no panel tab is rendered while collapsed");

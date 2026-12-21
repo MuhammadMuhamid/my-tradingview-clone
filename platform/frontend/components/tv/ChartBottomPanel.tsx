@@ -25,6 +25,7 @@
 import { useHydrated } from "@/lib/useHydrated";
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { recall, remember } from "@/lib/browserStorage";
 import { type Resolution } from "@/lib/resolution";
 import { PineEditor } from "@/components/tv/PineEditor";
@@ -492,17 +493,45 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * workstation stays one click (or tap) away; ⇧⌥P, the product menu and
    * the command palette ("Workstation dock", and "Open Strategy Tester / Pine Editor / Positions & Orders") open it too.
    */
+  /*
+   * R25 final review: the floating pill sat over the range row's 5Y / All at
+   * 1280. The entry now lives IN that row, after the range controls — the
+   * chart marks the place ([data-dock-slot], one per workspace) and the pill
+   * is portalled there. Re-found while closed (a pane remount replaces it).
+   */
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!collapsed) return;
+    const find = (): void => {
+      const el = document.querySelector<HTMLElement>("[data-dock-slot]");
+      setSlot((prev) => (prev === el ? prev : el));
+    };
+    find();
+    const timer = window.setInterval(find, 1000);
+    return () => window.clearInterval(timer);
+  }, [collapsed]);
+  const inRow = slot !== null && slot.isConnected;
+
   const dockBar = collapsed && (<>
-        {/* Phones: one 36 px button at the plot's bottom-right, above the time axis and left of the price scale (it covered their labels); it reopens the last view. */}
+        {/*
+          Phones — and any width whose pane shows no range row to sit in — one 36 px button at the
+          plot's bottom-right, above the time axis and left of the price scale (a floating pill
+          covered the axis labels and, at 1280, the 5Y / All buttons); it reopens the last view.
+          The named views stay reachable by keyboard / screen reader in the (visually hidden) toolbar.
+        */}
         <button type="button" onClick={toggleBottom} aria-label={`Open the workstation (${(visibleTabs.find(([id]) => id === shown) ?? visibleTabs[0])?.[1] ?? "dock"})`}
           title="Open the workstation: Positions & Orders, Strategy Tester, Pine Editor (⇧⌥P)" data-dock-handle-phone=""
-          className="absolute bottom-full right-[84px] z-20 mb-9 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface/90 text-ink-muted shadow-sm backdrop-blur-sm sm:hidden">
+          className={`absolute bottom-full right-[84px] z-20 mb-9 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface/90 text-ink-muted shadow-sm backdrop-blur-sm ${inRow ? "sm:hidden" : ""}`}>
           <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
             <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 10.5h13M6 7l3-2.5L12 7" />
           </svg>
         </button>
-        <div role="toolbar" aria-label="Chart workspace dock" data-dock-handle=""
-          className="absolute bottom-full left-1/2 z-20 mb-1 flex h-7 -translate-x-1/2 items-center gap-0.5 rounded-md border border-border bg-surface/90 px-1 shadow-sm backdrop-blur-sm max-sm:hidden">
+        {(() => {
+          const pill = (
+            <div role="toolbar" aria-label="Chart workspace dock" data-dock-handle={inRow ? "row" : "float"}
+              className={inRow
+                ? "flex h-[28px] items-center gap-0.5 rounded-md border border-border px-0.5 max-sm:hidden"
+                : "sr-only"}>
           {visibleTabs.map(([id, label]) => (
             <button key={id} type="button"
               onClick={() => { userChoseTab.current = true; setTab(id); setCollapsed(false); remember(bottomKey(), "0"); }}
@@ -517,7 +546,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
             className="ml-auto flex h-6 w-6 items-center justify-center rounded text-ink-faint hover:bg-state-hover hover:text-ink">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4"><path d="M6 15l6-6 6 6" /></svg>
           </button>
-        </div>
+            </div>
+          );
+          return inRow && slot ? createPortal(pill, slot) : pill;
+        })()}
   </>);
 
   /*
