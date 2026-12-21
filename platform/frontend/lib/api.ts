@@ -3108,9 +3108,12 @@ export const revisionedApi = {
     req<ServerWatchlist>(`/api/watchlists/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
   updateLayout: (id: string, body: Parameters<typeof api.updateLayout>[1] & { workspace?: unknown },
-    baseRevision: string | undefined) =>
-    req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
-      { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
+    baseRevision: string | undefined) => {
+    const text = JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) });
+    // R25: an autosave flushed on `pagehide` must outlive the page (64 KiB keepalive cap).
+    return req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: text, keepalive: text.length < 60_000 });
+  },
 };
 
 // ── OWNER17:CMP-08: the account's computers and what a search is doing (appended) ──

@@ -357,3 +357,17 @@ test("R25 — a failed layout list at load is retried: the saved layout is resto
     server.interpose(null);
   }
 });
+
+test("R25 — leaving the page inside the autosave debounce sends the change at once", async () => {
+  setAutosave(true);
+  const chart = await mountOn("l1");
+  await advance(AUTOSAVE_DELAY_MS + 200); // the first autosave (layout saved before R23) lands
+  const before = layoutWrites("l1").length;
+  await choosePreset(chart.container, "Two columns");
+  assert.equal(layoutWrites("l1").length, before, "still inside the debounce");
+  window.dispatchEvent(new window.Event("pagehide"));
+  await settle(4);
+  const writes = layoutWrites("l1").slice(before);
+  assert.equal(writes.length, 1, "the pending change was sent when the page was left");
+  assert.equal((writes[0]!.body as Body).workspace?.panes?.presetId, "2-cols");
+});
