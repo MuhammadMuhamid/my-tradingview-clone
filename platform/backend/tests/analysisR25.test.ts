@@ -226,9 +226,15 @@ test("GDELT requests are spaced across the server and cached; a 429 serves the l
   await ns.news("BTC", "Bitcoin");
   assert.equal(calls.length, 1, "served from the 1 h cache");
   t += 2 * 3_600_000; fail = true;
+  const b0 = await ns.news("BTC", "Bitcoin");
+  assert.equal(b0.articles.length, 1, "past an hour the last list is answered at once while it refreshes in the background");
+  await new Promise((r) => setTimeout(r, 0));
   const b = await ns.news("BTC", "Bitcoin");
   assert.equal(b.sources[0]!.stale, true);
-  assert.match(b.sources[0]!.note ?? "", /refresh failed/);
+  assert.match(b.sources[0]!.note ?? "", /refresh failed: .*next try after \d\d:\d\d UTC/);
+  // No copy at all and a failing source: the error names the next attempt, not "a minute".
+  const fresh = createNewsSocial({ fetcher: async () => new Response("Please limit requests", { status: 429 }), now: () => t, minGapMs: 0 });
+  await assert.rejects(fresh.news("ETH", "Ether"), /rate limit reached; next try after \d\d:\d\d UTC/);
 });
 
 test("Wikipedia page views: daily points; social panel is labelled attention, social-media families refused", async () => {
@@ -250,7 +256,7 @@ test("BGeometrics (Bitcoin): supply in profit = BTC in profit ÷ supply the same
     bg: { supplyProfit: days(3, () => 10e6), sopr: days(3, () => 1.01), nvt: days(3, () => 3) }, bgWhy: null });
   assert.deepEqual(panels.find((p) => p.key === "supply_in_profit")!.series[0]!.values, [50, 50, 50]);
   assert.match(panels.find((p) => p.key === "sopr")!.definition, /withholds the latest 7 days/);
-  assert.ok(panels.find((p) => p.key === "nvt"));
+  assert.equal(panels.find((p) => p.key === "nvt"), undefined, "BGeometrics' NVT has no documented definition: not drawn");
   const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null,
     marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
   assert.ok(eth.unavailable.some((u) => u.key === "sopr" && /Bitcoin only/.test(u.reason)));
@@ -318,4 +324,27 @@ test("non-spot refusal names what the listing is: contract → open the spot lis
   assert.doesNotMatch(!stock.ok ? stock.reason : "", /contract/);
   const fx = resolveCryptoAsset("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash");
   assert.match(!fx.ok ? fx.reason : "", /a currency pair/);
+});
+
+test("BGeometrics is off unless the owner enables it", async () => {
+  const { bgeometricsEnabled } = await import("../src/analysis/bgeometrics");
+  assert.equal(bgeometricsEnabled({}), false);
+  assert.equal(bgeometricsEnabled({ BGEOMETRICS: "on" }), true);
+});
+
+test("disk cache: the last good answer survives a restart", async () => {
+  const { DiskCache } = await import("../src/analysis/diskCache");
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "dc-test-"));
+  let t = D0;
+  const a = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => t, dir });
+  assert.deepEqual((await a.get("k", async () => [1])).value, [1]);
+  const b = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => t, dir });
+  let called = 0;
+  assert.deepEqual((await b.get("k", async () => { called++; return [2]; })).value, [1]);
+  assert.equal(called, 0, "read from disk, not the source");
+  t += 20_000;
+  await assert.rejects(b.get("k", async () => { throw new Error("down"); }), /down and the last copy is too old to show; next try after/);
 });
