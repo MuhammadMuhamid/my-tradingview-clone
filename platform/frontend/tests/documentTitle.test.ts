@@ -6,7 +6,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { APP_TITLE, chartTabTitle, pageTitle, previousDayClose } from "../lib/documentTitle";
+import { APP_TITLE, chartTabTitle, createLivePriceChannel, pageTitle, previousDayClose, titleLastPrice } from "../lib/documentTitle";
 import { pageNameFor } from "../lib/navigation";
 import type { Candle } from "../lib/types";
 
@@ -62,4 +62,35 @@ test("other pages are named by the page; the chart is left to its pane", () => {
   assert.equal(pageTitle(pageNameFor("/login")), "Sign in · Trading Scene");
   assert.equal(pageNameFor("/chart"), null);
   assert.equal(pageTitle(pageNameFor("/no-such-page")), APP_TITLE);
+});
+
+test("R25 C5: the title prints the chart's own newest tick, never a foreign or older one", () => {
+  // Owner evidence 04: the tab held 45,147.70 (a price inside the forming 30m bar) while the chart drew 45,044.92.
+  const last = { openTime: 1_000, close: 45_147.7 };
+  const tick = { symbol: "BTCUSDT", interval: "30m", openTime: 1_000, close: 45_044.92 };
+  assert.equal(titleLastPrice(last, tick, { symbol: "BTCUSDT" }), 45_044.92, "the forming bar's tick wins");
+  assert.equal(titleLastPrice(last, { ...tick, openTime: 2_800 }, { symbol: "btcusdt" }), 45_044.92,
+    "a tick that opened the next bar wins too (case-insensitive symbol)");
+  assert.equal(titleLastPrice(last, { ...tick, openTime: 500 }, { symbol: "BTCUSDT" }), 45_147.7,
+    "a tick older than the newest loaded bar does not");
+  assert.equal(titleLastPrice(last, { ...tick, symbol: "SOLUSDT" }, { symbol: "BTCUSDT" }), 45_147.7,
+    "another instrument's tick never reaches this title");
+  assert.equal(titleLastPrice(last, null, { symbol: "BTCUSDT" }), 45_147.7);
+  assert.equal(titleLastPrice(null, tick, { symbol: "BTCUSDT" }), null, "no loaded bars: no price at all");
+  assert.equal(chartTabTitle({ ticker: "BTCUSDT", last: titleLastPrice(last, tick, { symbol: "BTCUSDT" }),
+    previousClose: 46_354.72, state: "live", format: (p) => p.toFixed(2) }),
+  "BTCUSDT 45044.92 ▼ −2.83% · Trading Scene");
+});
+
+test("R25 C5: the live price channel keeps the latest tick and stops notifying on unsubscribe", () => {
+  const channel = createLivePriceChannel();
+  const seen: number[] = [];
+  assert.equal(channel.latest(), null);
+  const stop = channel.subscribe((t) => seen.push(t.close));
+  channel.publish({ symbol: "BTCUSDT", interval: "30m", openTime: 1, close: 10 });
+  channel.publish({ symbol: "BTCUSDT", interval: "30m", openTime: 1, close: Number.NaN });
+  stop();
+  channel.publish({ symbol: "BTCUSDT", interval: "30m", openTime: 1, close: 12 });
+  assert.deepEqual(seen, [10], "NaN is not published; nothing after unsubscribe");
+  assert.equal(channel.latest()?.close, 12);
 });
