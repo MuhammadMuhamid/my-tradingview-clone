@@ -27,7 +27,7 @@ import { evaluateBar, type LiveDecision } from "./liveEvaluator";
 import {
   buildPayload, deliver, deliveryAdvancesState, deliveryPlacedOrder, platformCorrelationHeaders,
   withShariahEvidence,
-  sellContracts, validateWebhookUrl, type SignalContext,
+  legQuantities, validateWebhookUrl, type SignalContext,
 } from "../alerts/dispatcher";
 import * as liveSafety from "../repositories/liveSafety";
 import { ADMIN_USER_ID } from "../repositories/users";
@@ -55,27 +55,6 @@ import * as paperRepo from "../repositories/paperFills";
  */
 const LEASE_TTL_MS = 90_000;
 const LEASE_RENEW_MS = 30_000;
-
-/**
- * Percentage of the original position already taken by the take-profit tiers.
- *
- * The tier SIZES live in strategy params, which this function does not have —
- * only the deployment row. `mtf_lean`'s shipped defaults are 40 % at TP1 and
- * 30 % at TP2 (`mtf_lean/params.ts`), and a strategy without partial tiers
- * never sets these flags at all, so reading the flags with the default sizes is
- * correct for every strategy that currently exists and conservative for any
- * that overrides them: it can understate what was taken, never overstate it,
- * so the receiver is never asked to sell more than the position holds.
- */
-const DEFAULT_TP1_SIZE_PCT = 40;
-const DEFAULT_TP2_SIZE_PCT = 30;
-
-function exitedPctSoFar(dep: DeploymentRow): number {
-  const params = dep.params as { rrTp1Size?: unknown; rrTp2Size?: unknown };
-  const tp1 = typeof params.rrTp1Size === "number" ? params.rrTp1Size : DEFAULT_TP1_SIZE_PCT;
-  const tp2 = typeof params.rrTp2Size === "number" ? params.rrTp2Size : DEFAULT_TP2_SIZE_PCT;
-  return (dep.runtimeState.tp1Done ? tp1 : 0) + (dep.runtimeState.tp2Done ? tp2 : 0);
-}
 
 /**
  * One closed bar, evaluated: the ordered legs to emit (none, one, or for
@@ -548,21 +527,63 @@ export class LiveRunner {
       await deploymentRepo.saveRuntimeState(id, result.next, barTime);
       return;
     }
-    for (let idx = 0; idx < result.steps.length; idx++) {
-      const step = result.steps[idx]!;
+    await this.emitLegs(fresh, result.steps, barTime);
+  }
+
+  /** The ordered legs of one closed bar: delivered, and persisted, one at a time. */
+  private async emitLegs(fresh: DeploymentRow, steps: MtfLeanStep[], barTime: number): Promise<void> {
+    // E-02: each leg is sized from the state BEFORE it — the persisted state for the
+    // first leg, the previous leg's stateAfter for a later leg of the same bar.
+    let prior = fresh.runtimeState;
+    for (let idx = 0; idx < steps.length; idx++) {
+      const step = steps[idx]!;
       // Advance live strategy state only after the downstream bot accepted the
       // order. A failed webhook must not make the clone believe it owns a
       // position that was never opened (or closed).
-      const accepted = await this.fireAlert(fresh, step.decision, step.stateAfter);
+      const accepted = await this.fireAlert(fresh, step.decision, step.stateAfter, prior);
+      prior = step.stateAfter;
       if (!accepted) return;
       // Persist each accepted leg immediately. Do not mark this candle done
       // until every ordered leg has been accepted downstream.
-      if (idx < result.steps.length - 1) {
-        await deploymentRepo.saveRuntimeStateOnly(id, step.stateAfter);
+      if (idx < steps.length - 1) {
+        await deploymentRepo.saveRuntimeStateOnly(fresh.id, step.stateAfter);
       } else {
-        await deploymentRepo.saveRuntimeState(id, step.stateAfter, barTime);
+        await deploymentRepo.saveRuntimeState(fresh.id, step.stateAfter, barTime);
       }
     }
+  }
+
+  /**
+   * The order context of one leg. BE-20 / E-02: the base quantity is what the ENTRY
+   * bought, reduced by the tiers taken BEFORE this leg (`prior`), and a partial leg
+   * sells only its share of that. Only the 3Commas payload reads `contracts` and the
+   * position sizes; the custom path sends `sell_percent` against the receiver's own
+   * tracked position.
+   */
+  private signalContext(
+    dep: DeploymentRow, decision: MtfLeanDecision, nextState: { position: "flat" | "long" }, prior: RuntimeState,
+  ): SignalContext {
+    const legs = legQuantities({
+      buyQuoteQty: dep.buyQuoteQty,
+      params: dep.params as Record<string, unknown>,
+      prior,
+      action: decision.action,
+      price: decision.price,
+      sellPercent: decision.sellPercent,
+    });
+    return {
+      action: decision.action,
+      price: decision.price,
+      barTime: decision.barTime,
+      barIndex: Math.floor(decision.barTime / INTERVAL_MS[dep.timeframe]),
+      marketPosition: nextState.position,
+      positionSize: nextState.position === "long" ? legs.positionSize : 0,
+      prevMarketPosition: decision.action === "buy" ? "flat" : "long",
+      prevPositionSize: legs.prevPositionSize,
+      contracts: legs.contracts,
+      sellPercent: decision.sellPercent,
+      exitLeg: decision.exitLeg,
+    };
   }
 
   /** The risk picture at this instant, read once per emission. */
@@ -585,55 +606,14 @@ export class LiveRunner {
     dep: DeploymentRow,
     decision: MtfLeanDecision,
     nextState: { position: "flat" | "long" },
+    prior: RuntimeState = dep.runtimeState,
   ): Promise<boolean> {
     // Losing the lease mid-bar must stop emission immediately.
     if (!this.holdsLease) {
       this.log.error({ deploymentId: dep.id }, "not the emitter — signal not delivered");
       return false;
     }
-    const barIndex = Math.floor(decision.barTime / INTERVAL_MS[dep.timeframe]);
-    const ctx: SignalContext = {
-      action: decision.action,
-      price: decision.price,
-      barTime: decision.barTime,
-      barIndex,
-      marketPosition: nextState.position,
-      positionSize: nextState.position === "long" ? (dep.buyQuoteQty ?? 0) / decision.price : 0,
-      prevMarketPosition: decision.action === "buy" ? "flat" : "long",
-      prevPositionSize:
-        decision.action === "buy"
-          ? 0
-          : sellContracts({
-              buyQuoteQty: dep.buyQuoteQty,
-              entryPrice: dep.runtimeState.entryPrice,
-              exitPrice: decision.price,
-            }),
-      /*
-       * BE-20: the base quantity to sell is what the ENTRY bought, reduced by
-       * whatever the take-profit tiers have already taken — not the original
-       * notional divided by the exit price, which is what the old dead ternary
-       * computed for both branches.
-       *
-       * Only the 3Commas payload reads this. The custom path uses
-       * `sell_percent` against the receiver's own tracked position, which is
-       * the more robust design.
-       */
-      contracts:
-        decision.action === "buy"
-          ? sellContracts({
-              buyQuoteQty: dep.buyQuoteQty,
-              entryPrice: decision.price,
-              exitPrice: decision.price,
-            })
-          : sellContracts({
-              buyQuoteQty: dep.buyQuoteQty,
-              entryPrice: dep.runtimeState.entryPrice,
-              exitPrice: decision.price,
-              alreadyExitedPct: exitedPctSoFar(dep),
-            }),
-      sellPercent: decision.sellPercent,
-      exitLeg: decision.exitLeg,
-    };
+    const ctx = this.signalContext(dep, decision, nextState, prior);
     let built = buildPayload(dep, ctx);
 
     /*

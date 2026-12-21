@@ -128,6 +128,13 @@ An all-strings shape mirroring `3commas_alert_message_template.json`, POSTed to
 all**, so a retried delivery on this path has no idempotency protection
 (`BE-12`).
 
+Quantities are in base units (`currency_type: "base"`), per leg (E-02):
+`order.amount` is the base this leg sells (a partial take-profit sells only its
+share of what is still held; a full close sells the remainder);
+`strategy_info.market_position_size` / `prev_market_position_size` are the base
+held after / before this leg, as TradingView's `{{strategy.market_position_size}}`
+/ `{{strategy.prev_market_position_size}}`.
+
 ## Position status
 
 ```

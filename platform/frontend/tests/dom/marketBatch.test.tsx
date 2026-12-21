@@ -572,3 +572,45 @@ test("RESFIN-01: markets still waiting when the page went away are said not to h
   rows = batchRows();
   assert.match(rows[0]!.textContent ?? "", /\+7\.9 %/, "followed until it ended");
 });
+
+test("E-16: the open search's follower survives a transient read error and keeps following", async () => {
+  serveMarkets();
+  let reads = 0;
+  server.routes.set("GET /api/optimizer/runs/f-1", () => {
+    reads += 1;
+    if (reads === 2) return json(502, { error: "Bad gateway" });
+    return running("f-1", COINBASE);
+  });
+  window.history.replaceState(null, "", "/research?tab=optimize&run=f-1");
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} initialRunId="f-1" /></Route>);
+  await settle(6);
+  assert.equal(reads, 1);
+  await advance(2600); // the poll that fails
+  await settle(2);
+  assert.equal(reads, 2);
+  await advance(2600); // first retry (backoff 1 × POLL_MS)
+  await settle(2);
+  assert.equal(reads, 3, "the follower retried after the 502 instead of stopping");
+  await advance(2600);
+  await settle(2);
+  assert.equal(reads, 4, "and keeps polling while the search runs");
+});
+
+test("E-16: the follower gives up after five failed reads in a row, and says so", async () => {
+  serveMarkets();
+  let reads = 0;
+  server.routes.set("GET /api/optimizer/runs/f-2", () => {
+    reads += 1;
+    return reads === 1 ? running("f-2", COINBASE) : json(502, { error: "Bad gateway" });
+  });
+  window.history.replaceState(null, "", "/research?tab=optimize&run=f-2");
+  render(<Route><OptimizeTab strategies={strategies} symbols={symbols} initialRunId="f-2" /></Route>);
+  await settle(6);
+  // Delays: 2.5 s, then retries after 2.5, 5, 10, 10 s.
+  for (const ms of [2600, 2600, 5100, 10100, 10100]) { await advance(ms); await settle(2); }
+  assert.equal(reads, 6);
+  await advance(12_000);
+  await settle(2);
+  assert.equal(reads, 6, "no further reads once it has given up");
+  assert.match(text(), /It may still be running; reload the page to follow it again\./);
+});

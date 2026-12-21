@@ -255,25 +255,34 @@ export async function finishBacktest(
       "exit_time", "exit_price", "qty", "pnl", "pnl_pct", "exit_reason",
       "run_up_pct", "drawdown_pct", "cum_profit",
     ] as const;
-    const values: unknown[] = [];
-    const tuples = result.trades.map((t, i) => {
-      const o = i * COLUMNS.length;
-      values.push(
-        id, t.tradeNo, t.direction,
-        new Date(t.entryTime), t.entryPrice,
-        t.exitTime !== null ? new Date(t.exitTime) : null, t.exitPrice,
-        t.qty, t.pnl, t.pnlPct, t.exitReason, t.runUpPct, t.drawdownPct,
-        t.cumProfit
+    // E-01: Postgres caps one statement at 65,535 bind parameters (4,681 trades at 14
+    // columns), so a long or partial-TP run (up to 3 legs per entry) could never be
+    // saved. Chunk the INSERT; every chunk runs on the caller's transaction.
+    for (let start = 0; start < result.trades.length; start += TRADE_INSERT_BATCH) {
+      const chunk = result.trades.slice(start, start + TRADE_INSERT_BATCH);
+      const values: unknown[] = [];
+      const tuples = chunk.map((t, i) => {
+        const o = i * COLUMNS.length;
+        values.push(
+          id, t.tradeNo, t.direction,
+          new Date(t.entryTime), t.entryPrice,
+          t.exitTime !== null ? new Date(t.exitTime) : null, t.exitPrice,
+          t.qty, t.pnl, t.pnlPct, t.exitReason, t.runUpPct, t.drawdownPct,
+          t.cumProfit
+        );
+        return `(${COLUMNS.map((_, c) => `$${o + c + 1}`).join(",")})`;
+      });
+      await runQuery(
+        `INSERT INTO backtest_trades (${COLUMNS.join(", ")})
+         VALUES ${tuples.join(",")}`,
+        values
       );
-      return `(${COLUMNS.map((_, c) => `$${o + c + 1}`).join(",")})`;
-    });
-    await runQuery(
-      `INSERT INTO backtest_trades (${COLUMNS.join(", ")})
-       VALUES ${tuples.join(",")}`,
-      values
-    );
+    }
   }
 }
+
+/** Trades per INSERT: 4,000 × 14 columns = 56,000 bind parameters, under Postgres's 65,535. */
+export const TRADE_INSERT_BATCH = 4_000;
 
 /**
  * Delete one run, unless it is running or belongs to a stress analysis.

@@ -115,6 +115,17 @@ export class Driver {
     return null;
   }
 
+  /**
+   * E-10: breeding history only. A result scored on ANOTHER evaluation window
+   * guides selection (its score is a prior) but is not marked `seen`, so the
+   * search may propose it again and score it on the current window.
+   */
+  warm(g: number[], score: number | null): void {
+    const s = score === null || Number.isNaN(score) ? -Infinity : score;
+    this.scored.push([g, s]);
+    if (this.scored.length > 400) this.scored.splice(0, this.scored.length - 400);
+  }
+
   tell(g: number[], score: number | null): void {
     const s = score === null || Number.isNaN(score) ? -Infinity : score;
     this.seen.add(g.join(","));
@@ -150,7 +161,30 @@ export interface ResumeResult {
   replayed: number;
   /** Seed keys already evaluated, so a seed is not re-run. */
   done: Set<string>;
+  /** E-10: evaluations from another window, used only as breeding priors (`Driver.warm`). */
+  stale: number;
+  /**
+   * E-10: the best-scoring genomes from other windows that have not been scored
+   * on the current one, highest first (at most `rescoreTop`). A caller evaluates
+   * these first, so configs that were strong before are not lost to a new window.
+   */
+  rescore: number[][];
 }
+
+/** E-10: the window a resumed run evaluates (`RunManifest["window"]`). */
+export interface ResumeWindow {
+  window: { start_ms: number; split_ms: number | null; oos_end_ms: number };
+  /** Count an unstamped (pre-E-10) record as the current window: true when the config pins its end. */
+  unstampedIsCurrent: boolean;
+  /** How many other-window genomes to return in `rescore`. Default 200. */
+  rescoreTop?: number;
+}
+
+const sameRunWindow = (a: unknown, b: ResumeWindow["window"]): boolean => {
+  if (!a || typeof a !== "object") return false;
+  const w = a as Partial<ResumeWindow["window"]>;
+  return w.start_ms === b.start_ms && (w.split_ms ?? null) === b.split_ms && w.oos_end_ms === b.oos_end_ms;
+};
 
 const CHUNK = 4 * 1024 * 1024;
 
@@ -161,14 +195,24 @@ const CHUNK = 4 * 1024 * 1024;
  * string and split it, for every coin, concurrently. This reads in 4 MiB chunks
  * and never holds the file in memory.
  */
-export function resumeFromResults(file: string, driver: Driver): ResumeResult {
+export function resumeFromResults(file: string, driver: Driver, current?: ResumeWindow): ResumeResult {
   const done = new Set<string>();
   let replayed = 0;
+  let stale = 0;
+  const staleBest = new Map<string, { genome: number[]; score: number }>();
+  const finish = (): ResumeResult => {
+    const rescore = [...staleBest.entries()]
+      .filter(([key]) => !driver.seen.has(key))
+      .sort((a, b) => b[1].score - a[1].score)
+      .slice(0, current?.rescoreTop ?? 200)
+      .map(([, v]) => v.genome);
+    return { replayed, done, stale, rescore };
+  };
   let fd: number;
   try {
     fd = fs.openSync(file, "r");
   } catch {
-    return { replayed, done };
+    return finish();
   }
   try {
     const buf = Buffer.allocUnsafe(CHUNK);
@@ -176,13 +220,24 @@ export function resumeFromResults(file: string, driver: Driver): ResumeResult {
     let offset = 0;
     const take = (line: string): void => {
       if (!line.trim()) return;
-      let r: { genome?: number[]; score?: number | null; context?: unknown };
+      let r: { genome?: number[]; score?: number | null; context?: unknown; window?: unknown };
       try {
         r = JSON.parse(line);
       } catch {
         return; // skip a bad or partially written line
       }
       if (!r.genome) return;
+      // E-10: only a result scored on the CURRENT window is resumed (seen + done).
+      // Without `current` every record is, exactly as before.
+      if (current && !(r.window === undefined ? current.unstampedIsCurrent : sameRunWindow(r.window, current.window))) {
+        stale += 1;
+        driver.warm(r.genome, r.score ?? null);
+        const key = r.genome.join(",");
+        const score = typeof r.score === "number" && Number.isFinite(r.score) ? r.score : -Infinity;
+        const prior = staleBest.get(key);
+        if (Number.isFinite(score) && (!prior || score > prior.score)) staleBest.set(key, { genome: r.genome, score });
+        return;
+      }
       driver.tell(r.genome, r.score ?? null);
       replayed += 1;
       done.add(r.genome.join(",") + "|" + JSON.stringify(r.context ?? {}));
@@ -200,7 +255,7 @@ export function resumeFromResults(file: string, driver: Driver): ResumeResult {
   } finally {
     fs.closeSync(fd);
   }
-  return { replayed, done };
+  return finish();
 }
 
 /**
@@ -264,6 +319,13 @@ export interface RunManifest {
   coins: string[];
   roundSize: number;
   engine: { node: string; revision: string | null };
+  /**
+   * E-10: the evaluated window, resolved once per run (`range.end: "now"` is a
+   * different window every run). Part of the id, so two runs over identical
+   * inputs but different out-of-sample ends no longer share one. Absent for a
+   * caller that does not pass it, which keeps that caller's ids unchanged.
+   */
+  window?: { start_ms: number; split_ms: number | null; oos_end_ms: number };
 }
 
 function sha256File(file: string): string | null {
@@ -312,6 +374,7 @@ export function buildRunManifest(
     coins: string[];
     roundSize: number;
     startedAt?: string;
+    window?: RunManifest["window"];
   }
 ): RunManifest {
   const inputs: Record<string, string | null> = {};
@@ -328,6 +391,7 @@ export function buildRunManifest(
     coins: info.coins,
     roundSize: info.roundSize,
     engine: { node: process.version, revision: repoRevision(treeDir) },
+    ...(info.window ? { window: info.window } : {}),
   };
   // The id covers everything EXCEPT the timestamp, so two runs over identical
   // inputs share an id and a changed search space produces a different one.

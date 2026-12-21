@@ -300,6 +300,42 @@ test("OPT-07: replay and the seed-key set come from ONE pass over the file", () 
     r.genome.join(",") + "|" + JSON.stringify(r.context ?? {}))).size);
 });
 
+test("E-10: resume skips only genomes scored on the SAME window; other windows are priors and re-scored first", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ga-results-"));
+  const file = path.join(dir, "W.jsonl");
+  const OLD = { start_ms: 1, split_ms: 2, oos_end_ms: 100 };
+  const NOW = { ...OLD, oos_end_ms: 200 };
+  const rows = [
+    { genome: [0, 0, 0, 0], score: 50, window: OLD },   // strong before, not yet re-scored
+    { genome: [1, 1, 1, 1], score: 10, window: OLD },
+    { genome: [1, 1, 1, 1], score: 12, window: NOW },   // already re-scored on this window
+    { genome: [2, 2, 0, 2], score: 30 },                // unstamped
+    { genome: [3, 3, 1, 3], score: 5, window: NOW },
+  ];
+  fs.writeFileSync(file, rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+
+  const d = new Driver(SPACE, CFG, 42);
+  const r = resumeFromResults(file, d, { window: NOW, unstampedIsCurrent: false });
+  assert.equal(r.replayed, 2, "only this window's results are resumed");
+  assert.equal(r.stale, 3);
+  assert.deepEqual([...d.seen].sort(), ["1,1,1,1", "3,3,1,3"]);
+  assert.equal(d.scored.length, 5, "other-window results still guide breeding");
+  assert.deepEqual(r.rescore, [[0, 0, 0, 0], [2, 2, 0, 2]], "best stale genomes first, minus those re-scored already");
+  assert.ok(!r.done.has("0,0,0,0|{}"), "a seed scored on another window runs again");
+
+  // A pinned end: unstamped records are the current window.
+  const p = new Driver(SPACE, CFG, 42);
+  const pinned = resumeFromResults(file, p, { window: NOW, unstampedIsCurrent: true, rescoreTop: 1 });
+  assert.equal(pinned.replayed, 3);
+  assert.deepEqual(pinned.rescore, [[0, 0, 0, 0]]);
+
+  // No window: exactly the old behaviour.
+  const legacy = resumeFromResults(file, new Driver(SPACE, CFG, 42));
+  assert.equal(legacy.replayed, 5);
+  assert.equal(legacy.stale, 0);
+  assert.deepEqual(legacy.rescore, []);
+});
+
 test("a truncated or corrupt trailing line is skipped, not fatal", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ga-results-"));
   const file = path.join(dir, "X.jsonl");
@@ -363,6 +399,21 @@ test("a run manifest hashes every input, so a changed search space changes its i
     buildRunManifest(dir, { ...info, coins: ["ZECUSDT"] }).id, a.id,
     "a changed coin list must change the id"
   );
+});
+
+test("E-10: two runs with different out-of-sample ends get different run ids; no window keeps the old id", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ga-tree-"));
+  fs.writeFileSync(path.join(dir, "params.json"), JSON.stringify({ parameters: SPACE }));
+  const info = { objective: { min_trades: 50 }, search: CFG, coins: ["DEXEUSDT"], roundSize: 50 };
+  const plain = buildRunManifest(dir, info);
+  assert.equal(plain.window, undefined);
+  const w1 = { start_ms: 1, split_ms: 2, oos_end_ms: 3 };
+  const a = buildRunManifest(dir, { ...info, window: w1 });
+  const b = buildRunManifest(dir, { ...info, window: { ...w1, oos_end_ms: 4 } });
+  assert.deepEqual(a.window, w1);
+  assert.notEqual(a.id, b.id, "a run scored to a later 'now' is a different run");
+  assert.equal(buildRunManifest(dir, { ...info, window: { ...w1 } }).id, a.id, "the same window resumes the same run id");
+  assert.notEqual(a.id, plain.id);
 });
 
 test("the manifest is appended, so a tree's run history accumulates", () => {

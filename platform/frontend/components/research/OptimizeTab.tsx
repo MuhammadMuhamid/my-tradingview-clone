@@ -51,6 +51,8 @@ const DEFAULT_BUDGET = 50;
 const DEFAULT_MIN_TRADES = 10;
 const HOLDOUT_FRACTION = 0.2;
 const POLL_MS = 2500;
+/** Consecutive failed reads before a follower stops (the batch loop uses the same count). */
+const FOLLOW_MISSES = 5;
 
 /** OWNER17:CMP-04: this account's limits, as the server enforces them, in one sentence. */
 export function searchLimitsSentence(l: SearchLimits): string {
@@ -410,15 +412,27 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
     if (!runId) return;
     let live = true;
     let timer: number | undefined;
+    // E-16: one 502 or timeout (a backend restart) used to stop following for good.
+    // Retry with a bounded backoff; give up after FOLLOW_MISSES in a row, as the batch loop does.
+    let misses = 0;
     const load = async () => {
       try {
         const d = await researchApi.getOptimization(runId);
         if (!live) return;
+        misses = 0;
         setDetail(d); setErr(null);
         if (d.run.status === "running" || d.progress.running + d.progress.waiting > 0) {
           timer = window.setTimeout(() => void load(), POLL_MS);
         }
-      } catch (e) { if (live) setErr(describeAction(e, "read the search").headline); }
+      } catch (e) {
+        if (!live) return;
+        misses += 1;
+        if (misses >= FOLLOW_MISSES) {
+          setErr(`${describeAction(e, "read the search").headline} It may still be running; reload the page to follow it again.`);
+          return;
+        }
+        timer = window.setTimeout(() => void load(), POLL_MS * Math.min(2 ** (misses - 1), 4));
+      }
     };
     void load();
     return () => { live = false; if (timer !== undefined) window.clearTimeout(timer); };
@@ -558,7 +572,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
             if (ended) break;
           } catch (e) {
             misses += 1;
-            if (misses >= 5) {
+            if (misses >= FOLLOW_MISSES) {
               put(i, { state: "unread", note: `${describeAction(e, "read the search").headline} It may still be running; open it under Searches.` });
               leaveRest(i + 1, "Not started: this page lost track of the search before it.");
               return;
