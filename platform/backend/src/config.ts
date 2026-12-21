@@ -25,10 +25,12 @@ export interface AppConfig {
   /** Trust `X-Forwarded-For` when a reverse proxy terminates TLS. */
   trustProxy: boolean;
   /**
-   * X-06(a): still accept the pre-accounts admin cookie (`<name>.<expiry>.<hmac>`),
-   * which no "sign out everywhere" can revoke. Default true (unchanged).
-   * Setting LEGACY_ADMIN_SESSION=reject signs out every browser still holding
-   * one — an owner/operator rollout decision, see docs/SECURITY-POSTURE.md.
+   * X-06(a) / R26 F-PLAT-3: accept the pre-accounts admin cookie
+   * (`<name>.<expiry>.<hmac>`) during a migration. Default FALSE (refused); only an
+   * explicit LEGACY_ADMIN_SESSION=accept turns it on, and even then the gate honours
+   * one only while the administrator's session version is still the initial 1 (no
+   * sign-out everywhere, password, 2FA or role change since accounts), see
+   * `api/routes/auth.ts` `authenticate` and docs/SECURITY-POSTURE.md item 5.
    */
   acceptLegacyAdminSession: boolean;
   /**
@@ -218,14 +220,15 @@ export function parseBotPublicOrigin(raw: string | null | undefined): string {
 }
 
 /**
- * LEGACY_ADMIN_SESSION: unset or "accept" → accepted (the default), "reject" →
- * refused. Anything else stops the process (REVIEW-AUTHX-01 L2): a mistyped
- * "REJECT" or "false" must not silently keep accepting.
+ * LEGACY_ADMIN_SESSION: unset or "reject" → refused (the default since R26
+ * F-PLAT-3), "accept" → accepted as an explicit migration setting. Anything else
+ * stops the process (REVIEW-AUTHX-01 L2): a mistyped value must never silently
+ * pick either behaviour.
  */
 export function parseLegacyAdminSession(raw: string | undefined): boolean {
   const v = (raw ?? "").trim();
-  if (v === "" || v === "accept") return true;
-  if (v === "reject") return false;
+  if (v === "accept") return true;
+  if (v === "" || v === "reject") return false;
   throw new Error(`LEGACY_ADMIN_SESSION must be "accept" or "reject" (got "${v.slice(0, 32)}")`);
 }
 
@@ -319,6 +322,16 @@ if (config.authEnabled && !config.adminPasswordHash) {
     "ADMIN_PASSWORD_HASH is required when auth is enabled. " +
     "Generate one with `npm run hash-password -- '<password>'`, or set " +
     "AUTH_ENABLED=false to run this instance deliberately unauthenticated."
+  );
+}
+
+// R26 F-PLAT-3: a production instance with sign-in on must mark its session,
+// step-up and sign-in cookies Secure (TLS terminates in front of it). Without it
+// the session cookie is sent over any plain-HTTP request to the same host.
+if (config.isProduction && config.authEnabled && !config.cookieSecure) {
+  throw new Error(
+    "COOKIE_SECURE=false is refused with NODE_ENV=production and auth enabled: session cookies must be "
+    + "Secure behind TLS. Unset COOKIE_SECURE (or set it to true); use NODE_ENV=development for plain-HTTP local runs."
   );
 }
 

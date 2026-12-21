@@ -7,7 +7,7 @@ import {
   scannerRoutes, scannerConfigPatch, patternAnalysisRequest,
 } from "../src/api/routes/scanner";
 import { scannerRequest, ScannerServiceError } from "../src/scanner/client";
-import { SESSION_COOKIE, signSession } from "../src/security/session";
+import { SESSION_COOKIE, signUserSession } from "../src/security/session";
 import type { LiveRunner } from "../src/engine/liveRunner";
 import { useUserLoaderForTests } from "../src/security/requestUser";
 import { ADMIN_USER_ID } from "../src/repositories/users";
@@ -171,7 +171,7 @@ test("Platform session gate protects Scanner reads and permits a signed owner se
   config.adminUsername = "owner";
   config.sessionSecret = "scanner-route-test-session-secret-000000000000";
   t.after(() => Object.assign(config, previous));
-  // The legacy owner cookie is the admin account; no database in this test.
+  // The admin account's session; no database in this test.
   useUserLoaderForTests(async (id) => (id === ADMIN_USER_ID
     ? { id, role: "admin", sessionVersion: 1 } : null));
   t.after(() => useUserLoaderForTests(null));
@@ -190,7 +190,7 @@ test("Platform session gate protects Scanner reads and permits a signed owner se
   assert.equal(denied.statusCode, 401);
   assert.equal(fetches, 0);
 
-  const token = signSession("owner", config.sessionSecret);
+  const token = signUserSession(ADMIN_USER_ID, 1, config.sessionSecret);
   const allowed = await app.inject({ method: "GET", url: "/api/scanner",
     headers: { cookie: `${SESSION_COOKIE}=${token}` } });
   assert.equal(allowed.statusCode, 200);

@@ -298,6 +298,8 @@ test("an ordinary account's own publication is attributed to it; no session is r
 
 test("a pre-accounts admin cookie is resolved by the gate to the admin and publishes as the admin", async (t) => {
   withAuthOn(t);
+  // R26 F-PLAT-3: legacy cookies are refused unless the explicit migration setting is on.
+  config.acceptLegacyAdminSession = true;
   const client = new AuditClient();
   const app = await signedInApp(client);
   t.after(() => app.close());
