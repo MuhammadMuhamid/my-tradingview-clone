@@ -147,6 +147,7 @@ rather than carry a second fixed palette:
 |---|---|
 | grid / crosshair / axis label / muted | `--ts-chart-*`, read per call |
 | candle up / down | the user's `upColor` / `downColor` chart setting |
+| every other series type (hollow, baseline, area fill, P&F, line markers) | the same pair / series colour, through `baselineColors` / `areaFill` / `withAlpha` |
 | volume bar | that same setting, **mixed toward `--ts-surface`** by `--ts-chart-volume-alpha` |
 
 The volume weight is `0.28` dark and `0.5` light. It is a token per theme
@@ -171,6 +172,22 @@ off `document.documentElement` and the pixels out of `getImageData`. The
 authored stylesheet is not what runs: `--ts-surface` is written `#ffffff` and
 arrives as `#fff`, and the first version of this mix silently no-opped on it
 while its unit test passed.
+
+**R25 (3A) — one theme, two adapters.** `app/globals.css` is the only source
+of colour; DOM reaches it through Tailwind tokens, every lightweight-charts
+canvas through `lib/chartTheme.ts`. ONE grid: `--ts-chart-grid` (dark
+`#363636`, light `#cfcfcc`) drawn as a SPARSE dot (`chartGridLineStyle`:
+`dotted` → 1 on / 4 off) on the main chart, indicator panes, the split chart
+and the equity curve; `--ts-chart-black-grid` is only an alias of it. The
+`Graphite` tone is its own pair (`--ts-chart-graphite-ground` / `-grid`, dark
+only). Icon roles: rest `--ts-icon` #b8b8b8, hover/focus `--ts-icon-hover` and
+pressed/selected `--ts-icon-active` (both = ink #dbdbdb). Text roles: primary
+`--ts-ink` 219, secondary/axis `--ts-ink-muted` 184, muted `--ts-ink-faint`
+140. Precedence is unchanged: tokens → a colour the user set → transient
+state. Saved charts are migrated by `migrateLegacyAppearance` (exact old
+defaults only, backed up); `resetAppearance` (Chart settings → Template →
+`Reset chart appearance`, and the command search) returns exactly
+`APPEARANCE_RESET_KEYS` to the defaults and keeps everything else.
 
 **R23 S1:** the canvas's plot is `--ts-plot` (read directly by
 `nearBlackCanvas()`), its grid `--ts-chart-black-grid`, scale text

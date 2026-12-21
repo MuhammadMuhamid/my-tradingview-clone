@@ -14,7 +14,7 @@ import { chooseInDropdown } from "./harness/chart";
 import { CandleChart } from "@/components/CandleChart";
 import { ChartSettingsModal } from "@/components/tv/ChartSettingsModal";
 import { CANDLE_DOWN, CANDLE_UP, DEFAULT_CHART_SETTINGS, isDefaultChartSettings, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
-import { CHART_BLACK_GRID, CHART_BLACK_GROUND, CHART_GRID } from "@/lib/chartTheme";
+import { CHART_BLACK_GRID, CHART_BLACK_GROUND, CHART_GRAPHITE_GRID, CHART_GRAPHITE_GROUND, CHART_GRID } from "@/lib/chartTheme";
 import { DEFAULT_PRICE_SCALE } from "@/lib/priceScale";
 
 beforeEach(() => { resetBrowser(); server.setDefaultCandles(compactSeries(60)); });
@@ -67,8 +67,10 @@ test("a new or default-following chart draws the near-black canvas with a fine d
   const options = chartOptions(view.container);
   assert.equal(options.layout.background.color, CHART_BLACK_GROUND);
   assert.equal(options.grid.vertLines.color, CHART_BLACK_GRID);
-  assert.equal(options.grid.vertLines.style, 1, "LineStyle.Dotted");
-  assert.equal(options.grid.horzLines.style, 1, "LineStyle.Dotted");
+  // R25: a `dotted` GRID is the sparse dot, 1 on / 4 off.
+  assert.equal(options.grid.vertLines.style, 4, "LineStyle.SparseDotted");
+  assert.equal(options.grid.horzLines.style, 4, "LineStyle.SparseDotted");
+  assert.equal(CHART_BLACK_GRID, CHART_GRID, "R25: one grid, not a near-black second one");
 
   // A stored `theme` (what every saved chart carried) follows the default too.
   view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
@@ -93,13 +95,14 @@ test("stored appearance: exact OLD DEFAULT colours migrate (R24 owner decision, 
   assert.equal(normalizeChartSettings({ canvasTone: "graphite" }).canvasTone, "graphite");
 });
 
-test("graphite keeps the previous theme canvas; a pinned colour wins; light is untouched", async () => {
+test("graphite is its own charcoal canvas; a pinned colour wins; light is untouched", async () => {
   const graphite: ChartSettings = { ...DEFAULT_CHART_SETTINGS, canvasTone: "graphite" };
   const view = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={graphite} />);
   await settle(3);
   let options = chartOptions(view.container);
-  assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
-  assert.equal(options.grid.vertLines.color, CHART_GRID);
+  // R25: since R24 made the surface black, "graphite" drew the same black as near-black; it is now its own pair.
+  assert.equal(options.layout.background.color, CHART_GRAPHITE_GROUND);
+  assert.equal(options.grid.vertLines.color, CHART_GRAPHITE_GRID);
 
   const black: ChartSettings = { ...DEFAULT_CHART_SETTINGS, canvasTone: "black" };
   view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false}
@@ -110,7 +113,7 @@ test("graphite keeps the previous theme canvas; a pinned colour wins; light is u
   assert.equal(options.grid.horzLines.color, "#445566", "a pinned grid colour wins");
   assert.equal(options.grid.vertLines.color, CHART_BLACK_GRID);
 
-  // Light theme: the near-black canvas does not apply.
+  // Light theme: the near-black canvas does not apply (the light sheet is the plot).
   view.rerender(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars} live={false} chartSettings={black} />);
   await act(async () => {
     document.documentElement.dataset.theme = "light";
@@ -119,7 +122,7 @@ test("graphite keeps the previous theme canvas; a pinned colour wins; light is u
   await settle(3);
   options = chartOptions(view.container);
   assert.equal(options.layout.background.color, "rgba(0,0,0,0)");
-  assert.notEqual(options.grid.vertLines.color, CHART_BLACK_GRID);
+  // The light grid value itself is proven against injected tokens in tests/dom/designTokens.test.tsx.
 });
 
 test("the Canvas row chooses Graphite or Near-black and turns the grid's style with it", async () => {
@@ -132,7 +135,7 @@ test("the Canvas row chooses Graphite or Near-black and turns the grid's style w
   );
   const view = render(dialog());
   await settle();
-  assert.ok(screen.getByText(/Applies in the dark theme/));
+  assert.ok(screen.getByText(/Graphite is a charcoal canvas in dark/));
   await chooseInDropdown("Canvas", "Graphite");
   assert.deepEqual([changes.at(-1)?.canvasTone, changes.at(-1)?.gridVertStyle, changes.at(-1)?.gridHorzStyle],
     ["graphite", "solid", "solid"]);

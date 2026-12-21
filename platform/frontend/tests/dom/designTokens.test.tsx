@@ -79,7 +79,9 @@ test("a default chart paints the plot, grid, scales and crosshair from the resol
   await settle(3);
   let o = chartOptions(view.container);
   assert.equal(o.layout.background.color, "#010203", "the plot role, read off the document");
-  assert.equal(o.grid.vertLines.color, "#040506");
+  // R25: ONE grid token (`--ts-chart-grid`); the old near-black grid token is no longer read.
+  assert.equal(o.grid.vertLines.color, "#0d0e0f");
+  assert.equal(o.grid.vertLines.style, 4, "R25: the grid is the sparse dot (LineStyle.SparseDotted)");
   assert.equal(o.layout.textColor, "#a1a2a3", "scale labels are the secondary-text role");
   assert.equal(o.rightPriceScale.borderColor, "#0a0b0c", "the scale border is the border role");
   assert.equal(o.crosshair.vertLine.color, "#707172");
@@ -89,6 +91,8 @@ test("a default chart paints the plot, grid, scales and crosshair from the resol
   o = chartOptions(view.container);
   assert.equal(o.layout.textColor, "#414243", "a theme change re-reads the tokens");
   assert.equal(o.rightPriceScale.borderColor, "#d1d2d3");
+  assert.equal(o.grid.vertLines.color, "#e4e5e6", "the light grid token, after the flip");
+  assert.equal(o.grid.vertLines.style, 4, "a theme change keeps the grid's style");
   assert.notEqual(o.layout.background.color, "#010203", "the dark plot does not follow into light");
 });
 
@@ -102,7 +106,7 @@ test("a colour the user chose wins over the token default, before and after a th
   let o = chartOptions(view.container);
   assert.equal(o.layout.background.color, "#123456");
   assert.equal(o.grid.vertLines.color, "#654321");
-  assert.equal(o.grid.horzLines.color, "#040506", "an unpinned direction still follows the token");
+  assert.equal(o.grid.horzLines.color, "#0d0e0f", "an unpinned direction still follows the token");
 
   await flipTo("light");
   o = chartOptions(view.container);
