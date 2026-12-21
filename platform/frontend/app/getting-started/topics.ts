@@ -48,15 +48,15 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "The Chart shows a market's price history and live price, and is where most of Trading Scene starts.",
     steps: [
       "Open Chart from the menu.",
-      "To change market, press / (or click the symbol name) and type a name such as BTC, then pick it from the list.",
+      "To change market, just start typing a name such as BTC anywhere on the chart (or click the symbol name), then pick it from the list.",
       "Pick a timeframe from the buttons at the top — for example 30m for one bar every 30 minutes. The timeframe picker beside them has the rest; star one to keep it on the toolbar.",
       "Scroll on the chart to zoom in or out, and drag it sideways to look further back.",
       "Use the chart-type menu to switch between Candles, Bars, Line, Area and the other styles.",
     ],
-    example: "To look at Bitcoin over the last few days: press /, type BTC, choose BTCUSDT, then pick 30m.",
+    example: "To look at Bitcoin over the last few days: type BTC, choose BTCUSDT, then pick 30m.",
     more: [
       "The small feed badge on each chart says whether prices are live. If it is not live, the last price may be old.",
-      "Layouts let you show one to sixteen charts at once. The Sync menu can keep their symbol, timeframe or crosshair together.",
+      "Layouts let you show one to sixteen charts at once. The Sync menu can keep their symbol, timeframe or crosshair together (only the crosshair is synced by default).",
       "The watchlist on the right keeps the markets you follow. Selecting one shows its details panel.",
       "Quick search (⌘K on a Mac, Ctrl+K elsewhere) finds any chart tool or function by name. The ? button opens Help, with Keyboard shortcuts and this Manual.",
     ],
@@ -165,7 +165,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "start",
     what: "Indicators draw extra lines or panels on the chart, such as moving averages or RSI, calculated from the prices.",
     steps: [
-      "On the Chart, click Indicators in the top toolbar.",
+      "On the Chart, click Indicators in the top toolbar (or press /).",
       "Type the indicator's name to search, then click it to add it to the chart.",
       "Its name appears at the top-left of the chart (or of its own panel underneath). Use the buttons beside the name to hide it or remove it.",
     ],

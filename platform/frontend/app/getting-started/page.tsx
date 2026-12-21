@@ -98,7 +98,7 @@ const SECTIONS: readonly SectionSpec[] = [
  * should be able to run the product from these six lines alone.
  */
 const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string }> = [
-  { step: "Find a market", where: "Chart — press / for symbol search, or add it to the watchlist", href: "/chart" },
+  { step: "Find a market", where: "Chart — start typing a ticker for symbol search, or add it to the watchlist", href: "/chart" },
   { step: "Inspect it", where: "Chart — timeframe strip, Indicators, drawings; the feed badge says whether prices are live", href: "/chart" },
   { step: "Arm an alert", where: "Chart → Create alert (the bell), or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
   { step: "Paper first", where: "Trading → Automations → New automation → Paper. Simulated fills, no orders", href: "/trading" },
@@ -472,13 +472,13 @@ export default function GettingStarted() {
               rows={[
                 ["Layouts", <>The <C>Chart layout</C> control offers 27 arrangements from <C>Single</C> up to <C>Grid 4 &times; 4</C>, including asymmetric shapes such as <C>One left, three right</C>. Sixteen panes is the ceiling.</>],
                 ["Maximize", <>Each pane can fill the workspace on its own. The other panes keep their state and return unchanged.</>],
-                ["Synchronization", <>The <C>Sync</C> menu has five independent switches: <C>Symbol</C>, <C>Interval</C>, <C>Crosshair</C>, <C>Time</C> and <C>Date range</C>. <C>Symbol</C> and <C>Crosshair</C> are on by default — the useful combination for reading several timeframes of one instrument at the same instant. With one pane there is nothing to synchronise and the menu is unavailable.</>],
-                ["Symbols", <>Per pane. Press <C>/</C> anywhere on the chart to open symbol search, or use the symbol button in the toolbar. Whether a change reaches the other panes is the <C>Symbol</C> sync switch&rsquo;s business.</>],
-                ["Timeframes", <>Eleven: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d. A few favourites sit on the toolbar as buttons; the timeframe picker beside them lists the rest by unit, takes a custom entry, and a star keeps one on the toolbar. A derived resolution says what it is made of, for example <C>3 × 15m</C>.</>],
+                ["Synchronization", <>The <C>Sync</C> menu has five independent switches: <C>Symbol</C>, <C>Interval</C>, <C>Crosshair</C>, <C>Time</C> and <C>Date range</C>. Only <C>Crosshair</C> is on by default; turn <C>Symbol</C> on as well to read several timeframes of one instrument at the same instant. With one pane there is nothing to synchronise and the menu is unavailable.</>],
+                ["Symbols", <>Per pane. Start typing a ticker anywhere on the chart to open symbol search, or use the symbol button in the toolbar. (<C>/</C> opens <C>Indicators</C>.) Whether a change reaches the other panes is the <C>Symbol</C> sync switch&rsquo;s business.</>],
+                ["Timeframes", <>Seconds, minutes, hours, days, weeks and months, from 1s to 12M, plus custom entries. A few favourites sit on the toolbar as buttons; the timeframe picker beside them lists the rest by unit, takes a custom entry, and a star keeps one on the toolbar. A derived resolution says what it is made of, for example <C>3 × 15m</C>.</>],
                 ["Indicators", <><C>Indicators</C> browses the library and applies a study to the focused chart. Studies are per pane, and an oscillator gets its own sub-pane beneath the price.</>],
-                ["Drawings", <>25 tools — trend lines, rays, horizontals, channels, pitchfork, Fibonacci retracement and extension, shapes, brush, text and callouts, and the measuring tools. Drawings are stored <strong className="text-ink">per symbol</strong>, so every pane showing that instrument shows the same drawings.</>],
-                ["Ranges", <>Shortcuts <C>1D</C>, <C>5D</C>, <C>1M</C>, <C>3M</C>, <C>6M</C>, <C>YTD</C>, <C>1Y</C> and <C>All</C> set the visible span. <C>Price history</C>, opened from the last row of <C>More controls</C>, decides how many bars are loaded at all: <C>2K</C>, <C>10K</C>, <C>50K</C> or <C>All</C>.</>],
-                ["Price scale", <>Linear or logarithmic, auto-scale on or off, and a reset. Dragging the scale by hand turns auto-scale off, which is what stops the chart snapping back under you.</>],
+                ["Drawings", <>Over 80 tools — trend lines, rays, horizontals, channels, pitchfork, Fibonacci retracement and extension, shapes, brush, text and callouts, and the measuring tools. Drawings are stored <strong className="text-ink">per symbol</strong>, so every pane showing that instrument shows the same drawings.</>],
+                ["Ranges", <>Shortcuts <C>1D</C>, <C>5D</C>, <C>1M</C>, <C>3M</C>, <C>6M</C>, <C>YTD</C>, <C>1Y</C>, <C>5Y</C> and <C>All</C> set the visible span. <C>Price history</C>, opened from the last row of <C>More controls</C>, decides how many bars are loaded at all: <C>2K</C>, <C>10K</C>, <C>50K</C> or <C>All</C>.</>],
+                ["Price scale", <>Regular, logarithmic, percentage or indexed to 100, optionally inverted; auto-scale on or off, and a reset. Dragging the scale by hand turns auto-scale off, which is what stops the chart snapping back under you.</>],
                 ["Saved layouts", <>The whole workspace — panes, symbols, timeframes, chart types — saves as a named layout, with <C>Save layout</C> or <C>⌘S</C> / <C>Ctrl+S</C>. Autosave keeps a named layout current, and a failed save is reported rather than swallowed.</>],
                 ["Feed badge", <>Each pane states its own live connection and, when it is not live, why. <C>connecting…</C>, then <C>connected — waiting for data</C> until the first update arrives — only then <C>live</C>, and that word is hidden because it is the normal state. Otherwise <C>not live</C> (replay), <C>reconnecting…</C>, <C>stream refused — trying another host…</C>, <C>Not available from this location</C>, or <C>feed stalled — price is not current</C>. Hover the badge for the full sentence, including which host answered what.</>],
               ]}
@@ -488,8 +488,7 @@ export default function GettingStarted() {
               <p>
                 <C>Replay</C> moves the chart back to a chosen moment and walks forward
                 through the history already loaded. Pick a date and time, then step with
-                Previous and Next — one real bar each — or play at <C>1x</C>,{" "}
-                <C>2x</C> or <C>5x</C> until the end of the captured history.
+                Previous and Next — one real bar each — or play at 1x, 2x, 5x or 10x until the end of the captured history.
               </p>
               <p>
                 Everything on screen is bounded to the replay bar&rsquo;s close: candles,
@@ -520,8 +519,8 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["Presentations", <><C>Candles</C>, <C>Bars</C>, <C>Line</C> and <C>Area</C> draw the exchange&rsquo;s own candles. Nothing is recomputed, and no price appears that did not trade.</>],
-                ["Transforms", <><C>Heikin Ashi</C> and <C>Renko</C> (its menu entry reads <C>Bricks of one ATR(14) — display only, no time axis</C>) derive their own bars. The prices they draw never traded. That is the point of them, and it is why each says display only on its menu entry and the chart shows an amber chip the whole time one is drawing.</>],
+                ["Presentations", <><C>Candles</C>, <C>Bars</C>, <C>Line</C>, <C>Area</C> and their variants draw the exchange&rsquo;s own candles. Nothing is recomputed, and no price appears that did not trade. <C>Range</C> and <C>Volume footprint</C> are the exception on that shelf: they rebuild bars from the trade tape.</>],
+                ["Transforms", <><C>Heikin Ashi</C>, <C>Renko</C> (its menu entry reads <C>Bricks of one ATR(14) — display only, no time axis</C>), Line Break, Kagi and Point &amp; Figure derive their own bars. The prices they draw never traded. That is the point of them, and it is why the chart shows an amber chip the whole time one is drawing.</>],
               ]}
             />
             <Callout tone="critical" title="A transformed chart is a lens, not a price">
@@ -552,8 +551,8 @@ export default function GettingStarted() {
                 own time, so it keeps all of them.
               </p>
               <p>
-                Brick size is fixed at ATR(14) in V1 and is not adjustable. Line Break,
-                Kagi and Point &amp; Figure use their fixed, disclosed V1 policies. Range
+                Brick size defaults to ATR(14). The ATR length, the Line Break count, the
+                Kagi reversal and the Point &amp; Figure box and reversal are set in Chart settings. Range
                 and Volume Footprint use the ordered public execution tape when it is
                 available, and disclose an unavailable feed rather than fabricating bars.
               </p>
@@ -570,9 +569,10 @@ export default function GettingStarted() {
               screen every fifteen seconds while the tab is visible.
             </p>
             <p>
-              The symbol list, the checklist timeframes and the presets are shared by
-              the whole installation: its operator changes them, and every other account
-              sees them as <C>Shared list · view only</C>. Filters and <C>More columns</C> change only
+              The starter list, the checklist timeframes and the presets are shared by
+              the whole installation and set by its operator; other accounts see them as{" "}
+              <C>Shared list · view only</C>. You can instead screen one of your own watchlists,
+              which is re-scored about every two minutes while the page is open. Filters and <C>More columns</C> change only
               your own view. When the exchange cannot be read from where the service
               runs, the page says so once above the table and the rows read{" "}
               <C>not scored yet</C>; the Chart does not depend on the Screener.
@@ -583,7 +583,7 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["Columns", <>Grouped and collapsible: <C>Symbol</C>, <C>Strategy</C>, <C>EMA</C>, <C>RSI</C>, <C>MACD</C>, <C>VFI</C>, <C>ADX</C>, <C>VWAP</C>, <C>Candles</C>, <C>Supertrend</C>, <C>S&amp;R</C> and <C>Pivots</C>. <C>More columns</C> reveals the rest.</>],
+                ["Views and columns", <>Four views: <C>Overview</C> (the default), <C>Performance</C>, <C>Technicals</C> and <C>Strategy checklist</C>. The checklist view groups its columns, collapsibly: <C>Symbol</C>, <C>Strategy</C>, <C>EMA</C>, <C>RSI</C>, <C>MACD</C>, <C>VFI</C>, <C>ADX</C>, <C>VWAP</C>, <C>Candles</C>, <C>Supertrend</C>, <C>S&amp;R</C> and <C>Pivots</C>. <C>More columns</C> reveals the rest.</>],
                 ["What the percentages are", <>The page states it in its own footer: checklist percentages are the share of conditions currently passing, <strong className="text-ink">not probabilities</strong>, and the Confluence Score is not a probability either.</>],
                 ["Shariah column", <><C>ELIGIBLE</C>, <C>REVIEW</C>, <C>EXCLUDED</C>, or <C>UNKNOWN</C> for an asset that is not in the screened registry. <C>Shariah-eligible only</C> filters to what Shariah Mode would let you buy; with Shariah Mode on the Screener opens that way, and <C>Show all statuses</C> is the research view.</>],
                 ["Unresolved rows", <>A symbol that does not resolve to an exact active Spot market on that exchange stays <C>unresolved</C> rather than being substituted with something similar, and its Spot actions are unavailable.</>],
@@ -632,7 +632,7 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["What can be watched", <>Seven families: <C>Price</C>, <C>Moving average</C>, <C>MA cross</C>, <C>Support / resistance</C>, <C>Pivot level</C>, <C>RSI</C> and <C>MACD</C>. Support/resistance and pivot alerts are armed from the Alerts page, with <C>Level alert</C> (and plain price alerts with <C>Price alert</C>).</>],
+                ["What can be watched", <>Price, moving average and MA cross; level families (support / resistance, pivots, auto-Fibonacci, market-structure break, order block, liquidity swing); and RSI, MACD, Supertrend, Bollinger, Stochastic and ADX. Level alerts are armed from the level rows in the chart&rsquo;s moving-average panel or with <C>Level alert</C> on the Alerts page; plain price alerts with <C>Price alert</C> there.</>],
                 ["Filters", <>A level alert can additionally require an RSI or moving-average condition on its own timeframe. While a filter is not met the alert stays silent; it does not queue up and fire later.</>],
                 ["How often it may fire", <>Four modes: <C>Once per bar close</C> (the default, and the only one that reads completed candles only), <C>Once per bar</C>, <C>Once per minute</C>, and <C>Once only</C> — which turns the alert off permanently after it fires.</>],
                 ["Intrabar modes", <>The form states it verbatim before you choose one: <C>May trigger before the candle closes. The condition can become false again before bar close.</C></>],
@@ -764,7 +764,7 @@ export default function GettingStarted() {
               rows={[
                 ["Delivery modes", <><C>Live — custom bot webhook (real orders)</C> and <C>Live — 3Commas signal bot (real orders)</C> send real orders. <C>Paper (simulate fills — no orders)</C> simulates. <C>Off (log only — no orders, no simulation)</C> records the signal and does neither.</>],
                 ["Creating one", <>A new automation is <C>Created paused. Activate it to start acting on each closed bar</C>. Nothing begins as a side effect of creating it.</>],
-                ["Activating one", <>Always a deliberate second step, behind an <C>Activate deployment</C> dialog with a checkbox that is never remembered. The wording names the mode and the exact size — for a live deployment, that activating it starts trading immediately and sends real orders of that size to your bot.</>],
+                ["Activating one", <>From Trading → Automations, a deliberate second step behind an <C>Activate deployment</C> dialog with a checkbox that is never remembered; from the chart, <C>Start trading</C> in <C>Automate trading on …</C> saves and starts it in one acknowledged action. Either way a real-order automation also asks for your authenticator code. The wording names the mode and the exact size — for a live deployment, that activating it starts trading immediately and sends real orders of that size to your bot.</>],
                 ["States", <><C>active</C>, <C>paused</C>, <C>stopped</C>. A row shows its buy size, whether it is in a position or flat, and how long ago its last bar was. The list refreshes every five seconds.</>],
                 ["Evidence", <>Each row opens a <C>Timeline</C> of recent intents and outcomes for that deployment, and a paper deployment additionally offers <C>Paper results</C>.</>],
                 ["Position state", <>The platform asks the Bot which symbols it currently holds rather than assuming its own record is the truth.</>],
@@ -902,7 +902,7 @@ export default function GettingStarted() {
             <p>
               For most accounts, <A href="/operations">Operations</A> shows the <C>Your trading</C> card — your own
               halt, pause and risk limits — and <C>What works for which market</C>. The installation&rsquo;s
-              operator also sees the full console described below.
+              operator sees the full console described below in place of that card.
             </p>
             <p>
               The full console is for whoever is holding
@@ -913,10 +913,10 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["Health rows", <>Seven, each with its own evidence disclosure: <C>Market data</C>, <C>Live runner</C>, <C>Alerts</C>, <C>Screener</C>, <C>Database</C>, <C>Webhook delivery</C> and <C>Trading Mode</C>.</>],
+                ["Health rows", <>Seven or eight, each with its own evidence disclosure: <C>Market data</C>, <C>Live runner</C>, <C>Alerts</C>, <C>Screener</C>, Research (where research runs here), <C>Database</C>, <C>Webhook delivery</C> and <C>Trading Mode</C>.</>],
                 ["Trading mode", <><C>LIVE</C> — this process holds the emitter lease and will send real buy and sell signals. <C>STANDBY</C> — enabled, but another process holds the lease, so this one will not emit. <C>HALTED</C> — every emission is refused until it is resumed. <C>DISABLED</C> — the live runner is switched off in this environment, which is the default.</>],
                 ["Halting", <><C>Halt all trading</C> requires a written reason, because whoever finds the system halted needs to know why. Resuming is deliberately harder: <C>Resume trading…</C> asks whether the reason is gone, and only then offers <C>Yes, resume trading</C>.</>],
-                ["Risk limits", <>Configured exposure and concurrent positions, each off until a number is set. Note that this platform has no daily-loss limit of its own and says so — only the execution Bot&rsquo;s own daily-loss protection can cap losses. Exposure here is what the deployments are configured to spend, not a balance read from the exchange.</>],
+                ["Risk limits", <>Configured exposure and concurrent positions, each off until a number is set. The console has no Platform-side daily-loss limit; daily loss is capped at the execution Bot — each account sets its own in <C>Your trading</C>, and the operator sets the installation-wide one. Exposure here is what the deployments are configured to spend, not a balance read from the exchange.</>],
                 ["Honest unknowns", <><C>Healthy</C> appears only on positive evidence. <C>Unknown</C>, <C>No recent evidence</C>, <C>Not configured</C>, <C>Disabled</C> and <C>Not applicable</C> are real answers — an empty log is not proof that anything is working, and an unassessed feed is never reported as live.</>],
                 ["Signal delivery", <>Whether the decisions this system produced are reaching the Bot: <C>healthy</C>, <C>idle</C>, <C>degraded</C>, <C>failing</C>, or <C>stalled</C>. Refusals by the Bot are counted separately from deliveries and are never folded into them.</>],
                 ["Unresolved order intents", <>Orders whose outcome is unknown because the process died between sending and recording. The page says plainly that the order may or may not have been placed, and that each one should be reconciled against the Bot before resuming.</>],
@@ -998,8 +998,8 @@ export default function GettingStarted() {
             <div className="space-y-3">
               <Panel title="Inspect a coin">
                 <Ol>
-                  <li>Open <A href="/chart">Chart</A> and press <C>/</C>, or open <A href="/screener">Screener</A>, expand a row and choose <C>Open Chart</C>.</li>
-                  <li>Pick a timeframe, and a layout if you want several timeframes side by side. Leave <C>Symbol</C> sync on so the panes follow one instrument.</li>
+                  <li>Open <A href="/chart">Chart</A> and start typing a ticker, or open <A href="/screener">Screener</A>, expand a row and choose <C>Open Chart</C>.</li>
+                  <li>Pick a timeframe, and a layout if you want several timeframes side by side. Turn <C>Symbol</C> sync on so the panes follow one instrument.</li>
                   <li>Add studies from <C>Indicators</C>, and drawings from the tool rail. Drawings are per symbol, so every pane on that coin shows them.</li>
                   <li>Frame the span with the range shortcuts, and raise <C>Price history</C> if you need more bars than are loaded.</li>
                 </Ol>
@@ -1028,7 +1028,7 @@ export default function GettingStarted() {
 
               <Panel title="Create an alert">
                 <Ol>
-                  <li>For a price: the bell in the chart toolbar, a click on the price scale, or <C>+ Price</C> in the moving-average panel. For a moving average: the bell on that line. For support/resistance or a pivot: <C>Level alert</C> on <A href="/alerts">Alerts</A>. For RSI or MACD: the oscillator rows in the same panel.</li>
+                  <li>For a price: the bell in the chart toolbar, a click on the price scale, or <C>+ Price</C> in the moving-average panel. For a moving average: the bell on that line. For a level (support/resistance, pivots, Fibonacci, structure): the level rows in the same panel, or <C>Level alert</C> on <A href="/alerts">Alerts</A>. For RSI or MACD: the oscillator rows in the same panel.</li>
                   <li>Set the condition and its timeframe.</li>
                   <li>Choose how often it may fire. <C>Once per bar close</C> reads completed candles only; the intrabar modes read a candle that has not finished, and the form says so.</li>
                   <li>Save it. It will notify you, and it will not trade.</li>

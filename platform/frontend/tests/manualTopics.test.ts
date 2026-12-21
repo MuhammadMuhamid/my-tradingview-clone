@@ -94,6 +94,16 @@ test("the dock shortcut the guide gives is the real one (Shift+Alt/Option+P)", (
   assert.ok(guide.includes("shift+option+p (shift+alt+p on windows)"));
 });
 
+test("the chart keys and defaults the guide gives are the real ones (R25 review)", () => {
+  // "/" opens Indicators; symbol search opens on any typed letter; only Crosshair sync is on by default.
+  assert.match(read("lib/shortcuts.ts"), /\{ action: "indicators", key: "\/",/);
+  assert.match(read("lib/shortcuts.ts"), /action: "symbol-search", key: "", chordless: true/);
+  assert.match(read("lib/paneSync.ts"), /symbol: false,\s*interval: false,\s*crosshair: true,/);
+  assert.ok(guide.includes("just start typing a name") && guide.includes("(or press /)"));
+  assert.ok(guide.includes("only the crosshair is synced by default"));
+  assert.doesNotMatch(guide, /press \/ \(or click|press \/, type/);
+});
+
 test("Research's tabs are the five the guide lists", () => {
   assert.deepEqual([...RESEARCH_TABS], ["backtest", "optimize", "stress", "results", "computers"]);
   assert.ok(guide.includes("backtest, optimize, stress, results and computers"));
