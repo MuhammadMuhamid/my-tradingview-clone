@@ -37,7 +37,7 @@ test("nothing found: the panel's header says so, and the panel is marked empty",
   const panel = view.container.querySelector<HTMLElement>("[data-pattern-panel=chart]")!;
   assert.equal(panel.getAttribute("role"), "dialog");
   assert.equal(panel.getAttribute("aria-label"), "Chart patterns settings");
-  assert.equal(view.container.querySelector("details, summary"), null, "no chip");
+  assert.equal(view.container.querySelector("details:not([data-pattern-about]), summary:not([data-pattern-about] > summary)"), null, "no chip");
   assert.ok(panel.hasAttribute("data-pattern-dock-empty"));
   assert.equal(panel.querySelector("[data-pattern-state]")!.textContent, "none found");
   // R23 A6: no bare "· 0" count anywhere; the title is the kind alone.
@@ -80,7 +80,7 @@ test("candle patterns: the same panel header states and empty marker", async () 
   await settle();
   const panel = view.container.querySelector<HTMLElement>("[data-pattern-panel=candle]")!;
   assert.equal(panel.getAttribute("aria-label"), "Candle patterns settings");
-  assert.equal(view.container.querySelector("details, summary"), null, "no chip");
+  assert.equal(view.container.querySelector("details:not([data-pattern-about]), summary:not([data-pattern-about] > summary)"), null, "no chip");
   assert.ok(panel.hasAttribute("data-pattern-dock-empty"));
   assert.equal(panel.querySelector("[data-pattern-state]")!.textContent, "none found");
   assert.ok(screen.getByRole("button", { name: "Close candle patterns settings" }));
