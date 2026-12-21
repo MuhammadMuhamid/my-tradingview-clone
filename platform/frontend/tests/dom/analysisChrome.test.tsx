@@ -47,7 +47,8 @@ test("an analysis view hides every chart-only control and covers rail, panes and
   const rail = root.querySelector("[data-chart-region] > .md\\:flex");
   if (rail) assert.ok(rail.hasAttribute("inert"), "the drawing rail is inert");
   assert.ok(pane.isConnected, "the pane is still mounted underneath");
-  assert.ok(within(host).getByRole("tablist", { name: /Views of/ }));
+  // R26 visual parity: an Analysis view is named by its title line (the reference has no category pills there).
+  assert.match(host.querySelector("[data-analysis-view-title]")?.textContent ?? "", /Technicals/);
 
   // The chart's keyboard layer is off: typing a digit does not start a timeframe entry.
   fireEvent.keyDown(window, { key: "5", code: "Digit5" });
