@@ -15,6 +15,7 @@ import { fibLabel, liquidityLabel,
 import { formatAlertPrice, formatMaAlertPush } from "./maEvaluator";
 import { INTRABAR_WARNING, isIntrabar, type AlertFrequency } from "./alertFrequency";
 import { maLabel } from "../types/maAlerts";
+import { pivotAnchorLabel } from "../engine/pivotLevels";
 import { alertMarketLabel, canonicalAlertId } from "./alertMarket";
 
 export interface PushMessage {
@@ -200,7 +201,7 @@ function buildBase(
         body:
           `Price is ${formatDistance(distancePct)} ${condition.pivotType} ${level} ` +
           `at ${formatAlertPrice(reference)} ` +
-          `(${condition.anchor} pivots, last ${formatAlertPrice(bar.close)})`,
+          `(${pivotAnchorLabel(condition.anchor)} pivots, last ${formatAlertPrice(bar.close)})`,
         tag, url,
       };
     }

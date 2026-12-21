@@ -108,6 +108,16 @@ export function runSettingsProblem(body: RunSettingsInput, nowMs: number): strin
    * the engine simulates the bars that exist. What has no bars at all is a
    * window that begins after now, or ends on a day that has not started.
    */
+  /*
+   * R26-D2 (verify): a start before 1970 was queued and then failed as
+   * "official provider returned HTTP 400" — the provider's words for a
+   * negative timestamp, on a result page. No venue holds a bar before the Unix
+   * epoch (the candle route floors a derived start there for the same reason),
+   * so the request is refused here as the date problem it is.
+   */
+  if (startTime < 0) {
+    return "The start date is before 1970. No market history this server reads goes back that far.";
+  }
   const startOfTomorrow = Math.floor(nowMs / DAY_MS) * DAY_MS + DAY_MS;
   if (startTime > nowMs || endTime >= startOfTomorrow) {
     return "The end date is in the future. A backtest can only run over history that has already happened.";
@@ -132,6 +142,35 @@ const PARAM_BOUNDS: Record<string, { min: number; max: number; exclusiveMin?: bo
 };
 
 /** The first problem with a request's strategy parameters, or null. */
+/**
+ * R26 verify: the settings a request names that the strategy does not have,
+ * as warnings ("ignored unknown setting not_a_param for ma_rr_v9").
+ *
+ * Every built-in resolver keeps only the keys of its own defaults, so
+ * `not_a_param` (or a misspelt `rrRatoi`) was dropped without a word and the
+ * run used the default. They are still not read by the engine — refusing them
+ * would break re-running a stored run or a chart layout that carries a key a
+ * later version removed (lead decision, R26) — but they are now said: in the
+ * create response, on every read of the run (`withReadTruth`), in the Strategy
+ * Tester, the run's page and the MCP tools. The known keys are exactly the
+ * engine's defaults (`engineDefaultParams`); every key the forms, the chart's
+ * Strategy Tester and the optimizer send is one of them. `known` null (no
+ * built-in strategy by that key) gives none.
+ *
+ * The keys stay in the stored params as sent (as before): the chart reuses a
+ * run only when its params match exactly, and dropping them would make every
+ * load queue a new run (OWNER17:BT-03).
+ */
+export function unknownSettingsWarnings(
+  params: unknown, known: Record<string, unknown> | null, strategyKey: string,
+): string[] {
+  if (!known || params === null || typeof params !== "object" || Array.isArray(params)) return [];
+  return Object.keys(params as Record<string, unknown>)
+    .filter((key) => !Object.hasOwn(known, key))
+    .slice(0, 50)
+    .map((key) => `ignored unknown setting ${key} for ${strategyKey}`);
+}
+
 export function paramsProblem(params: unknown): string | null {
   if (params === undefined) return null;
   if (params === null || typeof params !== "object" || Array.isArray(params)) {

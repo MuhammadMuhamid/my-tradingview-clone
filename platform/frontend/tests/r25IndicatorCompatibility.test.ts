@@ -230,8 +230,10 @@ function refAdx(diLen: number, adxLen: number): { adx: number[]; plus: number[];
   const trS = refRma(tr, diLen);
   const pS = refRma(plusDm, diLen);
   const mS = refRma(minusDm, diLen);
-  const plus = pS.map((p, i) => (100 * p) / trS[i]!);
-  const minus = mS.map((m, i) => (100 * m) / trS[i]!);
+  // `fixnan(100 * rma(dm) / trur)`: x / 0 is na in Pine, and fixnan repeats the last value.
+  const fixnan = (xs: number[]) => { let last = NaN; return xs.map((x) => (Number.isFinite(x) ? (last = x) : last)); };
+  const plus = fixnan(pS.map((p, i) => (trS[i] === 0 ? NaN : (100 * p) / trS[i]!)));
+  const minus = fixnan(mS.map((m, i) => (trS[i] === 0 ? NaN : (100 * m) / trS[i]!)));
   const dx = plus.map((p, i) => {
     const s = p + minus[i]!;
     return Math.abs(p - minus[i]!) / (s === 0 ? 1 : s);
@@ -345,7 +347,7 @@ test("R25 COMPAT — SMA and EMA (Moving Average study) equal the reference at 9
     check(`EMA(${len}, close)`, run("ma", { maType: "EMA", length: len, source: "close" }).ma, refEma(C, len));
   }
   // The study's own default (EMA 50) is one of the above.
-  check("MA default (EMA 50)", run("ma").ma, refEma(C, 50));
+  check("MA default (EMA 9, R26-D1)", run("ma").ma, refEma(C, 9));
 });
 
 test("R25 COMPAT — RSI(14) uses Wilder's smoothing", () => {
@@ -413,27 +415,13 @@ test("R25 COMPAT — ADX / DMI (14, 14) matches TradingView's ADX script", () =>
   const out = run("adx");
   const ref = refAdx(14, 14);
   check("ADX(14,14) default", out.adx, ref.adx);
-  // KNOWN DIFFERENCE (documented in the ledger, not fixed in R25): the engine
-  // smooths the true range from bar 0 (high − low) while the Pine script's
-  // `ta.rma(ta.tr, len)` starts at bar 1 (`ta.tr` is na without a previous
-  // close). +DI and −DI share that denominator, so ADX (a ratio of them) is
-  // unaffected, and the DI lines converge geometrically. Asserted: same na
-  // positions, and agreement within 1e-9 well inside the study's warm-up.
-  const warmup = studyById("adx")!.warmup(defaultParams(studyById("adx")!));
-  for (const [label, mine, want] of [["+DI(14)", out.plusDi!, ref.plus], ["−DI(14)", out.minusDi!, ref.minus]] as const) {
-    let lastBad = -1;
-    let early = 0;
-    for (let i = 0; i < N; i++) {
-      assert.equal(Number.isNaN(mine[i]!), Number.isNaN(want[i]!), `${label}[${i}] na position`);
-      if (Number.isNaN(want[i]!)) continue;
-      const rel = Math.abs(mine[i]! - want[i]!) / Math.max(1, Math.abs(want[i]!));
-      early = Math.max(early, rel);
-      if (rel > TOLERANCE) lastBad = i;
-    }
-    assert.ok(lastBad < warmup, `${label}: still differs at bar ${lastBad} (warm-up ${warmup})`);
-    check(`${label} after bar ${lastBad + 1}`, mine.map((x, i) => (i <= lastBad ? NaN : x)), want.map((x, i) => (i <= lastBad ? NaN : x)));
-    RESULTS.push(`(info) ${label} warm-up: max rel diff ${early.toExponential(2)}, converged (<1e-9) from bar ${lastBad + 1}`);
-  }
+  // R26-D1: the true range is na on bar 0 (`ta.tr`), so +DI/−DI now equal the
+  // script from their first bar (bar 14) — R25 recorded a warm-up difference
+  // of up to 1.1 % here, converging by bar 230.
+  check("+DI(14) every bar", out.plusDi!, ref.plus);
+  check("−DI(14) every bar", out.minusDi!, ref.minus);
+  assert.equal(out.plusDi!.findIndex((x) => !Number.isNaN(x)), 14, "first +DI bar");
+  assert.equal(out.adx.findIndex((x) => !Number.isNaN(x)), 27, "first ADX bar");
 });
 
 test("R25 COMPAT — Volume Flow Indicator is LazyBear's script (VFI and its EMA signal)", () => {

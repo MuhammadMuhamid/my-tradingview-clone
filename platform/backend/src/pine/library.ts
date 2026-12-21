@@ -45,6 +45,19 @@ export interface LibraryScript {
   source: string;
 }
 
+/**
+ * R26-D1: the `strategy()` titles these four library strategies carried before
+ * LIBRARY_VERSION 6, keyed by library name. The titles now equal the names; a
+ * search for an old title (MCP `study_search`, the chart's script search)
+ * still finds the script. Mirrored in frontend/lib/scriptCatalogue.ts.
+ */
+export const FORMER_LIBRARY_TITLES: Readonly<Record<string, string>> = {
+  "RSI Mean Reversion Strategy (SL/TP)": "RSI Mean Reversion with SL/TP",
+  "Bollinger Breakout Strategy": "Bollinger Breakout",
+  "EMA Cross Partial Take-Profit Strategy": "Partial take profit",
+  "MTF Trend Filter Strategy": "MTF trend filter",
+};
+
 export const INDICATOR_LIBRARY: LibraryScript[] = [
   {
     name: "Supertrend",
@@ -84,11 +97,11 @@ export const INDICATOR_LIBRARY: LibraryScript[] = [
   },
   {
     name: "RSI Mean Reversion Strategy (SL/TP)",
-    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"RSI Mean Reversion with SL/TP\", overlay = true, initial_capital = 10000, default_qty_type = strategy.cash, default_qty_value = 5000, commission_type = strategy.commission.percent, commission_value = 0.075)\nrsiLength = input.int(14, \"RSI Length\")\noversold = input.int(30, \"Oversold Level\")\noverbought = input.int(70, \"Overbought Level\")\nstopLossPerc = input.float(3.0, \"Stop Loss %\", step = 0.1) / 100\ntakeProfitPerc = input.float(6.0, \"Take Profit %\", step = 0.1) / 100\nrsi = ta.rsi(close, rsiLength)\nif ta.crossover(rsi, oversold) and strategy.position_size == 0\n    strategy.entry(\"Long\", strategy.long)\n    strategy.exit(\"TP/SL\", \"Long\", stop = close * (1 - stopLossPerc), limit = close * (1 + takeProfitPerc))\nif ta.crossunder(rsi, overbought)\n    strategy.close(\"Long\", comment = \"RSI overbought\")\nplot(rsi, \"rsi\")\n",
+    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"RSI Mean Reversion Strategy (SL/TP)\", overlay = true, initial_capital = 10000, default_qty_type = strategy.cash, default_qty_value = 5000, commission_type = strategy.commission.percent, commission_value = 0.075)\nrsiLength = input.int(14, \"RSI Length\")\noversold = input.int(30, \"Oversold Level\")\noverbought = input.int(70, \"Overbought Level\")\nstopLossPerc = input.float(3.0, \"Stop Loss %\", step = 0.1) / 100\ntakeProfitPerc = input.float(6.0, \"Take Profit %\", step = 0.1) / 100\nrsi = ta.rsi(close, rsiLength)\nif ta.crossover(rsi, oversold) and strategy.position_size == 0\n    strategy.entry(\"Long\", strategy.long)\n    strategy.exit(\"TP/SL\", \"Long\", stop = close * (1 - stopLossPerc), limit = close * (1 + takeProfitPerc))\nif ta.crossunder(rsi, overbought)\n    strategy.close(\"Long\", comment = \"RSI overbought\")\nplot(rsi, \"rsi\")\n",
   },
   {
     name: "Bollinger Breakout Strategy",
-    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"Bollinger Breakout\", overlay = true, initial_capital = 20000, default_qty_type = strategy.percent_of_equity, default_qty_value = 30, commission_type = strategy.commission.percent, commission_value = 0.1)\n[basis, upper, lower] = ta.bb(close, 20, 2)\nif strategy.position_size == 0 and close > basis\n    strategy.entry(\"BB Long\", strategy.long, stop = upper)\nelse\n    strategy.cancel(\"BB Long\")\nif close < basis\n    strategy.close(\"BB Long\")\nplot(basis, \"basis\")\nplot(upper, \"upper\")\n",
+    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"Bollinger Breakout Strategy\", overlay = true, initial_capital = 20000, default_qty_type = strategy.percent_of_equity, default_qty_value = 30, commission_type = strategy.commission.percent, commission_value = 0.1)\n[basis, upper, lower] = ta.bb(close, 20, 2)\nif strategy.position_size == 0 and close > basis\n    strategy.entry(\"BB Long\", strategy.long, stop = upper)\nelse\n    strategy.cancel(\"BB Long\")\nif close < basis\n    strategy.close(\"BB Long\")\nplot(basis, \"basis\")\nplot(upper, \"upper\")\n",
   },
   {
     name: "Supertrend Strategy",
@@ -96,11 +109,11 @@ export const INDICATOR_LIBRARY: LibraryScript[] = [
   },
   {
     name: "EMA Cross Partial Take-Profit Strategy",
-    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"Partial take profit\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nfast = ta.ema(close, 12)\nslow = ta.ema(close, 26)\natr = ta.atr(14)\nif ta.crossover(fast, slow)\n    strategy.entry(\"L\", strategy.long)\nif strategy.position_size > 0\n    sl = strategy.position_avg_price - atr * 1.5\n    strategy.exit(\"TP1\", \"L\", qty_percent = 50, limit = strategy.position_avg_price + atr, stop = sl)\n    strategy.exit(\"TP2\", \"L\", limit = strategy.position_avg_price + atr * 3, stop = sl)\nplot(strategy.position_size, \"pos\")\n",
+    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"EMA Cross Partial Take-Profit Strategy\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nfast = ta.ema(close, 12)\nslow = ta.ema(close, 26)\natr = ta.atr(14)\nif ta.crossover(fast, slow)\n    strategy.entry(\"L\", strategy.long)\nif strategy.position_size > 0\n    sl = strategy.position_avg_price - atr * 1.5\n    strategy.exit(\"TP1\", \"L\", qty_percent = 50, limit = strategy.position_avg_price + atr, stop = sl)\n    strategy.exit(\"TP2\", \"L\", limit = strategy.position_avg_price + atr * 3, stop = sl)\nplot(strategy.position_size, \"pos\")\n",
   },
   {
     name: "MTF Trend Filter Strategy",
-    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"MTF trend filter\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nhtfEma = request.security(syminfo.tickerid, \"D\", ta.ema(close, 10))\nfast = ta.ema(close, 8)\nslow = ta.ema(close, 21)\nif ta.crossover(fast, slow) and close > htfEma\n    strategy.entry(\"Trend\", strategy.long)\n    strategy.exit(\"Stop\", \"Trend\", loss = 200000)\nif ta.crossunder(fast, slow)\n    strategy.close(\"Trend\")\nplot(htfEma, \"htf_ema\")\n",
+    source: "//@version=5\n// Trading Scene built-in example strategy, written for this platform (no third-party code).\n// Its plots and trades are verified bar by bar in tests/pineCorrectness.test.ts.\nstrategy(\"MTF Trend Filter Strategy\", overlay = true, initial_capital = 10000, default_qty_type = strategy.percent_of_equity, default_qty_value = 50, commission_type = strategy.commission.percent, commission_value = 0.1)\nhtfEma = request.security(syminfo.tickerid, \"D\", ta.ema(close, 10))\nfast = ta.ema(close, 8)\nslow = ta.ema(close, 21)\nif ta.crossover(fast, slow) and close > htfEma\n    strategy.entry(\"Trend\", strategy.long)\n    strategy.exit(\"Stop\", \"Trend\", loss = 200000)\nif ta.crossunder(fast, slow)\n    strategy.close(\"Trend\")\nplot(htfEma, \"htf_ema\")\n",
   },
   // R23 B2: more generic long-only examples, each verified like the ones above.
   {

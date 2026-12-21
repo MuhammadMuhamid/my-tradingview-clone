@@ -179,3 +179,20 @@ test("REVIEW-TA-08 L4 — Jurik's names are labelled as Miha Kralj's MIT approxi
     assert.ok(entry.source.includes(`indicator("${entry.name}"`), `${entry.name} is not its script's title`);
   }
 });
+
+test("R26-D1: every library strategy's strategy() title is its library name; old titles are recorded", async () => {
+  const { FORMER_LIBRARY_TITLES } = await import("../src/pine/library");
+  const strategies = INDICATOR_LIBRARY.filter((e) => /^\s*strategy\s*\(/m.test(e.source));
+  assert.ok(strategies.length >= 13);
+  for (const entry of strategies) {
+    const title = /^\s*strategy\s*\(\s*"([^"]*)"/m.exec(entry.source)?.[1];
+    assert.equal(title, entry.name, `${entry.name}: the picker, the legend and the tester must agree`);
+  }
+  const names = new Set(INDICATOR_LIBRARY.map((e) => e.name));
+  for (const name of Object.keys(FORMER_LIBRARY_TITLES)) assert.ok(names.has(name), `${name} is a library entry`);
+  // The browser's copy (frontend/lib/scriptCatalogue.ts) is the same table.
+  const fe = fs.readFileSync(path.join(ROOT, "..", "frontend", "lib", "scriptCatalogue.ts"), "utf8");
+  for (const [name, old] of Object.entries(FORMER_LIBRARY_TITLES)) {
+    assert.ok(fe.includes(`${JSON.stringify(name)}: ${JSON.stringify(old)}`), `frontend mirror lacks ${name}`);
+  }
+});

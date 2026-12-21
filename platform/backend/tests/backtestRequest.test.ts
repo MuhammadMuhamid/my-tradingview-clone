@@ -17,8 +17,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import {
-  BACKTEST_LIMITS, isBacktestId, paramsProblem, runSettingsProblem, sizingProblem,
+  BACKTEST_LIMITS, isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownSettingsWarnings,
 } from "../src/api/backtestRequest";
+import { engineDefaultParams } from "../src/engine/backtester";
 import { backtestRoutes } from "../src/api/routes/backtests";
 
 const NOW = Date.parse("2026-10-10T12:00:00Z");
@@ -170,4 +171,24 @@ test("a malformed backtest id is not found, not a server error", async () => {
       assert.equal(res.json().error, "backtest not found");
     }
   } finally { await app.close(); }
+});
+
+test("R26-D2: a start before 1970 is refused as a date, not queued to fail on the provider's HTTP 400", () => {
+  const problem = runSettingsProblem({ startTime: "1960-01-01T00:00:00Z", endTime: "2026-01-01T00:00:00Z" }, NOW);
+  assert.match(problem ?? "", /before 1970/);
+  assert.equal(runSettingsProblem({ startTime: "1970-01-01T00:00:00Z", endTime: "2026-01-01T00:00:00Z" }, NOW), null);
+});
+
+test("R26 verify: settings a strategy does not have become warnings; its own settings never do", () => {
+  for (const key of ["ma_rr_v9", "mtf_lean", "msb_sr", "msb_st", "srtrend_v10"]) {
+    const defaults = engineDefaultParams(key)!;
+    assert.ok(defaults, key);
+    assert.deepEqual(unknownSettingsWarnings({ ...defaults }, defaults, key), [], `${key}: its own defaults are all known`);
+    assert.deepEqual(unknownSettingsWarnings({ ...defaults, not_a_param: 1 }, defaults, key), [`ignored unknown setting not_a_param for ${key}`]);
+  }
+  // srtrend_v10 has no BTC filter: ma_rr_v9's btcEnable is not one of its settings.
+  assert.deepEqual(unknownSettingsWarnings({ btcEnable: false }, engineDefaultParams("srtrend_v10"), "srtrend_v10"),
+    ["ignored unknown setting btcEnable for srtrend_v10"]);
+  assert.deepEqual(unknownSettingsWarnings(undefined, engineDefaultParams("ma_rr_v9"), "x"), []);
+  assert.deepEqual(unknownSettingsWarnings({ anything: 1 }, null, "not built in"), [], "no built-in strategy: nothing to compare against");
 });

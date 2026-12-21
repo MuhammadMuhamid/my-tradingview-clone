@@ -43,7 +43,11 @@ import * as scripts from "../repositories/pineScripts";
  * this seed writes, so a later build can say what an installation is running
  * rather than only that it differs.
  */
-export const LIBRARY_VERSION = "5";
+export const LIBRARY_VERSION = "6";
+// 6 (R26-D1): four strategies' strategy() titles now equal their library
+// names, so the picker, the chart legend and the Strategy Tester say the same
+// thing (were "RSI Mean Reversion with SL/TP", "Bollinger Breakout", "Partial
+// take profit", "MTF trend filter"). Names, ids and trading logic unchanged.
 
 /**
  * Library entries that shipped under another name, old → new.

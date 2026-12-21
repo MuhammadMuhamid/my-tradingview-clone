@@ -24,6 +24,13 @@ import {
 } from "@/lib/indicators";
 import { notePaneLocalBase, pushPanePine, syncPanePine } from "@/lib/chartStateSync";
 import { isAbortError } from "@/lib/requestGuard";
+import { pineDeclaresStrategy } from "@/lib/pineIndicatorStart";
+
+/** The run window for one study: an indicator from the first loaded bar, a strategy on the backtest window. */
+export function runContextFor(ind: Pick<AppliedIndicator, "kind" | "source">, ctx: IndicatorContext): IndicatorContext {
+  if (!ctx.indicatorStartTime || ind.kind === "strategy" || pineDeclaresStrategy(ind.source)) return ctx;
+  return { ...ctx, startTime: ctx.indicatorStartTime };
+}
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 
 export interface IndicatorContext {
@@ -31,6 +38,12 @@ export interface IndicatorContext {
   timeframe: Resolution;
   startTime: string;
   endTime: string;
+  /**
+   * R26 (verify 2b): where Pine INDICATORS start — the pane's first loaded
+   * bar (`lib/pineIndicatorStart`). Strategies keep `startTime`, the
+   * workspace's backtest window. Absent: indicators use `startTime` too.
+   */
+  indicatorStartTime?: string;
   /**
    * OWNER17 CH-01: a stock/ETF chart's series, sent with every run so a Pine
    * indicator is computed on the bars the chart draws. Absent elsewhere.
@@ -215,7 +228,7 @@ export function useIndicators(ctx: IndicatorContext) {
     const version = (runVersions.current.get(ind.key) ?? 0) + 1;
     runVersions.current.set(ind.key, version);
     const signal = startRun(ind.key);
-    void runIndicator(ind, ctxRef.current, signal).then(
+    void runIndicator(ind, runContextFor(ind, ctxRef.current), signal).then(
       (res) => settle(res, token, version),
       // Superseded: the run that replaced it settles the row instead.
       (cause) => { if (!isAbortError(cause)) throw cause; },
@@ -244,7 +257,7 @@ export function useIndicators(ctx: IndicatorContext) {
     const version = (runVersions.current.get(ind.key) ?? 0) + 1;
     runVersions.current.set(ind.key, version);
     const signal = startRun(ind.key);
-    void runIndicator(ind, ctxRef.current, signal).then((res) => {
+    void runIndicator(ind, runContextFor(ind, ctxRef.current), signal).then((res) => {
       finishRun(ind.key, signal);
       settle(res, token, version);
       const again = forwardRuns.current.get(ind.key) === true;
@@ -266,7 +279,7 @@ export function useIndicators(ctx: IndicatorContext) {
   useEffect(() => { listRef.current = list; }, [list]);
 
   // Chart context changed: re-run everything under a fresh token.
-  const ctxKey = `${ctx.symbol}|${ctx.timeframe}|${ctx.startTime}|${ctx.endTime}|${ctx.replay ? "replay" : "live"}|${ctx.adjustment ?? ""}`;
+  const ctxKey = `${ctx.symbol}|${ctx.timeframe}|${ctx.startTime}|${ctx.indicatorStartTime ?? ""}|${ctx.endTime}|${ctx.replay ? "replay" : "live"}|${ctx.adjustment ?? ""}`;
   /*
    * ── C8/C9: which context changes must blank the old output ───────────────
    *
@@ -283,6 +296,7 @@ export function useIndicators(ctx: IndicatorContext) {
     && shownCtxRef.current.symbol === ctx.symbol
     && shownCtxRef.current.timeframe === ctx.timeframe
     && shownCtxRef.current.startTime === ctx.startTime
+    && shownCtxRef.current.indicatorStartTime === ctx.indicatorStartTime
     && Date.parse(ctx.endTime) >= Date.parse(shownCtxRef.current.endTime);
   const leavingReplay = !ctx.replay && shownCtxRef.current.replay;
   /*

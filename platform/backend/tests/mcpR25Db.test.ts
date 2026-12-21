@@ -286,7 +286,7 @@ test("R25 MCP on the real Platform routes", async (t) => {
     assert.ok(x, "offered at market:read");
     assert.deepEqual([x!.annotations?.readOnlyHint, x!.annotations?.destructiveHint], [true, false]);
     assert.ok(JSON.stringify(x!.inputSchema).length < 5000);
-    assert.equal(A.client.getServerVersion()?.version, "0.5.0");
+    assert.equal(A.client.getServerVersion()?.version, "0.6.0");
   });
 
   await t.test("the three new routes are GET at market:read and nothing else; reached by a Look token", async () => {

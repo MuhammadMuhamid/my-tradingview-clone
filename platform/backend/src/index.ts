@@ -119,13 +119,11 @@ async function main(): Promise<void> {
     app.log.warn({ setting: "TRUST_PROXY" }, "TRUST_PROXY is off: behind a reverse proxy, every client shares one "
       + "sign-in rate-limit bucket per address (per-account limits still apply). See docs/SECURITY-POSTURE.md (X-05).");
   }
-  if (!config.acceptLegacyAdminSession) app.log.info("pre-accounts admin cookies are refused (LEGACY_ADMIN_SESSION=reject)");
-  // R25 security audit F-PLAT-3: the default stays `accept` (owner decision; tests and the preview rely on
-  // it), but a production instance says so once — such a cookie survives sign-out and sign-out everywhere.
-  else if (config.isProduction) {
-    app.log.warn({ setting: "LEGACY_ADMIN_SESSION" }, "pre-accounts admin cookies are still accepted; they cannot be "
-      + "revoked by signing out. Set LEGACY_ADMIN_SESSION=reject once the administrator has signed in again. "
-      + "See docs/SECURITY-POSTURE.md (X-06(a)).");
+  // R26 F-PLAT-3: refused by default; `accept` is an explicit, temporary migration setting.
+  if (config.acceptLegacyAdminSession) {
+    app.log.warn({ setting: "LEGACY_ADMIN_SESSION" }, "LEGACY_ADMIN_SESSION=accept: a pre-accounts admin cookie "
+      + "still signs in while the administrator's session version is 1; sign-out everywhere ends them. Remove the "
+      + "setting once the administrator has signed in again. See docs/SECURITY-POSTURE.md (item 5).");
   }
 
   // OWNER17:CMP-04 / ACCT-A: the one search/backtest limit set, and any setting ignored, lowered or deprecated, stated once.

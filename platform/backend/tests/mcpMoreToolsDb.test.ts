@@ -423,8 +423,11 @@ test("Trading Scene MCP tools beyond V0", async (t) => {
     assert.equal(errorCode(await tool(d.client, "research_start", start())), "PERMISSION_DENIED");
     assert.equal((await query("SELECT 1 FROM optimization_runs WHERE owner_user_id = $1", [ada.id])).rowCount, 0);
 
-    const started = sc<{ run_id: string; status: string; settings_tested: number }>(await tool(full, "research_start", start()));
+    // R26 verify: a base setting the strategy does not have is ignored by the engine, and said.
+    const started = sc<{ run_id: string; status: string; settings_tested: number; warnings?: string[] }>(await tool(full, "research_start",
+      start({ base_params: { qty_cash: 500, qty_pct_equity: 0, rrRatoi: 3 } })));
     assert.deepEqual([started.status, started.settings_tested], ["running", 1]);
+    assert.deepEqual(started.warnings, ["ignored unknown setting rrRatoi for ma_rr_v9"]);
     assert.equal(errorCode(await tool(full, "research_start", start({ varied: [{ key: "rrRatio", values: [3] }] }))), "QUOTA_EXCEEDED",
       "the website's one running search per account");
     const polled = sc<{ status: string; progress: { total: number; waiting: number } }>(await tool(full, "research_get", { run_id: started.run_id }));

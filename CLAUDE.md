@@ -8,6 +8,10 @@ Rules:
 - Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
 - After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).
 
+## Documentation map
+
+`docs/README.md` is the single index (every document with its status: current, historical, dormant, experimental). Setup and commands: `docs/DEVELOPING.md`. Current trading-safety behaviour (dry run, halts, daily-loss exits, Shariah gate): `docs/SAFETY_POLICY.md`. Do not read historical documents to start work.
+
 ## UI / UX — read before changing anything visual
 
 `docs/TRADING_SCENE_UI_UX_CONTRACT.md` is the authority on how this product

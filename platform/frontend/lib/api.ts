@@ -2434,14 +2434,14 @@ export const api = {
 
   // backtests
   listBacktests: (symbol?: string) =>
-    req<Backtest[]>(`/api/backtests${symbol ? `?symbol=${symbol}` : ""}`),
+    req<Backtest[]>(`/api/backtests${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
   /**
    * R25 perf: the same list with `equityCurve: null` on every row — for lists
    * that never draw a curve (the Research and Stress run lists, which re-read it
    * every 2.5 s while a run is pending). One run's curve: `getBacktest(id)`.
    */
   listBacktestSummaries: (symbol?: string) =>
-    req<Backtest[]>(`/api/backtests?view=summary${symbol ? `&symbol=${symbol}` : ""}`),
+    req<Backtest[]>(`/api/backtests?view=summary${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ""}`),
   getBacktest: (id: string) => req<Backtest>(`/api/backtests/${id}`),
   getBacktestTrades: (id: string) => req<Trade[]>(`/api/backtests/${id}/trades`),
   /** 204 when deleted; a 409 carries the sentence (running, or a stress window). */
@@ -2716,8 +2716,25 @@ export type { BacktestStatus };
  * answers `step_up_required` (or another step-up code) until confirmed; paper
  * and log-only activation never ask.
  */
+/** R26 M-1: the owning account's attestation for a third-party / custom automation receiver. */
+export interface ShariahAttestationState {
+  receiver: "internal" | "first_party" | "third_party";
+  required: boolean;
+  statementVersion: string;
+  statement: string;
+  current: boolean;
+  staleBecause: string | null;
+  attestation: { attestedAt: string; revokedAt: string | null } | null;
+}
+
 export const automationApi = {
   automatableStrategies: () => req<{ keys: string[] }>("/api/deployments/automatable-strategies"),
+  shariahAttestation: (id: string) => req<ShariahAttestationState>(`/api/deployments/${id}/shariah-attestation`),
+  attest: (id: string, statementVersion: string, credential?: BotCredential) =>
+    req<{ current: boolean }>(`/api/deployments/${id}/shariah-attestation`,
+      { method: "POST", body: JSON.stringify({ confirm: true, statementVersion, ...(credential ? { credential } : {}) }) }),
+  revokeAttestation: (id: string) =>
+    req<{ revoked: number }>(`/api/deployments/${id}/shariah-attestation`, { method: "DELETE" }),
   activate: (id: string, acknowledgedRevision: string, credential?: BotCredential) =>
     req<Deployment>(`/api/deployments/${id}/activate`,
       { method: "POST", body: JSON.stringify({ acknowledgedRevision, ...(credential ? { credential } : {}) }) }),

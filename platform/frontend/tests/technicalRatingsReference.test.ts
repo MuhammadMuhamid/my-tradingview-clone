@@ -172,7 +172,7 @@ function rCci(h: number[], l: number[], c: number[], len: number): number[] {
 function rAdx(h: number[], l: number[], c: number[], diLen: number, adxLen: number) {
   const n = c.length;
   const tr = nanArr(n); const pdm = nanArr(n); const mdm = nanArr(n);
-  tr[0] = h[0]! - l[0]!;
+  // `ta.tr` is na on bar 0 (no previous close): the Pine `ta.dmi` example (R26-D1).
   for (let i = 1; i < n; i++) {
     tr[i] = Math.max(h[i]! - l[i]!, Math.abs(h[i]! - c[i - 1]!), Math.abs(l[i]! - c[i - 1]!));
     const up = h[i]! - h[i - 1]!; const down = l[i - 1]! - l[i]!;
@@ -180,11 +180,12 @@ function rAdx(h: number[], l: number[], c: number[], diLen: number, adxLen: numb
     mdm[i] = down > up && down > 0 ? down : 0;
   }
   const str = rRma(tr, diLen); const sp = rRma(pdm, diLen); const sm = rRma(mdm, diLen);
-  const plusDi = sp.map((v, i) => (fin(v, str[i]!) && str[i] !== 0 ? (100 * v) / str[i]! : NaN_));
-  const minusDi = sm.map((v, i) => (fin(v, str[i]!) && str[i] !== 0 ? (100 * v) / str[i]! : NaN_));
+  const fixnan = (xs: number[]) => { let last = NaN_; return xs.map((x) => (Number.isFinite(x) ? (last = x) : last)); };
+  const plusDi = fixnan(sp.map((v, i) => (fin(v, str[i]!) && str[i] !== 0 ? (100 * v) / str[i]! : NaN_)));
+  const minusDi = fixnan(sm.map((v, i) => (fin(v, str[i]!) && str[i] !== 0 ? (100 * v) / str[i]! : NaN_)));
   const dx = plusDi.map((p, i) => {
     const m = minusDi[i]!;
-    return fin(p, m) && p + m !== 0 ? (100 * Math.abs(p - m)) / (p + m) : NaN_;
+    return fin(p, m) ? (100 * Math.abs(p - m)) / (p + m === 0 ? 1 : p + m) : NaN_;
   });
   return { plusDi, minusDi, adx: rRma(dx, adxLen) };
 }

@@ -392,6 +392,46 @@ export function fingerprintCorrections(fingerprint: string | null | undefined): 
 const listOf = (keys: readonly string[]): string => keys.map(correctionLabel).join("; ");
 
 /**
+ * R26-D1: how the run's orders fill, in the tester's own words — said, not
+ * changed. The native engine's `executableCloseFills` (on by default) fills a
+ * stop or target touch at that candle's CLOSE, because the live bot can only
+ * act once the candle has closed; TradingView fills at the order price. Pine
+ * strategies run TradingView's documented broker emulator instead.
+ *
+ * `bt` is the run shown, whose engine fingerprint names its corrections; with
+ * none recorded (or before a run) the engine's default — every correction on —
+ * is described and labelled as the default.
+ */
+export function fillModelNotes(mode: "native" | "pine",
+  bt: Pick<Backtest, "engineFingerprint"> | null): { heading: string; notes: string[] } {
+  if (mode === "pine") {
+    return {
+      heading: "How orders fill — Pine strategy",
+      notes: [
+        "Market orders placed at a bar's close fill at the next bar's open (process_orders_on_close: at that close), plus slippage.",
+        "Stop and limit orders fill at their own price; a gap through it fills at the open. Slippage applies to market and stop fills, never to limits.",
+        "Inside one bar the path is open → the nearer of high and low → the other → close (TradingView's documented rule).",
+      ],
+    };
+  }
+  const recorded = fingerprintCorrections(bt?.engineFingerprint);
+  const has = (key: string) => (recorded === null ? true : recorded.includes(key));
+  return {
+    heading: `How orders fill — built-in strategy${recorded === null ? ", engine default" : ", as this run recorded"}`,
+    notes: [
+      "Market entries placed at a bar's close fill at the next bar's open plus slippage (a strategy set to fill on the bar's close fills there).",
+      has("executableCloseFills")
+        ? "Stops and targets: a touch inside a bar is detected, but the exit fills at that bar's CLOSE plus adverse slippage, "
+          + "not at the stop or target price — the live bot can only act once the candle has closed. TradingView fills at the "
+          + "order price, so these exits differ from a TradingView run of the same rules."
+        : "Stops and targets fill at their own price (a gap through it: the open), as TradingView fills them.",
+      "Which of a stop and a target came first inside one bar: green bars walk open → low → high → close, red bars open → high → low → close"
+        + (has("barMagnifier") ? "; when finer bars are already loaded (bar magnifier) those are walked instead." : "."),
+    ],
+  };
+}
+
+/**
  * C-02: the sentence a finished run carries when the engine that produced it
  * is not the one the server runs now, or null.
  *
@@ -425,6 +465,18 @@ export function olderEngineTitle(bt: Pick<Backtest, "engineCurrency">): string |
  */
 export function refusedSettingsNotice(bt: Pick<Backtest, "refusedSettings">): string | null {
   return bt.refusedSettings ? `Settings this engine now refuses: ${bt.refusedSettings}` : null;
+}
+
+/**
+ * R26 verify: settings the run named that its strategy does not have. The engine
+ * ignored them, so the run used the strategy's default for anything they meant.
+ */
+export function ignoredSettingsNotice(bt: Pick<Backtest, "warnings">): string | null {
+  const keys = (bt.warnings ?? []).map((w) => /^ignored unknown setting (\S+)/.exec(w)?.[1] ?? w);
+  if (keys.length === 0) return null;
+  const shown = keys.slice(0, 5).join(", ") + (keys.length > 5 ? ` and ${keys.length - 5} more` : "");
+  return `Ignored ${keys.length === 1 ? "a setting" : `${keys.length} settings`} this strategy does not have: ${shown}. `
+    + "The run used the strategy's defaults instead.";
 }
 
 // ── The list's filter and delete ────────────────────────────────────────────

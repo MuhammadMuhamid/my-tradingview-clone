@@ -76,3 +76,13 @@ test("a perpetual is refused in the engine's words, and nothing is sent", async 
   await settle();
   assert.equal(seen.body, null);
 });
+
+test("R26-D1: Capital and execution says that a built-in strategy's stops and targets fill at the bar's close", async () => {
+  mount("BTCUSDT");
+  fireEvent.click(screen.getByRole("button", { name: /Capital and execution/ }));
+  await settle();
+  const fills = document.querySelector("[data-fill-model]")?.textContent ?? "";
+  assert.match(fills, /How orders fill — built-in strategy, engine default/);
+  assert.match(fills, /fills at that bar's CLOSE plus adverse slippage/);
+  assert.match(fills, /TradingView fills at the order price/);
+});

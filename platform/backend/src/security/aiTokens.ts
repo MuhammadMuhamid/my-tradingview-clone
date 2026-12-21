@@ -178,6 +178,10 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   // R25 OR-E: this account's OWN connected computers (listComputers keys on the caller's account): status
   // only. Connecting (POST) and disconnecting (DELETE) a computer stay browser-only.
   ["GET /api/compute/devices", "research:read"],
+  // R26-D6: this account's KEPT recipe results (stored summaries of its own finished runs). Read only; no
+  // controller call. Starting/stopping recipes and the live run/results routes (which write) stay browser-only.
+  ["GET /api/research/optimize/kept", "research:read"],
+  ["GET /api/research/optimize/kept/:id", "research:read"],
   // R23 S6: the Shariah gate's own answer for the account (status, buy allowed, source). Never the Mode,
   // review, approval or publication routes.
   ["GET /api/shariah/status", "shariah:read"],

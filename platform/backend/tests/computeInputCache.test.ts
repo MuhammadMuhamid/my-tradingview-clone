@@ -367,3 +367,23 @@ test("review LOW 1: a persistently bad rebuild switches reuse off for the proces
     p.close();
   }
 });
+
+test("R26-D5: a site on another Node.js major is said once; the same major says nothing", async () => {
+  const own = process.versions.node.split(".")[0]!;
+  const other = String(Number(own) + 1);
+  for (const [siteNode, expected] of [[other, 1], [own, 0]] as const) {
+    const p = await fakePlatform(() => [200, { job: null, pineEngine: true, siteNode }]);
+    const events: { event: string; fields?: Record<string, unknown> }[] = [];
+    const runner = startDeviceRunner({ url: p.url, token: "tsk_test", lanes: 1, pollMs: 10, log: (event, fields) => events.push({ event, fields }) });
+    try {
+      await until(() => p.calls.length >= 4);
+      runner.stop();
+      await runner.done;
+      const said = events.filter((e) => /different Node\.js major/.test(e.event));
+      assert.equal(said.length, expected, `site Node ${siteNode}, this computer ${own}`);
+      if (expected) assert.deepStrictEqual(said[0]!.fields, { node: own, siteNode: other });
+    } finally {
+      p.close();
+    }
+  }
+});

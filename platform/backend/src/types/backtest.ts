@@ -198,6 +198,12 @@ export interface BacktestRow {
    * new request, or null. Set by the read routes, never stored.
    */
   refusedSettings?: string | null;
+  /**
+   * R26 verify: settings the run named that its strategy does not have — the
+   * engine ignored them ("ignored unknown setting X for ma_rr_v9"). Set by the
+   * create and read routes from the stored params; absent when there are none.
+   */
+  warnings?: string[];
   startedAt: string | null;
   finishedAt: string | null;
   createdAt: string;

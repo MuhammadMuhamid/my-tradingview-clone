@@ -19,7 +19,7 @@
  * verdict comes out. No database, no clock, no delivery.
  */
 import {
-  PIVOT_TYPES, isPivotType, pivotLevels, type PivotType,
+  PIVOT_ALERT_ANCHORS, PIVOT_TYPES, isPivotAlertAnchor, isPivotType, pivotLevels, type PivotType,
 } from "../engine/pivotLevels";
 import { DEFAULT_SR_OPTIONS } from "../engine/srZones";
 import {
@@ -1299,6 +1299,10 @@ export function validateCondition(condition: AlertCondition): string | null {
         }
       }
       if (!condition.anchor.trim()) return "anchor timeframe is required";
+      if (!isPivotAlertAnchor(condition.anchor)) {
+        return `anchor must be one of ${PIVOT_ALERT_ANCHORS.join(", ")} (1w = ISO week, 1M = calendar month, ` +
+          "3M = quarter, 12M = year, all UTC)";
+      }
       return filterError(condition.filters)
         ?? nearBandError(condition.mode, condition.nearMinPct, condition.nearMaxPct);
 

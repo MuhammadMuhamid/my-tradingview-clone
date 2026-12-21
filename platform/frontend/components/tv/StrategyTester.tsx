@@ -22,7 +22,7 @@ import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
-import { runFailure } from "@/lib/backtestFigures";
+import { fillModelNotes, ignoredSettingsNotice, runFailure } from "@/lib/backtestFigures";
 import { waitingNote } from "@/components/research/jobState";
 
 function isoDaysAgo(days: number): string {
@@ -741,6 +741,17 @@ export function StrategyTester({
                 </dl>
               )}
               <p className="text-xs text-ink-muted" data-planned-run-summary="">Next run: {planned}.</p>
+              {(() => {
+                const fills = fillModelNotes(pineMode ? "pine" : "native", run && run.status === "done" ? run : null);
+                return (
+                  <div className="text-xs text-ink-muted" data-fill-model="">
+                    <div className="text-ink">{fills.heading}</div>
+                    <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                      {fills.notes.map((n) => <li key={n}>{n}</li>)}
+                    </ul>
+                  </div>
+                );
+              })()}
               <Button variant="ghost" onClick={() => { close(); onOpenSettings(pineMode ? { name: pineScript.name } : undefined); }}>
                 Change in strategy settings…
               </Button>
@@ -782,6 +793,12 @@ export function StrategyTester({
           ? <div className={narrow ? "w-full" : "min-w-0"}><ReportTabBar tab={tab} onChange={setTab} tradeCount={trades.length} short={w < 1000} /></div>
           : <span className="min-w-0 truncate px-1 text-xs text-ink-faint">{selectedName} · {market}</span>}
         <div className={`flex shrink-0 items-center gap-3 whitespace-nowrap ${narrow ? "w-full px-1 [&>a:first-of-type]:ml-auto" : "ml-auto"}`} data-tester-runbar="">
+          {run && ignoredSettingsNotice(run) && (
+            <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-ignored-settings=""
+              title={ignoredSettingsNotice(run) ?? undefined}>
+              <span aria-hidden="true">●</span>{w >= 1250 ? "Unknown settings ignored" : "Ignored"}
+            </span>
+          )}
           {settingsDiffer && (
             <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-settings-differ=""
               title="Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run. Changing the chart's settings never re-runs a stored result.">

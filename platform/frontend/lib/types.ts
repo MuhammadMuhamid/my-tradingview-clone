@@ -248,6 +248,11 @@ export interface Backtest {
    * they are accepted; absent from an older API.
    */
   refusedSettings?: string | null;
+  /**
+   * R26 verify: settings this run named that its strategy does not have; the
+   * engine ignored them ("ignored unknown setting X for ma_rr_v9"). Absent when none.
+   */
+  warnings?: string[];
   startedAt?: string | null;
   finishedAt?: string | null;
   createdAt: string;

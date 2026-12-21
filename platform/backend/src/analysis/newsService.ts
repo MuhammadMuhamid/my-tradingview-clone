@@ -264,7 +264,29 @@ export function parseFeed(xml: string, provider: string, tagged: boolean): RawIt
   return out;
 }
 
-/** GET a feed from an allow-listed host: timeout, 2 MB cap, no cross-host redirect. */
+const FEED_MAX_BYTES = 2_000_000;
+
+/**
+ * R26-C7: the body read stops at `max` bytes, so a chunked answer without a
+ * content-length cannot make this process buffer an unbounded feed first.
+ * Null when the body is larger.
+ */
+export async function readCapped(res: Response, max: number): Promise<string | null> {
+  const reader = res.body?.getReader();
+  if (!reader) { const t = await res.text(); return Buffer.byteLength(t) > max ? null : t; }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) { await reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** GET a feed from an allow-listed host: timeout, 2 MB cap (streamed), no cross-host redirect. */
 export async function readFeed(fetcher: Fetcher, name: string, url: string, host: string, headers: Record<string, string>, timeoutMs = 12_000): Promise<string> {
   if (new URL(url).hostname !== host) throw new SourceError(`${name} feed is not on its allowed host`, "refused");
   let res: Response;
@@ -274,9 +296,9 @@ export async function readFeed(fetcher: Fetcher, name: string, url: string, host
   if (res.status === 429) throw new SourceError(`${name} rate limit reached`, "rate_limited");
   if (!res.ok) throw new SourceError(`${name} answered HTTP ${res.status}`, "unavailable");
   const len = Number(res.headers.get("content-length") ?? 0);
-  if (len > 2_000_000) throw new SourceError(`${name} feed is too large`, "malformed");
-  const text = await res.text();
-  if (text.length > 2_000_000) throw new SourceError(`${name} feed is too large`, "malformed");
+  if (len > FEED_MAX_BYTES) throw new SourceError(`${name} feed is too large`, "malformed");
+  const text = await readCapped(res, FEED_MAX_BYTES);
+  if (text === null || text.length > FEED_MAX_BYTES) throw new SourceError(`${name} feed is too large`, "malformed");
   if (!/<(rss|feed|rdf:RDF)[\s>]/i.test(text)) throw new SourceError(`${name} sent no feed`, "malformed");
   return text;
 }

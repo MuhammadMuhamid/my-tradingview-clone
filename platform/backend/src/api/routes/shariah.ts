@@ -33,6 +33,10 @@ import {
   type PublishShariahDecisionInput,
 } from "../../shariah/publication";
 import { createShariahUniverseSnapshot } from "../../shariah/snapshot";
+import {
+  getShariahCompliancePolicy, MAX_HARD_EXPIRY_DAYS, setShariahCompliancePolicy, strictTimeHold,
+  type ShariahCompliancePolicy,
+} from "../../shariah/strictCompliance";
 import { issueReviewReceipt, matchesReviewReceipt, reviewReceiptIssuedAt } from "../../shariah/reviewReceipt";
 import {
   DEFAULT_REVIEW_BATCH_SIZE, buildReviewPack, normalizeBatchSize, parseAssetIdSelection,
@@ -184,6 +188,8 @@ export async function shariahRoutes(
     recordModeChange?: typeof shariah.recordShariahModeChange;
     /** R25 audit M-2: how often a failed Bot floor arming is retried (tests shorten it). */
     floorRetryMs?: number;
+    /** Tests only: observe the installation-wide floor lock (production: a pg advisory lock). */
+    floorLock?: <T>(fn: () => Promise<T>) => Promise<T>;
     /** The signed-in account's audit identity, injectable so it is provable without PostgreSQL. */
     operatorAccount?: OperatorLookup;
     /** Binance SPOT metadata, injectable so the sync is provable without a network call. */
@@ -217,7 +223,7 @@ export async function shariahRoutes(
    * connection) around every Mode change, across processes. A harness that
    * fakes the stored Mode has no database and no concurrency to serialize.
    */
-  const serializeFloorChange = dependencies.mode
+  const serializeFloorChange = dependencies.floorLock ?? (dependencies.mode
     ? <T>(fn: () => Promise<T>): Promise<T> => fn()
     : async <T>(fn: () => Promise<T>): Promise<T> => {
       const lock = await connect();
@@ -240,7 +246,7 @@ export async function shariahRoutes(
           lock.release(!unlocked);
         }
       }
-    };
+    });
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
 
   /*
@@ -272,29 +278,47 @@ export async function shariahRoutes(
   /** Review F5c: a reachable Bot that refuses the arming is logged once per account, not every pass. */
   const refusalLogged = new Set<string>();
   let floorRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm. */
-  const armMissingFloors = (userId: string): Promise<boolean> => serializeFloorChange(async () => {
+  /**
+   * Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm.
+   *
+   * R26 security review: the Bot READS (one HTTP GET per floor) run OUTSIDE the
+   * installation-wide floor lock, so a slow or unreachable Bot never holds every
+   * Mode change behind it; an unreachable Bot never takes the lock at all, and a
+   * floor already armed needs no lock. The guarantee the lock gives is kept where
+   * it matters: the ARMING push runs inside it, right after the account's Mode
+   * is re-read, so the retry can never arm an account whose Mode was turned OFF
+   * in between (a Mode change pushes inside the same lock).
+   */
+  const armMissingFloors = async (userId: string): Promise<boolean> => {
     if (!(botEnforcementDeps.controlChannelConfigured ?? isManualControlChannelConfigured())) return true;
     if (await readMode(userId) !== "enforce") return true;
+    const missing: (string | undefined)[] = [];
     for (const account of floorsOf(userId)) {
       const bot = await readBotShariahMode(botEnforcementDeps, account);
       if (bot === null) return false;
-      if (bot.mode === "enforce" && (account === undefined || bot.source === "account")) continue;
-      try {
-        await pushShariahModeToBot("enforce", botEnforcementDeps, account);
-      } catch (error) {
-        // The Bot answered the read but refused (or mis-answered) the arming: say so once.
-        if (!refusalLogged.has(userId)) {
-          refusalLogged.add(userId);
-          app.log.warn({ userId, account: account ?? "installation", err: error },
-            "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
-        }
-        return false;
-      }
+      if (!(bot.mode === "enforce" && (account === undefined || bot.source === "account"))) missing.push(account);
     }
-    refusalLogged.delete(userId);
-    return true;
-  });
+    if (missing.length === 0) { refusalLogged.delete(userId); return true; }
+    return serializeFloorChange(async () => {
+      // Re-read under the lock: a Mode turned OFF meanwhile is never re-armed.
+      if (await readMode(userId) !== "enforce") return true;
+      for (const account of missing) {
+        try {
+          await pushShariahModeToBot("enforce", botEnforcementDeps, account);
+        } catch (error) {
+          // The Bot answered the read but refused (or mis-answered) the arming: say so once.
+          if (!refusalLogged.has(userId)) {
+            refusalLogged.add(userId);
+            app.log.warn({ userId, account: account ?? "installation", err: error },
+              "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
+          }
+          return false;
+        }
+      }
+      refusalLogged.delete(userId);
+      return true;
+    });
+  };
   const scheduleFloorRetry = (): void => {
     if (floorRetryTimer !== null || pendingFloorArming.size === 0) return;
     const delay = Math.min(floorRetryCapMs, floorRetryMs * 2 ** floorRetryFailures);
@@ -352,8 +376,9 @@ export async function shariahRoutes(
   /** The whole registry, including delisted assets (`binanceAvailable: false`). */
   app.get("/api/shariah/universe", async (req) => {
     // OWNER17 SH-01 B1: THIS account's statuses; `legacyReference` beside each.
-    const [assets, reviewPolicy] = await Promise.all([
+    const [assets, reviewPolicy, compliancePolicy] = await Promise.all([
       shariah.listAllAssets(userIdOf(req)), packReads.getReviewPolicy(userIdOf(req)),
+      getShariahCompliancePolicy(userIdOf(req)),
     ]);
     const now = Date.now();
     /*
@@ -379,6 +404,8 @@ export async function shariahRoutes(
       policyVersion: TS_SHARIAH_V1,
       prohibitedCategories: PROHIBITED_CATEGORIES,
       reviewPolicy,
+      // R26 M-4: the account's strict compliance; `strictHeld` counts what it holds right now.
+      compliancePolicy,
       counts: {
         total: decorated.length,
         active: active.length,
@@ -387,11 +414,52 @@ export async function shariahRoutes(
         excluded: active.filter((a) => a.effectiveStatus === "EXCLUDED").length,
         /** Settled, and older than the advisory policy. Never demoted by it. */
         dueForReReview: active.filter((a) => a.dueForReReview).length,
+        /** R26 M-4: settled decisions strict compliance currently holds as REVIEW for new exposure. */
+        strictHeld: active.filter((a) => a.strictHold).length,
         /** Legacy (installation-wide) decisions this account could still adopt deliberately. */
         legacyAdoptable: decorated.filter((a) => a.legacyReference?.adoptable && a.currentPublicationId === null).length,
       },
       assets: decorated,
     };
+  });
+
+  /**
+   * R26 M-4 (owner decision 2026-12-21): THIS account's strict compliance —
+   * a hard expiry on settled decisions, unknown age and conflicting sources
+   * holding new exposure under Shariah Mode. Off by default. Turning it on (or
+   * shortening the expiry) when it would hold ELIGIBLE decisions needs
+   * `confirm: true`; the 409 says how many first, so nothing lapses unseen.
+   */
+  app.get("/api/shariah/compliance-policy", async (req) => ({
+    ...(await getShariahCompliancePolicy(userIdOf(req))), maxHardExpiryDays: MAX_HARD_EXPIRY_DAYS }));
+  app.put("/api/shariah/compliance-policy", async (req, reply) => {
+    const actor = await accountActorOf(req);
+    if (!("identity" in actor)) return reply.code(actor.status).send({ error: actor.error });
+    const body = (req.body ?? {}) as { strict?: unknown; hardExpiryDays?: unknown; confirm?: unknown };
+    if (typeof body.strict !== "boolean") return reply.code(400).send({ error: "strict must be true or false" });
+    const days = body.hardExpiryDays === null || body.hardExpiryDays === undefined ? null : Number(body.hardExpiryDays);
+    if (days !== null && (!Number.isInteger(days) || days <= 0 || days > MAX_HARD_EXPIRY_DAYS)) {
+      return reply.code(400).send({ error: `hardExpiryDays must be a whole number of days from 1 to ${MAX_HARD_EXPIRY_DAYS}` });
+    }
+    if (body.strict && days === null) {
+      return reply.code(400).send({ error: "strict compliance needs hardExpiryDays (the hard expiry, in days)" });
+    }
+    const next: ShariahCompliancePolicy = { strict: body.strict, hardExpiryDays: days };
+    const userId = userIdOf(req);
+    if (next.strict && body.confirm !== true) {
+      const { rows } = await query<{ lifecycle: string; classification: string; reviewed_at: string | null; published_at: string | null }>(
+        `SELECT lifecycle, classification, reviewed_at, published_at FROM shariah_account_records
+          WHERE user_id = $1::uuid AND lifecycle = 'SCREENED' AND classification = 'ELIGIBLE'`, [userId]);
+      const now = Date.now();
+      const wouldLapse = rows.filter((r) => strictTimeHold({ lifecycle: r.lifecycle, effectiveStatus: "ELIGIBLE",
+        reviewedAt: r.reviewed_at, publishedAt: r.published_at }, next, now) !== null).length;
+      if (wouldLapse > 0) {
+        return reply.code(409).send({ code: "confirm_lapse", wouldLapse,
+          error: `${wouldLapse} of your ELIGIBLE decision${wouldLapse === 1 ? "" : "s"} would count as REVIEW for new ` +
+            "exposure under this setting (expired or undated). Nothing is deleted or re-published. Send confirm: true to save." });
+      }
+    }
+    return setShariahCompliancePolicy(userId, next);
   });
 
   /** Every Shariah Mode change, newest first. Append-only; nothing edits it. */

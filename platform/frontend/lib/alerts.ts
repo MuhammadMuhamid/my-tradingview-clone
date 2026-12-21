@@ -168,7 +168,7 @@ export function describeAlert(a: MaAlert): string {
     }
     case "pivot_level": {
       const level = a.pivotLevelName === "any" ? "nearest level" : a.pivotLevelName;
-      return `${nearPhrase(a)} ${a.pivotType} ${level} (${a.pivotAnchor})${describeFilters(a)}`;
+      return `${nearPhrase(a)} ${a.pivotType} ${level} (${pivotAnchorText(a.pivotAnchor)})${describeFilters(a)}`;
     }
     case "rsi": {
       // The subject is the OSCILLATOR, so these read "RSI 50 crosses above",
@@ -495,3 +495,9 @@ const OB_ZONE_LONG: Record<ObZone, string> = {
 const msbTuned = (a: Pick<MaAlert, "msbZigzagLength" | "msbFibFactor">): string =>
   (a.msbZigzagLength ?? 9) !== 9 || (a.msbFibFactor ?? 0.33) !== 0.33
     ? ` (zigzag ${a.msbZigzagLength}, fib ${a.msbFibFactor})` : "";
+
+/** A calendar pivot anchor in words ("1M" is monthly, not one minute); stored intervals as they are. */
+function pivotAnchorText(anchor: string | null): string {
+  const calendar: Record<string, string> = { "1w": "weekly", "1M": "monthly", "3M": "quarterly", "12M": "yearly" };
+  return (anchor && calendar[anchor]) ?? anchor ?? "";
+}

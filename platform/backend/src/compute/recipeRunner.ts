@@ -366,7 +366,7 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
       for (;;) {
         try {
           const res = await deps.call(`/api/compute/recipes/${job.id}/result`,
-            { attemptId: job.attemptId, requestSha256: job.requestSha256, outcome: o, engine: deps.engine() }, 5 * 60_000);
+            { attemptId: job.attemptId, requestSha256: job.requestSha256, outcome: o, engine: deps.engine(), node: process.versions.node.split(".")[0] }, 5 * 60_000);
           if (res.status < 500) {
             const a = res.json as { outcome?: string; reason?: string; state?: string } | null;
             log("recipe results answered", { runId: job.id, status: res.status, outcome: a?.outcome ?? null, reason: a?.reason ?? null, state: a?.state ?? null });

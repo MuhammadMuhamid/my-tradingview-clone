@@ -29,7 +29,7 @@
 import { CORRECTION_KEYS, correctionsFingerprint, type CorrectionKey } from "../engine/corrections";
 import { engineDefaultParams } from "../engine/backtester";
 import type { BacktestRow } from "../types/backtest";
-import { paramsProblem, runSettingsProblem, sizingProblem } from "./backtestRequest";
+import { paramsProblem, runSettingsProblem, sizingProblem, unknownSettingsWarnings } from "./backtestRequest";
 
 /** How a stored run's engine relates to the one this server runs now. */
 export interface EngineCurrency {
@@ -108,10 +108,13 @@ export function withReadTruth(
   strategyKey: string | null,
   opts: { nowMs?: number; activeFingerprint?: string } = {},
 ): BacktestRow {
+  // R26 verify: settings the run named that its strategy does not have (the engine ignored them).
+  const warnings = strategyKey ? unknownSettingsWarnings(row.params, engineDefaultParams(strategyKey), strategyKey) : [];
   return {
     ...row,
     engineCurrency: engineCurrency(row.engineFingerprint, opts.activeFingerprint ?? correctionsFingerprint()),
     refusedSettings: storedSettingsProblem(row, strategyKey, opts.nowMs ?? Date.now()),
+    ...(warnings.length ? { warnings } : {}),
   };
 }
 

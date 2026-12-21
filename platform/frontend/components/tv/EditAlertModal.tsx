@@ -6,6 +6,7 @@ import { api } from "@/lib/api";
 import { shortReason } from "@/lib/errorCopy";
 import { deliversLiveOrders } from "@/lib/types";
 import { displayTicker } from "@/lib/instrument";
+import { ShariahAttestation } from "@/components/tv/ShariahAttestation";
 import type { DeliveryMode, Deployment } from "@/lib/types";
 
 /**
@@ -123,6 +124,10 @@ export function EditAlertModal({
                 </Row>
               )}
             </>
+          )}
+          {/* R26 M-1: the saved receiver's attestation (an edit of URL, UUID or delivery makes it stale). */}
+          {deliversLiveOrders(deployment.delivery) && (
+            <ShariahAttestation deploymentId={deployment.id} revision={deployment.revision} />
           )}
           <Row label="Buy size">
             <input type="number" value={buyQuoteQty}

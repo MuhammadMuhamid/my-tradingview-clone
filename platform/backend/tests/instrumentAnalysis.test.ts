@@ -320,7 +320,7 @@ function stubFetcher(routes: Record<string, unknown | number>, seen: string[]) {
 test("routes: crypto facts with attribution; refusals are 422 with the reason; nothing but GET", async () => {
   const seen: string[] = [];
   const app = Fastify();
-  await app.register(instrumentAnalysisRoutes({ fetcher: stubFetcher({
+  await app.register(instrumentAnalysisRoutes({ env: { ANALYSIS_PERSONAL_USE: "1" }, fetcher: stubFetcher({
     "https://api.coingecko.com/api/v3/coins/bitcoin/market_chart": { market_caps: [[1, 2], [2, 3]] },
     "https://api.coingecko.com/api/v3/coins/bitcoin": coinFixture(),
     "https://api.coingecko.com/api/v3/global": globalFixture,

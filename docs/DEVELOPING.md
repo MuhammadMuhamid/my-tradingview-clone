@@ -7,17 +7,24 @@ below are the ones the repositories actually define (`package.json` scripts,
 
 Taking over development? Start with section 9.
 
-> **Status (2026-12-18).** The portable pieces were tested on macOS only, with
-> Linux simulated where possible (Node 22.24 / 24.24 / 26.0, Python 3.12 /
-> 3.14, a forced Windows-style `core.autocrlf=true` checkout). **No run on real
-> Windows or WSL2 has been done yet.** The first WSL2 setup should follow this
-> page step by step and report anything that differs.
+> **Status (2026-12-21, R26).** Commands below were checked against the
+> `package.json` scripts of all three repositories on macOS. The development
+> machine runs **Node 26.0** (always with `--no-maglev`); CI runs Node 22.
+> Linux was simulated (Node 22.24 / 24.24 / 26.0, Python 3.12 / 3.14, a forced
+> `core.autocrlf=true` checkout). **No run on real Windows or WSL2 has been
+> done yet.** The first WSL2 setup should follow this page step by step and
+> report anything that differs.
+
+Where to look next: [README.md](README.md) (index of every document and its
+status), [SAFETY_POLICY.md](SAFETY_POLICY.md) (what the system does to protect
+money), [COMPUTE_HELPER.md](COMPUTE_HELPER.md) (Computer Helper install),
+[MCP_CLIENTS.md](MCP_CLIENTS.md) (Claude/Codex connection).
 
 ## 1. Prerequisites and versions
 
 | Tool | Version | Notes |
 |---|---|---|
-| Node.js | **22 LTS** (CI) or 24 LTS | `.nvmrc` in each repository says `22`. On Node 26 every Platform backend entry point (and every Research launch of the Platform engine) is started with `--no-maglev` (V8 Maglev miscompiles engine code on 26; see `platform/backend/src/runtime/v8Mitigation.ts`). The flag is harmless on 22 and 24 (checked: accepted, Maglev reported off), so the same `npm` scripts work everywhere. It cannot go in `NODE_OPTIONS`. |
+| Node.js | **22 LTS** (CI), 24 LTS, or 26 (current dev machine) | `.nvmrc` in each repository says `22`. On Node 26 every Platform backend entry point (and every Research launch of the Platform engine) is started with `--no-maglev` (V8 Maglev miscompiles engine code on 26; see `platform/backend/src/runtime/v8Mitigation.ts`). The flag is harmless on 22 and 24 (checked: accepted, Maglev reported off), so the same `npm` scripts work everywhere. It cannot go in `NODE_OPTIONS`. |
 | npm | the one bundled with Node | Use `npm ci` (lockfiles are committed). |
 | PostgreSQL | **16** | Platform database and database-backed tests. TimescaleDB image in `platform/docker-compose.yml`; plain Postgres 16 is enough for the tests (CI uses `postgres:16`). |
 | Python | 3.12 or newer | Research (standard library only, except the pattern-science path, which reuses the Scanner's packages) and the Scanner service (`platform/screener/backend/requirements.txt`, in its own venv). |
@@ -167,6 +174,8 @@ npm run dev               # tsx watch, http://127.0.0.1:4000 (Ctrl-C stops)
 npm test                  # whole suite; *Db tests need Postgres, else they skip with a reason
 node --no-maglev --env-file=tests/test.env --import tsx --test tests/<file>.test.ts   # one file
 npm run lint && npm run typecheck && npm run build    # or: npm run verify
+npm run mcp               # the stdio MCP server (needs a connection key; see MCP_CLIENTS.md); `npm run mcp:smoke` checks it
+npm run compute-device    # a Computer Helper process (see COMPUTE_HELPER.md)
 ```
 
 Platform frontend (`platform/platform/frontend`):
@@ -286,7 +295,7 @@ Developer access is not deployment authority.
   the branch or tag to start from, from the owner. The repositories' default
   branch can be behind the current development branch. Never copy private
   mission text, machine paths, hostnames or credentials into these public
-  repositories. Each repository's `CLAUDE.md` holds the short portable rules.
+  repositories. Each repository's `CLAUDE.md` holds the short portable rules. The workspace root also carries a `PROJECT_MAP.md` (what each folder is: current, retired, archive) if you were given the owner's workspace.
 - **Access.** Ask for what development needs and nothing more: read/write on
   the three repositories for your own branches. Developer access is not
   deployment authority (section 8): no production hosts, AWS, deployment
@@ -317,5 +326,31 @@ Developer access is not deployment authority.
   retired after the Execution Bot parity check (2026-12-18). The Bot origin
   serves only `/enroll` (keys, one-time secret reveal).
 
+## 10. Backups and restoring a workspace
+
+The repositories hold code and documentation only. Before the R26 cleanup
+(2026-12-21) the owner's workspace was backed up outside them, and the record
+of what exists is kept there, not here (it names machine paths and holds
+configuration):
+
+- an all-ref `git bundle` of each repository (restore-tested: `git fsck` clean,
+  every ref present), plus a second copy on another disk;
+- a dump of the local preview database (`pg_restore`-able) and an archive of
+  non-Git configuration and data;
+- a manifest, an execution log and the executor script (dry-run by default,
+  re-checks its safety conditions at run time);
+- archives of removed scratch files and a checksum list for files moved off the
+  internal disk.
+
+Restore, generically: clone a repository from its bundle
+(`git clone --mirror <bundle> <dir>`), re-add a removed worktree with
+`git worktree add <path> <branch-or-commit>` (branches and tags were never
+deleted), extract the configuration archive into place, and `pg_restore` the
+preview dump into a fresh database. Ask the owner for the cleanup record
+(`CLEANUP_RECORD_R26.md`) and follow its Restore section; never restore over a
+database or worktree that holds work. Database and release recovery for a
+deployed system is separate: [OPERATIONS §5, §7](OPERATIONS.md#5-platform-backup-and-recovery).
+
 Architecture: [ARCHITECTURE.md](ARCHITECTURE.md). Cross-repository wire
-contract: [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md).
+contract: [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md). Safety behaviour:
+[SAFETY_POLICY.md](SAFETY_POLICY.md).

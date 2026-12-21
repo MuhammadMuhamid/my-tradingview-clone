@@ -213,3 +213,14 @@ test("per-host rate limit: requests to one publisher host are spaced; different 
   await ns.news("BTC", "Bitcoin"); // cointelegraph: tag + general (same host) → second waits; decrypt first on its host
   assert.deepEqual(sleeps, [4_000]);
 });
+
+test("R26-C7: a chunked feed without content-length is cut at the cap, not buffered whole", async () => {
+  let pulled = 0;
+  const chunk = new TextEncoder().encode("x".repeat(500_000));
+  const body = new ReadableStream<Uint8Array>({ pull(c) { pulled += 1; if (pulled > 40) c.close(); else c.enqueue(chunk); } });
+  const chunked: Fetcher = async () => new Response(body, { status: 200, headers: { "content-type": "application/rss+xml" } });
+  await assert.rejects(readFeed(chunked, "X", "https://good.example/feed", "good.example", {}), /too large/);
+  assert.ok(pulled <= 6, `stopped reading after the cap (pulled ${pulled} chunks of 0.5 MB)`);
+  const small: Fetcher = async () => new Response(new Blob(["<rss><channel></channel></rss>"]).stream(), { status: 200 });
+  assert.match(await readFeed(small, "X", "https://good.example/feed", "good.example", {}), /<rss>/);
+});

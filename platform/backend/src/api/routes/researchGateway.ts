@@ -85,6 +85,7 @@ import { userIdOf } from "../../security/requestUser";
 import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
 import { allResultFiles, MAX_RESULT_FILES, partialNote, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
 import { ControllerRefused, RESEARCH_UNAVAILABLE, Unavailable, controller, controllerUrl } from "../../research/controllerClient";
+import { withoutSecretInputs } from "../../research/secretKeys";
 import {
   PARENT_COMPUTER_GONE, RECIPES_OPEN_CAP, accountRecipeCatalog, cancelDeviceRecipe, listDeviceRecipes, newRecipeRunId, openDeviceRecipes, parentComputer,
   queueDeviceRecipe, type DeviceRecipeRequest,
@@ -702,6 +703,46 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       const scopeOf = new Map(scopes.map((r) => [r.run_id, r.output_scope]));
       return { runs: own.map((r) => ({ ...toRun(r), resultsScope: scopeOf.get(r.id) === "run" ? "run" : "tree" })) };
     } catch (error) { return fail(reply, error); }
+  });
+
+  /**
+   * R26-D6 (D-8 where support is real): this account's KEPT recipe results only — the summaries
+   * RES-02 already stored for its own finished run-scope runs. Reads one table pair, writes nothing,
+   * never asks the Research controller and has no installation-owner branch, so a connection key
+   * (research:read) sees exactly what is its own. Newest first; `limit` (≤ 50) bounds the list, which
+   * reads only counts and notes from each kept summary, never the whole of it (review F3).
+   */
+  app.get("/api/research/optimize/kept", async (req) => {
+    const q = req.query as { limit?: string };
+    const limit = Math.min(50, Math.max(1, Number.parseInt(q.limit ?? "20", 10) || 20));
+    const { rows } = await query<{ run_id: string; kind: string; name: string | null; tree_id: string; symbols: unknown;
+      state: string; read_at: Date; partial: string | null; incomplete: string | null; on_device: boolean;
+      search: number; folds: number; retests: number }>(
+      `SELECT q.run_id, q.kind, q.name, q.tree_id, q.symbols, r.state, r.read_at,
+              r.results->>'partial' AS partial, r.results->>'incomplete' AS incomplete,
+              (r.results->'computedOn') IS NOT NULL AND jsonb_typeof(r.results->'computedOn') = 'object' AS on_device,
+              CASE WHEN jsonb_typeof(r.results->'search') = 'array' THEN jsonb_array_length(r.results->'search') ELSE 0 END AS search,
+              CASE WHEN jsonb_typeof(r.results->'folds') = 'array' THEN jsonb_array_length(r.results->'folds') ELSE 0 END AS folds,
+              CASE WHEN jsonb_typeof(r.results->'retests') = 'array' THEN jsonb_array_length(r.results->'retests') ELSE 0 END AS retests
+         FROM research_recipe_results r JOIN research_recipe_runs q ON q.run_id = r.run_id AND q.owner_user_id = r.owner_user_id
+        WHERE r.owner_user_id = $1 ORDER BY r.read_at DESC, r.run_id LIMIT $2`, [userIdOf(req), limit]);
+    return { runs: rows.map((r) => ({ id: r.run_id, kind: r.kind, name: r.name, treeId: r.tree_id,
+      symbols: Array.isArray(r.symbols) ? r.symbols : [], state: r.state, keptAt: r.read_at.toISOString(),
+      partial: r.partial, incomplete: r.incomplete, computedOnDevice: r.on_device,
+      counts: { search: r.search, folds: r.folds, retests: r.retests } })) };
+  });
+
+  app.get("/api/research/optimize/kept/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    const { rows: [run] } = await query<{ kind: string; name: string | null; tree_id: string; symbols: unknown; parent_run_id: string | null }>(
+      "SELECT kind, name, tree_id, symbols, parent_run_id FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [id, userIdOf(req)]);
+    const kept = run ? await keptResults(id, userIdOf(req)) : null;
+    if (!run || !kept) return reply.code(404).send({ error: "no kept results for this run on this account" });
+    return { id, kind: run.kind, name: run.name, treeId: run.tree_id, fromRun: run.parent_run_id,
+      symbols: Array.isArray(run.symbols) ? run.symbols : [], state: kept.state,
+      // Review F4(b): credential-named settings are left out here too, not only in the MCP tool.
+      results: withoutSecretInputs(kept.results) };
   });
 
   /**

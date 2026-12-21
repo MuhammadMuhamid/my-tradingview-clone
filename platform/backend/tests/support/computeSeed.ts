@@ -12,7 +12,8 @@ import { BASE, H, synthetic } from "./nativeSynthetic";
 
 export const SIM_SYMBOL = "SIMUSDT";
 export const SIM_STRATEGY = "srtrend_v10";
-export const SIM_PARAMS = { qty_cash: 100, btcEnable: false } as const;
+// srtrend_v10 has no btcEnable (that is ma_rr_v9's BTC filter); the route now refuses an unknown setting.
+export const SIM_PARAMS = { qty_cash: 100 } as const;
 export const SIM_TIMEFRAME: Interval = "1h";
 /** The run's window: 400 hourly bars, well after the series starts. */
 export const SIM_START_MS = BASE + 3000 * H;

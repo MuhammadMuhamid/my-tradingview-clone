@@ -568,9 +568,12 @@ export function operationsRoutes(
         const before = await liveSafety.getRiskLimits();
         if (!before.tradingHalted) return { body: { halted: false, note: "trading was not halted" } };
 
-        // A latched daily-loss halt is re-checked against live numbers: resuming
-        // straight back into a breached limit would trip again on the next signal.
-        if (before.haltedBy === "daily_loss" && before.maxDailyLossQuote !== null) {
+        // A halt is re-checked against live numbers whenever a loss limit is set:
+        // resuming straight back into a breached limit would trip again on the next
+        // signal. R26 review L-2: whatever the source — an operator halt overwrites
+        // (and so may stand over) a daily-loss latch, and a loss latch now lets
+        // exits run (F-BOT-8), so its re-check must survive the escalation.
+        if (before.maxDailyLossQuote !== null) {
           const rows = await liveSafety.listRealisedPnl(before.dailyLossWindowHours);
           const loss = -Math.min(0, realisedPnlInWindow(rows, before.dailyLossWindowHours));
           if (loss >= before.maxDailyLossQuote) {

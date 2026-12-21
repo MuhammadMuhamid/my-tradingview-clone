@@ -1506,12 +1506,22 @@ export interface Adx {
 }
 
 /**
- * Wilder's ADX / DMI.
+ * Wilder's ADX / DMI, as the Pine v5 reference manual's `ta.dmi` example and
+ * TradingView's "Directional Movement Index" / "Average Directional Index"
+ * scripts define it (the owner's `indicators2.rtf` carries the same code):
  *
- * Directional movement is one-sided per bar: only the larger of the two moves
- * counts, and only when it is positive. Both the DI pair and the ADX itself
- * are Wilder-smoothed (`rma`), which is what makes the classic 14/14 settings
- * behave the way every reference implementation does.
+ *     plusDM  = na(up)   ? na : (up > down and up > 0 ? up : 0)
+ *     trur    = ta.rma(ta.tr, len)            // ta.tr: na on bar 0
+ *     plus    = fixnan(100 * ta.rma(plusDM, len) / trur)
+ *     sum     = plus + minus
+ *     adx     = 100 * ta.rma(abs(plus - minus) / (sum == 0 ? 1 : sum), adxlen)
+ *
+ * R26-D1: the true range is na on bar 0 (`ta.tr` = `ta.tr(false)`), so its
+ * RMA is seeded from bars 1…len, the same bars as the DM RMAs — it used to be
+ * seeded from bar 0 (high − low), which made +DI/−DI differ by up to ~1 % in
+ * the warm-up. First valid DI bar: `len`; first ADX bar: `len + adxLen − 1`.
+ * A zero smoothed range keeps the previous DI (`fixnan`) and a zero DI sum
+ * divides by 1, as the script does.
  */
 export function adx(
   high: number[], low: number[], close: number[], diLen: number, adxLen: number
@@ -1526,23 +1536,28 @@ export function adx(
     plusDm[i] = up > down && up > 0 ? up : 0;
     minusDm[i] = down > up && down > 0 ? down : 0;
   }
-  const tr = trueRange(high, low, close);
-  if (tr.length > 0) tr[0] = high[0]! - low[0]!;
-  const smoothTr = rma(tr, diLen);
-  const plusDi = rma(plusDm, diLen).map((v, i) => {
-    const t = smoothTr[i]!;
-    if (Number.isNaN(v) || Number.isNaN(t) || t === 0) return NaN;
-    return finite((v / t) * 100);
-  });
-  const minusDi = rma(minusDm, diLen).map((v, i) => {
-    const t = smoothTr[i]!;
-    if (Number.isNaN(v) || Number.isNaN(t) || t === 0) return NaN;
-    return finite((v / t) * 100);
-  });
+  const smoothTr = rma(trueRange(high, low, close), diLen);
+  /** `fixnan(100 * rma(dm) / trur)`: a bar without a value repeats the last one. */
+  const di = (dm: number[]): number[] => {
+    const smooth = rma(dm, diLen);
+    const out = new Array<number>(n).fill(NaN);
+    let last = NaN;
+    for (let i = 0; i < n; i++) {
+      const v = smooth[i]!;
+      const t = smoothTr[i]!;
+      const x = Number.isNaN(v) || Number.isNaN(t) || t === 0 ? NaN : finite((v / t) * 100);
+      if (!Number.isNaN(x)) last = x;
+      out[i] = last;
+    }
+    return out;
+  };
+  const plusDi = di(plusDm);
+  const minusDi = di(minusDm);
   const dx = plusDi.map((p, i) => {
     const m = minusDi[i]!;
-    if (Number.isNaN(p) || Number.isNaN(m) || p + m === 0) return NaN;
-    return finite((Math.abs(p - m) / (p + m)) * 100);
+    if (Number.isNaN(p) || Number.isNaN(m)) return NaN;
+    const sum = p + m;
+    return finite((Math.abs(p - m) / (sum === 0 ? 1 : sum)) * 100);
   });
   return { adx: rma(dx, adxLen), plusDi, minusDi };
 }
@@ -2100,6 +2115,33 @@ export interface PivotLevel {
   /** "P", "S1"…"S5", "R1"…"R5". */
   name: string;
   price: number;
+}
+
+/**
+ * The UTC period containing `t` for a pivot period key — "1d", "1w" (ISO week,
+ * Monday 00:00 UTC), "1M", "3M" (calendar quarter), "12M" (calendar year) — and
+ * the start of the next one. Shared by the chart's Pivot Points Standard and
+ * the pivot alerts' calendar anchors (R26-D1), so both use the same edges.
+ * Any other key is treated as a day.
+ */
+export function pivotPeriodBounds(t: number, period: string): { start: number; end: number } {
+  const DAY = 86_400_000;
+  const d = new Date(t);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  if (period === "1M") return { start: Date.UTC(y, m, 1), end: Date.UTC(y, m + 1, 1) };
+  if (period === "3M") {
+    const q = Math.floor(m / 3) * 3;
+    return { start: Date.UTC(y, q, 1), end: Date.UTC(y, q + 3, 1) };
+  }
+  if (period === "12M") return { start: Date.UTC(y, 0, 1), end: Date.UTC(y + 1, 0, 1) };
+  if (period === "1w") {
+    const day = (d.getUTCDay() + 6) % 7;
+    const start = Math.floor((t - day * DAY) / DAY) * DAY;
+    return { start, end: start + 7 * DAY };
+  }
+  const start = Math.floor(t / DAY) * DAY;
+  return { start, end: start + DAY };
 }
 
 /**

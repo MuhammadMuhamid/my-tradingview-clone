@@ -287,6 +287,8 @@ test("hosted control with the account's own computers", async (t) => {
       where: "device", deviceId: adaMac.id, deviceName: adaMac.name,
       engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge },
       engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
+      // R26 review F4(d): recorded, never a refusal (this test's report did not state a Node major).
+      node: { computer: null, site: process.versions.node.split(".")[0], same: null },
     });
     assert.equal(stored!.engine_fingerprint, engine.corrections, "the stamp is the engine the computer reported");
   });

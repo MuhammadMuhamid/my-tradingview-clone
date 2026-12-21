@@ -204,3 +204,20 @@ test("paused entries refuse a BUY, never an exit, and never latch the halt", () 
   const { entriesPaused: _absent, ...legacy } = limits();
   assert.deepEqual(evaluateRisk(legacy, snap(), buy()), { allowed: true });
 });
+
+// ── R26 F-BOT-8: a daily-loss latch blocks new risk, never an exit of what is held ──
+
+test("F-BOT-8: a daily-loss latch lets every exit of a tracked long out (stop, TP, signal); no entry, no flat SELL", () => {
+  const loss = limits({ tradingHalted: true, haltedBy: "daily_loss", haltedReason: "loss 600 >= 500", maxDailyLossQuote: 500 });
+  const bad = snap({ realisedPnlInWindow: -600 });
+  assert.deepEqual(evaluateRisk(loss, bad, sell()), { allowed: true });
+  // A SELL with no tracked long is not an exit (it could open a short at a receiver): held.
+  assert.equal(evaluateRisk(loss, bad, sell({ alreadyLong: false })).allowed, false);
+  assert.equal(evaluateRisk(loss, bad, buy()).allowed, false);
+  assert.equal(evaluateRisk(loss, bad, buy({ alreadyLong: true })).allowed, false, "adding to a long is increasing risk");
+  // Any explicit halt source is still "touch nothing", exits included.
+  for (const by of ["operator", "data_gap", "exposure", "concurrency", null] as const) {
+    const d = evaluateRisk(limits({ tradingHalted: true, haltedBy: by }), bad, sell());
+    assert.equal(d.allowed, false, String(by));
+  }
+});

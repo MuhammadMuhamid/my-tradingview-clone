@@ -206,6 +206,8 @@ async function modeApp(over: {
   channel?: boolean;
   /** R25 audit M-2: the arming retry interval (tests shorten it). */
   floorRetryMs?: number;
+  /** R26: an observable stand-in for the installation-wide floor lock. */
+  floorLock?: <T>(fn: () => Promise<T>) => Promise<T>;
   /** R25 audit M-2: what a GET of the Bot floor answers, read at call time (overrides `botReports`). */
   botRead?: (account?: string) => "off" | "enforce" | "unreachable";
   /** Audit rows this harness saw, for the tests that care that one was written. */
@@ -218,6 +220,7 @@ async function modeApp(over: {
   const app = Fastify();
   await app.register(shariahRoutes, {
     floorRetryMs: over.floorRetryMs,
+    floorLock: over.floorLock,
     /*
      * Faked for the same reason `mode.set` is: these tests prove the
      * arm-then-store ORDER without a database, and a real audit write would
@@ -756,4 +759,44 @@ test("a mode READ states whether a Bot control channel is configured, so 'no cha
   assert.equal(answered.botControlChannel, true);
   assert.equal(answered.botMode, "enforce");
   assert.equal(answered.inSync, true);
+});
+
+test("R26 security review: the arming retry reads the Bot OUTSIDE the floor lock and arms inside it, after re-reading the Mode", async (t) => {
+  let inLock = false;
+  let lockEntries = 0;
+  const events: string[] = [];
+  const floorLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+    lockEntries += 1; inLock = true;
+    try { return await fn(); } finally { inLock = false; }
+  };
+  let botUp = false;
+  const floors = { installation: "off" as "off" | "enforce", account: "off" as "off" | "enforce" };
+  const { app } = await modeApp({
+    floorRetryMs: 20, floorLock,
+    push: async (m) => {
+      events.push(`push:${inLock ? "locked" : "UNLOCKED"}`);
+      if (!botUp) throw new Error("bot down");
+      floors[m.endsWith("@account") ? "account" : "installation"] = "enforce"; return {};
+    },
+    botRead: (account) => {
+      events.push(`read:${inLock ? "LOCKED" : "unlocked"}`);
+      return botUp ? floors[account ? "account" : "installation"] : "unreachable";
+    },
+  });
+  t.after(() => app.close());
+  const on = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "enforce" } });
+  assert.equal(JSON.parse(on.body).botSync, "pending");
+  // While the Bot is unreachable the retry reads (outside the lock) and never takes the lock.
+  events.length = 0; lockEntries = 0;
+  await new Promise((r) => setTimeout(r, 120));
+  // (explicit boolean return: an inferred type predicate would narrow `events` for the rest of the test)
+  assert.ok(events.length > 0 && events.every((e): boolean => e === "read:unlocked"), events.join(","));
+  assert.equal(lockEntries, 0, "an unreachable Bot never holds Mode changes behind the lock");
+  // The Bot comes back: reads outside, the two arming pushes inside the lock.
+  botUp = true; events.length = 0;
+  for (let i = 0; i < 100 && !events.includes("push:locked"); i++) await new Promise((r) => setTimeout(r, 10));
+  await new Promise((r) => setTimeout(r, 40));
+  assert.ok(!events.includes("read:LOCKED"), events.join(","));
+  assert.ok(!events.includes("push:UNLOCKED"), events.join(","));
+  assert.deepEqual(floors, { installation: "enforce", account: "enforce" });
 });
