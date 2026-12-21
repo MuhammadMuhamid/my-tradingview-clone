@@ -59,16 +59,15 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
   const latest = sources.map((s) => s.fetchedAt).filter((x): x is string => !!x).sort().pop() ?? null;
   const flagged = sources.some((s) => s.stale || s.error);
   return (
-    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-faint" data-source-chip="">
-      {sources.map((s, i) => (
-        <span key={s.id ?? s.name} className="inline-flex items-center">
-          {i > 0 && <span aria-hidden="true" className="mr-1.5">·</span>}
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-ink-faint" data-source-chip="">
+      {sources.map((s) => (
+        <span key={s.id ?? s.name} className="inline-flex items-center whitespace-nowrap">
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
             {s.attribution}
           </a>
         </span>
       ))}
-      {latest && <span>· read {latest.slice(11, 16)} UTC</span>}
+      {latest && <span className="whitespace-nowrap">read {latest.slice(11, 16)} UTC</span>}
       <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
         className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
         popover={() => (

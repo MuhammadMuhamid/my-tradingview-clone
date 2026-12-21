@@ -87,8 +87,8 @@ const analysisCalls = () => server.calls.filter((c) => /analysis\/|\/compare|cor
 test("crypto spot: its sections; only the open one reads; Back returns to the chart", async () => {
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());
   await settle(10);
-  // R25: Bitcoin also has Network and Ownership (Coin Metrics Community coverage).
-  assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Technicals", "Seasonality"]);
+  // R25: Bitcoin also has Network, Ownership (Coin Metrics Community), Social (Wikimedia attention) and News (GDELT).
+  assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonality", "News"]);
   assert.equal(screen.getByRole("tab", { name: "Technicals" }).getAttribute("aria-selected"), "true");
   assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
@@ -141,7 +141,7 @@ test("an unmapped crypto listing explains why there are no asset facts", async (
 test("a U.S. stock: Financials instead of asset facts; valuation from a compatible price; Back to the Screener", async () => {
   open(new URLSearchParams({ symbol: AAPL, from: "screener" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality"]);
+  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality", "News"], "News = the company's own SEC filings");
   assert.equal(screen.getByRole("link", { name: "Back to Screener" }).getAttribute("href"), "/screener");
   assert.equal(screen.getByRole("link", { name: "Open chart" }).getAttribute("href"),
     `/chart?source=scanner&symbol=${encodeURIComponent(AAPL)}`);

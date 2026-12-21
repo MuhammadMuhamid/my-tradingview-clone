@@ -127,8 +127,8 @@ function useUnderlying(symbol: string, contract: boolean): { base: string | null
 
 function ContextNote({ label }: { label: string }): ReactNode {
   return (
-    <p className="flex items-center gap-1 text-[12px] text-ink-muted" data-derivatives-notice="">
-      <span className="rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-muted" data-derivatives-notice="">
+      <span className="whitespace-nowrap rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
       Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here
       <InfoTip label="derivatives context">
         Market context only, separate from the spot listing. Contracts are not ownership of {label}; the Shariah screen
