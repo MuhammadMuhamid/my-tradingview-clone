@@ -258,7 +258,7 @@ async function modeApp(over: {
       }) as never,
     },
   });
-  return { app, read: () => stored };
+  return { app, read: () => stored, setStored: (m: "off" | "enforce") => { stored = m; } };
 }
 
 test("turning enforcement ON arms the bot BEFORE the mode is stored", async (t) => {
@@ -355,6 +355,25 @@ test("the arming retry never pushes once the account turned its Mode OFF, and ne
   assert.deepEqual(pushes, [], "a dropped arming must not re-arm an account that turned Shariah Mode off");
 });
 
+test("review F4: the retry re-reads the Mode, so a Mode turned OFF elsewhere is never re-armed", async (t) => {
+  // Another process (or path) stores OFF directly: the pending entry is NOT cleared by this route,
+  // so only the retry's own re-read of the Mode stands between it and a wrong arming.
+  const pushes: string[] = [];
+  let botUp = false;
+  const { app, setStored } = await modeApp({
+    floorRetryMs: 20,
+    push: async (m) => { if (!botUp) throw new Error("bot down"); pushes.push(m); return {}; },
+    botRead: () => (botUp ? "off" : "unreachable"),
+  });
+  t.after(() => app.close());
+  const on = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "enforce" } });
+  assert.equal(JSON.parse(on.body).botSync, "pending");
+  setStored("off");
+  botUp = true;
+  await new Promise((r) => setTimeout(r, 200));
+  assert.deepEqual(pushes, [], "the retry must not arm an account whose stored Mode is OFF");
+});
+
 test("turning OFF with the Bot unreachable: the Platform is off, the change is audited, the Bot keeps enforcing", async (t) => {
   const audit: { fromMode: string; toMode: string; botFloorPushed: boolean;
     changedBy: string; policyVersion: string }[] = [];
@@ -368,7 +387,8 @@ test("turning OFF with the Bot unreachable: the Platform is off, the change is a
   const body = JSON.parse(response.body);
   assert.equal(body.mode, "off");
   assert.match(body.error, /now OFF on this Platform/);
-  assert.match(body.error, /keeps enforcing its floor \(the stricter side\)/);
+  assert.match(body.error, /keeps the floor it had \(enforcing, if it was armed\)/);
+  assert.match(body.error, /Re-send to Bot/, "the remedy is one the page offers");
   assert.equal(read(), "off");
   assert.deepEqual(audit.map((a) => [a.fromMode, a.toMode, a.botFloorPushed]), [["enforce", "off", false]]);
 });

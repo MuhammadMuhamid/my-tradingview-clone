@@ -34,6 +34,10 @@ import { traditionalExecutionRoutes } from "../src/api/routes/traditionalExecuti
 import { createIbkrFuturesPaperAdapter, type FutureSpec } from "../src/market/officialTraditionalAdapters";
 import { ProviderRegistry } from "../src/market/registry";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 const A = "00000000-0000-4000-8000-000000000001";
 const B = "77777777-7777-4777-8777-777777777777";
 
@@ -168,7 +172,7 @@ test("X5: a futures BUY is refused as an excluded derivative; FX keeps its unres
   const registry = new ProviderRegistry(); registry.register(createIbkrFuturesPaperAdapter(contracts));
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
   const app = Fastify();
-  await app.register(async (child) => traditionalExecutionRoutes(child, {
+  await app.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt,
     registry, now: () => Date.parse("2026-09-09T15:00:00Z"), shariah: { readMode: async () => "enforce" as const },
     claimIntent: async () => { throw new Error("a refused order must not claim an intent"); },
     resolveIntent: async () => {}, botRequest: async () => { throw new Error("the Bot must never be contacted"); },

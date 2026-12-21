@@ -270,6 +270,26 @@ test("R25 M-2: ON with the Bot unreachable is shown as ON, with the Bot not arme
   assertAbsent(screen.queryByText(/did not complete/), "the change did complete on this Platform");
 });
 
+test("review F2: OFF here while the Bot still enforces is shown, and Re-send to Bot PUTs the current Mode", async () => {
+  server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1",
+    botFloorApplies: true, botControlChannel: true, botMode: "enforce", inSync: false }));
+  await mount();
+  assert.ok(screen.getByText("Bot floor: still enforcing"));
+  assertAbsent(screen.queryByText(/Trading behaviour is unchanged/), "OFF must not read as no effect while the Bot enforces");
+  fireEvent.click(screen.getByRole("button", { name: "Re-send to Bot" }));
+  await settle(3);
+  const puts = server.calls.filter((c) => c.method === "PUT" && c.path === "/api/shariah/mode");
+  assert.equal(puts.length, 1);
+  assert.deepEqual(puts[0]!.body, { mode: "off" }, "the CURRENT Mode is re-sent, never flipped");
+});
+
+test("review F2: no Re-send to Bot when the two sides agree", async () => {
+  server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1",
+    botFloorApplies: true, botControlChannel: true, botMode: "off", inSync: true }));
+  await mount();
+  assertAbsent(screen.queryByRole("button", { name: "Re-send to Bot" }), "nothing to converge");
+});
+
 // ── A5: the legend and the empty state use the same words ──────────────────
 
 test("the legend reconciles UNSCREENED/STALE with REVIEW", async () => {

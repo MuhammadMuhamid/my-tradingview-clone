@@ -265,6 +265,11 @@ export async function shariahRoutes(
     ownsInstallationFloor(userId) ? [undefined, userId] : [userId];
   const pendingFloorArming = new Set<string>();
   const floorRetryMs = dependencies.floorRetryMs ?? 30_000;
+  /** Review F5c: consecutive passes that armed nothing double the wait, up to 5 minutes (or 64× a test interval). */
+  const floorRetryCapMs = Math.max(floorRetryMs, Math.min(5 * 60_000, floorRetryMs * 64));
+  let floorRetryFailures = 0;
+  /** Review F5c: a reachable Bot that refuses the arming is logged once per account, not every pass. */
+  const refusalLogged = new Set<string>();
   let floorRetryTimer: ReturnType<typeof setTimeout> | null = null;
   /** Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm. */
   const armMissingFloors = (userId: string): Promise<boolean> => serializeFloorChange(async () => {
@@ -276,27 +281,37 @@ export async function shariahRoutes(
       if (bot.mode === "enforce" && (account === undefined || bot.source === "account")) continue;
       try {
         await pushShariahModeToBot("enforce", botEnforcementDeps, account);
-      } catch {
+      } catch (error) {
+        // The Bot answered the read but refused (or mis-answered) the arming: say so once.
+        if (!refusalLogged.has(userId)) {
+          refusalLogged.add(userId);
+          app.log.warn({ userId, account: account ?? "installation", err: error },
+            "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
+        }
         return false;
       }
     }
+    refusalLogged.delete(userId);
     return true;
   });
   const scheduleFloorRetry = (): void => {
     if (floorRetryTimer !== null || pendingFloorArming.size === 0) return;
+    const delay = Math.min(floorRetryCapMs, floorRetryMs * 2 ** floorRetryFailures);
     floorRetryTimer = setTimeout(() => {
       floorRetryTimer = null;
       void (async () => {
+        let armed = false;
         for (const userId of [...pendingFloorArming]) {
           try {
-            if (await armMissingFloors(userId)) pendingFloorArming.delete(userId);
+            if (await armMissingFloors(userId)) { pendingFloorArming.delete(userId); armed = true; }
           } catch (error) {
             app.log.warn({ err: error }, "Shariah Bot floor arming retry failed; will retry");
           }
         }
+        floorRetryFailures = armed || pendingFloorArming.size === 0 ? 0 : Math.min(floorRetryFailures + 1, 16);
         scheduleFloorRetry();
       })();
-    }, floorRetryMs);
+    }, delay);
     floorRetryTimer.unref?.();
   };
   app.addHook("onClose", async () => {
@@ -312,8 +327,16 @@ export async function shariahRoutes(
    * the Mode store proves the retry explicitly instead.
    */
   if (!dependencies.mode && !dependencies.botEnforcement && isManualControlChannelConfigured()) {
+    /*
+     * Review F3: every account whose stored Mode is ON, not only the owner's.
+     * Safe to over-include: each is re-read under the lock and only a floor
+     * the Bot does not already enforce is armed.
+     */
     pendingFloorArming.add(INSTALLATION_FLOOR_OWNER_ID);
-    scheduleFloorRetry();
+    void query<{ user_id: string }>("SELECT user_id::text AS user_id FROM shariah_account_modes WHERE mode = 'enforce'")
+      .then(({ rows }) => { for (const r of rows) pendingFloorArming.add(r.user_id); })
+      .catch((error: unknown) => app.log.warn({ err: error }, "could not list accounts to re-check their Bot floor"))
+      .finally(() => scheduleFloorRetry());
   }
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
   const installationOperatorOf = (req: FastifyRequest) => resolveInstallationOperator(req, lookupOperator);
@@ -1203,10 +1226,12 @@ export async function shariahRoutes(
        * So the push is part of the change, not a side effect of it, and the order
        * is chosen so every intermediate state is the stricter one:
        *
-       *   enforce — arm the Bot first; persist only if it agreed. A failure
-       *             reports 502 and leaves the stored mode alone, so the operator
-       *             is never shown "enforcing" over an executing side that isn't.
-       *   off     — persist first, disarm after.
+       *   enforce — arm the Bot first, then persist. R25 audit M-2: if the
+       *             Bot cannot be armed the Mode is STILL stored (every Platform
+       *             path enforces at once), the answer says the Bot is not armed
+       *             (`botSync: "pending"`), and the arming is retried.
+       *   off     — persist first, disarm after; a Bot that cannot be told keeps
+       *             the floor it had and is never loosened by a retry.
        */
       try {
         if (mode === "enforce") {
@@ -1236,6 +1261,7 @@ export async function shariahRoutes(
               return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
             }
             pendingFloorArming.add(userId);
+            refusalLogged.delete(userId);
             scheduleFloorRetry();
             req.log.warn({ userId }, "Shariah Mode ON stored; Bot floor not armed yet, retrying");
             return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true,
@@ -1282,8 +1308,8 @@ export async function shariahRoutes(
           await audit(false);
           throw new ShariahBotSyncError(
             "Your Shariah Mode is now OFF on this Platform, but " + error.message +
-            " The execution Bot keeps enforcing its floor (the stricter side) until it confirms OFF: " +
-            "turn Shariah Mode off again once the Bot is reachable.");
+            " The execution Bot keeps the floor it had (enforcing, if it was armed) until it confirms OFF: " +
+            "use Re-send to Bot on the Shariah page once the Bot is reachable.");
         }
         await audit(pushed);
         return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };

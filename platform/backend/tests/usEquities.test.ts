@@ -23,6 +23,10 @@ import {
   ALPACA_DATA_ORIGIN, ALPACA_PAPER_ORIGIN, createAlpacaHttpDependencies,
 } from "../src/market/alpacaEquitiesHttp";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "alpacaUsEquities.json"), "utf8")) as {
   assets: NormalizedAlpacaAsset[];
   calendar: MarketCalendarDay[];
@@ -248,7 +252,7 @@ test("signed X4 proxy derives raw paper/session/asset truth before durable Bot d
   const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
   const events: string[] = []; let sent: Record<string, unknown> | null = null;
   const app = Fastify();
-  await app.register(async (child) => equityExecutionRoutes(child, { registry: registry(),
+  await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt, registry: registry(),
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-03-09T14:30:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
@@ -279,7 +283,7 @@ test("signed X4 proxy derives raw paper/session/asset truth before durable Bot d
 test("X4 proxy refuses closed sessions and caller-asserted provider semantics before claim or Bot", async () => {
   const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
   let claims = 0; let botCalls = 0;
-  const app = Fastify(); await app.register(async (child) => equityExecutionRoutes(child, { registry: registry(),
+  const app = Fastify(); await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt, registry: registry(),
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-11-26T15:00:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
@@ -303,7 +307,7 @@ test("X4 proxy refuses closed sessions and caller-asserted provider semantics be
 test("X4 proxy refuses unresolved duplicate intents without blind Bot replay", async () => {
   const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
   let botCalls = 0;
-  const app = Fastify(); await app.register(async (child) => equityExecutionRoutes(child, { registry: registry(),
+  const app = Fastify(); await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt, registry: registry(),
     providerId: "alpaca-us-equities-fixture", now: () => Date.parse("2026-03-09T14:30:00.000Z"),
     // Equities are outside TS_SHARIAH_V1, so the route takes a MODE reader now
     // rather than an asset evaluator: the scope is what is checked.
@@ -346,7 +350,7 @@ for (const [positionEffect, side] of [
     const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
     let reachedBot = false; let modeWasRead = false;
     const app = Fastify();
-    await app.register(async (child) => equityExecutionRoutes(child, {
+    await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt,
       registry: registry(), providerId: "alpaca-us-equities-fixture",
       now: () => Date.parse("2026-03-09T14:30:00.000Z"),
       shariah: { readEquityMethodology: async () => null, readMode: async () => { modeWasRead = true; return "enforce" as const; } },
@@ -375,7 +379,7 @@ for (const [positionEffect, side] of [
     const old = config.equityPaperExecutionEnabled; config.equityPaperExecutionEnabled = true;
     let reachedBot = false;
     const app = Fastify();
-    await app.register(async (child) => equityExecutionRoutes(child, {
+    await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt,
       registry: registry(), providerId: "alpaca-us-equities-fixture",
       now: () => Date.parse("2026-03-09T14:30:00.000Z"),
       shariah: { readEquityMethodology: async () => null, readMode: async () => "enforce" as const },
@@ -407,7 +411,7 @@ test("X4 OPEN_LONG under Mode ON follows the account's AAOIFI evaluation; OPEN_S
   const run = async (facts: unknown, payload: Record<string, unknown>) => {
     let reachedBot = false;
     const app = Fastify();
-    await app.register(async (child) => equityExecutionRoutes(child, {
+    await app.register(async (child) => equityExecutionRoutes(child, { executionControls: noHalt,
       registry: registry(), providerId: "alpaca-us-equities-fixture",
       now: () => Date.parse("2026-03-09T14:30:00.000Z"),
       shariah: {

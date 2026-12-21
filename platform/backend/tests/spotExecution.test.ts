@@ -6,6 +6,10 @@ import { canonicalJson } from "../src/manualTrading/client";
 import { createHash } from "node:crypto";
 import { spotExecutionRoutes } from "../src/api/routes/spotExecution";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 const command = { deploymentId: "00000000-0000-4000-8000-000000000010",
   dedupeKey: "spot:binance:BTCUSDT:1788678000000", barTime: 1_788_678_000_000,
   accountId: "00000000-0000-4000-8000-000000000011", venue: "binance", environment: "paper",
@@ -29,7 +33,7 @@ test("X3A Platform persists a durable intent before authenticated Bot delivery",
   const old = config.spotExecutionEnabled; config.spotExecutionEnabled = true;
   const events: string[] = []; let sentBody: Record<string, unknown> | null = null;
   const app = Fastify();
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: shariahOff,
     claimIntent: async (input) => { events.push("claim"); assert.equal(input.dedupeKey, command.dedupeKey);
       return { claimed: true, intent: pendingIntent }; },
@@ -56,7 +60,7 @@ test("X3A Platform persists a durable intent before authenticated Bot delivery",
 test("X3A unresolved replay never contacts Bot and production is not a valid environment", async () => {
   const old = config.spotExecutionEnabled; config.spotExecutionEnabled = true; let calls = 0;
   const app = Fastify();
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: shariahOff,
     claimIntent: async () => ({ claimed: false as const, existing: pendingIntent }),
     botRequest: async () => { calls++; return {}; }, resolveIntent: async () => {},
@@ -72,7 +76,7 @@ test("X3A unresolved replay never contacts Bot and production is not a valid env
 
 test("X3A disabled state is unmistakably non-production without contacting Bot", async () => {
   const old = config.spotExecutionEnabled; config.spotExecutionEnabled = false; let calls = 0;
-  const app = Fastify(); await app.register(async (child) => spotExecutionRoutes(child, {
+  const app = Fastify(); await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: shariahOff,
     botRequest: async () => { calls++; return {}; },
   }));
@@ -86,7 +90,7 @@ test("X3A disabled state is unmistakably non-production without contacting Bot",
 test("X3A cancellation stays on the authenticated Bot boundary with durable correlation", async () => {
   const old = config.spotExecutionEnabled; config.spotExecutionEnabled = true;
   const app = Fastify(); let sent: { method?: string; path?: string; requestId?: string } | null = null;
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: shariahOff,
     botRequest: async (input) => { sent = input; return { status: "canceled" }; },
   }));
@@ -116,7 +120,7 @@ test("X3A asks the Shariah gate before it claims an intent, and refuses when tol
   let asked: { symbol: string; side: string } | null = null;
   let claimed = false;
   const app = Fastify();
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: {
       readMode: async () => "enforce" as const,
       lookupBaseAsset: async (baseAsset) => {
@@ -152,7 +156,7 @@ test("X3A never blocks a SELL, whatever the classification", async () => {
   const old = config.spotExecutionEnabled; config.spotExecutionEnabled = true;
   let reached = false;
   const app = Fastify();
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: {
       readMode: async () => "enforce" as const,
       lookupBaseAsset: async (baseAsset) => ({
@@ -181,7 +185,7 @@ test("an eligible Binance ticker cannot clear another venue, quote, or mismatche
   const calls: string[] = [];
   const app = Fastify();
   t.after(() => app.close());
-  await app.register(async (child) => spotExecutionRoutes(child, {
+  await app.register(async (child) => spotExecutionRoutes(child, { executionControls: noHalt,
     shariah: { readMode: async () => "enforce", lookupBaseAsset: async (baseAsset) => {
       calls.push(baseAsset);
       return { assetId: "7", baseAsset, effectiveStatus: "ELIGIBLE", currentPublicationId: "42" };

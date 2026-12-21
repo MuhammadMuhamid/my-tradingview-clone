@@ -17,6 +17,10 @@ import { assertTraditionalResearchSemantics, buildContinuousSeries, cmeGlobexSes
   fxSideAwareFill, normalizeFxQuote, oandaFxSessionOpen } from "../src/market/traditionalMarkets";
 import type { Candle } from "../src/types/market";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 /** Contracts a futures provider would supply; production ships none (X-08). */
 const CONTRACTS = (JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "ibkrFuturesContracts.fixture.json"), "utf8")) as
   { contracts: FutureSpec[] }).contracts;
@@ -220,7 +224,7 @@ const baseOrder = { deploymentId: pending.deploymentId, dedupeKey: pending.dedup
 test("Platform-to-Bot paper boundary derives futures truth and rejects invalid instruments/sessions pre-Bot", async () => {
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
   const registry = new ProviderRegistry(); registry.register(IBKR_FIXTURE); let calls = 0; const sent: Record<string, unknown>[] = [];
-  const make = async (clock: string) => { const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, {
+  const make = async (clock: string) => { const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt,
     registry, now: () => Date.parse(clock), shariah: { readMode: async () => "off" },
     claimIntent: async () => ({ claimed: true, intent: pending }),
     resolveIntent: async () => {}, botRequest: async (input) => { calls += 1; sent.push(input.body as Record<string, unknown>); return { status: "accepted" }; },
@@ -252,7 +256,7 @@ test("Platform-to-Bot paper boundary derives futures truth and rejects invalid i
 test("Platform boundary derives FX side basis and rejects caller/provider assertions", async () => {
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
   const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter); let calls = 0;
-  const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { registry,
+  const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt, registry,
     now: () => Date.parse("2026-09-09T15:00:00Z"), shariah: { readMode: async () => "off" },
     claimIntent: async () => ({ claimed: true, intent: pending }),
     resolveIntent: async () => {}, botRequest: async (input) => { calls += 1; assert.equal((input.body as Record<string, unknown>).priceBasis, "ASK"); return {}; },
@@ -270,7 +274,7 @@ test("Platform boundary derives FX side basis and rejects caller/provider assert
 test("R21-X5: an exit is signed with its effect (CLOSE_LONG keeps direction LONG) and the hash covers it", async () => {
   const old = config.traditionalPaperExecutionEnabled; config.traditionalPaperExecutionEnabled = true;
   const registry = new ProviderRegistry(); registry.register(oandaFxPracticeAdapter); const sent: Record<string, unknown>[] = [];
-  const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { registry,
+  const app = Fastify(); await app.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt, registry,
     now: () => Date.parse("2026-09-09T15:00:00Z"), shariah: { readMode: async () => "enforce" },
     claimIntent: async () => ({ claimed: true, intent: pending }), resolveIntent: async () => {},
     botRequest: async (input) => { sent.push(input.body as Record<string, unknown>); return {}; } }));

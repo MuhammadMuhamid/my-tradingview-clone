@@ -30,6 +30,10 @@ import {
 } from "../src/shariah/gate";
 import { traditionalExecutionRoutes } from "../src/api/routes/traditionalExecution";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 /** OWNER17 SH-01 B1: the acting account every gate intent names (the built-in admin the fixtures publish as). */
 const GATE_ACCOUNT = "00000000-0000-4000-8000-000000000001";
 
@@ -108,7 +112,7 @@ test("X5 v2 gates on the position effect: every opening refused while enforcing,
   const old = config.traditionalPaperExecutionEnabled;
   config.traditionalPaperExecutionEnabled = true;
   const app = Fastify();
-  await app.register(async (child) => traditionalExecutionRoutes(child, {
+  await app.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt,
     shariah: enforcing, now: fixedClock,
     botRequest: async () => { throw new Error("the Bot must never be contacted for a refused order"); },
     claimIntent: async () => { throw new Error("a refused order must not claim an intent"); },
@@ -133,7 +137,7 @@ test("X5 v2 gates on the position effect: every opening refused while enforcing,
     for (const [side, effect] of [["SELL", "CLOSE_LONG"], ["BUY", "COVER_SHORT"]] as const) {
       let modeWasRead = false;
       const exitApp = Fastify();
-      await exitApp.register(async (child) => traditionalExecutionRoutes(child, {
+      await exitApp.register(async (child) => traditionalExecutionRoutes(child, { executionControls: noHalt,
         shariah: { readMode: async () => { modeWasRead = true; return "enforce" as const; } }, now: fixedClock,
         botRequest: async () => ({ status: "FILLED" }),
         claimIntent: async () => { throw new Error("stop after the gate"); },

@@ -134,8 +134,15 @@ const SYNC_STYLE: Record<ShariahSyncLevel, { box: string; mark: ReactNode }> = {
  * the answer only moves when someone changes it, and a background loop
  * hammering a Bot control channel would be a cost with no reader.
  */
-function BotFloorPanel({ state, unreadable }: {
+function BotFloorPanel({ state, unreadable, onResend, busy = false }: {
   state: ShariahModeState | null;
+  /**
+   * R25 shariah-fixes review F2: re-send this account's current Mode to the
+   * Bot (a same-mode PUT re-pushes it). Offered only while the two sides are
+   * not confirmed to agree, i.e. drift or unknown, never for "no channel".
+   */
+  onResend?: () => void;
+  busy?: boolean;
   /*
    * The mode read came back and did not produce a state.
    *
@@ -172,9 +179,20 @@ function BotFloorPanel({ state, unreadable }: {
       <span className="min-w-0">
         <span className="block font-semibold">{view.label}</span>
         <span className="mt-0.5 block leading-snug opacity-90">{view.detail}</span>
+        {onResend && state && canResendToBot(state, view.level) && (
+          <span className="mt-1.5 block">
+            <Button onClick={onResend} disabled={busy}>Re-send to Bot</Button>
+          </span>
+        )}
       </span>
     </div>
   );
+}
+
+/** Drift, or a Bot floor that could not be read while a control channel exists. Never for "no channel". */
+function canResendToBot(state: ShariahModeState, level: ShariahSyncLevel): boolean {
+  if (state.botFloorApplies === false || state.botControlChannel === false || state.botFloorPushed === false) return false;
+  return level === "drift" || (level === "unknown" && state.mode === "enforce");
 }
 
 /** ISO date-time for the reviewed_at field, defaulted to now but always editable. */
@@ -417,6 +435,32 @@ export default function ShariahPage() {
     }
   };
 
+  /**
+   * R25 shariah-fixes review F2: send the Mode this account already has to the
+   * Bot again. The backend treats a same-mode PUT as a re-push (no audit row,
+   * since nothing changed here), so an OFF the Bot missed, or an ON it was
+   * never armed with, can be converged without flipping the Mode twice.
+   */
+  const resendModeToBot = async () => {
+    if (mode === null) return;
+    setBusy(true); setError(null); setNotice(null);
+    try {
+      const response = await shariahApi.setMode(mode);
+      const saved = normalizeShariahMode(response);
+      if (response.botSync === "pending" && response.warning) {
+        setError({ headline: "The execution Bot could not be reached again.", cause: response.warning });
+      } else {
+        setNotice(`Sent your Shariah Mode (${mode === "enforce" ? "ON" : "OFF"}) to the execution Bot again.`);
+      }
+      await rereadMode(saved);
+    } catch (e) {
+      setError(failed("The execution Bot could not be told.", e));
+      await rereadMode(modeState);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createSnapshot = async () => {
     setBusy(true); setError(null); setNotice(null);
     try {
@@ -523,7 +567,8 @@ export default function ShariahPage() {
         </div>
       )}
 
-      <BotFloorPanel state={modeState} unreadable={loaded} />
+      <BotFloorPanel state={modeState} unreadable={loaded} busy={busy}
+        onResend={canManage && mode !== null ? () => void resendModeToBot() : undefined} />
 
       {role === "unreadable" && (
         <Notice tone="warn" role="alert">

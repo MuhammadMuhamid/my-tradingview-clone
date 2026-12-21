@@ -787,6 +787,24 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
     };
   }
 
+  /*
+   * R25 shariah-fixes review F2: OFF here while the Bot still enforces (an OFF
+   * the Bot could not be told about, or one turned off elsewhere). Direct
+   * webhook BUYs are still refused by the Bot, so this must not read
+   * "not required … trading behaviour is unchanged".
+   */
+  if (state.mode !== "enforce" && state.botMode === "enforce" && state.inSync === false
+      && state.botFloorApplies !== false) {
+    return {
+      level: "drift",
+      label: "Bot floor: still enforcing",
+      detail: "Your Shariah Mode is OFF on this Platform, but the execution Bot still enforces its floor, so "
+        + "a signal sent straight to a Bot webhook is still refused unless it carries a Platform decision. "
+        + "Use Re-send to Bot once the Bot is reachable to make the two agree.",
+      botEnforcing: false,
+    };
+  }
+
   if (state.mode !== "enforce") {
     return {
       level: "off",
@@ -830,8 +848,8 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
       level: "unknown",
       label: "Bot floor: unknown",
       detail: "This Platform enforces. The execution Bot could not be reached, so its floor is "
-        + "unknown — which is not the same as off, and not a confirmation. Re-apply the mode "
-        + "change once the Bot is reachable.",
+        + "unknown — which is not the same as off, and not a confirmation. Use Re-send to Bot "
+        + "once the Bot is reachable.",
       botEnforcing: false,
     };
   }
@@ -841,8 +859,8 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
       level: "drift",
       label: "Bot floor: out of sync",
       detail: `This Platform enforces but the execution Bot reports its floor as `
-        + `"${state.botMode}". The two must agree before either can be trusted — re-apply the `
-        + "mode change to converge them.",
+        + `"${state.botMode}". The two must agree before either can be trusted — use Re-send to Bot `
+        + "to converge them.",
       botEnforcing: false,
     };
   }
