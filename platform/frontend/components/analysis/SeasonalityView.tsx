@@ -136,7 +136,7 @@ export function SeasonalityView({ symbol, nowMs }: { symbol: string; nowMs?: num
     );
   }
   if (!model || model.years.length === 0) {
-    return <Notice tone="info">No completed daily bars are available for this listing yet, so there is no seasonality to show.</Notice>;
+    return <Notice tone="info">No completed daily bars are available for this listing yet, so there are no seasonals to show.</Notice>;
   }
   return <SeasonalityBody key={symbol} model={model} equity={isEquityInstrumentId(symbol)} session={isSessionMarketId(symbol)}
     inception={load.inception} />;
@@ -220,7 +220,7 @@ function SeasonalityBody({ model, equity, session, inception }: {
     <div className="space-y-4" data-seasonality-mode={mode}>
       {/* Reference s110446: one toolbar — view icons left; Average and the scale on the right. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Seasonality view" className="flex rounded-lg bg-surface-2 p-0.5">
+        <div role="group" aria-label="Seasonals view" className="flex rounded-lg bg-surface-2 p-0.5">
           {(["chart", "table"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
               title={m === "chart" ? "Seasonal chart" : "Monthly returns table"}

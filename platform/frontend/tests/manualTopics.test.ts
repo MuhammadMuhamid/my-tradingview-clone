@@ -58,7 +58,7 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["components/DeploymentStatus.tsx", ["Confirm: start real orders"]],
   ["lib/shariah.ts", ["\"Needs fresh research (relisted)\"", "\"Not researched\"", "\"Eligible\""]],
   ["lib/tradeEvents.ts", ["Shariah policy", "Operator halt"]],
-  ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonality\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
+  ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonals\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
     "\"Ownership\"", "\"Social\"", "\"News\""]],
   ["lib/navigation.ts", ["label: \"Execution Bot\"", "label: \"Automations\"", "label: \"Shariah screening\"",
     "label: \"Backtest\"", "label: \"Optimize\"", "label: \"Stress\"", "label: \"Results\"", "label: \"Computers\""]],

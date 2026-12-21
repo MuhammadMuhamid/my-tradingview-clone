@@ -18,7 +18,7 @@ export type AnalysisOrigin = "chart" | "screener" | "watchlist";
 export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives" | "network" | "ownership" | "news" | "social";
 
 export const SECTION_LABEL: Record<AnalysisSection, string> = {
-  technicals: "Technicals", seasonality: "Seasonality", asset: "Financials",
+  technicals: "Technicals", seasonality: "Seasonals", asset: "Financials",
   filings: "Financials", derivatives: "Derivatives", network: "Network", ownership: "Ownership",
   news: "News", social: "Social",
 };

@@ -89,7 +89,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());
   await settle(10);
   // R25: Bitcoin also has Network, Ownership (Coin Metrics Community), Social (Wikimedia attention) and News (GDELT).
-  assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonality", "News"]);
+  assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonals", "News"]);
   assert.equal(screen.getByRole("tab", { name: "Technicals" }).getAttribute("aria-selected"), "true");
   assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
@@ -118,7 +118,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   assert.match(document.body.textContent!, /Contracts are not ownership of BTC · excluded by the Shariah screen · no trading here/);
   assert.equal(screen.queryAllByRole("button", { name: /buy|sell|order|trade/i }).length, 0, "nothing executable");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Seasonality" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Seasonals" }));
   await settle(10);
   assert.equal(server.callsTo("interval=1d&limit=3700").length, 1);
   // R25: the seasonal chart is the primary view; the month table is the second mode.
@@ -148,7 +148,7 @@ test("an unmapped crypto listing explains why there are no asset facts", async (
 test("a U.S. stock: Financials instead of asset facts; valuation from a compatible price; Back to the Screener", async () => {
   open(new URLSearchParams({ symbol: AAPL, from: "screener" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality", "News"], "News = the company's own SEC filings");
+  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonals", "News"], "News = the company's own SEC filings");
   assert.equal(screen.getByRole("link", { name: "Back to Screener" }).getAttribute("href"), "/screener");
   // R25 review T-1: a stock's Technicals read the split-adjusted series the chart draws, and say so.
   assert.ok(server.callsTo("adjustment=split").some((c) => /interval=1h|interval=1d/.test(c.path)), "ratings on split-adjusted bars");
@@ -184,7 +184,7 @@ test("a contract listing shows its own venue figures and never a code-matched co
   }));
   open(new URLSearchParams({ symbol: PERP, from: "chart", section: "derivatives" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Derivatives", "Technicals", "Seasonality"]);
+  assert.deepEqual(tabs(), ["Derivatives", "Technicals", "Seasonals"]);
   assert.ok(screen.getByRole("row", { name: /KRAKEN_FUTURES · PF_XBTUSD/ }));
   assert.equal(server.callsTo("/compare").length, 0);
   assert.equal(server.callsTo("/analysis/crypto/").length, 0);
@@ -194,7 +194,7 @@ test("a contract listing shows its own venue figures and never a code-matched co
 test("FX: technicals and seasonality only — no fundamentals pretending to exist", async () => {
   open(new URLSearchParams({ symbol: EURUSD, from: "chart" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Technicals", "Seasonality"]);
+  assert.deepEqual(tabs(), ["Technicals", "Seasonals"]);
 });
 
 test("a link without a market explains instead of guessing", async () => {
