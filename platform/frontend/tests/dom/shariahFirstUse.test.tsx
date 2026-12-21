@@ -283,6 +283,26 @@ test("review F2: OFF here while the Bot still enforces is shown, and Re-send to 
   assert.deepEqual(puts[0]!.body, { mode: "off" }, "the CURRENT Mode is re-sent, never flipped");
 });
 
+test("R25 final review part 5: a failed OFF while the Bot is down reads 'unknown' and offers Re-send", async () => {
+  mode = "enforce";
+  server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1",
+    botFloorApplies: true, botControlChannel: true, botMode: mode === "enforce" ? "enforce" : null,
+    inSync: mode === "enforce" ? true : null }));
+  server.routes.set("PUT /api/shariah/mode", (body) => {
+    mode = (body as { mode: "off" | "enforce" }).mode;
+    return new Response(JSON.stringify({ error: "Your Shariah Mode is now OFF on this Platform, but the execution bot could not be told.", mode }),
+      { status: 502, headers: { "content-type": "application/json" } });
+  });
+  await mount();
+  assert.ok(screen.getByText("Bot floor: enforcing"));
+  fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+  await settle(4);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /OFF/);
+  assert.ok(screen.getByText("Bot floor: unknown"), "after a failed OFF the Bot's floor is unknown");
+  assertAbsent(screen.queryByText(/Trading behaviour is unchanged/), "never 'not required' while the Bot did not answer");
+  assert.ok(screen.getByRole("button", { name: "Re-send to Bot" }));
+});
+
 test("review F2: no Re-send to Bot when the two sides agree", async () => {
   server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1",
     botFloorApplies: true, botControlChannel: true, botMode: "off", inSync: true }));
