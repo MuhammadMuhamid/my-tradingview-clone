@@ -20,7 +20,7 @@ import {
   NativeEngineChangedError, packFeeds, type NativeSimulationInput, type NativeSimulationResult, type PackedBars,
 } from "../engine/nativeRun";
 import type { NativeFeedRef, NativeThreadRequest, NativeWorkerRequest, NativeWorkerResponse } from "../engine/native.worker";
-import { sharedFeedId } from "../engine/mtf";
+import { remarkSharedFeed, sharedFeedId } from "../engine/mtf";
 import type { BrokerOptions } from "../engine/broker";
 import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
@@ -576,8 +576,8 @@ interface KeptThread {
   runs: number;
   /** The scope the thread's kept feeds belong to. */
   scope: string | null;
-  /** Kept feed id → its bytes, least recently used first. */
-  kept: Map<number, number>;
+  /** Kept feed id → its bytes and the content hash of what was sent, least recently used first. */
+  kept: Map<number, { bytes: number; hash: string }>;
   keptBytes: number;
   idleTimer: NodeJS.Timeout | null;
   exited: boolean;
@@ -603,10 +603,10 @@ export function setBeforeNativePost(hook: ((worker: Worker) => void) | null): vo
  */
 export function nativeThreadState(): {
   started: number; idle: number; feedsSent: number; feedsReused: number; signalHits: number; signalMisses: number;
-  oomRetries: number;
+  oomRetries: number; staleFeedsRefused: number;
 } {
   return { started: nativeThreadsStarted, idle: idleNativeThreads.length, feedsSent, feedsReused, signalHits,
-    signalMisses, oomRetries: nativeOomRetries };
+    signalMisses, oomRetries: nativeOomRetries, staleFeedsRefused };
 }
 
 /** Test seam: end every idle kept thread (its next run starts a fresh one). */
@@ -660,6 +660,38 @@ function parkKeptThread(thread: KeptThread): void {
   idleNativeThreads.push(thread);
 }
 
+/*
+ * R26 review F3: a kept feed is never silently stale. "Shared feeds are never
+ * changed" is a contract (`mtf.ts` markSharedFeed), not something the language
+ * enforces — freezing the columns makes every later read and pack 10–100×
+ * slower. So every scoped run hashes each shared feed's full content (every
+ * value of every column, bit for bit: two FNV-1a lanes over the low and high
+ * 32-bit words; each step is a bijection, so any single changed value always
+ * changes the hash) and reuses the thread's copy only when the hash is the one
+ * sent. A feed whose content changed in place is given a new id, sent again,
+ * and reported as the defect it is. ≈3 ns per value on this thread, about what
+ * packing the feed cost on every run before.
+ */
+const hashScratch = new Float64Array(1);
+const hashWords = new Uint32Array(hashScratch.buffer);
+const HASH_COLUMNS = ["time", "open", "high", "low", "close", "volume", "closeTime"] as const;
+export function feedContentHash(bars: Bars): string {
+  let lo = 0x811c9dc5 ^ bars.length;
+  let hi = 0x811c9dc5;
+  for (const name of HASH_COLUMNS) {
+    const column = bars[name];
+    lo = Math.imul(lo ^ column.length, 0x01000193);
+    for (let i = 0; i < column.length; i++) {
+      hashScratch[0] = column[i]!;
+      lo = Math.imul(lo ^ hashWords[0]!, 0x01000193);
+      hi = Math.imul(hi ^ hashWords[1]!, 0x01000193);
+    }
+  }
+  return `${bars.length}:${(lo >>> 0).toString(16)}:${(hi >>> 0).toString(16)}`;
+}
+let changedFeedsWarned = 0;
+let staleFeedsRefused = 0;
+
 /** The feeds of one run as the kept thread is sent them, and what it must drop first. */
 function feedRefs(thread: KeptThread, feeds: readonly Bars[], scope: string | null):
   { refs: NativeFeedRef[]; transfer: ArrayBuffer[]; evict: number[] } {
@@ -670,38 +702,50 @@ function feedRefs(thread: KeptThread, feeds: readonly Bars[], scope: string | nu
   }
   const refs: NativeFeedRef[] = [];
   const transfer: ArrayBuffer[] = [];
-  const keep: { id: number; bytes: number }[] = [];
+  const keep: { id: number; bytes: number; hash: string }[] = [];
   const used = new Set<number>();
+  const evict: number[] = [];
   for (const bars of feeds) {
-    const id = scope === null ? null : sharedFeedId(bars);
+    let id = scope === null ? null : sharedFeedId(bars);
+    const hash = id === null ? "" : feedContentHash(bars);
     if (id !== null && thread.kept.has(id)) {
-      const bytes = thread.kept.get(id)!;
+      const held = thread.kept.get(id)!;
       thread.kept.delete(id);
-      thread.kept.set(id, bytes);
-      used.add(id);
-      refs.push({ resident: id });
-      feedsReused += 1;
-      continue;
+      if (held.hash === hash) {
+        thread.kept.set(id, held);
+        used.add(id);
+        refs.push({ resident: id });
+        feedsReused += 1;
+        continue;
+      }
+      // Changed in place after it was shared: drop the thread's copy, never use the old id again, send it anew.
+      thread.keptBytes -= held.bytes;
+      evict.push(id);
+      staleFeedsRefused += 1;
+      if (changedFeedsWarned++ < 5) {
+        console.error(`[native] a shared feed (${bars.symbol} ${bars.interval}) changed after it was shared; `
+          + "it was sent again, its kept copy was not used. This is a defect in whatever wrote to it.");
+      }
+      id = remarkSharedFeed(bars);
     }
     const one = packFeeds([bars]);
     transfer.push(...one.transfer);
     feedsSent += 1;
     const bytes = bars.length * 7 * 8;
     const keepIt = id !== null && !used.has(id) && bytes <= NATIVE_THREAD_KEEP_BYTES;
-    if (keepIt) { keep.push({ id: id!, bytes }); used.add(id!); }
+    if (keepIt) { keep.push({ id: id!, bytes, hash }); used.add(id!); }
     refs.push({ packed: one.packed[0] as PackedBars, keep: keepIt ? id : null });
   }
   // Room for what this run keeps, least recently used out first; never a feed this run reads.
-  const evict: number[] = [];
   let bytes = thread.keptBytes + keep.reduce((sum, k) => sum + k.bytes, 0);
-  for (const [id, size] of thread.kept) {
+  for (const [id, held] of thread.kept) {
     if (bytes <= NATIVE_THREAD_KEEP_BYTES) break;
     if (used.has(id)) continue;
     thread.kept.delete(id);
     evict.push(id);
-    bytes -= size;
+    bytes -= held.bytes;
   }
-  for (const k of keep) thread.kept.set(k.id, k.bytes);
+  for (const k of keep) thread.kept.set(k.id, { bytes: k.bytes, hash: k.hash });
   thread.keptBytes = bytes;
   if (bytes > NATIVE_THREAD_KEEP_BYTES) {
     // Over budget with only this run's own feeds left: keep nothing of it (rare: a huge single run).

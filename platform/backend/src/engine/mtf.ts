@@ -91,6 +91,16 @@ export function markSharedFeed(bars: Bars): void {
   if (!sharedFeeds.has(bars)) sharedFeeds.set(bars, nextSharedFeed++);
 }
 
+/**
+ * R26 review F3: a new id for a shared feed whose content was found changed,
+ * so no copy kept under the old id is ever used for it again.
+ */
+export function remarkSharedFeed(bars: Bars): number {
+  const id = nextSharedFeed++;
+  sharedFeeds.set(bars, id);
+  return id;
+}
+
 /** The shared feed's id, or null for a feed that is not marked. */
 export function sharedFeedId(bars: Bars): number | null {
   return sharedFeeds.get(bars) ?? null;

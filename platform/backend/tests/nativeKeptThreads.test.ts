@@ -22,7 +22,8 @@ import { MODULES, NativeEngineChangedError, simulateNative, type NativeSimulatio
 import { BACKTEST_MAX_CONCURRENT } from "../src/pine/runInWorker";
 import { markSharedFeed, type Bars } from "../src/engine/mtf";
 import {
-  NativeRunAborted, backtestPoolState, endIdleNativeThreads, nativeThreadState, runNativeInWorker, setBeforeNativePost,
+  NativeRunAborted, backtestPoolState, endIdleNativeThreads, feedContentHash, nativeThreadState, runNativeInWorker,
+  setBeforeNativePost,
 } from "../src/pine/runInWorker";
 import { syntheticInput } from "./support/nativeSynthetic";
 import type { Interval } from "../src/types/market";
@@ -240,4 +241,52 @@ test("review F4: two searches alternating on idle threads each keep their own th
   const s1 = nativeThreadState();
   assert.equal(s1.feedsSent - s0.feedsSent, 0, "nothing re-sent: each search found its own thread");
   assert.equal(s1.feedsReused - s0.feedsReused, 6 * a.feeds.length);
+});
+
+test("review F3: a shared feed changed in place is never served from a kept copy", async () => {
+  const input = syntheticInput("msb_sr", "1h", 1500, { qty_cash: 100 });
+  for (const f of input.feeds) markSharedFeed(f);
+  const reuse = { scope: "test:mutated-in-place" };
+  await endIdleNativeThreads();
+  assert.deepStrictEqual(await runNativeInWorker(input, undefined, undefined, reuse), simulateNative(input));
+  const chart = input.feeds.find((f) => f.interval === "1h")!;
+  // The defect F3 guards against: someone writes into a cached feed. One value, then a whole column.
+  for (const mutate of [
+    () => { chart.close[900] = chart.close[900]! * 1.2; },
+    () => { for (let i = 700; i < chart.length; i++) { chart.high[i] = chart.high[i]! * 1.05; chart.close[i] = chart.close[i]! * 1.04; } },
+  ]) {
+    mutate();
+    const s0 = nativeThreadState();
+    const expected = simulateNative(input);
+    assert.deepStrictEqual(await runNativeInWorker(input, undefined, undefined, reuse), expected);
+    const s1 = nativeThreadState();
+    assert.equal(s1.staleFeedsRefused - s0.staleFeedsRefused, 1, "the changed feed was detected");
+    assert.equal(s1.feedsReused - s0.feedsReused, input.feeds.length - 1, "the unchanged ones were still reused");
+    // And from then on the new content is the kept one.
+    assert.deepStrictEqual(await runNativeInWorker(input, undefined, undefined, reuse), expected);
+    assert.equal(nativeThreadState().feedsReused - s1.feedsReused, input.feeds.length);
+  }
+});
+
+test("review F3: the content hash changes for any single changed value, in any column, including 0 → -0", () => {
+  const f = syntheticInput("msb_st", "1h", 400, { qty_cash: 100 }).feeds[0]!;
+  const base = feedContentHash(f);
+  const cols = ["time", "open", "high", "low", "close", "volume", "closeTime"] as const;
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 1103515245 + 12345) >>> 0) / 2 ** 32);
+  for (let k = 0; k < 400; k++) {
+    const col = f[cols[k % cols.length]!];
+    const i = Math.floor(rnd() * col.length);
+    const was = col[i]!;
+    const tiny = was === 0 ? Number.MIN_VALUE : was * (1 + Number.EPSILON);
+    for (const v of [tiny, -was, was + 1, NaN]) {
+      if (Object.is(v, was)) continue;
+      col[i] = v;
+      assert.notEqual(feedContentHash(f), base, `${cols[k % cols.length]}[${i}] ${was} → ${v}`);
+    }
+    col[i] = was;
+  }
+  assert.equal(feedContentHash(f), base, "restored: same hash");
+  f.volume[3] = 0; const z = feedContentHash(f); f.volume[3] = -0;
+  assert.notEqual(feedContentHash(f), z, "0 and -0 differ");
 });
