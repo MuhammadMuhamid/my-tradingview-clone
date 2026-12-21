@@ -113,6 +113,8 @@ export async function readWebhookBotStatus(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ secret: candidate.secret }),
       signal: AbortSignal.timeout(5_000),
+      // The body carries the webhook secret: never follow a redirect with it (as `deliver` does).
+      redirect: "error",
     });
     if (!response.ok) {
       return {

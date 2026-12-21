@@ -175,7 +175,8 @@ export async function readStrategyExecutionEvidence(
   try {
     const response = await fetchImpl(url, { method: "POST",
       headers: { "content-type": "application/json" }, body: JSON.stringify(body),
-      signal: AbortSignal.timeout(5_000) });
+      // The body carries the webhook secret: never follow a redirect with it (as `deliver` does).
+      signal: AbortSignal.timeout(5_000), redirect: "error" });
     if (response.status === 404) return { state: "NOT_FOUND" };
     if (!response.ok) return { state: "UNAVAILABLE" };
     const evidence: unknown = await response.json();
