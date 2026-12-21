@@ -31,8 +31,10 @@ repository** it runs from, and it must run the **same engine** as the Platform i
   Research → Computers then shows it as **incompatible**. Results computed on another engine are never
   mixed into a search: the Platform also re-checks the engine stated with every result.
 * A helper whose native engine matches but whose **Pine** engine differs keeps taking native runs but
-  is never given Pine search settings (the search page says Pine settings wait for a computer on this
-  site's Pine engine). Update it to take Pine settings too.
+  is never given Pine search settings. It logs once *"this computer's Pine engine differs from the site's:
+  it takes native runs only …"*, and the search page says Pine settings wait for a computer on this site's
+  Pine engine. Research → Computers shows it as idle/busy (its native engine matches). Update it to take
+  Pine settings too.
 * Compare by eye: Research → Computers prints *"Engine on this site: native:… · pine:…"*; a helper prints
   the same words in its first `"computer started"` log line (`"engine": "native:… · pine:…"`).
 
@@ -147,7 +149,7 @@ report and, if a computer went silent, that it will be handed to another.
 | exits: key file `readable by others` | `chmod 600` the key file |
 | exits code 2: `key was refused (disconnected, expired, …)` | connect it again in Research → Computers and save the new key |
 | exits code 2: `different version of the Trading Scene engine` / shows incompatible | update to the Platform's commit (§1) |
-| stays idle while a search waits | Pine search + helper on another Pine engine (update); or the run needs more memory than this computer reports (raise `NATIVE_WORKER_HEAP_MB` or use a bigger computer — the run page says so); or the queued work belongs to another account |
+| stays idle while a search waits | Pine search + helper on another Pine engine (its log says *"Pine engine differs"*; update); or the run needs more memory than this computer reports (raise `NATIVE_WORKER_HEAP_MB` or use a bigger computer — the run page says so); or the queued work belongs to another account |
 | `Platform unreachable; waiting` | network/server down; it retries, and keeps a finished result for up to 10 min |
 | slower than expected | every lane needs a CPU core; on a computer already busy, extra lanes or helpers only share the same cores |
 
@@ -161,11 +163,12 @@ report and, if a computer went silent, that it will be handed to another.
 | narrow scope | `compute:device`, `aiTokens.ts` route gate | e2e (403 on list/backtests) + DB tests |
 | resource detection / limits | `deviceSample.ts`, capacity sizing | unit/DB tests; e2e logs |
 | claim, duplicate-claim safety | `claimForDevice` (attempt ids, SKIP LOCKED) | DB tests; e2e: 2 helpers, every setting claimed once |
-| splitting | per-setting rows | e2e: 16 settings split 8/8 |
+| splitting | per-setting rows | e2e: 16 settings split 8/8 across two helpers; `E2E_MODE=local`: split server + helpers |
 | result reconciliation | `submitForDevice` (attempt + hash + engine) | e2e: two-helper and kill/restart runs identical to single-helper run (metrics, equity curve, every trade) |
 | cancel | cancel flag + heartbeat stop | e2e: cancelled mid-search, nothing left running |
 | crash / restart | 60 s lease, re-queue | e2e: SIGKILL + restart, results identical |
-| engine mismatch / update | fingerprint check on claim and result | e2e: helper with one engine file changed → refused, exit 2, listed incompatible |
+| engine mismatch / update | fingerprint check on claim and result | e2e: helper with one engine file changed → refused, exit 2, listed incompatible; Pine-only change → native runs only, logged once; site and helper print the same engine label |
+| graceful stop | SIGTERM → grace → hand back | e2e: SIGTERM while busy → exit 0, run handed back, results identical |
 | revoke | `DELETE /api/compute/devices/:id` | e2e: running helper exits 2 |
 | **two physical computers** | — | **NOT verified** (only one Mac available) — owner procedure §10 |
 
@@ -209,6 +212,8 @@ DATABASE_URL=postgres://postgres@127.0.0.1:5433/<your test db> \
 # E2E_PORT (4120), E2E_SETTINGS (16), E2E_BARS (1800), E2E_LANES (1), E2E_WORKDIR
 ```
 
-It starts a hosted-control-only backend and helpers as separate processes and checks scope, split, exact parity,
-kill/restart, cancel, old-engine refusal and disconnect (10 checks). SYNTHETIC FIXTURE candles only; it refuses
+It starts a hosted-control-only backend and helpers as separate processes and checks scope, split (each setting
+claimed once), exact parity over repeated one-/two-helper runs (timed), SIGKILL + restart, SIGTERM while busy, cancel,
+old-engine refusal, Pine-only mismatch and disconnect. `E2E_MODE=local` instead runs the server's own queue too:
+server alone, server + one helper, server + two helpers — split and identical. SYNTHETIC FIXTURE candles only; it refuses
 any database not on 127.0.0.1:5433 and the preview database. Same Mac ≠ separate machines.

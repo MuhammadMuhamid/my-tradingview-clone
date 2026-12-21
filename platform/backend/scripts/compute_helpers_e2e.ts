@@ -30,6 +30,9 @@
  *      F: disconnect (revoke) a running helper — it exits with code 2; the
  *         list shows it disconnected.
  *
+ * E2E_MODE=local instead runs this server's own queue too (COMPUTE_EXECUTION=local):
+ * server alone, server + one helper, server + two helpers — split and identical.
+ *
  * Same Mac ≠ separate machines: this proves the protocol, isolation and
  * correctness over real HTTP between real processes, not network/OS
  * differences between physical computers (docs/COMPUTE_HELPER.md, owner test).
@@ -48,6 +51,8 @@ const SETTINGS = Number(process.env.E2E_SETTINGS ?? 16);
 const BARS = Number(process.env.E2E_BARS ?? 1800);
 const LANES = Number(process.env.E2E_LANES ?? 1);
 const REPEAT = Math.max(1, Number(process.env.E2E_REPEAT ?? 2));
+/** devices (default): hosted control only, helpers do everything. local: this server computes too — helper + server split. */
+const MODE = process.env.E2E_MODE === "local" ? "local" : "devices";
 
 const db = new URL(process.env.DATABASE_URL ?? "");
 if (db.hostname !== "127.0.0.1" || db.port !== "5433" || /preview/i.test(db.pathname)) {
@@ -137,7 +142,7 @@ async function main(): Promise<void> {
   const serverLog = join(work, "server.log");
   const server = spawn(process.execPath, ["--no-maglev", "--import", "tsx", "src/index.ts"], {
     cwd: BACKEND, stdio: ["ignore", openSync(serverLog, "a"), openSync(serverLog, "a")],
-    env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", COMPUTE_EXECUTION: "devices", AUTH_ENABLED: "false" },
+    env: { ...process.env, PORT: String(PORT), HOST: "127.0.0.1", COMPUTE_EXECUTION: MODE, AUTH_ENABLED: "false" },
   });
   const helpers: Helper[] = [];
   const cleanup = () => { for (const h of helpers) h.proc?.kill("SIGKILL"); server.kill("SIGTERM"); };
@@ -145,7 +150,7 @@ async function main(): Promise<void> {
   try {
     await waitFor("the backend", async () => (await http("GET", "/api/compute/devices").catch(() => ({ status: 0 }))).status === 200, 90_000, 500);
     const list = await http("GET", "/api/compute/devices");
-    check("backend is hosted control only (COMPUTE_EXECUTION=devices)", list.json.mode === "devices", `mode=${list.json.mode}`);
+    check(`backend mode is COMPUTE_EXECUTION=${MODE}`, list.json.mode === MODE, `mode=${list.json.mode}`);
 
     const one = await enroll("helper-one");
     const two = await enroll("helper-two");
@@ -188,6 +193,37 @@ async function main(): Promise<void> {
     const online = (h: Helper) => waitFor(`${h.name} online`, async () =>
       (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === h.id)?.online);
     const timed = async () => { const t0 = Date.now(); const id = await search(); const view = await finished(id); return { id, view, ms: Date.now() - t0 }; };
+
+    if (MODE === "local") {
+      // The server alone (its own queue worker), then the server + one helper, then + two: identical, and split.
+      const timedLocal = async () => { const t0 = Date.now(); const id = await search(); await finished(id); return { id, ms: Date.now() - t0 }; };
+      const warm = await timedLocal();
+      const fs0 = await fingerprint(warm.id);
+      const solo = await timedLocal();
+      const fs = await fingerprint(solo.id);
+      check("L: this server alone ran the search (no helper online)", fs.every((r) => r.status === "done" && r.device === null) && same(fs0, fs),
+        `${solo.ms} ms`);
+      start(one);
+      await waitFor("helper-one online", async () => (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === one.id)?.online);
+      const withOne = await timedLocal();
+      const f1 = await fingerprint(withOne.id);
+      const s1 = { server: f1.filter((r) => r.device === null).length, helper: f1.filter((r) => r.device === one.id).length };
+      check("L: server + one helper — split between them, every setting identical to the server-only run", same(fs, f1)
+        && s1.server > 0 && s1.helper > 0 && s1.server + s1.helper === SETTINGS,
+        `server ${s1.server}, helper ${s1.helper}; ${withOne.ms} ms vs server alone ${solo.ms} ms`);
+      start(two);
+      await waitFor("helper-two online", async () => (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === two.id)?.online);
+      const withTwo = await timedLocal();
+      const f2 = await fingerprint(withTwo.id);
+      check("L: server + two helpers — every setting identical", same(fs, f2),
+        `server ${f2.filter((r) => r.device === null).length}, helper-one ${f2.filter((r) => r.device === one.id).length}, `
+        + `helper-two ${f2.filter((r) => r.device === two.id).length}; ${withTwo.ms} ms`);
+      process.stdout.write(`${JSON.stringify({ mode: MODE, settings: SETTINGS, serverAloneMs: solo.ms, serverPlusOneMs: withOne.ms,
+        serverPlusTwoMs: withTwo.ms, loadavg: (await import("node:os")).loadavg().map((x) => Math.round(x * 10) / 10) })}\n`);
+      cleanup();
+      await closePool();
+      summarize();
+    }
 
     // Warm-up + reference: one helper (its first search also warms this server's caches; not timed).
     start(one);
@@ -302,6 +338,10 @@ async function main(): Promise<void> {
     cleanup();
     await closePool();
   }
+  summarize();
+}
+
+function summarize(): never {
   const failed = results.filter((r) => !r.ok);
   process.stdout.write(`\n${results.length - failed.length}/${results.length} passed. Logs: ${work}\n`);
   process.exit(failed.length ? 1 : 0);
