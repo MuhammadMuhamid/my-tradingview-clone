@@ -107,6 +107,8 @@ export interface WatchlistDetailsProps {
   onMenu: (at: { x: number; y: number }) => void;
   /** R23 §4: the read-only analysis workspace for this listing. */
   analysisHref?: string;
+  /** R25: inside the chart, open the in-place analysis workspace instead of navigating to /analysis. */
+  onOpenAnalysis?: () => void;
 }
 
 const POSITIVE_STRONG = "var(--ts-positive-strong)";
@@ -125,7 +127,7 @@ function metric(value: number): string {
 
 export function WatchlistDetails({
   qualifiedName, longName, ticker_, base, quote, venue, typeLabel, classLabel,
-  quote24h, market, priceTick, daily, onEdit, onMenu, analysisHref,
+  quote24h, market, priceTick, daily, onEdit, onMenu, analysisHref, onOpenAnalysis,
 }: WatchlistDetailsProps) {
   const statsRef = useRef<HTMLHeadingElement>(null);
   const formatPrice = (value: number): string => formatQuote(value, priceTick);
@@ -180,7 +182,10 @@ export function WatchlistDetails({
         </button>
         {analysisHref && (
           <Link href={analysisHref} aria-label={`Analysis for ${ticker_}`} title="Analysis" data-open-analysis
-            onClick={() => rememberAnalysisOrigin("watchlist")}
+            onClick={(e) => {
+              if (onOpenAnalysis && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) { e.preventDefault(); onOpenAnalysis(); return; }
+              rememberAnalysisOrigin("watchlist");
+            }}
             className="tvc-control flex h-7 w-7 items-center justify-center text-ink">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
               <path d="M4 19h16" /><path d="M6 16V11" /><path d="M10.5 16V7" /><path d="M15 16v-4" /><path d="M19.5 16V5" />

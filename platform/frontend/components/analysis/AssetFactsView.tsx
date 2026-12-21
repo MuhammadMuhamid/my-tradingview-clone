@@ -49,7 +49,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
       <p className="text-[13px] text-ink-muted">
         <b className="font-medium text-ink">{a.identity.entryName}</b> — {a.identity.definition}{" "}
         <span className="text-ink-faint" title={a.identity.evidence}>
-          This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by the verified mapping {a.identity.mappingVersion}, not by its ticker.
+          This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by Trading Scene&apos;s <span title={`Mapping ${a.identity.mappingVersion}`}>verified asset mapping</span>, not by its ticker.
         </span>
       </p>
       <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">

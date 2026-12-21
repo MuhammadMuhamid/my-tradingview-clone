@@ -2076,6 +2076,11 @@ export const api = {
   /** R23 C3: asset-level reference facts for a crypto spot listing (422 when no verified identity). */
   analysisCrypto: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").CryptoAnalysis>(
     `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R25: which reference identity a listing has (the server's curated mapping; no upstream read). */
+  analysisIdentity: (instrument: string, signal?: AbortSignal) => req<{
+    instrumentId: string;
+    crypto: { ok: true; entryId: string; entryName: string } | { ok: false; code: string; reason: string };
+  }>(`/api/market/v1/analysis/identity/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R23 C3: SEC filing overview for a U.S. stock listing (422 when the registrant is not confirmed). */
   analysisFilings: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").FilingsAnalysis>(
     `/api/market/v1/analysis/filings/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),

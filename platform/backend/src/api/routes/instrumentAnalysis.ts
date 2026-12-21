@@ -3,6 +3,8 @@
  *
  *   GET /api/market/v1/analysis/crypto/:canonicalId   asset facts (CoinGecko, DefiLlama)
  *   GET /api/market/v1/analysis/filings/:canonicalId  company filings (SEC EDGAR)
+ *   GET /api/market/v1/analysis/identity/:canonicalId R25: which reference identity a listing HAS —
+ *                                                     the curated mapping's answer only, no upstream read
  *
  * Under `/api/market/v1/` so every signed-in account reaches them exactly as
  * it reaches candles (`security/requestUser.ts`), with no new permission.
@@ -32,6 +34,22 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       const identity = resolveCryptoAsset(canonicalId);
       if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
       return crypto.analyse(canonicalId, identity);
+    });
+
+    /*
+     * R25 (review G1-2): the instrument views offer Financials/Derivatives for a crypto listing only
+     * when this mapping verifies its asset — so the menu never offers an entry that opens a refusal.
+     * Pure and static (no source read), so the browser can ask on every symbol change.
+     */
+    app.get("/api/market/v1/analysis/identity/:canonicalId", async (req) => {
+      const { canonicalId } = req.params as { canonicalId: string };
+      const crypto = resolveCryptoAsset(canonicalId);
+      return {
+        contractVersion: "analysis.v1", instrumentId: canonicalId,
+        crypto: crypto.ok
+          ? { ok: true, entryId: crypto.entryId, entryName: crypto.entryName }
+          : { ok: false, code: crypto.code, reason: crypto.reason },
+      };
     });
 
     app.get("/api/market/v1/analysis/filings/:canonicalId", async (req, reply) => {

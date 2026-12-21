@@ -395,8 +395,10 @@ function PanelMenu({ entries, label, width, onClose, onSelect, className = "" }:
 export function Watchlist({
   symbols, selected, onSelect, onSymbolsChanged,
   onOpenInNewPane, onAddAlert, onAddCompare, canOpenNewPane = false, replayActive = false,
-  onHide,
+  onHide, onOpenAnalysis,
 }: {
+  /** R25: open the in-place analysis workspace for a listing (inside the chart). */
+  onOpenAnalysis?: (symbol: string) => void;
   symbols: SymbolInfo[];
   selected: string;
   onSelect: (symbol: string) => void;
@@ -1843,6 +1845,7 @@ export function Watchlist({
             onEdit={() => onAddAlert?.(selectedDetails.info.symbol)}
             onMenu={(at) => openRowMenu(at, selectedDetails.info.symbol)}
             analysisHref={analysisHref(selectedDetails.info.symbol, "watchlist")}
+            onOpenAnalysis={onOpenAnalysis ? () => onOpenAnalysis(selectedDetails.info.symbol) : undefined}
           />
         )}
         <ContextMenu

@@ -82,7 +82,8 @@ function open(query: string): ReturnType<typeof render> {
   return render(<Wrap><AnalysisPage /></Wrap>);
 }
 const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent);
-const analysisCalls = () => server.calls.filter((c) => /analysis\/|\/compare|corporate-actions/.test(c.path));
+// R25: the static identity check (no upstream read) is how the workspace decides what to offer; it is not a section read.
+const analysisCalls = () => server.calls.filter((c) => /analysis\/(?!identity)|\/compare|corporate-actions/.test(c.path));
 
 test("crypto spot: its four sections; only the open one reads; Back returns to the chart", async () => {
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());

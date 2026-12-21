@@ -175,12 +175,25 @@ export type ViewCapability =
     ownerDecision: boolean;
   };
 
+/**
+ * What the server has said about this listing, when it has: whether its crypto asset identity is
+ * VERIFIED by the curated mapping (null = not known yet / not asked — then the market type decides).
+ */
+export interface ViewContext {
+  cryptoVerified: boolean | null;
+}
+export const UNKNOWN_CONTEXT: ViewContext = { cryptoVerified: null };
+
 export interface AnalysisCategory {
   id: InstrumentViewId;
   group: InstrumentViewGroup;
   label: string;
-  capability: (kind: MarketKind, symbol: string) => ViewCapability;
+  capability: (kind: MarketKind, symbol: string, ctx: ViewContext) => ViewCapability;
 }
+
+const UNVERIFIED_REASON = "Asset not in the verified mapping";
+const UNVERIFIED_DETAIL =
+  "This listing's asset is not in Trading Scene's verified asset mapping yet, so no reference figures are shown for it — they are never matched by ticker. Open the same asset on a mapped venue, or see the chart.";
 
 const KIND_NOUN: Record<MarketKind, string> = {
   crypto_spot: "crypto spot listings", crypto_derivative: "crypto contracts", stock: "stocks", etf: "ETFs",
@@ -196,9 +209,10 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   { id: "chart", group: "chart", label: "Chart", capability: () => yes(null) },
   {
     id: "fundamentals", group: "fundamentals", label: "Financials",
-    capability: (kind, symbol) => {
+    capability: (kind, symbol, ctx) => {
       const sections = analysisSections(symbol);
       if (sections.includes("filings")) return yes("filings");
+      if (kind === "crypto_spot" && ctx.cryptoVerified === false) return no(UNVERIFIED_REASON, UNVERIFIED_DETAIL, false);
       if (sections.includes("asset")) return yes("asset");
       if (kind === "crypto_derivative") {
         return no("Open the spot listing for Financials",
@@ -215,13 +229,14 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   {
     id: "network", group: "fundamentals", label: "Network",
     capability: (kind) => isCrypto(kind)
-      ? no("No on-chain data provider connected",
-        "Addresses, transactions, fees and other on-chain metrics need a network-data provider (none is connected). Adding one is an owner decision (licence and cost); nothing is estimated or scraped.", true)
+      ? no("No on-chain data source connected yet",
+        "Addresses, transactions, fees, hashrate and other on-chain metrics need a network-data source. None is connected yet; public sources (open block explorers and node APIs) are being evaluated. Nothing is estimated or scraped.", false)
       : no("On-chain data applies to crypto only", `Network (on-chain) metrics do not exist for ${KIND_NOUN[kind]}.`, false),
   },
   {
     id: "derivatives", group: "fundamentals", label: "Derivatives",
-    capability: (kind, symbol) => {
+    capability: (kind, symbol, ctx) => {
+      if (kind === "crypto_spot" && ctx.cryptoVerified === false) return no(UNVERIFIED_REASON, UNVERIFIED_DETAIL, false);
       if (analysisSections(symbol).includes("derivatives")) return yes("derivatives");
       return kind === "stock" || kind === "etf"
         ? no("No options/futures data source connected",
@@ -233,22 +248,22 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   {
     id: "ownership", group: "fundamentals", label: "Ownership",
     capability: (kind) => isCrypto(kind)
-      ? no("No holder-distribution data connected",
-        "Addresses with balance, balance bands and supply concentration need an on-chain holder-distribution provider (none is connected). Adding one is an owner decision; no distribution is estimated.", true)
-      : no("No ownership data connected",
-        `Institutional and insider ownership for ${KIND_NOUN[kind]} needs a licensed holdings provider (none is connected).`, true),
+      ? no("No holder-distribution source connected yet",
+        "Addresses with balance, balance bands and supply concentration need an on-chain holder-distribution source. None is connected yet; public options are being evaluated. No distribution is estimated.", false)
+      : no("No ownership source connected yet",
+        `Institutional and insider ownership for ${KIND_NOUN[kind]} needs a holdings source (for U.S. stocks, public SEC 13F/Form 4 filings are being evaluated). None is connected yet.`, false),
   },
   {
     id: "social", group: "fundamentals", label: "Social",
-    capability: () => no("No social-data provider connected",
-      "Social volume and sentiment need a licensed provider (none is connected). Adding one is an owner decision; nothing is scraped or estimated.", true),
+    capability: () => no("No social-data source connected yet",
+      "Social volume, contributors and sentiment need a social-data source. None is connected yet; sources are being evaluated for terms of use. Nothing is scraped or estimated.", false),
   },
   { id: "technicals", group: "analysis", label: SECTION_LABEL.technicals, capability: () => yes("technicals") },
   { id: "seasonality", group: "analysis", label: SECTION_LABEL.seasonality, capability: () => yes("seasonality") },
   {
     id: "news", group: "analysis", label: "News",
-    capability: () => no("No news feed connected",
-      "No licensed news provider is wired into this installation. Choosing one (licence, cost, display rights) is an owner decision; no headlines are scraped.", true),
+    capability: () => no("No news feed connected yet",
+      "No news feed is wired into this installation yet; sources are being evaluated for display rights. No headlines are scraped.", false),
   },
   {
     id: "community", group: "analysis", label: "Community",
@@ -270,26 +285,30 @@ export interface InstrumentViewEntry {
   ownerDecision: boolean;
 }
 
-function entryOf(cat: AnalysisCategory, symbol: string): InstrumentViewEntry {
-  const cap = cat.capability(marketKind(symbol), symbol);
+function entryOf(cat: AnalysisCategory, symbol: string, ctx: ViewContext): InstrumentViewEntry {
+  const cap = cat.capability(marketKind(symbol), symbol, ctx);
   return cap.available
     ? { id: cat.id, group: cat.group, label: cat.label, available: true, section: cap.section, reason: null, detail: null, ownerDecision: false }
     : { id: cat.id, group: cat.group, label: cat.label, available: false, section: null, reason: cap.reason, detail: cap.detail, ownerDecision: cap.ownerDecision };
 }
 
 /** One view for one listing: available (with its section) or the specific reason it is not. */
-export function instrumentView(symbol: string, id: InstrumentViewId): InstrumentViewEntry {
-  return entryOf(ANALYSIS_CATEGORIES.find((c) => c.id === id)!, symbol);
+export function instrumentView(symbol: string, id: InstrumentViewId, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry {
+  return entryOf(ANALYSIS_CATEGORIES.find((c) => c.id === id)!, symbol, ctx);
 }
 
 /** Every category, in registry order, with its availability — the coverage record. */
-export function instrumentViews(symbol: string): InstrumentViewEntry[] {
-  return ANALYSIS_CATEGORIES.map((c) => entryOf(c, symbol));
+export function instrumentViews(symbol: string, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry[] {
+  return ANALYSIS_CATEGORIES.map((c) => entryOf(c, symbol, ctx));
+}
+
+export function isInstrumentViewId(v: string): v is InstrumentViewId {
+  return ANALYSIS_CATEGORIES.some((c) => c.id === v);
 }
 
 /** Only what this listing genuinely has — what menus and the workspace nav offer. */
-export function offeredViews(symbol: string): InstrumentViewEntry[] {
-  return instrumentViews(symbol).filter((v) => v.available);
+export function offeredViews(symbol: string, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry[] {
+  return instrumentViews(symbol, ctx).filter((v) => v.available);
 }
 
 /** The view a section belongs to (the /analysis page's `section=` links use sections). */

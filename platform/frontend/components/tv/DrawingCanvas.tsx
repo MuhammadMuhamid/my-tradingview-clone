@@ -1,4 +1,5 @@
 "use client";
+import { analysisViewCovers } from "@/lib/analysis/chartChrome";
 import type React from "react";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1135,6 +1136,8 @@ export function DrawingCanvas({
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (!activeRef.current) return;
+      // R25: an analysis view covers the chart — its keys are not the chart's.
+      if (analysisViewCovers()) return;
       const el = e.target as HTMLElement | null;
       // The same guard the shared keyboard layer applies, rather than a
       // narrower copy of it: a `<select>` and a marked editor surface own
