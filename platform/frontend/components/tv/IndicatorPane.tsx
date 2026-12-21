@@ -167,6 +167,7 @@ export function IndicatorPane({
   backgroundGradient = false,
   gridVertical = true,
   gridVertColor = "",
+  axisMinWidth,
   gridVertStyle = "solid",
   gridHorizontal = true,
   gridHorzColor = "",
@@ -295,6 +296,8 @@ export function IndicatorPane({
   backgroundGradient?: boolean;
   gridVertical?: boolean;
   gridVertColor?: string;
+  /** R25 C3: the chart's measured price-axis width, so this pane's plot lines up with the price pane's. */
+  axisMinWidth?: number;
   gridVertStyle?: LineStyleName;
   gridHorizontal?: boolean;
   gridHorzColor?: string;
@@ -388,6 +391,11 @@ export function IndicatorPane({
    * white while the price chart kept the user's background.
    */
   const [themeTick, setThemeTick] = useState(0);
+  useEffect(() => {
+    if (axisMinWidth === undefined) return;
+    try { chartRef.current?.priceScale("right").applyOptions({ minimumWidth: axisMinWidth }); }
+    catch { /* the chart went away between render and effect */ }
+  }, [axisMinWidth, ready]);
   useEffect(() => {
     const onTheme = (): void => setThemeTick((tick) => tick + 1);
     window.addEventListener("trading-scene-theme", onTheme);

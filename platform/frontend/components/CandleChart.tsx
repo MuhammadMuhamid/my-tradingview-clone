@@ -39,6 +39,7 @@ import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "
 import {
   baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
+  PRICE_AXIS_WIDTH, priceAxisWidthFor,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -3136,6 +3137,33 @@ export function CandleChart({
   }, [precision, chartType, chartReady, priceTick, fallbackDigits]);
 
   /*
+   * R25 C3: the axis is sized from the labels this chart can print — the
+   * loaded range's extremes at the axis precision (or a percentage label in
+   * the relative modes) — not a fixed 76px. Measured over the whole LOADED
+   * range so scrolling never makes it jitter; every study pane takes the same
+   * minimum so the plots stay aligned (`axisMinWidth`).
+   */
+  const [axisMinWidth, setAxisMinWidth] = useState<number>(PRICE_AXIS_WIDTH);
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || candles.length === 0) return;
+    let high = -Infinity, low = Infinity;
+    for (const c of candles) { if (c.high > high) high = c.high; if (c.low < low) low = c.low; }
+    if (!Number.isFinite(high) || !Number.isFinite(low)) return;
+    const digits = axisDigitsRef.current;
+    const relative = scale.mode === "percentage" || scale.mode === "indexedTo100";
+    const labels = relative
+      ? ["-100.00%", `${fmtPriceAt(((high - low) / Math.max(Math.abs(low), 1e-9)) * 100, 2)}%`]
+      : [fmtPriceAt(high, digits), fmtPriceAt(low, digits), fmtPriceAt(high * 1.1, digits)];
+    const width = priceAxisWidthFor(labels, settings.scaleFontSize);
+    setAxisMinWidth((current) => (current === width ? current : width));
+    try {
+      chart.priceScale("right").applyOptions({ minimumWidth: width });
+      chart.priceScale("left").applyOptions({ minimumWidth: width });
+    } catch { /* the chart went away between render and effect */ }
+  }, [candles, precision, priceTick, fallbackDigits, scale.mode, settings.scaleFontSize, chartReady]);
+
+  /*
    * ── B-08 / B-03 / B-22: how a newly drawn dataset is framed — ONE place ──
    *
    * Reloading the same saved state opened on about two days, then twenty-five,
@@ -5942,6 +5970,7 @@ export function CandleChart({
               <IndicatorPane
                 key={pane.id}
                 id={pane.id}
+                axisMinWidth={axisMinWidth}
                 onOverlayFailures={reportOverlayFailures}
                 title={pane.title}
                 params={pane.params}
