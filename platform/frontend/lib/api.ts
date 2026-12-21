@@ -2077,9 +2077,12 @@ export const api = {
   analysisCrypto: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").CryptoAnalysis>(
     `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R25: on-chain Network / Ownership panels for a verified crypto asset (422 when no free source covers it). */
-  analysisOnchain: (kind: "network" | "ownership", instrument: string, signal?: AbortSignal) =>
+  analysisOnchain: (kind: "network" | "ownership" | "social", instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").OnchainAnalysis>(
       `/api/market/v1/analysis/${kind}/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  /** R25: news — GDELT article index (crypto) or the company's own SEC filings (U.S. stock). */
+  analysisNews: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").NewsAnalysis>(
+    `/api/market/v1/analysis/news/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R25: open-interest / funding / liquidation history per venue for a verified underlying. */
   analysisDerivativesHistory: (instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").DerivativesHistory>(

@@ -87,9 +87,10 @@ export function resolveCryptoAsset(canonicalId: string): CryptoIdentity {
       coingeckoId: source.coingeckoId, evidence: `${extension.evidence} ${source.evidence}` };
   }
   if (!entry || !source) {
+    // User-facing copy: the mapping's internal version id stays in `mappingVersion`, never in the reason.
     return { ok: false, code: "no_verified_identity",
       reason: `No verified asset identity maps ${parts.venueId}'s ${parts.baseAsset} to a native asset with a reference source ` +
-        `(curated mapping ${UNDERLYING_IDENTITY_VERSION}: Bitcoin, Ether, Solana on Binance, Coinbase, Kraken; for reference data also OKX and Gate). Facts are never matched by ticker.` };
+        `(the verified mapping covers Bitcoin, Ether and Solana on Binance, Coinbase, Kraken, OKX and Gate). Facts are never matched by ticker.` };
   }
   return { ok: true, entryId: entry.id, entryName: entry.name, definition: entry.definition,
     mappingVersion: UNDERLYING_IDENTITY_VERSION, venueId: parts.venueId, baseAsset: parts.baseAsset,
@@ -399,6 +400,12 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
       }
       return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
         sources: [cmSource(cmRead)].filter((s): s is AnalysisSource => s !== null) };
+    },
+
+    /** The Coin Metrics daily price for context lines on other views (Social), with its source; null when not read. */
+    async priceHistory(entryId: string): Promise<{ points: Point[] | null; source: AnalysisSource | null }> {
+      const r = await readCm(entryId);
+      return { points: r.cm?.value.PriceUSD ?? null, source: r.cm ? cmSource(r) : null };
     },
 
     clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); },

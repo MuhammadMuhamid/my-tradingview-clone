@@ -93,3 +93,11 @@ export interface FilingsAnalysis {
   };
   source: { name: "SEC EDGAR"; url: string; filingUrl: string | null; fetchedAt: string; stale: boolean; note: string | null };
 }
+
+/** R25 News: GDELT article index for a verified crypto asset, or a U.S. stock's own SEC filings. */
+export type NewsAnalysis =
+  | { kind: "articles"; contractVersion: "analysis.v1"; subject: { entryId: string; entryName: string; query: string };
+    articles: Array<{ title: string; url: string; domain: string | null; seen: string | null; country: string | null }>;
+    sources: AnalysisSource[] }
+  | { kind: "filings"; name: string; cik: string; fetchedAt: string; stale: boolean;
+    filings: Array<{ form: string; filed: string; reportDate: string | null; description: string | null; items: string | null; url: string }> };

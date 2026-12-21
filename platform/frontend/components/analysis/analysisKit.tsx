@@ -136,7 +136,7 @@ export function PanelGrid({ panels, sources }: { panels: Panel[]; sources: Analy
     if (group) group.push(p); else cards.push([p]);
   }
   return (
-    <div className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-2" data-panel-grid="">
+    <div className={`grid grid-cols-1 gap-x-10 gap-y-10 ${cards.length > 1 ? "xl:grid-cols-2" : ""}`} data-panel-grid="">
       {cards.map((c) => <PanelCard key={c[0]!.key} panels={c} sources={sources} />)}
     </div>
   );

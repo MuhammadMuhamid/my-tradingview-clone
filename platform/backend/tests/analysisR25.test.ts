@@ -194,3 +194,43 @@ test("routes: Coin Metrics switched off → Bitcoin network shows only DefiLlama
   assert.ok(!body.sources.some((s) => s.id === "coinmetrics"));
   await app.close();
 });
+
+// ── news / social (second investigation) ───────────────────────────────────
+
+import { createNewsSocial, parseGdeltArticles, parseWikiViews } from "../src/analysis/newsSocial";
+
+test("GDELT articles: http(s) links only, titles tidied, duplicates dropped, empty answer = no articles", () => {
+  const list = parseGdeltArticles({ articles: [
+    { url: "https://a.example/1", title: "Bitcoin falls : what next ? ", seendate: "20261220T101500Z", domain: "a.example", sourcecountry: "United States" },
+    { url: "https://a.example/1", title: "dup" }, { url: "javascript:alert(1)", title: "x" }, { url: "https://b.example/2", title: "" },
+  ] });
+  assert.deepEqual(list, [{ title: "Bitcoin falls: what next?", url: "https://a.example/1", domain: "a.example", seen: "2026-12-20T10:15:00Z", country: "United States" }]);
+  assert.deepEqual(parseGdeltArticles({}), []);
+  assert.throws(() => parseGdeltArticles("Please limit requests"), /no article list/);
+});
+
+test("GDELT requests are spaced across the server and cached; a 429 serves the last list marked stale", async () => {
+  let t = 1_000_000;
+  const calls: number[] = [];
+  let fail = false;
+  const fetcher: Fetcher = async () => { calls.push(t); return fail ? new Response("Please limit requests", { status: 429 }) : json({ articles: [{ url: "https://a.example/1", title: "Bitcoin T" }] }); };
+  const ns = createNewsSocial({ fetcher, now: () => t, minGapMs: 0 });
+  const a = await ns.news("BTC", "Bitcoin");
+  assert.equal(a.articles.length, 1);
+  await ns.news("BTC", "Bitcoin");
+  assert.equal(calls.length, 1, "served from the 1 h cache");
+  t += 2 * 3_600_000; fail = true;
+  const b = await ns.news("BTC", "Bitcoin");
+  assert.equal(b.sources[0]!.stale, true);
+  assert.match(b.sources[0]!.note ?? "", /refresh failed/);
+});
+
+test("Wikipedia page views: daily points; social panel is labelled attention, social-media families refused", async () => {
+  assert.deepEqual(parseWikiViews({ items: [{ timestamp: "2026122000", views: 12000 }, { timestamp: "bad", views: 1 }] }), [[Date.UTC(2026, 11, 20), 12000]]);
+  const fetcher: Fetcher = async () => json({ items: [{ timestamp: "2026121900", views: 10 }, { timestamp: "2026122000", views: 12 }] });
+  const ns = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21) });
+  const s = await ns.social("x", { entryId: "SOL", entryName: "Solana" }, null);
+  assert.equal(s.panels[0]!.title, "Public attention");
+  assert.match(s.panels[0]!.definition, /not social-media activity or sentiment/);
+  assert.deepEqual(s.unavailable.map((u) => u.key), ["social_rank", "social_dominance", "sentiment"]);
+});
