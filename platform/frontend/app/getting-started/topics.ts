@@ -53,7 +53,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Scroll on the chart to zoom in or out, and drag it sideways to look further back.",
       "Use the chart-type menu to switch between Candles, Bars, Line, Area and the other styles.",
     ],
-    example: "To look at Bitcoin over the last few days: type BTC, choose BTCUSDT, then pick 30m.",
+    example: "To look at Bitcoin over the last few days: type BTC, pick a Bitcoin market from the list, then pick 30m. If a market says Not available from this location, choose the same coin on another exchange.",
     more: [
       "The small feed badge on each chart says whether prices are live. If it is not live, the last price may be old.",
       "Layouts let you show one to sixteen charts at once. The Sync menu can keep their symbol, timeframe or crosshair together (only the crosshair is synced by default).",
@@ -100,7 +100,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "On the Chart you can also use the bell in the toolbar, click the price scale, or use + Price and the bells in the moving-average panel.",
       "Recently fired, on the Alerts page, shows what fired and whether it reached your devices.",
     ],
-    example: "Set a Price alert on SOLUSDT at 150 to be told when SOL reaches 150.",
+    example: "Set a Price alert on Solana (SOL) at 150 to be told when it reaches 150.",
     more: [
       "Once per bar close only reads finished candles. Once per bar and Once per minute may fire before the candle closes, and the condition can become false again before it does.",
       "Once only turns the alert off after it fires once. A cooldown keeps a slow approach from being announced on every bar.",
@@ -212,7 +212,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Read the report tabs: Overview (headline results and equity curve), Performance (detailed figures), Trades analysis (what wins, what loses, and when), List of trades (every trade) and Properties (exactly what was run).",
       "Click a trade in List of trades to see it marked on the chart.",
     ],
-    example: "Run a strategy on BTCUSDT 30m for the last year, then open List of trades to check its biggest losing trade on the chart.",
+    example: "Run a strategy on a Bitcoin market at 30m for the last year, then open List of trades to check its biggest losing trade on the chart.",
     more: [
       "Changing settings or dates afterwards does not re-run a result: the Tester tells you the shown result differs, and you press Run backtest again for a new run.",
       "Each run of a built-in strategy is stored, so the same report also opens in Research. A Pine strategy run from the chart is not stored; Research → Optimize stores Pine runs.",
@@ -235,7 +235,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Press Run backtest. The run is queued and shows its progress; you can keep working meanwhile.",
       "When it is done, open it to see the report, its chart and its trades.",
     ],
-    example: "Test the same strategy on ETHUSDT and SOLUSDT for the same year to see whether it works beyond one market.",
+    example: "Test the same strategy on Ethereum and Solana for the same year to see whether it works beyond one market.",
     more: [
       "Backtest, Optimize and Stress work on crypto Spot markets, U.S. stocks and ETFs, and OANDA FX and metals. Futures, perpetuals and indices cannot be backtested.",
       "A finished backtest is split into Development windows (in sample, then out of sample) and a Validation window — the last fifth by default.",

@@ -98,13 +98,13 @@ const SECTIONS: readonly SectionSpec[] = [
  * should be able to run the product from these six lines alone.
  */
 const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string }> = [
-  { step: "Find a market", where: "Chart — start typing a ticker for symbol search, or add it to the watchlist", href: "/chart" },
-  { step: "Inspect it", where: "Chart — timeframe strip, Indicators, drawings; the feed badge says whether prices are live", href: "/chart" },
-  { step: "Arm an alert", where: "Chart → Create alert (the bell), or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
-  { step: "Paper first", where: "Trading → Automations → New automation → Paper. Simulated fills, no orders", href: "/trading" },
-  // OWNER17:ACCT-C: the chart's Trade ticket is every signed-in account's own (its own exchange accounts).
-  { step: "Trade by hand when you mean to", where: "Chart → Manual order. The ticket stages, you confirm, the execution bot sends", href: "/chart" },
-  { step: "Review", where: "Chart → Positions & Orders for now; Trading → Journal for what accumulated", href: "/journal" },
+  { step: "Find a market", where: "On the Chart, start typing a name such as BTC and pick a market from the list.", href: "/chart" },
+  { step: "Look at it", where: "Choose a timeframe, add Indicators or drawings. The small badge on the chart says whether prices are live.", href: "/chart" },
+  { step: "Set an alert", where: "Use the bell on the Chart to be told when the price reaches a level. Alerts only notify you; they never trade.", href: "/alerts" },
+  { step: "Practise on paper", where: "Trading → Automations → + New automation, with Delivery set to Paper. It simulates trades and sends no orders.", href: "/trading" },
+  // OWNER17:ACCT-C: the chart's Manual order ticket is every signed-in account's own (its own exchange accounts).
+  { step: "Trade by hand, only when you mean to", where: "Chart → Manual order. You fill it in, check it and confirm; the Execution Bot sends it.", href: "/chart" },
+  { step: "Look back", where: "Positions & Orders under the Chart for now; Trading → Journal for everything so far.", href: "/journal" },
 ];
 
 // ── Presentation ────────────────────────────────────────────────────────────
@@ -256,10 +256,10 @@ export default function GettingStarted() {
 
       {/* ── Start here: the loop, before the reference ── */}
       <section id="start" aria-labelledby="start-heading" className="scroll-mt-14 rounded-md border border-border-strong bg-surface p-4">
-        <h2 id="start-heading" className="text-base font-semibold text-ink">Start here — the five-minute loop</h2>
+        <h2 id="start-heading" className="text-base font-semibold text-ink">Start here — six steps</h2>
         <p className="mt-1 text-sm leading-6 text-ink-muted">
-          Find → inspect → alert → Paper, automate or trade by hand → review. Six steps, each on the
-          page named. Read the sections below when a step raises a question.
+          The usual way to use Trading Scene, in order. Each step opens the page it names; the
+          Quick guide below explains each one in more detail.
         </p>
         <ol className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {QUICK_START.map((item, i) => (
@@ -273,9 +273,9 @@ export default function GettingStarted() {
           ))}
         </ol>
         <p className="mt-3 text-xs leading-5 text-ink-faint">
-          Not sure whether something spends money? Only the execution bot can, only through the
-          ticket you confirm or a Live automation you activated with the acknowledgement ticked.
-          Paper, alerts, the Screener, backtests and the Journal never do.
+          Not sure whether something can spend money? Only the Execution Bot places orders, and only
+          when you confirm a manual order or start a Live automation yourself. Paper, alerts, the
+          Screener, backtests and the Journal never spend money.
         </p>
       </section>
 
