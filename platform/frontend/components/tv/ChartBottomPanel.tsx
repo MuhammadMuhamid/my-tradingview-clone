@@ -161,6 +161,8 @@ export interface ChartBottomPanelProps {
   /** R25: the engine strategy list could not be read after retries; Retry asks again. */
   strategiesFailed?: boolean;
   onRetryStrategies?: () => void;
+  /** R25: the tester's label for the trades the chart draws. */
+  onTesterLabel?: (label: string | null) => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -641,6 +643,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           {...(props.onInspectTrade ? { onInspectTrade: props.onInspectTrade } : {})}
           strategiesFailed={props.strategiesFailed ?? false}
           {...(props.onRetryStrategies ? { onRetryStrategies: props.onRetryStrategies } : {})}
+          {...(props.onTesterLabel ? { onTesterLabel: props.onTesterLabel } : {})}
         />
       ) : null}
       {pineBody}

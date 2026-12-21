@@ -122,3 +122,18 @@ test("undefined figures are null with a reason, never 0 or Infinity", () => {
   assert.equal(z.profitFactor, null);
   assert.equal(z.avgTrade, null);
 });
+
+test("the drawdown curve in money: each point's amount, and the deepest equals the headline amount", async () => {
+  const { drawdownAmount, drawdownHasAmounts } = await import("../components/EquityCurve");
+  const { markedDrawdown } = await import("../lib/strategyReport");
+  const curve = fx.run.equityCurve!;
+  assert.ok(drawdownHasAmounts(curve), "the stored curve carries each point's low");
+  const deepest = curve.reduce((a, p) => (Math.abs(p.drawdownPct) > Math.abs(a.drawdownPct) ? p : a));
+  const marked = markedDrawdown(curve, fx.run.metrics.maxDrawdownPct)!;
+  assert.ok(marked.amount !== null && close(drawdownAmount(deepest)!, marked.amount), `${drawdownAmount(deepest)} vs ${marked.amount}`);
+  // Independent: peak − trough with peak = trough / (1 − dd).
+  const p = deepest as typeof deepest & { low: number };
+  const trough = Math.min(p.equity, p.low);
+  assert.ok(close(drawdownAmount(p)!, trough / (1 - Math.abs(p.drawdownPct) / 100) - trough));
+  assert.equal(drawdownAmount({ t: 0, equity: 100, drawdownPct: 2 }), null, "no low on record: unknown, not zero");
+});

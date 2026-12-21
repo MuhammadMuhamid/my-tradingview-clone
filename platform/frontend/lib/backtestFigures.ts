@@ -218,7 +218,7 @@ export function runFailure(raw: string | null | undefined): RunFailureCopy {
   // R25 review: a provider's rate limit was shown as "official provider returned HTTP 429".
   if (/\bHTTP 429\b|rate[ -]?limit|too many requests/i.test(detail)) {
     return {
-      headline: "The market-data provider asked this server to slow down (rate limit) while it read the bars for this window.",
+      headline: "The market-data provider kept refusing with a rate limit, after this server's own retries, while it read the bars for this window.",
       action: "Wait a minute and run again, or choose a shorter period or a coarser timeframe (fewer bars to read).",
       detail,
     };
