@@ -94,7 +94,7 @@ All 220 catalogue studies, with defaults, warm-up and evidence, are in the appen
 - (info) +DI(14) warm-up: max rel diff 1.10e-2, converged (<1e-9) from bar 230
 - (info) −DI(14) warm-up: max rel diff 1.10e-2, converged (<1e-9) from bar 230
 
-**Batch 2** comes from `frontend/tests/r25IndicatorCompatibility2.test.ts`. Every bar is compared against definitions transcribed from TradingView's built-in scripts. Aroon and TRIX are pinned to OUR definition (§E-9, §E-10).
+**Batch 2** comes from `frontend/tests/r25IndicatorCompatibility2.test.ts`. Every bar is compared against definitions transcribed from TradingView's built-in scripts. Aroon, TRIX, Bollinger BandWidth and Envelope were corrected in R25 to those definitions (§E-9…12).
 
 | Series (defaults unless stated) | Bars compared | Max abs diff | Max rel diff |
 |---|---|---|---|
@@ -128,24 +128,21 @@ All 220 catalogue studies, with defaults, warm-up and evidence, are in the appen
 | Keltner upper|1981|0.00e+0|0.00e+0|
 | Keltner lower|1981|0.00e+0|0.00e+0|
 | Bollinger %B|1981|3.07e-13|3.07e-13|
-| Bollinger BandWidth (×1)|1981|7.22e-16|7.22e-16|
+| Bollinger BandWidth|1981|7.11e-14|1.88e-14|
 | StdDev(20)|1981|9.09e-13|4.22e-16|
 | Z-Score(20)|1981|1.23e-12|1.12e-12|
 | Envelope basis|1981|2.11e-10|3.33e-15|
-| Envelope upper|1981|2.18e-10|3.38e-15|
-| Envelope lower|1981|2.04e-10|3.28e-15|
+| Envelope upper|1981|2.33e-10|3.34e-15|
+| Envelope lower|1981|1.89e-10|3.32e-15|
 | VI+(14)|1986|0.00e+0|0.00e+0|
 | VI−(14)|1986|0.00e+0|0.00e+0|
 | Choppiness(14)|1986|0.00e+0|0.00e+0|
 | Ichimoku Conversion(9)|1992|0.00e+0|0.00e+0|
 | Ichimoku Base(26)|1975|0.00e+0|0.00e+0|
 | LinReg Curve(100)|1901|2.11e-10|3.27e-15|
-| Aroon Up(14) [length bars]|1987|7.11e-15|1.24e-16|
-| Aroon Down(14) [length bars]|1987|7.11e-15|1.24e-16|
-| TRIX(18) [classic %]|1948|1.11e-16|1.11e-16|
-
-- (info) Bollinger BandWidth scale ×1
-- (info) TRIX: |TradingView-form − 100 × ours| max 2.49e+0
+| Aroon Up(14)|1986|7.11e-15|1.24e-16|
+| Aroon Down(14)|1986|7.11e-15|1.24e-16|
+| TRIX(18)|1948|0.00e+0|0.00e+0|
 
 ## B. Strategies — properties and execution semantics
 
@@ -367,10 +364,12 @@ The established name always wins. Use TradingView's study title where one exists
 7. **Not available:** "Trendlines – JD", the owner's script (see §A).
 8. **No live TradingView side-by-side was run in this lane.** The TradingView-read-out parity rows date from 2026-09-13, `tradingViewNumericParity.test.ts`.
 
-9. **Aroon window (definition to confirm).** Ours uses `length` bars (range 100/length…100). `lib/ta/core.aroon` says TradingView's script is `ta.highestbars(high, length)`; the classical StockCharts definition uses `length + 1`. One TradingView read-out at a known bar decides it. It is pinned in the batch-2 test.
-10. **TRIX scale (Differs).** Ours is Hutson's classic `100 × ROC₁(EMA³(close))`. TradingView's TRIX plots `10000 × change(EMA³(ln close))`, about 100 × ours, with log smoothing; the measured |TV-form − 100 × ours| is ≤ 2.5. Ours also adds a signal line (9). It was not changed in R25 because TRIX alerts and screens read the same function. If parity is wanted, it needs the owner's decision.
-11. **Bollinger BandWidth scale (probable difference).** Ours plots `(upper − lower) / basis`, a ratio. TradingView's current "Bollinger BandWidth" script is believed to multiply by 100. Confirm with one read-out before changing it.
-12. **Envelopes default percent (probable difference).** Ours defaults to 2 %. TradingView's "Envelope" built-in is believed to default to 10 %. Confirm before changing it.
+9. **Aroon (fixed in R25).** It now uses TradingView's built-in definition, `100 × (ta.highestbars(high, length + 1) + length) / length` (window `length + 1`, range 0…100). The earlier code used `length` bars on a mistaken belief about the built-in. The source was confirmed from public copies of TradingView's built-in script. Ties go to the newest bar.
+10. **TRIX (fixed in R25).** It now uses TradingView's `10000 × change(EMA³(ln close))`. The earlier form was Hutson's 100 × ROC₁(EMA³(close)), about 1/100 of TradingView's values. The optional Signal plot (EMA 9) stays hidden by default, as TradingView shows none.
+11. **Bollinger BandWidth (fixed in R25).** It now plots TradingView's `((upper − lower) / basis) × 100` and is renamed from "Bollinger Band Width" to TradingView's title. Not added: TradingView's "Highest Expansion" and "Lowest Contraction" (125) reference lines.
+12. **Envelope default (fixed in R25).** Percent is 10, TradingView's default (was 2). Saved studies keep their saved value.
+
+   For 9–12: only the chart studies consume these functions. No alert, rating or screener path reads them; this was checked with grep across `frontend/lib`, `frontend/components` and `backend/src`. **Source of the definitions:** public copies of TradingView's built-in scripts (the built-ins' Pine source is viewable in TradingView's editor; support article 43000481659). These copies are TWODS-CAPITAL/Trading-View-Indicators (MIT), forexr.com, and TradingView's own Envelope help, 43000502260 ("20 Period SMA with 10 % Envelopes"). Confirm with one TradingView read-out at integration if any doubt remains.
 13. **Not numerically verified in R25:** Parabolic SAR, Fisher Transform and Ichimoku's displaced spans (conversion and base lines are verified). These are state- and offset-dependent conventions; no independent reference was run.
 
 ## Appendix — every built-in study in the chart catalogue
@@ -397,12 +396,12 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `kama` | Kaufman's Adaptive Moving Average | moving-average | overlay | length=10, fast=2, slow=30, source=close | 50 | full history | Implemented from the published definition; not independently verified numerically |
 | `mcginley` | McGinley Dynamic | moving-average | overlay | length=14, source=close | 70 | full history | Implemented from the published definition; not independently verified numerically |
 | `ichimoku` | Ichimoku Cloud | trend | overlay | conversion=9, base=26, spanB=52, displacement=26 | 234 | windowed | Conversion/Base verified numerically (R25 batch 2); displaced spans not |
-| `aroon` | Aroon | trend | pane | length=14 | 42 | windowed | **Differs / to confirm**: pinned to length-bar window (§E-9) |
+| `aroon` | Aroon | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `psar` | Parabolic SAR | trend | overlay | start=0.02, increment=0.02, maximum=0.2 | 0 | full history | Implemented from the published definition; not independently verified numerically |
 | `vortex` | Vortex Indicator | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregcurve` | Linear Regression Curve | trend | overlay | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregchannel` | Linear Regression Channel | trend | overlay | length=100, mult=2, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `envelopes` | Envelopes | trend | overlay | length=20, percent=2, maType=SMA, source=close | 400 | windowed | Formula verified (R25 batch 2); default 2 % vs TradingView 10 % to confirm (§E-12) |
+| `envelopes` | Envelopes | trend | overlay | length=20, percent=10, maType=SMA, source=close | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `alma` | Arnaud Legoux Moving Average | moving-average | overlay | length=9, offset=0.85, sigma=6, source=close | 18 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `alligator` | Williams Alligator | trend | overlay | jawLength=13, jawOffset=8, teethLength=8, teethOffset=5, lipsLength=5, lipsOffset=3 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `chandelier` | Chandelier Exit | trend | overlay | length=22, mult=3 | 440 | windowed | Verified numerically (TA-01 independent Python ref) |
@@ -412,7 +411,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `willr` | Williams %R | momentum | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `roc` | Rate of Change | momentum | pane | length=9, source=close | 27 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `momentum` | Momentum | momentum | pane | length=10, source=close | 30 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `trix` | TRIX | momentum | pane | length=18, signal=9, source=close | 720 | windowed | **Differs**: classic % scale, TradingView plots ×100 of log form (§E-10) |
+| `trix` | TRIX | momentum | pane | length=18, signal=9, source=close | 720 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `ppo` | Percentage Price Oscillator | momentum | pane | fast=12, slow=26, signal=9, source=close | 700 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `tsi` | True Strength Index | momentum | pane | long=25, short=13, signal=13, source=close | 760 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `uo` | Ultimate Oscillator | momentum | pane | len1=7, len2=14, len3=28 | 84 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
@@ -429,7 +428,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `bop` | Balance of Power | momentum | pane |  | 1 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bull_bear_power` | Bull Bear Power | momentum | pane | length=13 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bbpercent` | Bollinger %B | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `bbwidth` | Bollinger Band Width | volatility | pane | length=20, mult=2, source=close | 80 | windowed | Verified vs ratio definition (R25 batch 2); TradingView ×100 scale to confirm (§E-11) |
+| `bbwidth` | Bollinger BandWidth | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `keltner` | Keltner Channels | volatility | overlay | length=20, mult=2, atrLength=10 | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `donchian` | Donchian Channels | volatility | overlay | length=20 | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `chop` | Choppiness Index | volatility | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
