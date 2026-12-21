@@ -396,7 +396,14 @@ The established name always wins. Use TradingView's study title where one exists
 13. **Parabolic SAR and Fisher Transform (fixed in R25).**
     - **Parabolic SAR** now follows Pine `ta.sar`, the Pine v5 manual's `pine_sar`, which TradingView's built-in uses. That is also what the Pine interpreter, and the "Parabolic SAR Strategy", already used (`pineCorrectness` s26). Before, the classic Wilder variant (direction from the first highs, clamp before the flip test) disagreed by up to 5.5 % of price on this fixture.
     - **Fisher Transform** now applies TradingView's `round_`: values beyond ±0.99 become ±0.999. The old clamp at ±0.999 left (0.99, 0.999) untouched. Remaining difference: a zero hl2 range gives 0 here, where the script gives na.
-    - Only the chart studies consume either function.
+    - Only the chart studies consume either function. `backend/tests/r25PineLibraryParity.test.ts` now asserts that Pine `ta.sar` (the interpreter) and the chart's Parabolic SAR agree on every bar.
+13a. **Tests that pinned the old definitions were updated, not deleted** (`backend/tests/taParity.test.ts`):
+     - The Fisher reference quoted TradingView's `round_` but applied a clamp.
+     - The Aroon and TRIX references had been written from a misremembered TradingView source.
+     - The BBW fraction is now a percentage.
+     - The VFI source-text check now asserts that one `vave` series feeds both the cap and the normaliser.
+
+     Each now pins the published built-in definition that the FE R25 tests verify bar by bar.
 14. **Percentile Rank (Differs, documented).** It is the statistical mid-rank, `(below + equal/2) / n`, over the window including the current bar. It is not Pine's `ta.percentrank` (the share of the PREVIOUS n values ≤ current). There is no TradingView built-in of this name to match, so it was left unchanged.
 15. **Still not numerically verified:**
     - KAMA (seeding conventions vary between TA-Lib and other references).
