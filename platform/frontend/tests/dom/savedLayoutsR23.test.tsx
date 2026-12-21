@@ -19,7 +19,7 @@ import { fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, compactSeries, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 import { setAutosave } from "../../lib/layouts";
-import { AUTOSAVE_DELAY_MS } from "../../lib/useSavedLayouts";
+import { AUTOSAVE_DELAY_MS, LIST_RETRY_DELAYS_MS } from "../../lib/useSavedLayouts";
 
 beforeEach(() => {
   resetBrowser();
@@ -334,4 +334,25 @@ test("S4 review — a layout saved before R23 (no Pine, no sync recorded) is not
   assert.equal(layoutDrifted(old as never, here as never), false);
   const r23 = { ...old, workspace: { ...old.workspace, pine: {}, sync: OTHER_DEVICE.sync } };
   assert.equal(layoutDrifted(r23 as never, here as never), true, "a record that DOES carry Pine compares it");
+});
+
+test("R25 — a failed layout list at load is retried: the saved layout is restored, not left Unnamed", async () => {
+  // The layout list is down while the page loads (a backend restarting).
+  let down = true;
+  server.interpose((request) => {
+    if (down && request.method === "GET" && request.path.split("?")[0] === "/api/layouts") {
+      throw new TypeError("fetch failed");
+    }
+  });
+  try {
+    const chart = await mountOn("l1");
+    assert.match(saveState(chart.container), /Unnamed/, "nothing is current while the list has not answered");
+    down = false;
+    await advance(LIST_RETRY_DELAYS_MS[0] + LIST_RETRY_DELAYS_MS[1] + 500);
+    await settle(6);
+    assert.match(saveState(chart.container), /Scalp desk/, "the retry restores the layout left open");
+    assert.equal(window.localStorage.getItem("srtrend.currentLayout.v1"), "l1");
+  } finally {
+    server.interpose(null);
+  }
 });

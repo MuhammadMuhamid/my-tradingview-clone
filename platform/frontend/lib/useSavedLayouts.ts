@@ -106,6 +106,9 @@ export const AUTOSAVE_DELAY_MS = 800;
 /** After a failed autosave, how long before it tries again on its own. */
 export const AUTOSAVE_RETRY_MS = 10_000;
 
+/** R25: pauses before re-listing layouts when the first list at mount failed. */
+export const LIST_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 40_000] as const;
+
 /** One sentence for the save control: where this workspace's arrangement lives right now. */
 export type LayoutSaveState = "none" | "saved" | "unsaved" | "saving" | "failed";
 
@@ -383,14 +386,28 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
     setAutosaveState(layoutStore.getAutosave());
     setRecents(layoutStore.getLayoutRecents());
     let live = true;
+    let retry: ReturnType<typeof setTimeout> | null = null;
+    /*
+     * R25: one failed list (the backend restarting, a slow first request)
+     * used to end the restore for good — the chart said "Unnamed, Not saved"
+     * for a layout that was saved, and autosave had no layout to write to
+     * until the page was reloaded. The list is retried with a growing pause;
+     * nothing is written meanwhile, because nothing is current.
+     */
+    const listWithRetry = async (attempt: number): Promise<Layout[] | null> => {
+      try {
+        return await layoutStore.listLayouts();
+      } catch {
+        if (!live || attempt >= LIST_RETRY_DELAYS_MS.length) return null;
+        await new Promise<void>((resolve) => { retry = setTimeout(resolve, LIST_RETRY_DELAYS_MS[attempt]); });
+        return live ? listWithRetry(attempt + 1) : null;
+      }
+    };
     (async () => {
       await layoutStore.migrateLegacyLayouts();
       await layoutStore.syncDeploymentLayouts();
-      let all: Layout[] = [];
-      try {
-        all = await layoutStore.listLayouts();
-      } catch { return; }
-      if (!live) return;
+      const all = await listWithRetry(0);
+      if (!all || !live) return;
       setLayouts(all);
       if (skipRestore) return;
       const curId = layoutStore.getCurrentLayoutId();
@@ -399,7 +416,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       // comparison below needs; read the base now, before anything records one.
       if (l) setPendingMount({ layout: l, base: readBase() });
     })();
-    return () => { live = false; };
+    return () => { live = false; if (retry) clearTimeout(retry); };
   }, [skipRestore]);
 
   /*

@@ -3557,12 +3557,20 @@ export default function TvWorkspace() {
       )}
 
       {toolsOpen && chrome.drawingRail && (
+        /*
+          R25 (phone, 390×844 touch): the sheet used to run the full height of
+          the screen, over the phone nav, so the Draw tab that opened it was
+          underneath it and nothing closed it again; and it stayed open over
+          the left of the plot while the user drew. It now stops above the
+          nav, and picking a tool closes it so the stroke has the whole chart.
+        */
         <div
           role="dialog"
           aria-label="Drawing tools"
-          className="fixed inset-y-0 left-0 z-40 flex md:hidden"
+          className="fixed left-0 top-0 z-40 flex bottom-[calc(var(--ts-phone-nav-height)+env(safe-area-inset-bottom))] md:hidden"
         >
-          <DrawingToolbar {...drawingToolbarProps} />
+          <DrawingToolbar {...drawingToolbarProps}
+            onTool={(next: Parameters<typeof setTool>[0]) => { setTool(next); setToolsOpen(false); }} />
         </div>
       )}
 

@@ -50,6 +50,8 @@ export const DOCK_OBSTACLES = "[data-legend-column] > *, [data-pane-top-chip]";
  */
 export function useDockClearance(
   containerRef: RefObject<HTMLElement | null>, dockRef: RefObject<HTMLElement | null>, active: boolean,
+  /** The dock's right edge's distance from the container's (see `useAxisInset`). */
+  rightInset = 8,
 ): number {
   const [top, setTop] = useState(8);
   useLayoutEffect(() => {
@@ -67,7 +69,7 @@ export function useDockClearance(
           return { left: r.left - frame.left, right: r.right - frame.left,
             top: r.top - frame.top, bottom: r.bottom - frame.top };
         });
-      const right = frame.width - 8;
+      const right = frame.width - rightInset;
       const next = dockTop(obstacles, { left: right - width, right });
       setTop((previous) => (previous === next ? previous : next));
     };
@@ -90,6 +92,44 @@ export function useDockClearance(
     mutations.observe(container, { childList: true, subtree: true });
     watch();
     return () => { if (raf) cancelAnimationFrame(raf); observer.disconnect(); mutations.disconnect(); };
-  }, [containerRef, dockRef, active]);
+  }, [containerRef, dockRef, active, rightInset]);
   return top;
+}
+
+/**
+ * Room the hover "+" (add an alert or order at the crosshair's price) takes
+ * at the plot's right edge, just left of the price scale.
+ */
+export const AXIS_PLUS_ALLOWANCE_PX = 24;
+
+/**
+ * R25 (P-17): how far from the pane's right edge the dock must end so it
+ * covers neither the price scale nor the hover "+" beside it.
+ *
+ * The dock was `right-2` of the PANE, and the pane includes the price scale:
+ * an open Chart patterns panel sat over the axis labels and the last price,
+ * and the axis "+" appeared on top of the panel's controls. The scale's width
+ * is measured from the cell the library paints it in (the pane table's last
+ * cell), because it changes with the instrument's price width.
+ */
+export function useAxisInset(containerRef: RefObject<HTMLElement | null>, active: boolean): number {
+  const [inset, setInset] = useState(8);
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!active || !container || typeof ResizeObserver === "undefined") return;
+    const measure = (): void => {
+      const row = container.querySelector("table")?.rows[0];
+      const axis = row && row.cells.length > 1 ? row.cells[row.cells.length - 1] : null;
+      const width = axis ? axis.getBoundingClientRect().width : 0;
+      const next = Math.round(width > 0 ? width + AXIS_PLUS_ALLOWANCE_PX : 8);
+      setInset((previous) => (previous === next ? previous : next));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(container);
+    const axisCell = container.querySelector("table")?.rows[0]?.cells;
+    if (axisCell && axisCell.length > 1) observer.observe(axisCell[axisCell.length - 1]!);
+    measure();
+    return () => observer.disconnect();
+  }, [containerRef, active]);
+  return inset;
 }

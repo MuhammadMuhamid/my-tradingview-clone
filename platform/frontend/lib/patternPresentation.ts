@@ -345,6 +345,14 @@ export function groupPatternMarks(
   marks: readonly PatternMark[],
   pxPerBar: number,
   labelAllowed: (mark: PatternMark, position: ChartMarker["position"]) => boolean = () => true,
+  /**
+   * R25: the plot's right edge in the same coordinates as a mark's drawn x
+   * (`index × pxPerBar`). A name centred on one of the newest bars ran under
+   * the price scale and was cut there ("Double Bot"), right where the axis's
+   * hover "+" lives. A name that would cross it is not printed; the marker,
+   * and a group's count, stay.
+   */
+  plotRightX: number = Infinity,
 ): ChartMarker[] {
   const spacing = Number.isFinite(pxPerBar) && pxPerBar > 0 ? pxPerBar : DEFAULT_BAR_SPACING_PX;
   const sides = new Map<string, PatternMark[]>();
@@ -363,8 +371,9 @@ export function groupPatternMarks(
       const half = labelWidth(text) / 2;
       return { left: x - half, right: x + half };
     };
-    const clear = (box: { left: number; right: number }) => placed.every((other) =>
-      box.right + LABEL_GAP_PX <= other.left || box.left >= other.right + LABEL_GAP_PX);
+    const clear = (box: { left: number; right: number }) => box.right <= plotRightX
+      && placed.every((other) =>
+        box.right + LABEL_GAP_PX <= other.left || box.left >= other.right + LABEL_GAP_PX);
     // Groups first: their count is kept whatever happens.
     for (const item of side) {
       if (item.count === null) continue;

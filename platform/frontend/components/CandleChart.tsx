@@ -906,6 +906,7 @@ export function CandleChart({
   onAnnotationSelect,
   onOverlayFailures,
   compact = false,
+  paneSize = "large",
   rangeRowTarget,
   onRangeInterval,
   identity,
@@ -1186,6 +1187,15 @@ export function CandleChart({
    * 390px screen covers most of the price column.
    */
   compact?: boolean;
+  /**
+   * R25 (P-12): a pane of a five-to-sixteen chart grid. A 260×190 pane
+   * carried the full-size quote row (two 60px boxes), so in a 4×4 the
+   * SELL/BUY boxes, the OHLC run and the identity covered most of every plot.
+   * `small` drops the quote row (trading stays one click away in a larger
+   * pane or the order ticket); `tiny` also drops the OHLC run — the identity
+   * and the price on the scale still say what the pane is.
+   */
+  paneSize?: "large" | "medium" | "small" | "tiny";
   /**
    * The workspace's ONE range row, when it has one (C11).
    *
@@ -1690,7 +1700,8 @@ export function CandleChart({
    * itself, so a stale feed or a symbol switch cannot shift the legend.
    */
   const quoteRow = settings.showStatusLine && !replaying && market !== undefined
-    && (tradeSide !== undefined || settings.statusBidAsk);
+    && (tradeSide !== undefined || settings.statusBidAsk)
+    && paneSize !== "small" && paneSize !== "tiny";
   const quoteReason = chartQuote.reason ?? (quoteFeed ? null : (() => {
     const route = quoteRoute(symbol);
     return route.kind === "none" ? route.reason : null;
@@ -5042,7 +5053,10 @@ export function CandleChart({
     if (!primitive) return;
     const last = candles[candles.length - 1];
     const shown = !priceHidden && last !== undefined;
-    const counting = shown && settings.countdownToBarClose;
+    // R25 (P-12): a small grid pane's plate is the price alone — the second
+    // row ("Market closed" / the countdown) doubled a plate that already
+    // covered a fifth of a 190px-tall plot.
+    const counting = shown && settings.countdownToBarClose && paneSize !== "small" && paneSize !== "tiny";
     primitive.update({
       /*
        * The last CANDLE's close, the anchor the primitive falls back to when
@@ -5063,7 +5077,7 @@ export function CandleChart({
       ownsPriceRow: shown && settings.lastValueLabel,
     });
   }, [
-    nowMs, candles, settings.countdownToBarClose, countdownLabel,
+    nowMs, candles, settings.countdownToBarClose, countdownLabel, paneSize,
     settings.lastValueLabel, priceHidden, upColor, downColor,
     // Re-stated after a re-attach: a rebuilt primitive starts empty, and
     // waiting for the next second to fill it is a second with no plate.
@@ -5364,7 +5378,7 @@ export function CandleChart({
             </span>
           );
         })()}
-        {settings.showStatusLine && legend && (
+        {settings.showStatusLine && legend && paneSize !== "tiny" && (
           <div
             style={legendPlate ? { backgroundColor: legendPlate } : undefined}
             /*

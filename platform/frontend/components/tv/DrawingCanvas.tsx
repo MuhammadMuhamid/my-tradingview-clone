@@ -1044,8 +1044,16 @@ export function DrawingCanvas({
      * it. Both belong to the chart, which is how a phone user still pans and
      * pinch-zooms; `onDown` already leaves that case alone for the mouse.
      */
+    /*
+     * `buttons: 1` because a finger on the glass IS a held primary button: the
+     * freehand brush records a sample only while `buttons === 1`, and without
+     * it a phone stroke kept its first sample alone and was never committed
+     * (R25: brush on a 390×844 touch viewport drew nothing). `target` keeps
+     * `regionOf` asking the DOM cell, as it does for a mouse.
+     */
     const asMouse = (e: TouchEvent, touch: Touch): MouseEvent => ({
-      button: 0, clientX: touch.clientX, clientY: touch.clientY,
+      button: 0, buttons: 1, clientX: touch.clientX, clientY: touch.clientY,
+      target: e.target,
       shiftKey: false, altKey: false, ctrlKey: false, metaKey: false,
       stopPropagation: () => e.stopPropagation(),
       preventDefault: () => { if (e.cancelable) e.preventDefault(); },
@@ -1567,7 +1575,15 @@ export function DrawingCanvas({
            * reference's measured 38px bar of 38×38 buttons. As a menu it was
            * 46px of mixed 34px and 28px buttons.
            */
-          className="tvc-popover absolute z-30 flex items-center gap-0.5 pr-1"
+          /*
+           * R25 (phone): a pane narrower than the bar (390px phone, 340px of
+           * plot) pushed its gear, lock and delete off the glass. The bar now
+           * never exceeds the pane and scrolls sideways instead; its buttons
+           * keep their size. Its popovers are `position: fixed`, so the
+           * overflow does not clip them.
+           */
+          className={"tvc-popover absolute z-30 flex max-w-[calc(100%-8px)] items-center gap-0.5 "
+            + "overflow-x-auto overflow-y-hidden pr-1 [scrollbar-width:none] [&>*]:shrink-0"}
           style={{ left: styleBarAt.left, top: styleBarAt.top }}
           /*
            * A12: right-clicking the bar is right-clicking the selection. The
