@@ -44,6 +44,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "admin_audit.actor": "n",
   // MCP-01: an account's AI connections go with it.
   "ai_tokens.user_id": "c",
+  // R26 policy (migration 101): an account's own automation Shariah attestations go with it.
+  "automation_shariah_attestations.user_id": "c",
   // P-81: the opt-in and per-recipient delivery marks are personal data; the
   // Bot events themselves carry no user and stay.
   "bot_execution_deliveries.user_id": "c",
@@ -95,6 +97,8 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   // OWNER17:ACCT-B (migration 081): the account's own re-review interval goes with it.
   "shariah_account_review_policies.user_id": "c",
   // R20-08 (migration 095): the account's stock methodology, its change log and its equity facts go with it.
+  // R26 policy (migration 101): the account's strict-compliance policy goes with it.
+  "shariah_account_compliance_policies.user_id": "c",
   "shariah_account_equity_methodology.user_id": "c",
   "shariah_equity_methodology_changes.user_id": "c",
   "shariah_equity_fact_sets.user_id": "c",
@@ -284,6 +288,13 @@ test("account deletion", async (t) => {
                  INSERT INTO shariah_account_records (user_id, asset_id) SELECT $1, asset_id FROM a`, [full.id]);
     await query("INSERT INTO shariah_account_modes (user_id, mode) VALUES ($1, 'enforce')", [full.id]);
     await query("INSERT INTO shariah_account_review_policies (user_id, review_max_age_days) VALUES ($1, 90)", [full.id]);
+    // R26 policy (migration 101): strict compliance on, and an attestation for one of the account's automations.
+    await query("INSERT INTO shariah_account_compliance_policies (user_id, strict, hard_expiry_days) VALUES ($1, true, 365)", [full.id]);
+    await query(`WITH d AS (INSERT INTO deployments (strategy_id, symbol, timeframe, params, owner_user_id)
+                   SELECT (SELECT id FROM strategies ORDER BY id LIMIT 1), (SELECT symbol FROM symbols ORDER BY symbol LIMIT 1),
+                     '15m', '{}', $1 RETURNING id, symbol)
+                 INSERT INTO automation_shariah_attestations (deployment_id, user_id, statement_version, delivery, symbol, target_fingerprint)
+                 SELECT id, $1, 'v1', 'custom', symbol, 'fixture' FROM d`, [full.id]);
     // R20-08 (095): a selected stock methodology, its change record and one imported (synthetic) fact document.
     await query("INSERT INTO shariah_account_equity_methodology (user_id, methodology) VALUES ($1, 'AAOIFI_SS21_TS1')", [full.id]);
     await query(`INSERT INTO shariah_equity_methodology_changes (user_id, from_methodology, to_methodology, changed_by)

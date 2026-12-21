@@ -109,9 +109,6 @@ const store = createTickStore({
   instrument: (id) => api.instrumentCatalogRow(id),
 });
 
-/** The page-wide store (exported for tests and non-React callers). */
-export const instrumentTicks = store;
-
 /**
  * This instrument's tick: `null` until known or where none is published —
  * never the previous instrument's (the value is read by symbol).

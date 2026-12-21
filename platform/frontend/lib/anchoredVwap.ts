@@ -169,29 +169,3 @@ function anchorLabel(openTime: number): string {
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
     `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
-
-/**
- * The current value of each anchored VWAP, for the legend and a readout.
- *
- * `null` where the accumulation has no volume to weight by — an anchor on a
- * bar with zero traded volume, which does happen on thin pairs.
- */
-export function anchoredVwapValues(
-  drawings: readonly Drawing[], candles: readonly Candle[]
-): Record<string, number | null> {
-  const out: Record<string, number | null> = {};
-  if (candles.length === 0) return out;
-  const typical = candles.map((c) => (c.high + c.low + c.close) / 3);
-  const volume = candles.map((c) => c.volume);
-  for (const drawing of drawings) {
-    if (drawing.tool !== AVWAP_TOOL) continue;
-    const anchorTime = drawing.points[0]?.time;
-    if (anchorTime === undefined) continue;
-    const index = anchorBarIndex(candles, anchorTime);
-    if (index < 0) { out[drawing.id] = null; continue; }
-    const line = anchoredVwap(typical, volume, index);
-    const last = line[line.length - 1];
-    out[drawing.id] = last !== undefined && Number.isFinite(last) ? last : null;
-  }
-  return out;
-}

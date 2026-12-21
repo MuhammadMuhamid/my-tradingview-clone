@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * REVIEW-PINEXS-01 MED-2 / LOW-3 (from the reviewer's repro): a search scores
  * a percent-of-equity run's windows proportionally only where that is exact;

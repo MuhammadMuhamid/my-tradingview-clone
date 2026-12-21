@@ -11,7 +11,7 @@
  *
  * Fixtures only: no network, no database.
  */
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import {

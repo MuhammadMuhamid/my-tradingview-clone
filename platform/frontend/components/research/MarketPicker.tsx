@@ -24,11 +24,6 @@ function venueGroup(symbol: string): string {
 
 const SEARCH = "__search_all_markets__";
 
-/** The forms' market list, read once; null until it answers (or if it never does). */
-export function useResearchMarkets(): ResearchMarkets | null {
-  return useResearchMarketsRead().markets;
-}
-
 /** The markets this server can read, and whether asking failed (null and false while the answer is pending). */
 export function useResearchMarketsRead(): { markets: ResearchMarkets | null; failed: boolean } {
   const [markets, setMarkets] = useState<ResearchMarkets | null>(null);

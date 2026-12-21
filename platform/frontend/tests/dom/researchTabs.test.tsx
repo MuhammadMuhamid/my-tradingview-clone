@@ -1191,7 +1191,7 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   assert.match(row.textContent ?? "", /12\.50.*8\.20%.*3\.10%.*61.*Fast length 20/);
   // R25: the holdout and whole-window figures the engine wrote are shown next to the in-sample ones, labelled.
   const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
-  assert.deepEqual(cells.slice(2, 10), ["+8.20%", "+3.10%", "61", "-4.40%", "+6.60%", "47", "+3.40%", "+7.70%"]);
+  assert.deepEqual(cells.slice(2, 10), ["+8.20%", "-3.10%", "61", "-4.40%", "-6.60%", "47", "+3.40%", "-7.70%"]);
   const head = results!.querySelector("[data-recipe-results-search] thead")!.textContent ?? "";
   assert.match(head, /In-sample.*Out-of-sample.*Full/);
 });

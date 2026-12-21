@@ -910,6 +910,3 @@ export const REAUTH_REQUIRED = (what: string) => ({
   code: "provider_reauth_required",
   error: `Confirm it's you first: sign in again with Google or GitHub, then ${what} within 10 minutes.`,
 });
-
-/** For tests: the shape `/api/auth/me` returns for an account. */
-export const publicUserForTest = publicUser;

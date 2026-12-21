@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-02: the native engine on U.S. stocks/ETFs (Alpaca) and OANDA FX.
  *
@@ -36,7 +37,6 @@ import { pool } from "../src/db/pool";
 import type { BacktestRow } from "../src/types/backtest";
 import { INTERVAL_MS } from "../src/types/market";
 
-const MIN = 60_000;
 const H = INTERVAL_MS["1h"];
 const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
 const WHOLE = "instrument:v1:NYSE:stock:WHL:USD:USD:cash";

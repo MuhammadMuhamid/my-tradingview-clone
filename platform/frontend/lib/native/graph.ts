@@ -78,8 +78,6 @@ export function parseStudySource(value: unknown): { key: string; plotId: string 
   return match ? { key: match[1]!, plotId: match[2]! } : null;
 }
 
-export const isStudySource = (value: unknown): boolean => parseStudySource(value) !== null;
-
 /**
  * Whether a study will accept another study's output where a price goes.
  *
@@ -495,11 +493,6 @@ export function sourceIssueMessage(issue: SourceIssue): string {
     case "depth":
       return `Studies may use at most ${MAX_SOURCE_DEPTH} study-to-study links; this chain is longer.`;
   }
-}
-
-/** True when a study's parameters name any input this build cannot resolve. */
-export function hasStudySource(applied: AppliedNativeStudy, def: NativeStudyDef): boolean {
-  return studyDependencies(applied, def).length > 0;
 }
 
 export type { NativeInput, NativeParams };

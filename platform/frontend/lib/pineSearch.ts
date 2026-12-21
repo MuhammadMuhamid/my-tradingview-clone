@@ -67,6 +67,7 @@ const SYMBOL_RE = /^(instrument:v1:[A-Za-z0-9:._-]{1,160}|[A-Z0-9]{2,24})$/;
  * short printable text is a key (review L6), except names that would reach an
  * object's prototype.
  */
+// eslint-disable-next-line no-control-regex -- refusing control characters is the point
 const KEY_RE = /^[^\u0000-\u001f\u007f]{1,100}$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 

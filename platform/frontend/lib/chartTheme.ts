@@ -279,11 +279,6 @@ export function chartCaution(): string {
   return cachedToken("--ts-caution", CHART_CAUTION);
 }
 
-/** The action accent on a canvas: a report's own series (equity, realized P&L). */
-export function chartAccent(): string {
-  return cachedToken("--ts-accent", CHART_ACCENT);
-}
-
 /**
  * Ink for text sitting on a chip of `background`.
  *

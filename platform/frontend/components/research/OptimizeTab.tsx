@@ -426,6 +426,15 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
         }
       } catch (e) {
         if (!live) return;
+        /*
+         * A refusal is an answer, not an outage: a search that does not exist or is
+         * another account's (404/403) is said at once and never retried. Only a
+         * transient failure (5xx, timeout, network, 408/429) is retried (E-16).
+         */
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) {
+          setErr(describeAction(e, "read the search").headline);
+          return;
+        }
         misses += 1;
         if (misses >= FOLLOW_MISSES) {
           setErr(`${describeAction(e, "read the search").headline} It may still be running; reload the page to follow it again.`);

@@ -135,6 +135,7 @@ export function parseSourceLabel(raw: unknown): string {
 const CANDLE_KEY = /^(candles|bars|klines|ohlc|ohlcv)$/i;
 const isBar = (v: unknown): boolean => isRecord(v) && "open" in v && "high" in v && "low" in v && "close" in v;
 /** C0 controls other than tab/newline/CR, and DEL: PostgreSQL text and jsonb refuse U+0000. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 /** Review L3: in a NAME, title or label also no format characters (bidi overrides such as U+202E) or line/paragraph separators. */
 const FORMAT_CHAR = /[\p{Cf}\u2028\u2029]/u;

@@ -366,7 +366,6 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
                 key={plot.id}
                 plot={plot}
                 override={view.styles[plot.id] ?? {}}
-                value={props.values?.[plot.id] ?? null}
                 onChange={(style) => editStyle(plot.id, style)}
               />
             ))}
@@ -979,10 +978,9 @@ function LevelRow({ level, name, override, onChange }: {
   );
 }
 
-function StyleRow({ plot, override, value, onChange }: {
+function StyleRow({ plot, override, onChange }: {
   plot: PlotDef;
   override: PlotStyleOverride;
-  value: number | null;
   onChange: (style: PlotStyleOverride) => void;
 }) {
   const visible = override.visible ?? !plot.hiddenByDefault;

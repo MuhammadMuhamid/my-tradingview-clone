@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * R25 security audit F-PLAT-4: "Sign out" revokes this browser's session on
  * the server — a copy of its cookie stops working — while the account's other

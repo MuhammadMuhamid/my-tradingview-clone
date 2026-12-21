@@ -8,10 +8,8 @@ import {
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
-import { excursionAllowanceOf } from "@/lib/strategyReport";
 import { ReportCurves, StrategyReportView, useReportModel, type ReportView } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
-import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
 import { api } from "@/lib/api";
 import { failureLineage, ignoredSettingsNotice, olderEngineNotice, refusedSettingsNotice, runFailure, runSettings, runSymbolLabel } from "@/lib/backtestFigures";

@@ -23,7 +23,7 @@ const FOUR = {
   })),
 };
 
-watchRenders("TvWorkspace", "ChartPaneImpl");
+watchRenders("TvWorkspace", "ChartPaneImpl", "ChartWorkspaceImpl");
 beforeEach(() => { resetBrowser(); });
 after(closeBrowser);
 
@@ -67,5 +67,10 @@ test("2×2 layout: ten SOL ticks re-render the SOL pane, not the other three", a
   const paneRenders = moving.ChartPaneImpl ?? 0;
   assert.ok(paneRenders <= TICKS * 2,
     `pane renders per tick should be about one pane's worth, saw ${paneRenders} for ${TICKS} ticks across ${panes} panes`);
+  // R26 maint: one page render per moving tick (the Last price). It was two: the replay
+  // reconcile effect queued a no-op updater with no session, and React renders before it
+  // can tell a functional update changed nothing.
+  assert.ok((moving.TvWorkspace ?? 0) <= TICKS, `the page should render once per moving tick, saw ${moving.TvWorkspace} for ${TICKS}`);
+  assert.equal(moving.ChartWorkspaceImpl ?? 0, 0, "nothing in the panes' decorations moved, so the workspace grid holds");
   assert.ok((unchanged.TvWorkspace ?? 0) === 0, `an unchanged close must not re-render the page: ${JSON.stringify(unchanged)}`);
 });

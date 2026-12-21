@@ -42,8 +42,8 @@
  * understand restores what it can and drops the rest. A layout from a newer
  * build must degrade, never throw.
  */
-import { loadStoredNative, nativeStorageKey, saveStoredNative } from "./native/storage";
-import { indicatorStorageKey, loadStored as loadStoredPine, saveStored as saveStoredPine } from "./indicators";
+import { loadStoredNative, saveStoredNative } from "./native/storage";
+import { loadStored as loadStoredPine, saveStored as saveStoredPine } from "./indicators";
 import { notePaneLocalEdit } from "./chartStateSync";
 import { DEFAULT_SYNC, saveSync, type SyncOptions } from "./paneSync";
 import { parseWorkspace, WORKSPACE_STORAGE_KEY, type ChartWorkspace } from "./workspace";
@@ -227,17 +227,4 @@ export function layoutFingerprint(held: LayoutWorkspace | undefined): unknown {
     pine: nonEmpty(held.pine) ?? {},
     sync: layoutSync(held),
   };
-}
-
-/** Study scopes a layout holds, for the tests and for a caller clearing first. */
-export function layoutStudyScopes(held: LayoutWorkspace | undefined): string[] {
-  if (!held?.studies || typeof held.studies !== "object") return [];
-  return Object.keys(held.studies as Record<string, unknown>)
-    .map((scope) => nativeStorageKey(scope));
-}
-
-/** Pine scopes a layout holds. */
-export function layoutPineScopes(held: LayoutWorkspace | undefined): string[] {
-  if (!held?.pine || typeof held.pine !== "object") return [];
-  return Object.keys(held.pine as Record<string, unknown>).map((scope) => indicatorStorageKey(scope));
 }

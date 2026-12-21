@@ -354,6 +354,7 @@ function assertBoundedShape(raw: unknown): void {
 }
 
 /** C0 controls other than tab/newline/CR, and DEL. U+0000 in particular is refused by PostgreSQL text and jsonb. */
+// eslint-disable-next-line no-control-regex -- matching control characters is the point
 const CONTROL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 
 /**

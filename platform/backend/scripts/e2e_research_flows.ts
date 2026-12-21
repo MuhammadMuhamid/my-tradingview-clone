@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * R25 — research flows end to end against YOUR OWN backend (default http://127.0.0.1:4116, AUTH disabled test env):
  * backtest → done → trades; settings search (grid) → progress → ranked rows + holdout; cancel of a search;
@@ -79,7 +80,7 @@ async function stress() {
 }
 
 (async () => {
-  const id = await backtest();
+  await backtest();
   const s = await search();
   await search(4000);
   await stress();

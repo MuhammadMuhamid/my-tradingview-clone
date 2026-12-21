@@ -279,8 +279,6 @@ export function drawsOhlc(type: ChartType): boolean {
 
 export function isVolumeCandle(type: ChartType): boolean { return type === "volumeCandles"; }
 export function hasLineMarkers(type: ChartType): boolean { return type === "lineWithMarkers"; }
-export function hasHlcComponents(type: ChartType): boolean { return type === "hlcArea"; }
-export function isHighLow(type: ChartType): boolean { return type === "highLow"; }
 
 /** The transform to run before drawing, or null when the candles are drawn as-is. */
 /**

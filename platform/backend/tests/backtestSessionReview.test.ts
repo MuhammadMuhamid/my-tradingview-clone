@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * REVIEW-RESBT-02 fixes, on the real Alpaca and OANDA adapters over the
  * deterministic fixtures in `support/sessionMarkets.ts` (no network, no DB).

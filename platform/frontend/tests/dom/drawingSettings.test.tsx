@@ -165,18 +165,15 @@ test("R6b-28 — Visibility is per-unit rows with a from/to range", async () => 
   fireEvent.click(screen.getByRole("tab", { name: "Visibility" }));
   await settle();
 
-  for (const unit of ["Seconds", "Minutes", "Hours", "Days"]) {
+  // R25 finish-1: Weeks and Months rows (the calendar resolutions 1–4W, 1/3/6/12M).
+  for (const unit of ["Seconds", "Minutes", "Hours", "Days", "Weeks", "Months"]) {
     assert.ok(screen.getByRole("checkbox", { name: unit }), `${unit} has no row`);
     assert.ok(screen.getByRole("spinbutton", { name: `${unit} from` }));
     assert.ok(screen.getByRole("spinbutton", { name: `${unit} to` }));
   }
-  /*
-   * `Ticks`, `Ranges`, `Weeks` and `Months` are ABSENT rather than drawn dead:
-   * `lib/resolution` publishes `1s … 1d` and refuses the calendar objects, so
-   * none of those rows could ever be true.
-   */
+  // `Ticks` and `Ranges` are ABSENT rather than drawn dead: no such resolution exists.
   assert.equal(screen.queryByRole("checkbox", { name: "Ticks" }) === null, true);
-  assert.equal(screen.queryByRole("checkbox", { name: "Weeks" }) === null, true);
+  assert.equal(screen.queryByRole("checkbox", { name: "Ranges" }) === null, true);
 
   // Turning one unit off writes the allow-list the canvas already honours.
   fireEvent.click(screen.getByRole("checkbox", { name: "Seconds" }));

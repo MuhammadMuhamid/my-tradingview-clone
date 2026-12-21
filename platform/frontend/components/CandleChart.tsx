@@ -12,7 +12,7 @@ import { PointFigurePrimitive } from "@/lib/pointFigurePrimitive";
 import { VolumeCandlePrimitive } from "@/lib/volumeCandlePrimitive";
 import { PriceTicksPrimitive } from "@/lib/priceAxisTicks";
 import {
-  VOLUME_INSTANCE_ID, formatVolume, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
+  VOLUME_INSTANCE_ID, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
 } from "@/lib/volumeIndicator";
 import type { PointFigureColumn } from "@/lib/chartTransforms";
 import {
@@ -38,7 +38,7 @@ import { AssetMark } from "@/components/tv/AssetMark";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
-  baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
+  baseChartOptions, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
   PRICE_AXIS_WIDTH, priceAxisWidthFor, chartInkMuted, CHART_FONT,
   chartWatermarkColor, subscribeChartTheme,
@@ -48,7 +48,7 @@ import {
 } from "@/lib/chartLifecycle";
 import { autoPriceDigits, fmtPrice, fmtPriceAt, fmtPriceDelta } from "@/lib/format";
 import { autoAxisDigits } from "@/lib/priceTick";
-import { previousDayClose } from "@/lib/documentTitle";
+import { percentChange, previousDayClose } from "@/lib/changeMetric";
 import { DrawingCanvas } from "@/components/tv/DrawingCanvas";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { PineDrawingLayer, PineTables } from "@/components/tv/PineDrawingLayer";
@@ -1770,8 +1770,10 @@ export function CandleChart({
     if (!settings.showStatusLine || !settings.statusDayChange) return null;
     const previous = previousDayClose(candles, interval);
     const last = candles.length ? candles[candles.length - 1]!.close : null;
-    if (previous === null || last === null || !Number.isFinite(last)) return null;
-    return { chg: last - previous, chgPct: ((last - previous) / previous) * 100, last, basis: "1D" as const };
+    // The one definition of a change (lib/changeMetric): null on a zero or non-finite base.
+    const chgPct = percentChange(last, previous);
+    if (previous === null || last === null || chgPct === null) return null;
+    return { chg: last - previous, chgPct, last, basis: "1D" as const };
   }, [dayTickers, symbol, settings.showStatusLine, settings.statusDayChange, candles, interval]);
   const applyScale = useCallback((next: PriceScaleState) => {
     setOwnPriceScale(next);

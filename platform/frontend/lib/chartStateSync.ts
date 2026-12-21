@@ -106,11 +106,6 @@ export function hasImported(kind: ImportKind, id: string): boolean {
 /** Reset the log. Exported for tests and for a deliberate "import again". */
 export type { StoredPineStudy };
 
-export function resetImportLog(): void {
-  if (typeof window === "undefined") return;
-  try { window.localStorage.removeItem(IMPORTED_KEY); } catch { /* nothing to do */ }
-}
-
 // ── what each pane half last agreed with the server (MCPFIX-01 F2) ─────────
 
 /*

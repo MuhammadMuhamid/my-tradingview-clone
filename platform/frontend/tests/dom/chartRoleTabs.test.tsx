@@ -73,10 +73,17 @@ async function openBottomPanel(container: HTMLElement): Promise<HTMLElement> {
   return strip;
 }
 
+/**
+ * A tab's name: its accessible name (the full label). The text carries a short
+ * phone label and the full one, only one of which CSS shows (R25), so
+ * `textContent` alone reads both ("PositionsPositions & Orders").
+ */
+const tabName = (t: Element): string =>
+  (t.getAttribute("aria-label") ?? t.querySelector("[data-tab-full]")?.textContent ?? t.textContent ?? "").trim();
 const tabs = (strip: HTMLElement): string[] =>
-  [...strip.querySelectorAll('[role="tab"]')].map((t) => (t.textContent ?? "").trim());
+  [...strip.querySelectorAll('[role="tab"]')].map(tabName);
 const selected = (strip: HTMLElement): string[] =>
-  [...strip.querySelectorAll('[role="tab"][aria-selected="true"]')].map((t) => (t.textContent ?? "").trim());
+  [...strip.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tabName);
 const tradePill = (container: HTMLElement): Element | null =>
   container.querySelector('[data-toolbar-control="trade"]');
 /** The right rail's Automations and order-ticket cells (`ChartSidePanel`). */

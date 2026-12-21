@@ -141,15 +141,6 @@ const BY_ID = new Map(LAYOUT_PRESETS.map((p) => [p.id, p]));
 /** The single-pane preset — the safe fallback for anything unrecognised. */
 export const DEFAULT_PRESET_ID = "1";
 
-export function isLayoutPresetId(value: unknown): value is string {
-  return typeof value === "string" && BY_ID.has(value);
-}
-
-/** The preset, or `null` when the id is unknown. Callers decide the fallback. */
-export function findPreset(id: string): LayoutPreset | null {
-  return BY_ID.get(id) ?? null;
-}
-
 /** The preset, falling back to the single pane rather than throwing. */
 export function presetOrDefault(id: string): LayoutPreset {
   return BY_ID.get(id) ?? BY_ID.get(DEFAULT_PRESET_ID)!;
@@ -305,17 +296,4 @@ export function paneDensity(width: number, height: number): PaneDensity {
   if (width >= 420 && height >= 260) return "medium";
   if (width >= 280 && height >= 160) return "small";
   return "tiny";
-}
-
-/**
- * An estimate of one pane's size, for choosing density before a pane has been
- * measured. Spans are honoured so a dominant pane is not treated as a small one.
- */
-export function estimatePaneSize(
-  preset: LayoutPreset, cellAt: PaneCell, workspace: { width: number; height: number }
-): { width: number; height: number } {
-  return {
-    width: (workspace.width / preset.cols) * cellAt.colSpan,
-    height: (workspace.height / preset.rows) * cellAt.rowSpan,
-  };
 }

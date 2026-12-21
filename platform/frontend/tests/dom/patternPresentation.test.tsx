@@ -208,7 +208,7 @@ test("CH-04 review H1: a Screener link scopes the pane for the visit only — a 
 
   // A Screener link narrows the pane to Hammer - Bullish for this visit.
   window.history.replaceState(null, "", "/chart?source=scanner&symbol=SOLUSDT&interval=15m&patterns=candles&pattern=hammer_bullish");
-  const linked = await mountChart();
+  await mountChart();
   await settle(6);
   const scoped = await panel("candle");
   assert.equal((scoped.getByRole("checkbox", { name: "Hammer - Bullish" }) as HTMLInputElement).checked, true);
@@ -221,7 +221,7 @@ test("CH-04 review H1: a Screener link scopes the pane for the visit only — a 
 
   // Reload without the link: the user's choices, not the link's.
   window.history.replaceState(null, "", "/chart");
-  const again = await mountChart();
+  await mountChart();
   await settle(6);
   const restored = await panel("candle");
   assert.equal((restored.getByRole("checkbox", { name: "All catalog patterns" }) as HTMLInputElement).checked, true);

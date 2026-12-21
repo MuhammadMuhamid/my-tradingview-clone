@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-02: a Pine strategy() on a U.S. stock chart (Alpaca) and an OANDA FX
  * chart, through `POST /api/pine/run` — the route that answered

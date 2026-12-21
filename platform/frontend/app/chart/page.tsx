@@ -262,12 +262,15 @@ const sameItems = <T,>(a: readonly T[], b: readonly T[]): boolean =>
  */
 function stableDecorations(previous: Map<string, PaneDecorations>, next: Map<string, PaneDecorations>):
   Map<string, PaneDecorations> {
+  let allHeld = previous.size === next.size;
   for (const [id, entry] of next) {
     const held = previous.get(id);
     if (held && sameItems(held.markers, entry.markers) && sameItems(held.priceLines, entry.priceLines)
       && sameItems(held.trades, entry.trades)) next.set(id, held);
+    else allHeld = false;
   }
-  return next;
+  // Nothing moved: the same map, so `renderPane` (and the workspace) hold too.
+  return allHeld ? previous : next;
 }
 
 /**
@@ -501,6 +504,9 @@ export default function TvWorkspace() {
   const [replayPickerOpen, setReplayPickerOpen] = useState(false);
   const [replayDrawings, setReplayDrawings] = useState<Drawing[]>([]);
   const replayActive = replay !== null;
+  /** The committed session, for effects that must not queue an update when there is none (E-14). */
+  const replayRef = useRef(replay);
+  replayRef.current = replay;
   const replayBlocksLiveActions = liveActionsDisabled(replay);
 
   /*
@@ -606,8 +612,19 @@ export default function TvWorkspace() {
     const dataset = seriesKey(activeHistory.dataset);
     const sameWindow = reconciledDataset.current === dataset;
     reconciledDataset.current = dataset;
-    setReplay((current) => (
-      current ? reconcileReplay(current, candles, { sameWindow }) : null));
+    /*
+     * R26 E-14: with no session there is nothing to reconcile, and queueing an
+     * updater that returns the same null still cost the whole page a second
+     * render on every live tick (React renders a component before it can tell
+     * a functional update changed nothing). Same for a refresh that leaves the
+     * session where it was.
+     */
+    if (!replayRef.current) return;
+    setReplay((current) => {
+      if (!current) return current;
+      const next = reconcileReplay(current, candles, { sameWindow });
+      return next.horizonCloseTime === current.horizonCloseTime && next.playing === current.playing ? current : next;
+    });
   }, [candles, activeHistory.dataset]);
 
   /*

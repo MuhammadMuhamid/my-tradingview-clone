@@ -43,7 +43,7 @@ import type { SyncOptions } from "./paneSync";
 import { displayTicker } from "./instrument";
 import { isResolution, type Resolution } from "./resolution";
 import {
-  isDefaultPriceScale, normalizePriceScale, resetPriceScale, type PriceScaleState,
+  isDefaultPriceScale, normalizePriceScale, type PriceScaleState,
 } from "./priceScale";
 import {
   isDefaultChartSettings, normalizeChartSettings, type ChartSettings, userDefaultChartSettings,
@@ -536,10 +536,6 @@ export function setPanePriceScale(
       return { ...p, priceScale };
     }),
   };
-}
-
-export function panePriceScale(ws: ChartWorkspace, id: PaneId): PriceScaleState {
-  return ws.panes.find((p) => p.id === id)?.priceScale ?? resetPriceScale();
 }
 
 /** OWNER17 CH-01: the stock/ETF series one pane draws. Never synced. */

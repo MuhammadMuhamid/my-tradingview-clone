@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
-import { afterEach, test } from "node:test";
+import { after, afterEach, test } from "node:test";
 import React from "react";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
-import { assertAbsent, render } from "./harness/env";
+import { assertAbsent, closeBrowser, render } from "./harness/env";
 import { ClassicalPatternControls } from "@/components/tv/ClassicalPatternControls";
 import type { ClassicalCatalog } from "@/lib/classicalPatterns";
 import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
 
 afterEach(cleanup);
+// The shared browser is closed after the file, as every other DOM file does.
+after(closeBrowser);
 
 const patterns = [
   { id: "double_top", name: "Double Top", family: "double", direction: "bear" as const,
@@ -40,7 +42,11 @@ test("classical controls expose honest lifecycle, targets, catalog and exports",
   // this component IS that panel, rendered open while its owner shows it.
   const panel = screen.getByRole("dialog", { name: "Chart patterns settings" });
   assert.equal(panel.getAttribute("data-pattern-panel"), "chart");
-  assert.equal(panel.querySelector("details, summary"), null, "no chip to expand");
+  // R25 theme-3 (review m6): the method text sits behind one "How these are found"
+  // disclosure; anything else expandable would be the chip R24 C removed. Compared as a
+  // boolean: a failing assert on a DOM node makes node:assert inspect all of jsdom (hangs).
+  assert.equal(panel.querySelector("details:not([data-pattern-about])") === null, true, "no chip to expand");
+  assert.equal(panel.querySelector("[data-pattern-about] > summary")?.textContent, "How these are found");
   // CH-04 review M2: the lifecycle (awaiting / reached / failed / indefinable)
   // is the view's; this filter keeps the formation, which the view does not cover.
   assert.ok(screen.getByRole("combobox", { name: "Classical pattern formation" }));

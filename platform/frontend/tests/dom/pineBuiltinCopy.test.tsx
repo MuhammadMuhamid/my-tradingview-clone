@@ -39,7 +39,8 @@ after(closeBrowser);
 async function openPineEditor(): Promise<void> {
   fireEvent.click(screen.getAllByRole("button", { name: /go to another part of the application/ })[0]!);
   await settle();
-  fireEvent.click(screen.getByRole("menuitem", { name: /Pine editor/ }));
+  // R25 C4: the product menu has one row for the whole dock (the shortcuts sheet's label).
+  fireEvent.click(screen.getByRole("menuitem", { name: /Workstation dock — Positions & Orders, Strategy Tester, Pine Editor/ }));
   await settle();
   const tab = screen.getByRole("tab", { name: /Pine Editor/ });
   if (tab.getAttribute("aria-selected") !== "true") {

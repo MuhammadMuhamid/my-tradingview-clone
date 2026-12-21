@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * OWNER17:SHARE-01 against real PostgreSQL: account A exports its own Pine
  * scripts, saved configs, a finished backtest (with trades and equity) and a

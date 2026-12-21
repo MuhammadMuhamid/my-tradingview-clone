@@ -17,7 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { klines, tickSizes } from "./lib/binanceCandles";
 import { join, resolve } from "node:path";
 import { FeedStore } from "../src/engine/mtf";
-import { computeMetrics, entryFigures } from "../src/engine/metrics";
+import { entryFigures } from "../src/engine/metrics";
 import { describeCorrections } from "../src/engine/corrections";
 import type { Interval } from "../src/types/market";
 import {
@@ -129,7 +129,6 @@ async function main(): Promise<void> {
       }, { startMs: from, endMs: to });
 
       const closed = run.broker.closed as ClosedLeg[];
-      const m = computeMetrics(closed, run.equityCurve, account, run.broker.commissionPaid);
       const ef = entryFigures(closed);
       const entryKeys = new Set(closed.map((l) => `${l.entryTime}`));
       const tp1Entries = new Set(closed.filter((l) => l.exitReason === "TP1").map((l) => `${l.entryTime}`));
