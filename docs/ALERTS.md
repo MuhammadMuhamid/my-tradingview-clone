@@ -38,7 +38,7 @@ longer conflates them.
 | `price` | a fixed price level | `target_price`, `price_direction` |
 | `ma_vs_ma` | one moving average against another | `ma_type`/`ma_length` (fast), `ma2_type`/`ma2_length` (slow), `mode` |
 | `sr_zone` | the nearest swing support/resistance on the alert's own timeframe | `sr_side`, `sr_pivot_length`, `sr_invalidation`, `mode` |
-| `pivot_level` | one pivot level from a completed anchor period | `pivot_type`, `pivot_level_name`, `pivot_anchor`, `mode` |
+| `pivot_level` | one pivot level from a completed anchor period (`1d`/`12h`/`6h`/`4h`, or calendar `1w`/`1M`/`3M`/`12M`) | `pivot_type`, `pivot_level_name`, `pivot_anchor`, `mode` |
 | `rsi` | RSI against a fixed level, or against its own SMA | `rsi_length`, `rsi_level`, `rsi_ma_length`, `indicator_target`, `mode` |
 | `macd` | the MACD line against its signal, or against zero | `macd_fast`, `macd_slow`, `macd_signal`, `indicator_target`, `mode` |
 | `supertrend` | the Supertrend changing direction | `st_period`, `st_multiplier`, `st_atr_method`, `mode` |
@@ -67,6 +67,29 @@ is only knowable at `i + length` — the detector never sees a level before the
 chart could have. Pivot levels are computed from the last **completed** anchor
 period, never the forming one, and share `platform/backend/src/engine/pivotLevels.ts` with the Pine
 indicator so the alert and the drawn line cannot disagree.
+
+**Pivot periods (R26-D1).** A pivot alert watches Daily, 12h, 6h or 4h pivots
+(stored intervals) or Weekly (`1w`, ISO week from Monday 00:00 UTC), Monthly
+(`1M`), Quarterly (`3M`) or Yearly (`12M`) pivots — the periods the chart's
+Pivot Points Standard draws, "Auto" included (≤15m daily, >15m weekly, 1D
+monthly, 1W/1M charts yearly). Calendar periods are folded by the runner from
+**closed 1d bars** on the same UTC edges the chart uses (`pivotPeriodBounds` in
+`ta/core.ts`; `foldCalendarAnchor` in `engine/pivotLevels.ts`). A period counts
+only once it has ended and, on a 24/7 market, once its last day's bar has been
+read; until then the alert stays shut rather than watching a partial week. A
+session market (stocks, FX) folds its trading days. A venue that keeps too few
+daily bars for the period (e.g. Kraken's 720-bar window for Yearly) is refused
+when the alert is saved.
+
+**How a weekly / monthly pivot alert is evaluated.** The level is fixed for the
+whole week / month (from the previous completed one). The alert itself runs on
+its own timeframe (any alert interval up to 1D) with its own frequency:
+`once_per_bar_close` compares each **closed** bar of that timeframe with the
+level; `once_per_bar` / `once_per_minute` compare the forming bar (intrabar,
+marked as such). There is no weekly- or monthly-close alert: 1W, 2W and 1M…12M
+are chart (calendar) resolutions built from daily bars, not alert intervals, so
+an alert opened from a weekly or monthly chart opens on 1D and the dialog says
+so. "Once per bar close" on 1D means the daily close.
 
 ### Auto fib levels are re-resolved every bar
 

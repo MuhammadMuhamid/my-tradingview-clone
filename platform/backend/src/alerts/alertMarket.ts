@@ -35,6 +35,7 @@ import {
   BacktestMarketError, marketWords, resolveSpotMarket, spotFeedPlan, type ResolvedSpotMarket,
 } from "../engine/marketSource";
 import { INTERVAL_MS, isInterval, type Interval } from "../types/market";
+import { dailyBarsForAnchor, isCalendarPivotAnchor, pivotAnchorLabel } from "../engine/pivotLevels";
 import { describeFrequency, isIntrabar, type AlertFrequency } from "./alertFrequency";
 
 /** What an alert can be armed on, in one phrase, for refusals. */
@@ -183,8 +184,26 @@ export async function admitCanonicalAlert(registry: ProviderRegistry, canonicalI
   for (const tf of check.gateTimeframes) if (isInterval(tf) && !intervals.includes(tf)) intervals.push(tf);
   const anchor = check.columns.pivotAnchor;
   if (typeof anchor === "string" && anchor) {
-    if (!isInterval(anchor)) return refuse(`${anchor} is not a pivot period this server can read for ${label}.`);
-    if (!intervals.includes(anchor)) intervals.push(anchor);
+    if (isCalendarPivotAnchor(anchor)) {
+      // R26-D1: a calendar anchor is folded from closed 1d bars, so the venue
+      // must serve 1d bars and hold enough of them for the period.
+      if (!intervals.includes("1d")) intervals.push("1d");
+      let window: number | undefined;
+      try {
+        window = spotFeedPlan(registry, market, "1d").provider.candles.pagination.maximumBars;
+      } catch (error) {
+        if (error instanceof BacktestMarketError) return refuse(error.message);
+        throw error;
+      }
+      const need = dailyBarsForAnchor(anchor);
+      if (window !== undefined && window - 1 < need) {
+        return refuse(`${market.providerLabel} keeps only its most recent ${window.toLocaleString("en-US")} daily bars, `
+          + `and ${pivotAnchorLabel(anchor)} pivots need ${need.toLocaleString("en-US")}. Choose a shorter pivot period.`);
+      }
+    } else {
+      if (!isInterval(anchor)) return refuse(`${anchor} is not a pivot period this server can read for ${label}.`);
+      if (!intervals.includes(anchor)) intervals.push(anchor);
+    }
   }
   for (const interval of intervals) {
     let provider;

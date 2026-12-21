@@ -450,7 +450,9 @@ test("Auto pivot period and the previous COMPLETED period", () => {
   assert.equal(autoPivotPeriod(30 * 60_000), "1W");
   assert.equal(autoPivotPeriod(4 * 3_600_000), "1W");
   assert.equal(autoPivotPeriod(86_400_000), "1M");
-  assert.equal(autoPivotPeriod(7 * 86_400_000), "1M");
+  // R26-D1: weekly and monthly charts take yearly pivots (the built-in's autoAnchor).
+  assert.equal(autoPivotPeriod(7 * 86_400_000), "12M");
+  assert.equal(autoPivotPeriod(31 * 86_400_000), "12M");
   const bar = (t: number, o: number) => ({ openTime: t, closeTime: t + 99, open: o, high: o + 1, low: o - 1, close: o });
   const forming = previousCompletedPeriod([bar(0, 10), bar(100, 11), bar(200, 12)], 250);
   assert.equal(forming!.prev.openTime, 100);
