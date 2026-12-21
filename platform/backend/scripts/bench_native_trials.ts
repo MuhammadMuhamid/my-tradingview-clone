@@ -2,21 +2,24 @@
  * R26 perf — one native backtest and one settings search's trials, timed the
  * way the queue runs them, with a digest of every result for before/after.
  *
- * DATA: SYNTHETIC deterministic fixture (tests/support/nativeSynthetic.ts's
- * generator): never market data, never a network or database read.
- *
- * For each case it records, over --repeat runs: wall ms, CPU ms and bytes the
- * V8 heap allocated (`total_allocated_bytes`) for
- *   - `inproc`: `simulateNative` on this thread (first run = cold);
- *   - `worker`: `runNativeInWorker` (the queue's path: thread, transfer, simulate);
- *   - `grid`:   --grid trials over the same feeds, one tunable stepped (a search),
- *               through the same worker path, as one search (its feeds shared, one reuse scope);
- * (and the process's peak RSS, worker threads included, cumulative over the cases run),
+ * For each case it records wall ms (and allocation, peak RSS) for
+ *   - `inproc`: `simulateNative` on this thread (first run = cold, then --repeat warm);
+ *   - `worker`: `runNativeInWorker`, the queue's path — `coldMs` is the first run after an
+ *               idle period (a new thread: on R26 builds the kept threads are ended first),
+ *               `warmMs` the median of --repeat runs right after it (R26: on the kept thread);
+ *   - `grid`:   one search: --grid trials over the same feeds, one tunable stepped, its own reuse
+ *               scope. Search 1 starts cold (as above); searches 2..repeat+1 follow at once, each a
+ *               NEW search (new scope: nothing kept from the previous one) → `warm*` = their median;
  * and a sha256 over the complete `NativeSimulationResult` JSON (metrics, trades,
  * equity, windows, logs) of each run, so two builds can be compared exactly.
  *
- * Run (from platform/backend):
- *   node --no-maglev --import tsx scripts/bench_native_trials.ts [--repeat 3] [--grid 12] [--only a,b] [--modes inproc,worker,grid]
+ * DATA: SYNTHETIC deterministic fixture (the tests' generator, inlined): never
+ * market data, never a network or database read.
+ *
+ * Run what a built server runs — plain node on a compiled build, no TypeScript loader anywhere:
+ *   npx esbuild scripts/bench_native_trials.ts --format=cjs --platform=node --outfile=<tmp>/bench.cjs
+ *   BENCH_DIST=<a tsc build, e.g. dist> node --no-maglev <tmp>/bench.cjs [--repeat 5] [--grid 8] [--only a,b] [--modes inproc,worker,grid]
+ * (`node --import tsx scripts/bench_native_trials.ts` runs from source; its worker threads load tsx too.)
  */
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
@@ -25,8 +28,19 @@ import path from "node:path";
 import type { NativeSimulationInput } from "../src/engine/nativeRun";
 import type { Bars } from "../src/engine/mtf";
 import type { maRrV9Module } from "../src/engine/strategies/ma_rr_v9";
-import { INTERVAL_MS, type Interval } from "../src/types/market";
-import { synthetic } from "../tests/support/nativeSynthetic";
+import type { Interval } from "../src/types/market";
+
+const INTERVAL_MS: Record<string, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000 };
+const SYNTH_BASE = Date.UTC(2026, 5, 1);
+/** The tests' generator (tests/support/nativeSynthetic.ts `synthetic`), inlined so this file compiles to plain JS. */
+const noise = (x: number) => { const s = Math.sin(x * 12.9898) * 43758.5453; return s - Math.floor(s); };
+function synthetic(_symbol: string, _interval: string, openTime: number) {
+  const i = (openTime - SYNTH_BASE) / INTERVAL_MS["1h"]!;
+  const close = 100 + 10 * Math.sin(i / 25) + 3 * Math.sin(i / 3.7) + 1.5 * (noise(i) - 0.5) + i * 0.01;
+  const open = close - 0.8 * (noise(i + 0.5) - 0.5);
+  return { open, high: Math.max(open, close) + 0.6 * noise(i + 0.25), low: Math.min(open, close) - 0.6 * noise(i + 0.75),
+    close, volume: 10 + 50 * noise(i + 0.33) };
+}
 
 /*
  * BENCH_DIST=<dir>: the engine, worker pool and worker threads from a compiled build (`npm run build`'s
@@ -35,7 +49,10 @@ import { synthetic } from "../tests/support/nativeSynthetic";
 const LIB = process.env.BENCH_DIST ? path.resolve(process.env.BENCH_DIST) : path.join(__dirname, "../src");
 /* eslint-disable @typescript-eslint/no-require-imports */
 const { MODULES, nativeEngineIdentity, simulateNative } = require(path.join(LIB, "engine/nativeRun")) as typeof import("../src/engine/nativeRun");
-const { runNativeInWorker } = require(path.join(LIB, "pine/runInWorker")) as typeof import("../src/pine/runInWorker");
+const { runNativeInWorker, endIdleNativeThreads } = require(path.join(LIB, "pine/runInWorker")) as
+  Partial<typeof import("../src/pine/runInWorker")> & Pick<typeof import("../src/pine/runInWorker"), "runNativeInWorker">;
+/** End kept idle threads (R26 builds), so the next run starts a thread as after an idle period. Before R26 every run did. */
+const coldStart = async (): Promise<void> => { await endIdleNativeThreads?.(); };
 const mtf = require(path.join(LIB, "engine/mtf")) as typeof import("../src/engine/mtf");
 
 /** R26: mark the fixture's feeds shared, as the prepared-feed cache marks its entries (absent before R26). */
@@ -43,7 +60,9 @@ const markShared = (feeds: Bars[]): void => {
   const mark = (mtf as unknown as { markSharedFeed?: (b: Bars) => void }).markSharedFeed;
   for (const f of feeds) mark?.(f);
 };
-const SCOPE = { scope: "bench:one-search" };
+/** Every search gets a scope of its own: nothing kept from an earlier search is reused. */
+let searchNo = 0;
+const newSearchScope = () => ({ scope: `bench:search-${++searchNo}` });
 
 const args = process.argv.slice(2);
 const opt = (n: string): string | undefined => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : undefined; };
@@ -52,7 +71,7 @@ const GRID = Number(opt("grid") ?? 12);
 const ONLY = opt("only")?.split(",") ?? null;
 const MODES = (opt("modes") ?? "inproc,worker,grid").split(",");
 
-const H = INTERVAL_MS["1h"];
+const H = INTERVAL_MS["1h"]!;
 const BASE = Date.UTC(2020, 0, 1);
 
 /** SYNTHETIC: `n` chart bars of `tf` plus every feed the strategy reads, with its warm-up. */
@@ -60,10 +79,10 @@ function input(key: string, tf: Interval, n: number, params: Record<string, unkn
   const module = MODULES[key] as typeof maRrV9Module;
   const resolved = module.resolveParams(params as never);
   const startMs = BASE + 2000 * H;
-  const endMs = startMs + n * INTERVAL_MS[tf];
+  const endMs = startMs + n * INTERVAL_MS[tf]!;
   const feeds: Bars[] = module.requiredFeeds(resolved, tf).map((need) => {
     const symbol = need.symbol ?? "SYNTHUSD";
-    const step = INTERVAL_MS[need.interval];
+    const step = INTERVAL_MS[need.interval]!;
     const from = Math.ceil((startMs - module.warmupMs(need)) / step) * step;
     const b: Bars = { symbol, interval: need.interval, time: [], open: [], high: [], low: [], close: [], volume: [],
       closeTime: [], length: 0 };
@@ -149,26 +168,34 @@ async function main(): Promise<void> {
         allocMb: Math.round(median(warm.map((r) => r.mb))) };
     }
     if (MODES.includes("worker")) {
+      // Cold: the first run after an idle period (a new thread, cold JIT). Warm: --repeat runs right after it.
+      await coldStart();
+      const cold = await measure(() => runNativeInWorker(base));
       const runs = [];
       for (let r = 0; r < REPEAT; r++) runs.push(await measure(() => runNativeInWorker(base)));
-      for (const r of runs) digests.add(sha(r.out));
-      row.worker = { ms: Math.round(median(runs.map((r) => r.wall))), spread: spread(runs.map((r) => r.wall)),
-        mainAllocMb: Math.round(median(runs.map((r) => r.mb))) };
+      for (const r of [cold, ...runs]) digests.add(sha(r.out));
+      row.worker = { coldMs: Math.round(cold.wall), warmMs: Math.round(median(runs.map((r) => r.wall))),
+        warmSpread: spread(runs.map((r) => r.wall)) };
     }
     if (MODES.includes("grid") && GRID > 0) {
       markShared(base.feeds);
       const trials = variants(c, base);
       const reps = [];
       const gridDigests: string[][] = [];
-      for (let r = 0; r < REPEAT; r++) {
+      // Search 1 starts cold (after an idle period); searches 2..repeat+1 follow at once. Each is a new search:
+      // its own scope, so no feed or signal of an earlier search is reused.
+      await coldStart();
+      for (let r = 0; r < REPEAT + 1; r++) {
         const ds: string[] = [];
-        reps.push(await measure(async () => { for (const t of trials) ds.push(sha(await runNativeInWorker(t, undefined, undefined, SCOPE))); }));
+        const scope = newSearchScope();
+        reps.push(await measure(async () => { for (const t of trials) ds.push(sha(await runNativeInWorker(t, undefined, undefined, scope))); }));
         gridDigests.push(ds);
       }
       if (new Set(gridDigests.map((d) => d.join())).size !== 1) throw new Error(`${c.name}: grid not deterministic`);
-      const ms = reps.map((r) => r.wall);
-      row.grid = { trials: GRID, ms: Math.round(median(ms)), spread: spread(ms), peakRssMb: Math.round(peakRss / 2 ** 20),
-        trialsPerS: +(GRID / (median(ms) / 1000)).toFixed(2), digest: sha(gridDigests[0]) };
+      const warm = reps.slice(1).map((r) => r.wall);
+      row.grid = { trials: GRID, coldMs: Math.round(reps[0]!.wall), warmMs: Math.round(median(warm)), warmSpread: spread(warm),
+        coldTrialsPerS: +(GRID / (reps[0]!.wall / 1000)).toFixed(2), warmTrialsPerS: +(GRID / (median(warm) / 1000)).toFixed(2),
+        peakRssMb: Math.round(peakRss / 2 ** 20), digest: sha(gridDigests[0]) };
     }
     if (digests.size > 1) throw new Error(`${c.name}: in-process / worker results differ (${[...digests].join(", ")})`);
     if (digests.size === 1) row.digest = [...digests][0];
