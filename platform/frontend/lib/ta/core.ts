@@ -1371,7 +1371,10 @@ export function fisherTransform(
      * pinned at its extreme rather than an oscillator.
      */
     const raw = h === l ? 0 : (m - l) / (h - l) - 0.5;
-    value = Math.max(-0.999, Math.min(0.999, 0.66 * raw + 0.67 * value));
+    // TradingView's `round_`: anything beyond ±0.99 BECOMES ±0.999 (R25 COMPAT;
+    // a clamp at ±0.999 left (0.99, 0.999) untouched and drifted from it).
+    const v = 0.66 * raw + 0.67 * value;
+    value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
     const prevFish = fish;
     fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
     line[i] = finite(fish);
@@ -1606,80 +1609,72 @@ export function aroon(high: number[], low: number[], len: number): Aroon {
 }
 
 /**
- * Parabolic SAR.
+ * Parabolic SAR, as Pine's `ta.sar` (the Pine v5 reference manual's
+ * `pine_sar`) and so TradingView's built-in "Parabolic SAR" compute it
+ * (R25 COMPAT; the earlier version was the classic Wilder variant — direction
+ * seeded from the first highs, clamp before the flip test, flip to the old
+ * extreme — which disagreed with TradingView on up to 5 % of the price):
  *
- * Genuinely stateful: the stop accelerates toward price while the trend holds
- * and flips to the other side of the recent extreme when price crosses it. The
- * clamp against the previous two bars' extremes is part of the definition, not
- * a safety measure — without it the stop can jump inside the current bar's
- * range and flip on noise.
+ *   bar 1:  close > close[1] ? (long, extreme = high, sar = low[1])
+ *                            : (short, extreme = low, sar = high[1])
+ *   sar += af · (extreme − sar)
+ *   flip when the bar trades through it: sar = max(high, extreme) going short,
+ *     min(low, extreme) going long; extreme = that bar's other side; af = start
+ *   otherwise a new extreme accelerates af by `increment`, capped at `maximum`
+ *   finally clamp to the previous two bars' lows (long) / highs (short)
+ *
+ * Genuinely stateful. A gap (an na bar) RESTARTS the machine: the next clean
+ * bar is na and the one after re-seeds as bar 1 — carrying state across a
+ * missing bar would read the na through the two-bar clamp.
  */
 export function parabolicSar(
-  high: number[], low: number[], start: number, increment: number, maximum: number
+  high: number[], low: number[], start: number, increment: number, maximum: number,
+  close: number[] = [],
 ): number[] {
   const n = high.length;
   const out = new Array<number>(n).fill(NaN);
-  if (n < 2) return out;
-  let long = high[1]! >= high[0]!;
+  let result = NaN;
+  let extreme = NaN;
   let af = start;
-  let extreme = long ? high[0]! : low[0]!;
-  let sar = long ? low[0]! : high[0]!;
-  for (let i = 1; i < n; i++) {
+  let long = false;
+  let seg = -1; // first bar of the current gap-free run
+  for (let i = 0; i < n; i++) {
     const h = high[i]!;
     const l = low[i]!;
-    /*
-     * A gap RESTARTS the state machine rather than carrying it across.
-     *
-     * Skipping only the output leaves the next bar to read the na bar through
-     * the two-bar clamp below, which poisons `sar` permanently: one missing bar
-     * silently ends the indicator for the rest of the series.
-     */
-    if (Number.isNaN(h) || Number.isNaN(l)) {
-      out[i] = NaN;
-      sar = NaN;
-      extreme = NaN;
+    const c = close[i] ?? (h + l) / 2;
+    if (Number.isNaN(h) || Number.isNaN(l) || Number.isNaN(c)) { seg = -1; continue; }
+    if (seg < 0) { seg = i; continue; }
+    let firstTrendBar = false;
+    if (i === seg + 1) {
+      const prevClose = close[i - 1] ?? (high[i - 1]! + low[i - 1]!) / 2;
+      long = c > prevClose;
+      extreme = long ? h : l;
+      result = long ? low[i - 1]! : high[i - 1]!;
+      firstTrendBar = true;
       af = start;
-      continue;
     }
-    if (Number.isNaN(sar) || Number.isNaN(extreme)) {
-      // Re-seed from the first clean bar after the gap. The first value is
-      // still na: a stop needs a prior bar to have accelerated from.
-      long = true;
-      extreme = h;
-      sar = l;
-      out[i] = NaN;
-      continue;
-    }
-    const prevLow = low[i - 1]!;
-    const prevHigh = high[i - 1]!;
-    if (Number.isNaN(prevLow) || Number.isNaN(prevHigh)) { out[i] = NaN; continue; }
-    const prevLow2 = i >= 2 && !Number.isNaN(low[i - 2]!) ? low[i - 2]! : prevLow;
-    const prevHigh2 = i >= 2 && !Number.isNaN(high[i - 2]!) ? high[i - 2]! : prevHigh;
-    sar = sar + af * (extreme - sar);
+    result = result + af * (extreme - result);
     if (long) {
-      sar = Math.min(sar, prevLow, prevLow2);
-      if (l < sar) {
-        long = false;
-        sar = extreme;
-        extreme = l;
-        af = start;
-      } else if (h > extreme) {
-        extreme = h;
-        af = Math.min(af + increment, maximum);
+      if (result > l) {
+        firstTrendBar = true; long = false;
+        result = Math.max(h, extreme); extreme = l; af = start;
       }
-    } else {
-      sar = Math.max(sar, prevHigh, prevHigh2);
-      if (h > sar) {
-        long = true;
-        sar = extreme;
-        extreme = h;
-        af = start;
-      } else if (l < extreme) {
-        extreme = l;
-        af = Math.min(af + increment, maximum);
-      }
+    } else if (result < h) {
+      firstTrendBar = true; long = true;
+      result = Math.min(l, extreme); extreme = h; af = start;
     }
-    out[i] = finite(sar);
+    if (!firstTrendBar) {
+      if (long) { if (h > extreme) { extreme = h; af = Math.min(af + increment, maximum); } }
+      else if (l < extreme) { extreme = l; af = Math.min(af + increment, maximum); }
+    }
+    if (long) {
+      result = Math.min(result, low[i - 1]!);
+      if (i > seg + 1) result = Math.min(result, low[i - 2]!);
+    } else {
+      result = Math.max(result, high[i - 1]!);
+      if (i > seg + 1) result = Math.max(result, high[i - 2]!);
+    }
+    out[i] = finite(result);
   }
   return out;
 }

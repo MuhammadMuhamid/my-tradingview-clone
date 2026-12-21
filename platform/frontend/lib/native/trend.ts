@@ -190,12 +190,12 @@ export const psarStudy: NativeStudyDef = {
   unbounded: true,
   warmup: () => 0,
   compute: ({ candles, params }) => {
-    const { high, low } = ohlcv(candles);
+    const { high, low, close } = ohlcv(candles);
     return {
       plots: {
         sar: parabolicSar(
           high, low, num(params, "start", 0.02),
-          num(params, "increment", 0.02), num(params, "maximum", 0.2)),
+          num(params, "increment", 0.02), num(params, "maximum", 0.2), close),
       },
     };
   },
