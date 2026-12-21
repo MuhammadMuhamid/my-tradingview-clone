@@ -180,6 +180,8 @@ export interface ChartBottomPanelProps {
    * move a preference this component persists, measures and restores.
    */
   toggleSignal: number;
+  /** R25 C4: open the dock on one view (command search); a new nonce per ask. */
+  openRequest?: { view: "trading" | "tester" | "pine"; nonce: number } | null;
   openParams: PineParams | undefined;
   /** PINEOPT-01 "Backtest these": run the opened script once its values are in the editor. */
   openRun?: boolean;
@@ -396,6 +398,16 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * Guarded on the first value so mounting is not itself a toggle — the signal
    * starts at 0 and every press increments it.
    */
+  const openNonce = props.openRequest?.nonce;
+  useEffect(() => {
+    const ask = props.openRequest;
+    if (!ask) return;
+    userChoseTab.current = true;
+    setTab(ask.view);
+    setCollapsed(false);
+    remember(bottomKey(), "0");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openNonce]);
   const { toggleSignal } = props;
   const lastSignal = useRef(toggleSignal);
   useEffect(() => {
@@ -464,7 +476,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * dock takes NO height. Its handle floats over the chart's bottom edge —
    * the three views and the expand chevron in one small pill, centred, so the
    * workstation stays one click (or tap) away; ⇧⌥P, the product menu and
-   * the command palette ("Bottom workstation panel") open it too.
+   * the command palette ("Workstation dock", and "Open Strategy Tester / Pine Editor / Positions & Orders") open it too.
    */
   const dockBar = collapsed && (<>
         {/* Phones: one 36 px button in the corner under the price scale (the centred pill covered the time labels); it reopens the last view. */}

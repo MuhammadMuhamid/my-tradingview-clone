@@ -55,6 +55,7 @@ function KindGlyph({ kind }: { kind: CommandKind }) {
     chartType: <><path d="M6 5v14M12 8v11M18 4v15" /></>,
     action: <path d="M13 3L5 14h6l-1 7 8-11h-6z" />,
     navigate: <path d="M5 12h13M13 6l6 6-6 6" />,
+    dock: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 14h18" /></>,
   };
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
