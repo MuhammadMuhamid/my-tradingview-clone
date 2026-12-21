@@ -135,6 +135,8 @@ import { useCandleHistory } from "@/lib/useCandleHistory";
 import { useLivePrice } from "@/lib/useLivePrice";
 import { lastPriceNotice, resolveLastPrice } from "@/lib/lastPrice";
 import { displayTicker, isCanonicalInstrumentId, legacyBinanceSpotTicker, volumeIsTickCount } from "@/lib/instrument";
+import { VOLUME_CATALOGUE_ID, VOLUME_INSTANCE_ID, volumeLegendTitle } from "@/lib/volumeIndicator";
+import { VolumeSettingsDialog } from "@/components/tv/VolumeSettingsDialog";
 import { quoteSupported, sideRequestBlocked, type TicketSideRequest, type TradeSide } from "@/lib/chartQuote";
 import { alertCapability } from "@/lib/workstation";
 import { equitySeriesLabel, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment } from "@/lib/equityAdjustment";
@@ -1087,7 +1089,24 @@ export default function TvWorkspace() {
 
   const activeNativeStudies = useMemo<NativeStudiesApi | null>(() => {
     const get = nativeApis.current.get(active.id);
-    return get ? get() : null;
+    const api = get ? get() : null;
+    if (!api) return null;
+    /*
+     * R24c: the catalogue's `Volume` is TradingView's Volume indicator — the
+     * columns at the foot of the price pane with their own legend row — so
+     * adding it turns that on for the focused pane rather than opening a
+     * separate pane. (A separate-pane `volume` study already saved on a chart
+     * keeps rendering where it is.)
+     */
+    return {
+      ...api,
+      add: (defId, params) => {
+        if (defId !== VOLUME_CATALOGUE_ID) return api.add(defId, params);
+        setWorkspace((ws) => setPaneChartSettings(ws, ws.activePaneId,
+          { ...paneChartSettings(ws, ws.activePaneId), volume: true, volumeVisible: true }));
+        return VOLUME_INSTANCE_ID;
+      },
+    };
     // `nativeVersions` is the trigger: the getter's contents change without
     // its identity changing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1257,6 +1276,17 @@ export default function TvWorkspace() {
    * undoes — the same reversibility the panel has always had, no confirmation
    * because the panel asks for none either.
    */
+  /** R24c: the Volume indicator's legend verbs, on the pane's own chart settings. */
+  const [volumeSettingsPane, setVolumeSettingsPane] = useState<string | null>(null);
+  const volumeAction = useCallback((paneId: string, action: "hide" | "settings" | "remove") => {
+    if (action === "settings") { setVolumeSettingsPane(paneId); return; }
+    setWorkspace((ws) => {
+      const current = paneChartSettings(ws, paneId);
+      return setPaneChartSettings(ws, paneId, action === "hide"
+        ? { ...current, volumeVisible: !current.volumeVisible }
+        : { ...current, volume: false, volumeVisible: true });
+    });
+  }, []);
   const maAction = useCallback((paneId: string, action: "hide" | "settings" | "remove") => {
     if (action === "settings") {
       setWorkspace((ws) => setActivePane(ws, paneId));
@@ -2215,6 +2245,14 @@ export default function TvWorkspace() {
       visible: active.maLines.some((line) => line.visible),
       onToggleVisible: () => maAction(active.id, "hide"),
       onRemove: () => maAction(active.id, "remove"),
+    }] : []),
+    /* R24c: the Volume indicator is on the chart, so it is in the Object tree too. */
+    ...(paneChartSettings(workspace, active.id).volume ? [{
+      id: VOLUME_INSTANCE_ID,
+      label: "Volume",
+      visible: paneChartSettings(workspace, active.id).volumeVisible,
+      onToggleVisible: () => volumeAction(active.id, "hide"),
+      onRemove: () => volumeAction(active.id, "remove"),
     }] : []),
     ...(activeNativeStudies?.rows ?? []).map((row) => ({
       id: row.study.key,
@@ -3217,6 +3255,7 @@ export default function TvWorkspace() {
         onEditNative={setEditingNativeKey}
         onEditPine={editPine}
         onMaAction={maAction}
+        onVolumeAction={volumeAction}
         onStudyAlert={studyAlert}
         onMaAlert={maAlert}
         compact={isMobile}
@@ -3228,7 +3267,7 @@ export default function TvWorkspace() {
     sync, publishCrosshair, publishRange, tool, clearDrawingTool, magnetMode, drawLocked,
     drawHidden, pickingLevel, pickLevel, pineStartTime, pineEndTime, registerIndicatorsApi,
     registerNativeApi, registerNativeChanged, panel, reportDataWindowPlots, noteDrawingSelection, openChartMenu,
-    registerIndicatorList, focusIndicator, editPine, maAction, studyAlert, maAlert, isMobile, overlays.select, overlays.setViewport,
+    registerIndicatorList, focusIndicator, editPine, maAction, volumeAction, studyAlert, maAlert, isMobile, overlays.select, overlays.setViewport,
     paneScale, setPaneScale, setPaneWindow, setPaneStack, paneResets, goTo, paneStyleFocus, changePaneCompare,
     occurrenceInScope, scannerOccurrence, clearScannerOccurrence, goToPaneTime,
     maAlerts, candleOverlays, classicalOverlays, resolutions, replayPickerOpen, beginReplay,
@@ -3379,13 +3418,15 @@ export default function TvWorkspace() {
       {/*
         ── row 2: the desktop rail, the chart column and the side panel ──
 
-        TVP8 R1b-02: the reference separates its regions with 4px gutters of
-        the page background — under the toolbar, right of the rail, either side
-        of the watchlist — not with hairlines. The gutter is the `gap` and the
+        TVP8 R1b-02: the reference separates its regions with 4px gutters —
+        under the toolbar, right of the rail, either side of the watchlist —
+        not with hairlines. R24c: measured at 2048×1058 those gutters are the
+        reference's seam grey (rgb 31–35), not the page black, so the row
+        paints `bg-border` (--ts-line) and every region paints its own ground. The gutter is the `gap` and the
         `pt`; the regions draw no borders of their own on those edges. The
         rails' first cell lands at y=48 (38 + 4 + 6px of rail padding).
       */}
-      <div className="flex min-h-0 flex-1 gap-1 bg-bg pt-1">
+      <div className="flex min-h-0 flex-1 gap-1 bg-border pt-1">
       {/*
         ── left drawing rail — desktop column; phone uses the Draw sheet ──
 
@@ -3508,6 +3549,8 @@ export default function TvWorkspace() {
           )}
         </div>
 
+        {/* R24c: the reference's 4px seam between the chart and its dock — the row's seam colour showing through. */}
+        <div aria-hidden="true" data-dock-seam="" className="h-1 shrink-0" />
         <ChartBottomPanel
           toggleSignal={bottomToggle}
           symbol={symbol}
@@ -3740,6 +3783,17 @@ export default function TvWorkspace() {
         onSettings={(next: ChartSettings) => setWorkspace((ws) => setPaneChartSettings(ws, ws.activePaneId, next))}
         hasBidAsk={quoteSupported(symbol)}
         hasBuySell={canTrade}
+      />
+      <VolumeSettingsDialog
+        open={volumeSettingsPane !== null}
+        title={volumeLegendTitle(paneById(workspace, volumeSettingsPane ?? "")?.symbol ?? symbol)}
+        settings={paneChartSettings(workspace, volumeSettingsPane ?? workspace.activePaneId)}
+        onChange={(patch) => {
+          const paneId = volumeSettingsPane;
+          if (!paneId) return;
+          setWorkspace((ws) => setPaneChartSettings(ws, paneId, { ...paneChartSettings(ws, paneId), ...patch }));
+        }}
+        onClose={() => setVolumeSettingsPane(null)}
       />
       <DrawingSettingsModal
         open={drawingSettingsOpen && selectedDrawing !== null}

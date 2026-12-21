@@ -187,25 +187,30 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
         onClick={() => onSide?.(symbol, s)}
         title={what}
         aria-label={`${SIDE_LABEL[s]} ${ticker}${price !== null ? ` at ${format(price)}` : ""}${route.kind === "view" ? " (view only)" : ""}`}
-        className={`pointer-events-auto flex h-[34px] min-w-[62px] flex-col items-center justify-center gap-px rounded border bg-transparent px-2
+        /* R24c (owner round 3), measured on the reference at 2048×1058: a
+           36px box, 6px radius, ~13px side padding; the price 13px SEMIBOLD in
+           the action colour over an 11px regular uppercase label in the same
+           colour (cap heights 9px / 8px against the 16px title's 12px). */
+        className={`pointer-events-auto flex h-9 min-w-[62px] flex-col items-center justify-center gap-[3px] rounded-md border bg-transparent px-3
           leading-none tabular transition-colors disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
         <span data-trade-price={price !== null ? "" : undefined}
-          className={`text-[13px] font-medium leading-[15px] ${price !== null ? ink : "text-ink-faint"}`}>
+          className={`text-[13px] font-semibold leading-[15px] ${price !== null ? ink : "text-ink-faint"}`}>
           {price !== null ? format(price) : "—"}</span>
-        <span className={`text-[10px] font-medium uppercase leading-[12px] tracking-wide ${ink}`}>{SIDE_LABEL[s]}</span>
+        <span className={`text-[11px] font-normal uppercase leading-[12px] tracking-[0.02em] ${ink}`}>{SIDE_LABEL[s]}</span>
       </button>
     );
   };
   return (
     <div data-chart-trade role="group" aria-label={`Quote and order ticket for ${ticker}`}
       data-trade-mode={mode} data-trade-mode-title={modeTitle}
-      className="flex max-w-full items-center gap-1.5 whitespace-nowrap">
+      className="flex max-w-full items-center whitespace-nowrap">
       {side("SELL")}
-      <span className="flex min-w-[44px] justify-center">
+      {/* The reference keeps 40px between the boxes with the spread centred in it. */}
+      <span className="flex min-w-[40px] justify-center px-1">
         {spread && live ? (
           <span data-trade-spread tabIndex={0} data-tooltip="Spread" data-help={quoteTitle(live, now, false)}
-            className="pointer-events-auto rounded-sm px-0.5 text-center text-[11px] leading-4 tabular text-ink-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
+            className="pointer-events-auto rounded-sm px-0.5 text-center text-[11px] leading-4 tabular text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
             title={`Spread ${format(spread.absolute)}. ${quoteTitle(live, now, false)}`}>
             {format(spread.absolute)}</span>
         ) : showQuote ? (

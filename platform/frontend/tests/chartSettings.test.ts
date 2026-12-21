@@ -131,7 +131,8 @@ test("THE LINES TAB HAS LINE CONTROLS, AND EVERY ONE REACHES THE ENGINE", () => 
     ["dateFormat", /dateFormat: settings\.dateFormat/, /set\("dateFormat"/],
     ["crosshairColor", /settings\.crosshairColor \? \{ color: settings\.crosshairColor \}/, /crosshairColor: next\.color/],
     ["crosshairWidth", /width: settings\.crosshairWidth as/, /crosshairWidth: next\.width/],
-    ["crosshairStyle", /style: lineStyleOf\(settings\.crosshairStyle\)/, /crosshairStyle: next\.style/],
+    // R24c: `dashed` is the reference's 6/6 crosshair dash (LargeDashed); the others map as before.
+    ["crosshairStyle", /style: settings\.crosshairStyle === "dashed" \? LineStyle\.LargeDashed : lineStyleOf\(settings\.crosshairStyle\)/, /crosshairStyle: next\.style/],
     ["watermark", /visible: settings\.watermark/, /watermark: v === "symbol"/],
     ["backgroundGradient", /settings\.backgroundGradient/, /set\("backgroundGradient", v === "gradient"\)/],
   ];

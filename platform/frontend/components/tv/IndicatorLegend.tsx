@@ -4,6 +4,7 @@ import {
   formatPlotValue, labelDuplicateInstances, plotValueAt, type ChartOverlay,
 } from "@/lib/chartSeries";
 import { ContextMenu } from "@/components/tv/ContextMenu";
+import { formatVolume } from "@/lib/volumeIndicator";
 import {
   LEGEND_ALERT_TARGET_PREFIX, legendStudyMenu, type LegendStudyAlert, type LegendStudyMenuId,
 } from "@/lib/menuPayloads";
@@ -481,7 +482,7 @@ export function IndicatorLegend({
                       ...(plate ? { backgroundColor: plate } : {}),
                     }}
                   >
-                    {absent ? "∅" : formatPlotValue(value, plot.precision)}
+                    {absent ? "∅" : plot.valueFormat === "volume" ? formatVolume(value) : formatPlotValue(value, plot.precision)}
                     <span className="sr-only"> {plot.title}</span>
                   </span>
                 );

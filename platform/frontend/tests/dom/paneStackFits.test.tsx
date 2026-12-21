@@ -229,15 +229,15 @@ test("R1c-05 — nothing draws a frame around the pane stack", async () => {
    * gutter read as 5, and on the light theme the frame drew a visible rgb(225)
    * hairline around the whole chart column that the reference does not have.
    *
-   * `gap-1 bg-bg`: 4px of the workstation's own ground between panes, and
-   * nothing at the edges — so a single-pane workspace has no inset at all.
+   * `gap-1 bg-border`: a 4px seam between panes, and nothing at the edges —
+   * so a single-pane workspace has no inset at all. R24c (lead + owner round
+   * 3): the reference's 4px gutters measure rgb 31–35 at 2048×1058, the seam
+   * token, not the page black they used to be.
    */
   assert.doesNotMatch(grid.className, /(^|\s)p-px(\s|$)/,
     "a 1px pad is a 1px frame around the entire chart column");
   assert.doesNotMatch(grid.className, /(^|\s)gap-px(\s|$)/,
     "the reference's gutter between panes is 4px, not 1");
-  assert.doesNotMatch(grid.className, /(^|\s)bg-border(\s|$)/,
-    "the gutter is the workstation's ground, not its line colour");
   assert.match(grid.className, /(^|\s)gap-1(\s|$)/);
-  assert.match(grid.className, /(^|\s)bg-bg(\s|$)/);
+  assert.match(grid.className, /(^|\s)bg-border(\s|$)/, "the 4px gutter is the seam colour");
 });

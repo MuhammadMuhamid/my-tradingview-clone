@@ -88,8 +88,13 @@ test("THE RANGE ROW IS ALWAYS NINE CHIPS, NONE OF THEM DEAD", async () => {
   for (const c of chips) {
     assert.equal((c as HTMLButtonElement).disabled, false, `${c.textContent} is never disabled`);
     assert.notEqual(c.getAttribute("aria-disabled"), "true", `${c.textContent} is never announced dead`);
-    assert.doesNotMatch(c.className, /opacity-40|text-ink-faint|text-ink-muted/,
-      `${c.textContent} is painted at full ink`);
+    // R24c: every chip is painted alike — the reference's secondary grey,
+    // measured ~183 at 2048×1058 (its status line is ~226) — and none is
+    // dimmed below the others for having less history.
+    assert.doesNotMatch(c.className, /opacity-40|text-ink-faint/,
+      `${c.textContent} is not dimmed`);
+    assert.equal(c.className.replace(/\bfont-semibold\b/, "").trim(), chips[0]!.className.replace(/\bfont-semibold\b/, "").trim(),
+      `${c.textContent} is painted like every other chip`);
   }
 
   // R24 (owner, round 2): a range chip switches the INTERVAL the way TradingView's does

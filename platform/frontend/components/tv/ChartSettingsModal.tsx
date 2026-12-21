@@ -76,7 +76,6 @@ import {
   PRICE_SCALE_MODES, priceScaleModeLabel, type PriceScaleMode, type PriceScaleState,
 } from "@/lib/priceScale";
 import { CHART_TIME_ZONES } from "@/lib/chartClock";
-import { volumeIsTickCount } from "@/lib/instrument";
 
 /** The `Title` dropdown writes one of the three forms and nothing else. */
 function statusTitleForm(value: string): StatusTitleForm {
@@ -682,18 +681,11 @@ export function ChartSettingsModal(props: {
                   options={CHART_TIME_ZONES.map((zone) => ({ value: zone.value, label: zone.label }))} />
               </FieldRow>
               {/*
-                R20-10: OANDA FX and metals report how many price updates a bar
-                had, not traded volume — so the histogram is off for them until
-                asked for, and is called what it is.
+                R24c: volume is the `Volume` indicator now (Indicators → Volume),
+                with its own legend row and settings, as on the reference — not
+                a Symbol-tab switch. On OANDA FX and metals that row reads
+                `Tick vol` and says it counts price updates, not traded volume.
               */}
-              {volumeIsTickCount(props.symbol) && (
-                <>
-                  <Section>Volume</Section>
-                  <CheckRow label="Tick volume" checked={settings.tickVolume}
-                    onChange={(v) => set("tickVolume", v)}
-                    note="This market reports price updates per bar, not traded volume." />
-                </>
-              )}
             </>
           )}
 

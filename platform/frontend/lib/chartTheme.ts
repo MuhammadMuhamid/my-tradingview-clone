@@ -380,12 +380,22 @@ export function baseChartOptions(): DeepPartial<ChartOptions> {
         labelBackgroundColor: label,
       },
     },
+    /*
+     * R24c (owner round 3: "borders still aren't perfectly black like
+     * TradingView"): measured at 2048×1058 the reference draws NO hairline
+     * between the plot and either axis — pure 0,0,0 across the seam. The
+     * scales' borders are off unless the user picks a `Scales / Lines` colour
+     * (CandleChart turns them back on with it).
+     */
+    leftPriceScale: { borderColor: border, borderVisible: false },
     rightPriceScale: {
       borderColor: border,
+      borderVisible: false,
       minimumWidth: PRICE_AXIS_WIDTH,
     },
     timeScale: {
       borderColor: border,
+      borderVisible: false,
       timeVisible: true,
       secondsVisible: false,
     },

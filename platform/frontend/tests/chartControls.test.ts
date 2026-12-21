@@ -710,7 +710,8 @@ test("SHORTCUTS — the bottom row is time only; the scale controls sit on the a
   // already honours. No second path to the same dialog.
   assert.match(CHART, /onChartContextMenu\?\.\(\{\s*\n\s*x: box\.left, y: box\.top, drawingId: null, price: null, region: "time",/);
   assert.match(CHART, /\{clock\} \{chartTimeZoneLabel\(settings\.timeZone\)\}/);
-  assert.match(CHART, /text-\[13px\] leading-\[18px\] tabular text-ink lg:inline/);
+  // R24c: the reference's clock is its secondary grey (~183 measured), not full ink.
+  assert.match(CHART, /text-\[13px\] leading-\[18px\] tabular text-ink-muted lg:inline/);
 });
 
 test("SHORTCUTS — a degenerate window offers nothing at all", () => {
