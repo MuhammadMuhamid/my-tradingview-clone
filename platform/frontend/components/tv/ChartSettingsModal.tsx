@@ -457,7 +457,7 @@ export function ChartSettingsModal(props: {
         */}
         <section
           role="tabpanel"
-          className="grid min-h-0 min-w-0 flex-1 auto-rows-min content-start grid-cols-[minmax(0,1fr)_auto] gap-x-3 sm:gap-x-5
+          className="grid min-h-0 min-w-0 flex-1 auto-rows-min content-start grid-cols-[minmax(0,1fr)_168px] gap-x-3 sm:gap-x-5
             overflow-y-auto pt-2 sm:[grid-template-columns:var(--ts-settings-cols)]"
           /*
             R6b-06: the Status tab's column is FIXED, not `max-content`.
@@ -1185,7 +1185,8 @@ function Note({ children, indent }: { children: React.ReactNode; indent: boolean
         itself) and x=617 under an indented one. 28/54 put it at 619/645.
       */
       style={{ gridColumn: "1 / -1", paddingLeft: indent ? 26 : 0 }}
-      className="-mt-3 pb-3 text-xs leading-[18px] text-ink-faint"
+      /* R25 phone: its own row under the control, never pulled up into it. */
+      className="-mt-3 pb-3 text-xs leading-[18px] text-ink-faint max-sm:mt-0"
     >
       {children}
     </div>
@@ -1221,7 +1222,7 @@ function CheckRow({ label, checked, onChange, children, disabled = false, indent
         <span className="whitespace-nowrap max-sm:whitespace-normal">{label}</span>
       </label>
       {/* R25 phone: the same label | control row as the dialog (review theme-B-J #5), 44px touch rows. */}
-      <div className="flex min-h-[50px] items-center justify-end gap-2 max-sm:min-h-[44px] sm:justify-start">{children}</div>
+      <div className="flex min-h-[50px] min-w-0 items-center justify-end gap-2 max-sm:min-h-[44px] max-sm:flex-wrap max-sm:py-1 sm:justify-start">{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );
@@ -1242,7 +1243,7 @@ function FieldRow({ label, children, indent = false, note }: {
       >
         {label}
       </span>
-      <div className="flex min-h-[50px] items-center justify-end gap-2 max-sm:min-h-[44px] sm:justify-start">{children}</div>
+      <div className="flex min-h-[50px] min-w-0 items-center justify-end gap-2 max-sm:min-h-[44px] max-sm:flex-wrap max-sm:py-1 sm:justify-start">{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );

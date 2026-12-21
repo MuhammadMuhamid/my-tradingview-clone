@@ -417,7 +417,9 @@ function WorkspaceActions(props: ClusterProps) {
         : placement === "menu"
           /* R25: the row names the layout that is open, not a bare "Saved layouts" beside a lone caret. */
           ? <OverflowRow label={`Layout · ${props.layouts.find((l) => l.id === props.currentLayoutId)?.name ?? "Unnamed"}`}
-            className={tier("savedLayouts", "menu")}>
+            /* R25 (theme-3 #3): the "Manage layouts" caret sits at the row's END, after the label — not
+               between the glyph and "Layout · …". Visual placement only; it is the same control. */
+            className={`relative [&_[aria-label^='Manage layouts']]:absolute [&_[aria-label^='Manage layouts']]:right-1.5 ${tier("savedLayouts", "menu")}`}>
             <SavedLayoutIdentity {...props} className="flex" />
           </OverflowRow>
           : <SavedLayoutIdentity {...props} className={tier("savedLayouts", "row")} />}
