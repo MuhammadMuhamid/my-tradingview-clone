@@ -300,7 +300,7 @@ function StateRow({ label, value, bad, warn, since, ...rest }: {
   label: ReactNode; value: string; bad?: boolean; warn?: boolean; since?: string | null; "data-control"?: string;
 }) {
   return (
-    <div {...rest} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-1.5">
+    <div {...rest} className="relative flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-1.5">
       {/* The " · " is spoken (and read by the tests) as the panel used to print it: "Your Bot halt · not halted". */}
       <dt className="font-medium text-ink">{label}<span className="sr-only"> · </span></dt>
       <dd className={`tabular ${bad ? "font-medium text-down" : warn ? "font-medium text-warn" : "text-ink-muted"}`}>{value}</dd>

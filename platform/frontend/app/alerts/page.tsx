@@ -2,7 +2,7 @@
 import { useHydrated } from "@/lib/useHydrated";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader, Section } from "@/components/ui";
 import { PushSetup } from "@/components/tv/PushSetup";
 import { LevelAlertModal } from "@/components/tv/LevelAlertModal";
 import { AlertEditor } from "@/components/tv/AlertEditor";
@@ -351,7 +351,7 @@ export default function AlertsPage() {
         {alerts !== null && alerts.length > 0 && (
           <div className="space-y-2 border-b border-border bg-surface-2/20 px-4 py-2.5">
             <div className="flex flex-wrap items-center gap-2">
-              <label className="min-w-[170px] flex-1 sm:max-w-[260px]">
+              <label className="min-w-[170px] basis-full sm:max-w-[260px] sm:flex-1 sm:basis-auto">
                 <span className="sr-only">Search alert symbols</span>
                 <TextInput
                   type="search"
@@ -366,7 +366,7 @@ export default function AlertsPage() {
                 value={statusFilter}
                 onChange={(event) => setStatusFilter(event.target.value as AlertStatusFilter)}
                 aria-label="Filter alerts by status"
-                className="min-w-0 flex-1 sm:flex-none"
+                className="min-w-[calc(50%-4px)] flex-1 sm:min-w-0 sm:flex-none"
               >
                 {ALERT_STATUS_FILTERS.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
@@ -376,7 +376,7 @@ export default function AlertsPage() {
                 value={typeFilter}
                 onChange={(event) => setTypeFilter(event.target.value as AlertTypeFilter)}
                 aria-label="Filter alerts by type"
-                className="min-w-0 flex-1 sm:flex-none"
+                className="min-w-[calc(50%-4px)] flex-1 sm:min-w-0 sm:flex-none"
               >
                 {ALERT_TYPE_FILTERS.map((option) => (
                   <option key={option.value} value={option.value}>{option.label}</option>
@@ -393,7 +393,7 @@ export default function AlertsPage() {
                   onChange={(event) =>
                     setTimeframeFilter(event.target.value as AlertTimeframeFilter)}
                   aria-label="Filter alerts by timeframe"
-                  className="min-w-0 flex-1 sm:flex-none"
+                  className="min-w-[calc(50%-4px)] flex-1 sm:min-w-0 sm:flex-none"
                 >
                   <option value="all">All timeframes</option>
                   {timeframeOptions.map((tf) => (
@@ -482,7 +482,7 @@ export default function AlertsPage() {
           <div className="divide-y divide-border">
             {bySymbol.map(([symbol, list]) => (
               <div key={symbol}>
-                <div className="flex items-baseline gap-2 bg-surface-2/40 px-4 py-1.5">
+                <div className="flex items-baseline gap-2 border-b border-border/60 px-4 pb-1.5 pt-3">
                   <input
                     type="checkbox"
                     className="relative top-[2px] accent-accent"
@@ -495,20 +495,20 @@ export default function AlertsPage() {
                       list[0]?.providerId, list[0]?.priceBasis);
                     return (
                       <>
-                        <span className="text-xs font-semibold text-ink" title={head.title}
+                        <span className="text-[14px] font-semibold text-ink" title={head.title}
                           data-alert-group-ticker>{head.ticker}</span>
-                        <span className="text-[10px] text-ink-faint" title={head.title}
+                        <span className="text-[12px] text-ink-faint" title={head.title}
                           data-alert-group-source>{head.sub}</span>
                       </>
                     );
                   })()}
-                  <span className="text-[11px] text-ink-faint">
+                  <span className="text-[12px] text-ink-faint">
                     {list.length} alert{list.length === 1 ? "" : "s"}
                   </span>
                 </div>
                 {list.map((a) => (
                   <div key={a.id}
-                    className={`group flex items-center gap-2 pl-4 pr-2 text-[13px] hover:bg-state-hover ${
+                    className={`group flex items-center gap-2 pl-4 pr-2 text-[14px] hover:bg-state-hover ${
                       selected.has(a.id) ? "bg-state-active" : ""}`}>
                     <input
                       type="checkbox"
@@ -527,7 +527,7 @@ export default function AlertsPage() {
                       type="button"
                       onClick={() => setEditing(a)}
                       aria-label={`Edit alert — ${alertMarketName(a)} ${alertLineLabel(a)}, ${describeAlert(a)}`}
-                      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2 pl-2 pr-4 text-left"
+                      className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-0.5 py-2.5 pl-2 pr-4 text-left"
                     >
                       <span className="inline-block h-[3px] w-4 shrink-0 rounded-full"
                         style={{ background: alertColor(a), opacity: isAlertActive(a) ? 1 : 0.3 }}
@@ -538,17 +538,17 @@ export default function AlertsPage() {
                       <span className={`truncate ${isAlertActive(a) ? "text-ink-muted" : "text-ink-faint"}`}>
                         {describeAlert(a)}
                       </span>
-                      <span className="shrink-0 rounded bg-surface-2 px-1.5 py-0.5 text-[11px] tabular text-ink-muted">
+                      <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[12px] tabular text-ink-muted">
                         {a.timeframe}
                       </span>
                       {/* accent-is-meaning: a frequency other than the default is a
                           property of the alert, not a selected row. */}
                       {a.frequency !== DEFAULT_ALERT_FREQUENCY && (
-                        <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[11px] text-accent">
+                        <span className="shrink-0 rounded bg-accent/15 px-1.5 py-0.5 text-[12px] text-accent">
                           {FREQUENCY_LABELS[a.frequency]}
                         </span>
                       )}
-                      <span className="shrink-0 text-[11px] text-ink-faint">
+                      <span className="shrink-0 text-[12px] text-ink-faint">
                         {/* The cooldown only throttles the bar-close mode; showing
                             it beside an intrabar alert would describe a rule that
                             is not applied to it. */}
@@ -582,7 +582,7 @@ export default function AlertsPage() {
                         type="button"
                         onClick={() => setEditing(a)}
                         aria-label={`Edit ${alertMarketName(a)} ${alertLineLabel(a)}`}
-                        className="rounded px-2 py-1 text-[11px] text-ink-faint opacity-0 transition-opacity hover:bg-state-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100"
+                        className="hidden rounded px-2 py-1 text-[12px] text-ink-faint transition-opacity hover:bg-state-hover hover:text-ink focus-visible:opacity-100 group-hover:opacity-100 sm:block sm:opacity-0"
                       >
                         Edit
                       </button>
@@ -595,7 +595,7 @@ export default function AlertsPage() {
                           () => api.updateMaAlert(a.id, { enabled: !a.enabled }),
                           `${alertMarketName(a)} ${alertLineLabel(a)} ${a.enabled ? "paused" : "re-armed"}`)}
                         aria-label={`${isAlertActive(a) ? "Pause" : "Re-arm"} ${alertMarketName(a)} ${alertLineLabel(a)}`}
-                        className={`rounded px-2 py-1 text-[11px] transition-colors disabled:opacity-40 ${
+                        className={`min-h-10 rounded px-2.5 text-[12.5px] transition-colors disabled:opacity-40 sm:min-h-[28px] ${
                           isAlertActive(a)
                             ? evaluatorOff
                               // Armed, and watched by nothing: not the green
@@ -613,7 +613,7 @@ export default function AlertsPage() {
                           () => api.deleteMaAlert(a.id),
                           `Deleted ${alertMarketName(a)} ${alertLineLabel(a)}`)}
                         aria-label={`Delete ${alertMarketName(a)} ${alertLineLabel(a)}`}
-                        className="flex h-6 w-6 items-center justify-center rounded text-ink-faint hover:bg-down/15 hover:text-down disabled:opacity-40"
+                        className="flex h-10 w-10 items-center justify-center rounded text-ink-faint hover:bg-down/15 hover:text-down disabled:opacity-40 sm:h-7 sm:w-7"
                       >
                         <svg width="11" height="11" viewBox="0 0 11 11" fill="none" aria-hidden="true">
                           <path d="M1 1l9 9M10 1l-9 9" stroke="currentColor" strokeWidth="1.5" />
@@ -628,8 +628,8 @@ export default function AlertsPage() {
         )}
       </Card>
 
-      <Card>
-        <CardHeader title={`Recently fired · ${events.length}`} />
+      {/* R25: what fired is the page's history — a Section under the inventory panel, not a second box. */}
+      <Section title="Recently fired" count={events.length} flush>
         {events.length === 0 ? (
           <Empty>
             {evaluatorOff
@@ -640,7 +640,7 @@ export default function AlertsPage() {
         ) : (
           <div className="divide-y divide-border">
             {events.map((e) => (
-              <div key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
+              <div key={e.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-1 py-2.5 text-[14px]">
                 <span className="w-[150px] shrink-0 font-medium text-ink">{e.title}</span>
                 <span className="text-ink-muted">
                   {fmtPrice(e.price)}
@@ -680,7 +680,7 @@ export default function AlertsPage() {
             ))}
           </div>
         )}
-      </Card>
+      </Section>
 
       <PriceAlertModal
         open={priceOpen}
