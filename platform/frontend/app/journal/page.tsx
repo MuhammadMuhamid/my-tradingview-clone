@@ -297,7 +297,7 @@ function JournalView() {
 
       {/* R25: the filters are the list's toolbar — one row on the page's ground, not a boxed form. */}
       <form onSubmit={submit} aria-label="Journal filters"
-        className="grid min-w-0 grid-cols-1 gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,200px))_auto] lg:items-end">
+        className="grid min-w-0 grid-cols-2 items-end gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,200px))_auto]">
           <Field label="From (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
           <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
           <Field label="Source"><Select className="min-h-11 min-w-0 w-full sm:min-h-[34px]" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>
