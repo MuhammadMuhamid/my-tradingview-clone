@@ -196,11 +196,11 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
            price give boxes of the same proportion (a long price grows the box,
            never clips), the price in tabular figures so it does not jitter as
            digits change. */
-        className={`pointer-events-auto flex h-[30px] min-w-[64px] flex-col items-center justify-center gap-px rounded-md border px-1.5
+        className={`pointer-events-auto flex h-[30px] min-w-[60px] flex-col items-center justify-center gap-px rounded-md border px-1
           leading-none tabular transition-colors max-sm:h-10 max-sm:min-w-[84px] disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
         <span data-trade-price={price !== null ? "" : undefined}
-          className={`text-[12px] font-semibold leading-[14px] [font-variant-numeric:tabular-nums] ${price !== null ? ink : "text-ink-faint"}`}>
+          className={`text-[11.5px] font-semibold leading-[13px] [font-variant-numeric:tabular-nums] ${price !== null ? ink : "text-ink-faint"}`}>
           {price !== null ? format(price) : "—"}</span>
         <span className={`text-[10px] font-medium uppercase leading-[11px] tracking-[0.06em] ${ink}`}>{SIDE_LABEL[s]}</span>
       </button>
