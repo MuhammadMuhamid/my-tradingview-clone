@@ -687,12 +687,12 @@ export function StrategyTester({
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
-          <button
+          {/* accent-is-meaning: Run is the tester's primary action, not a selection state */}
+          <button className={`flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40`}
             onClick={() => void launch()}
             disabled={!canRun}
             title={runTitle}
             data-run-state={runState}
-            className={`flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40`}
           >
             {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
             {running ? "Running…" : w >= 820 ? "Run backtest" : "Run"}
@@ -750,13 +750,14 @@ export function StrategyTester({
       {/* ── 3. headline strip, then the chosen view ── */}
       {!(m && run && model) ? (
         <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
-          <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled}
+          <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled} strategyChosen={pineMode || strategy !== null}
             market={market} planned={planned} pine={pineMode} />
         </div>
       ) : (
         <>
           <div className="shrink-0 px-2 pt-2" data-tester-headline="">
-            <KeyMetricCards bt={{ ...run, metrics: m }} model={model} trades={trades} columns={w >= 1000 ? 6 : w >= 720 ? 5 : narrow ? "scroll" : 3} />
+            <KeyMetricCards bt={{ ...run, metrics: m }} model={model} trades={trades} columns={w >= 1000 ? 6 : w >= 720 ? 5 : narrow ? "scroll" : 3}
+              dense={!narrow && (height ?? 600) < 520} />
             {series && (
               <div className="flex flex-wrap gap-x-4 px-1 pt-1.5">
                 {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
@@ -864,9 +865,9 @@ const CoinGlyph = () => (
  * keeps the engine's words one hover away; with no run yet, the planned run
  * is spelled out so Run is not a leap.
  */
-function TesterState({ running, run, err, name, market, planned, pine, cancelled = false }: {
+function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true }: {
   running: boolean; run: Backtest | null; err: FailureCopy | null;
-  name: string; market: string; planned: string; pine: boolean; cancelled?: boolean;
+  name: string; market: string; planned: string; pine: boolean; cancelled?: boolean; strategyChosen?: boolean;
 }) {
   if (cancelled && !running) {
     return (
@@ -896,6 +897,14 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
           {err?.headline ?? run?.error}
         </p>
         <p className="text-xs text-ink-faint">Change the dates, market or settings and press Run backtest again.</p>
+      </div>
+    );
+  }
+  if (!strategyChosen) {
+    return (
+      <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="no-strategy">
+        <p className="text-sm text-ink">No strategy is selected for {market}.</p>
+        <p className="max-w-[640px] text-xs text-ink-muted">Pick one in the strategy menu at the top left. If the menu is empty, the strategy list has not been read from the server yet — it is asked for again when the chart reloads.</p>
       </div>
     );
   }

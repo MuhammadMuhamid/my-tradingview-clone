@@ -9,7 +9,7 @@
  * anything; a run is shown as the historical record it is. The only fetch made
  * here is the buy-and-hold benchmark's candles, and only when asked for.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { EquityCurve, curveValue, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
 import { TradeInspectorLine, TradeWorkbench } from "@/components/report/TradeWorkbench";
 import { InfoTip, Notice, Segmented } from "@/components/ui";
@@ -403,14 +403,17 @@ export function curveMarks(model: ReportModel, trades: readonly Trade[]): CurveM
  * divided by hairlines: the owner read four separate cards as "excessive
  * separation".
  */
+/** R25: a short dock (a laptop's default height) drops the cells' quiet line — it stays the cell's tooltip — so the curve keeps its room. */
+const DenseStrip = createContext(false);
 function KeyCard({ label, children, sub, title }: {
   label: string; children: ReactNode; sub?: string | undefined; title?: string;
 }) {
+  const dense = useContext(DenseStrip);
   return (
-    <div className="min-w-0 px-3.5 py-2" data-metric-tile="">
+    <div className={`min-w-0 px-3.5 ${dense ? "py-1.5" : "py-2"}`} data-metric-tile="" title={dense && sub ? sub : undefined}>
       <div className="truncate text-xs text-ink-muted" title={title}>{label}</div>
       <div className="mt-0.5 flex items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-[17px] font-semibold leading-6 tabular">{children}</div>
-      {sub && <div className="truncate text-[11px] leading-4 text-ink-faint" title={sub}>{sub}</div>}
+      {sub && !dense && <div className="truncate text-[11px] leading-4 text-ink-faint" title={sub}>{sub}</div>}
     </div>
   );
 }
@@ -423,7 +426,9 @@ function KeyCard({ label, children, sub, title }: {
  * its exceptions (an open position, breakevens, a small sample, an undefined
  * ratio) said in the cell.
  */
-export function KeyMetricCards({ bt, model, trades, columns }: {
+export function KeyMetricCards({ bt, model, trades, columns, dense = false }: {
+  /** R25: the short dock's strip (no quiet line). */
+  dense?: boolean;
   bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel | null; trades: readonly Trade[];
   /** R25: the dock measures its own width (a viewport breakpoint does not know the dock's). 5 leaves out Avg trade (Performance has it as Expectancy). */
   columns?: 2 | 3 | 5 | 6 | "scroll";
@@ -438,6 +443,7 @@ export function KeyMetricCards({ bt, model, trades, columns }: {
   const pfTone = profitFactorTone(f);
   const avgCls = h.avgTrade === null ? "text-ink-muted" : tone(h.avgTrade);
   return (
+    <DenseStrip.Provider value={dense}>
     <section aria-label="Headline metrics" data-key-metrics="" data-columns={columns ?? "auto"}
       className={`grid gap-px overflow-hidden rounded-md border border-border bg-border [&>*]:bg-plot ${
         columns === "scroll" ? "!flex snap-x overflow-x-auto [&>*]:min-w-[172px] [&>*]:flex-1 [&>*]:snap-start" : columns === 6 ? "grid-cols-6" : columns === 5 ? "grid-cols-5" : columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"}`}>
@@ -475,6 +481,7 @@ export function KeyMetricCards({ bt, model, trades, columns }: {
         {h.avgTradePct !== null && <span className={`text-sm font-medium ${tone(h.avgTradePct)}`}>{fmtPct(h.avgTradePct)}</span>}
       </KeyCard>}
     </section>
+    </DenseStrip.Provider>
   );
 }
 
