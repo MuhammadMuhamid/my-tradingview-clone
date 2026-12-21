@@ -2219,8 +2219,16 @@ export const api = {
     req<import("./analysis/types").OnchainAnalysis>(
       `/api/market/v1/analysis/${kind}/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined).then(hydratePanels),
   /** R25: news — GDELT article index (crypto) or the company's own SEC filings (U.S. stock). */
-  analysisNews: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").NewsAnalysis>(
-    `/api/market/v1/analysis/news/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+  analysisNews: (instrument: string, signal?: AbortSignal, opts: { view?: "headlines"; offset?: number; limit?: number; scope?: "all" } = {}) => {
+    const qs = new URLSearchParams();
+    if (opts.view) qs.set("view", opts.view);
+    if (opts.scope) qs.set("scope", opts.scope);
+    if (opts.offset) qs.set("offset", String(opts.offset));
+    if (opts.limit) qs.set("limit", String(opts.limit));
+    const q = qs.toString();
+    return req<import("./analysis/types").NewsAnalysis>(
+      `/api/market/v1/analysis/news/${encodeURIComponent(instrument)}${q ? `?${q}` : ""}`, signal ? { signal } : undefined);
+  },
   /** R25: open-interest / funding / liquidation history per venue for a verified underlying. */
   analysisDerivativesHistory: (instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").DerivativesHistory>(
