@@ -45,7 +45,7 @@ export const viewport: Viewport = {
   // a different near-black and the page appears to start with a seam.
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f3f3f2" },
-    { media: "(prefers-color-scheme: dark)", color: "#0c0c0c" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
 };
 
