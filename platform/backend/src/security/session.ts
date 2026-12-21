@@ -16,9 +16,9 @@ import {
   createHmac, randomBytes, scrypt, scryptSync, timingSafeEqual,
 } from "node:crypto";
 import bcrypt from "bcryptjs";
+import { SESSION_TTL_MS } from "./sessionLifetime";
 
-/** 90 days. Long enough that the user is never asked again in practice. */
-export const SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export { SESSION_TTL_MS };
 export const SESSION_COOKIE = "srtrend_session";
 
 const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, keylen: 32 };

@@ -6,7 +6,7 @@
  * revocations with the account, inside the same short cache).
  */
 import { query } from "../db/pool";
-import { SESSION_TTL_MS } from "../security/session";
+import { SESSION_TTL_MS } from "../security/sessionLifetime";
 
 /*
  * R25 review hardening: a row outlives the longest-lived token of its sign-in
