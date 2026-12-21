@@ -170,6 +170,7 @@ import {
 } from "@/lib/manualTradingPolling";
 import { useCanTrade, useIsInstallationOwner } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
+import type { DockView } from "@/lib/commandPalette";
 /*
  * R25 perf: the instrument-analysis views (Technicals, Financials, Seasonality,
  * Filings, Derivatives, …) render only when a pane leaves the chart view, so
@@ -908,6 +909,8 @@ export default function TvWorkspace() {
   }, [isMobile, panel, panelRestored]);
   /** FG-04: bumped to toggle the bottom workstation from the keyboard. */
   const [bottomToggle, setBottomToggle] = useState(0);
+  /** R25 C4: open the dock on one view (command search). */
+  const [dockOpenRequest, setDockOpenRequest] = useState<{ view: DockView; nonce: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [chartSettingsOpen, setChartSettingsOpen] = useState(false);
   // W2A-11: the tab it opens on, for a caller that names one; cleared on close.
@@ -2994,6 +2997,8 @@ export default function TvWorkspace() {
     action: (action: ShortcutAction) => { shortcutActionRef.current?.(action); },
     // R23 S3: "Pages" in the function search — the destination's own guards apply there.
     navigate: (href: string) => { window.location.assign(href); },
+    // R25 C4: "Open Strategy Tester / Pine Editor / Positions & Orders" open the dock on that view.
+    dock: (view: DockView) => setDockOpenRequest({ view, nonce: Date.now() }),
     pattern: (kind: PatternKind, id: string) => {
       const entry = findPattern(kind, id);
       if (!entry) return;
@@ -3722,6 +3727,7 @@ export default function TvWorkspace() {
         <div aria-hidden="true" data-dock-seam="" className="h-1 shrink-0" />
         <ChartBottomPanel
           toggleSignal={bottomToggle}
+          openRequest={dockOpenRequest}
           symbol={symbol}
           chartAdjustment={activeAdjustment}
           interval={interval}

@@ -31,7 +31,10 @@ import { BINDINGS, type Binding, type ShortcutAction } from "./shortcuts";
 import type { DrawingTool } from "./drawings";
 import { CANDLESTICK_PATTERNS, CHART_PATTERNS, type PatternKind } from "./patternLibrary";
 
-export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action" | "navigate";
+export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action" | "navigate" | "dock";
+
+/** R25 C4: the workstation dock's views, each openable by name from the palette. */
+export type DockView = "trading" | "tester" | "pine";
 
 export interface Command {
   /** Stable across sessions: it is the favourites key. */
@@ -81,6 +84,8 @@ export interface CommandHandlers {
   action: (action: ShortcutAction) => void;
   /** R23 S3: open another page of the product (its own route guards apply there). */
   navigate?: (href: string) => void;
+  /** R25 C4: open the workstation dock on one view. Without it, the dock toggle runs. */
+  dock?: (view: DockView) => void;
 }
 
 /** How one binding is written on a key cap. Mirrors `ShortcutsSheet`. */
@@ -255,6 +260,26 @@ export function buildCommands(
       label: type.label,
       group: "Chart types",
       keywords: ["chart type", type.group],
+    });
+  }
+
+  /*
+   * R25 C4 (owner): the closed dock takes no space, so each of its views is
+   * findable by name; the toggle row below (⇧⌥P) stays as it is.
+   */
+  const dockToggle = shortcutFor("bottom-panel");
+  for (const [view, label, words] of [
+    ["tester", "Open Strategy Tester", ["backtest", "strategy report", "tester", "dock", "workstation"]],
+    ["pine", "Open Pine Editor", ["pine script", "script editor", "code", "dock", "workstation"]],
+    ["trading", "Open Positions & Orders", ["positions", "orders", "trading", "dock", "workstation"]],
+  ] as const) {
+    commands.push({
+      id: `dock:${view}`,
+      order: order++,
+      kind: "dock",
+      label,
+      group: "Workstation",
+      keywords: [...words, ...(dockToggle ? [`toggle ${dockToggle}`] : [])],
     });
   }
 
@@ -471,5 +496,9 @@ export function runCommand(command: Command, handlers: CommandHandlers): void {
   }
   else if (command.kind === "chartType") handlers.chartType(value as ChartType);
   else if (command.kind === "navigate") handlers.navigate?.(value);
+  else if (command.kind === "dock") {
+    if (handlers.dock) handlers.dock(value as DockView);
+    else handlers.action("bottom-panel");
+  }
   else handlers.action(value as ShortcutAction);
 }
