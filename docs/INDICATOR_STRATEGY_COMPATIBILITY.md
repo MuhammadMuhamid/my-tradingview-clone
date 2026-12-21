@@ -53,7 +53,7 @@ R25 measured max |difference| comes from `frontend/tests/r25IndicatorCompatibili
 | RSI / MACD / Bollinger Bands / Supertrend (Pine library copies) | Pine → Library | TradingView's own v6 sources (RSI, MACD, BB) and the owner's v4 Supertrend, verbatim | as above | as TradingView | as TradingView | **Verified numerically**: every plotted bar equals the built-in study (≤1e-9 rel) — `backend/tests/r25PineLibraryParity.test.ts` |
 | Technical Ratings — `technical_ratings` | Indicators; Instrument → Technicals | the versioned public 26-input method (TECHNICALS_CONTRACT.md) | `technicalRatingsReference.test.ts` | gauge | – | **Verified** in R23 against the reference capture. **Unchanged in R25** (inputs and weighting untouched) |
 
-All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. After R25, 179 rows carry numeric evidence or a documented difference: the R25 tests, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 41 are implemented from a published definition with no independent numeric reference in the repo. Most of those 41 are drawing, profile, session and structure tools whose output is geometry, not a series.
+All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. After R25, 188 rows carry numeric evidence or a documented difference: the R25 tests, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 32 are implemented from a published definition with no independent numeric reference in the repo. Most of those 32 are drawing, profile, session and structure tools whose output is geometry, not a series.
 
 ### A1. Measured differences (R25 tests, BINANCE:BTCUSDT 4h, 2,000 bars)
 
@@ -143,6 +143,25 @@ All 220 catalogue studies, with defaults, warm-up and evidence, are in the appen
 | Aroon Up(14)|1986|7.11e-15|1.24e-16|
 | Aroon Down(14)|1986|7.11e-15|1.24e-16|
 | TRIX(18)|1948|0.00e+0|0.00e+0|
+
+**Batch 3** comes from `frontend/tests/r25IndicatorCompatibility3.test.ts`. It covers the stateful and statistical studies against TradingView or Pine definitions. Parabolic SAR and Fisher Transform were corrected in R25 (§E-13).
+
+| Series (defaults unless stated) | Bars compared | Max abs diff | Max rel diff |
+|---|---|---|---|
+| Parabolic SAR|1999|0.00e+0|0.00e+0|
+| McGinley(14)|1987|0.00e+0|0.00e+0|
+| HV(10)|1990|1.42e-14|6.36e-16|
+| Fisher(9)|1992|0.00e+0|0.00e+0|
+| Fisher trigger|1991|0.00e+0|0.00e+0|
+| LinReg Slope(100)|1901|0.00e+0|0.00e+0|
+| R-Squared(100)|1901|2.50e-12|2.50e-12|
+| Percentile Rank(100) [mid-rank]|1901|0.00e+0|0.00e+0|
+| TWAP session|2000|0.00e+0|0.00e+0|
+| Volume|2000|0.00e+0|0.00e+0|
+| Volume MA(20)|1981|8.19e-12|4.72e-15|
+| Ichimoku Lead A (unshifted)|1975|0.00e+0|0.00e+0|
+| Ichimoku Lead B (unshifted)|1949|0.00e+0|0.00e+0|
+| Ichimoku Lagging (unshifted)|2000|0.00e+0|0.00e+0|
 
 ## B. Strategies — properties and execution semantics
 
@@ -371,7 +390,16 @@ The established name always wins. Use TradingView's study title where one exists
 12. **Envelope default (fixed in R25).** Percent is 10, TradingView's default (was 2). Saved studies keep their saved value.
 
    For 9–12: only the chart studies consume these functions. No alert, rating or screener path reads them; this was checked with grep across `frontend/lib`, `frontend/components` and `backend/src`. **Source of the definitions:** public copies of TradingView's built-in scripts (the built-ins' Pine source is viewable in TradingView's editor; support article 43000481659). These copies are TWODS-CAPITAL/Trading-View-Indicators (MIT), forexr.com, and TradingView's own Envelope help, 43000502260 ("20 Period SMA with 10 % Envelopes"). Confirm with one TradingView read-out at integration if any doubt remains.
-13. **Not numerically verified in R25:** Parabolic SAR, Fisher Transform and Ichimoku's displaced spans (conversion and base lines are verified). These are state- and offset-dependent conventions; no independent reference was run.
+13. **Parabolic SAR and Fisher Transform (fixed in R25).**
+    - **Parabolic SAR** now follows Pine `ta.sar`, the Pine v5 manual's `pine_sar`, which TradingView's built-in uses. That is also what the Pine interpreter, and the "Parabolic SAR Strategy", already used (`pineCorrectness` s26). Before, the classic Wilder variant (direction from the first highs, clamp before the flip test) disagreed by up to 5.5 % of price on this fixture.
+    - **Fisher Transform** now applies TradingView's `round_`: values beyond ±0.99 become ±0.999. The old clamp at ±0.999 left (0.99, 0.999) untouched. Remaining difference: a zero hl2 range gives 0 here, where the script gives na.
+    - Only the chart studies consume either function.
+14. **Percentile Rank (Differs, documented).** It is the statistical mid-rank, `(below + equal/2) / n`, over the window including the current bar. It is not Pine's `ta.percentrank` (the share of the PREVIOUS n values ≤ current). There is no TradingView built-in of this name to match, so it was left unchanged.
+15. **Still not numerically verified:**
+    - KAMA (seeding conventions vary between TA-Lib and other references).
+    - Williams Fractals tie rules.
+    - Linear Regression Channel deviation lines.
+    - The drawing, profile, session and structure tools listed in the appendix.
 
 ## Appendix — every built-in study in the chart catalogue
 
@@ -391,14 +419,14 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `supertrend` | Supertrend | trend | overlay | period=10, multiplier=3, atrMethod=rma | 200 | full history | **Verified numerically** (R25, every bar vs textbook ref) |
 | `stoch` | Stochastic | momentum | pane | kLength=14, kSmooth=1, dSmooth=3 | 54 | windowed | **Verified numerically** (R25, every bar vs textbook ref) |
 | `stochrsi` | Stochastic RSI | momentum | pane | rsiLength=14, stochLength=14, kSmooth=3, dSmooth=3, source=close | 560 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `volume` | Volume | volume | pane | showMa=true, maLength=20 | 60 | windowed | Implemented from the published definition; not independently verified numerically |
+| `volume` | Volume | volume | pane | showMa=true, maLength=20 | 60 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `obv` | On-Balance Volume | volume | pane | showMa=false, maLength=20 | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `adx` | ADX / DMI | trend | pane | diLength=14, adxLength=14 | 560 | windowed | **Verified numerically** (R25, every bar vs textbook ref); TradingView read-out parity: ADX(14,14) |
 | `kama` | Kaufman's Adaptive Moving Average | moving-average | overlay | length=10, fast=2, slow=30, source=close | 50 | full history | Implemented from the published definition; not independently verified numerically |
-| `mcginley` | McGinley Dynamic | moving-average | overlay | length=14, source=close | 70 | full history | Implemented from the published definition; not independently verified numerically |
-| `ichimoku` | Ichimoku Cloud | trend | overlay | conversion=9, base=26, spanB=52, displacement=26 | 234 | windowed | Conversion/Base verified numerically (R25 batch 2); displaced spans not |
+| `mcginley` | McGinley Dynamic | moving-average | overlay | length=14, source=close | 70 | full history | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
+| `ichimoku` | Ichimoku Cloud | trend | overlay | conversion=9, base=26, spanB=52, displacement=26 | 234 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `aroon` | Aroon | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `psar` | Parabolic SAR | trend | overlay | start=0.02, increment=0.02, maximum=0.2 | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `psar` | Parabolic SAR | trend | overlay | start=0.02, increment=0.02, maximum=0.2 | 0 | full history | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `vortex` | Vortex Indicator | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregcurve` | Linear Regression Curve | trend | overlay | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregchannel` | Linear Regression Channel | trend | overlay | length=100, mult=2, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
@@ -417,7 +445,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `tsi` | True Strength Index | momentum | pane | long=25, short=13, signal=13, source=close | 760 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `uo` | Ultimate Oscillator | momentum | pane | len1=7, len2=14, len3=28 | 84 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `ao` | Awesome Oscillator | momentum | pane | fast=5, slow=34 | 102 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `fisher` | Fisher Transform | momentum | pane | length=9 | 45 | full history | Implemented from the published definition; not independently verified numerically |
+| `fisher` | Fisher Transform | momentum | pane | length=9 | 45 | full history | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `cmo` | Chande Momentum Oscillator | momentum | pane | length=9, source=close | 27 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `dpo` | Detrended Price Oscillator | momentum | pane | length=21, source=close, centered=false | 63 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `coppock` | Coppock Curve | momentum | pane | longRoc=14, shortRoc=11, wmaLength=10, source=close | 72 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
@@ -445,10 +473,10 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `eom` | Ease of Movement | volume | pane | length=14, divisor=10000 | 30 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `stdev` | Standard Deviation | statistics | pane | length=20, output=stdev, source=close | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `zscore` | Z-Score | statistics | pane | length=20, source=close | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
-| `percentile` | Percentile Rank | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `linregslope` | Linear Regression Slope | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `rsquared` | R-Squared | statistics | pane | length=100, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `hv` | Historical Volatility | statistics | pane | length=10 | 30 | windowed | Implemented from the published definition; not independently verified numerically |
+| `percentile` | Percentile Rank | statistics | pane | length=100, source=close | 200 | windowed | **Differs (documented)**: statistical mid-rank incl. current bar, not ta.percentrank (§E-14) |
+| `linregslope` | Linear Regression Slope | statistics | pane | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
+| `rsquared` | R-Squared | statistics | pane | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
+| `hv` | Historical Volatility | statistics | pane | length=10 | 30 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `pivots` | Pivot Points Standard | levels | overlay | type=Traditional, anchor=auto, lookBack=15, showLabels=true, showPrices=true, labelsPosition=Left | 0 | full history | Implemented from the published definition; not independently verified numerically |
 | `swings` | Swing Highs / Lows | levels | overlay | left=15, right=15 | 120 | full history | Implemented from the published definition; not independently verified numerically |
 | `srzones` | Support / Resistance Zones | levels | overlay | pivotLength=15, invalidation=close, maxZones=3 | 90 | full history | Implemented from the published definition; not independently verified numerically |
@@ -460,7 +488,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `vrvp` | Visible Range Volume Profile | volume | overlay | rowSize=24, valueArea=70, width=30, layout=rows, allocation=range, split=total, side=right, showValueArea=true, showPoc=true | 0 | windowed | Implemented from the published definition; not independently verified numerically |
 | `periodic_vp` | Periodic Volume Profile | volume | overlay | period=1d, maxProfiles=10, rowSize=24, valueArea=70, width=70, layout=rows, allocation=range, split=total, side=left, showValueArea=true, showPoc=true | 0 | full history | Implemented from the published definition; not independently verified numerically |
 | `auto_anchored_vp` | Auto Anchored Volume Profile | volume | overlay | anchor=highestHigh, length=100, rowSize=24, valueArea=70, width=70, layout=rows, allocation=range, split=total, side=left, showValueArea=true, showPoc=true | 0 | full history | Implemented from the published definition; not independently verified numerically |
-| `twap` | TWAP | moving-average | overlay | source=ohlc4, anchor=session, sessionStart=00:00, tz=UTC | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `twap` | TWAP | moving-average | overlay | source=ohlc4, anchor=session, sessionStart=00:00, tz=UTC | 0 | full history | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `trading_sessions` | Trading Sessions | levels | overlay | asiaStart=09:00, asiaEnd=15:00, asiaTz=Asia/Tokyo, londonStart=08:00, londonEnd=16:30, londonTz=Europe/London, nyStart=09:30, nyEnd=16:00, nyTz=America/New_York | 0 | full history | Implemented from the published definition; not independently verified numerically |
 | `opening_range` | Opening Range | levels | overlay | sessionStart=09:30, tz=America/New_York, minutes=30 | 0 | full history | Implemented from the published definition; not independently verified numerically |
 | `rvol_at_time` | Relative Volume at Time | volume | pane | length=10, mode=cumulative, sessionStart=00:00, tz=UTC | 0 | full history | Implemented from the published definition; not independently verified numerically |
