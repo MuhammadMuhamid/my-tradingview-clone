@@ -145,7 +145,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
         if (e.key === "Escape") onSelect(null);
       }}
       className="min-h-0 overflow-x-auto overflow-y-auto rounded-md border border-border focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong">
-      <table className={`w-full whitespace-nowrap text-[12.5px] tabular ${lean ? "min-w-[700px]" : "min-w-[960px]"}`} data-trade-table="">
+      <table className={`w-full whitespace-nowrap text-[12.5px] tabular ${lean ? "min-w-[640px]" : "min-w-[960px]"}`} data-trade-table="">
         <thead>
           <tr className="border-b border-border text-xs text-ink-muted">
             {th("#", "no")}
@@ -155,7 +155,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
             {th("Signal", null, false, "The exit's reason, as the strategy named it")}
             {th("P&L", "pnl", true, "Net of commission, slippage and spread")}
             {th("P&L %", "pct", true, "Net of costs, over what this leg's entry cost")}
-            {th("Cumulative", null, true)}
+            {!lean && th("Cumulative", null, true)}
             {th("Entry price", null, true)}
             {th("Exit price", null, true)}
             {!lean && th("Qty", "qty", true)}
@@ -190,7 +190,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
                 </td>
                 <td className={`px-2 py-1.5 text-right font-medium ${signClass(t.pnl)}`}>{t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}</td>
                 <td className={`px-2 py-1.5 text-right ${signClass(pct)}`}>{fmtPct(pct)}</td>
-                <td className={`px-2 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>
+                {!lean && <td className={`px-2 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>}
                 <td className="px-2 py-1.5 text-right">{fmtPrice(t.entryPrice)}</td>
                 <td className="px-2 py-1.5 text-right">{open ? "—" : fmtPrice(t.exitPrice)}</td>
                 {!lean && <td className="px-2 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>}
