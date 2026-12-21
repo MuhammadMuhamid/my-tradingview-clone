@@ -905,6 +905,7 @@ export function CandleChart({
   onAnnotationSelect,
   onOverlayFailures,
   compact = false,
+  paneSize = "large",
   rangeRowTarget,
   onRangeInterval,
   identity,
@@ -1185,6 +1186,15 @@ export function CandleChart({
    * 390px screen covers most of the price column.
    */
   compact?: boolean;
+  /**
+   * R25 (P-12): a pane of a five-to-sixteen chart grid. A 260×190 pane
+   * carried the full-size quote row (two 60px boxes), so in a 4×4 the
+   * SELL/BUY boxes, the OHLC run and the identity covered most of every plot.
+   * `small` drops the quote row (trading stays one click away in a larger
+   * pane or the order ticket); `tiny` also drops the OHLC run — the identity
+   * and the price on the scale still say what the pane is.
+   */
+  paneSize?: "large" | "medium" | "small" | "tiny";
   /**
    * The workspace's ONE range row, when it has one (C11).
    *
@@ -1565,8 +1575,11 @@ export function CandleChart({
     kagiReversalPercent: settings.kagiReversalPercent,
     pnfBoxPercent: settings.pnfBoxPercent,
     pnfReversalBoxes: settings.pnfReversalBoxes,
+    // R25 (P-18): Kagi draws its yang/yin in the chart's up/down colours as
+    // set, not the default pair; only a Kagi chart carries them.
+    ...(chartType === "kagi" ? { kagiYang: settings.upColor, kagiYin: settings.downColor } : {}),
   }), [settings.renkoAtrPeriod, settings.lineBreakLines, settings.kagiReversalPercent,
-    settings.pnfBoxPercent, settings.pnfReversalBoxes]);
+    settings.pnfBoxPercent, settings.pnfReversalBoxes, chartType, settings.upColor, settings.downColor]);
   /*
    * TVP8: the live path reads these through a ref.
    *
@@ -1685,7 +1698,8 @@ export function CandleChart({
    * itself, so a stale feed or a symbol switch cannot shift the legend.
    */
   const quoteRow = settings.showStatusLine && !replaying && market !== undefined
-    && (tradeSide !== undefined || settings.statusBidAsk);
+    && (tradeSide !== undefined || settings.statusBidAsk)
+    && paneSize !== "small" && paneSize !== "tiny";
   const quoteReason = chartQuote.reason ?? (quoteFeed ? null : (() => {
     const route = quoteRoute(symbol);
     return route.kind === "none" ? route.reason : null;
@@ -3406,7 +3420,8 @@ export function CandleChart({
       // that bar's identity and its timestamp, so the override still applies;
       // a Renko brick is not a bar and does not inherit one.
       const transformedDatum = (b: OhlcBar) => mainSeriesDatum(
-        kind, b, transform === "heikinAshi" ? nextColors.get(b.openTime / 1000) ?? null : null
+        kind, b, transform === "heikinAshi" ? nextColors.get(b.openTime / 1000) ?? null : null,
+        transformSettings,
       );
       const plan = forced ? "replace" : planOhlcMutation(displayRef.current, display);
       if (plan === "replace") {
@@ -4250,7 +4265,8 @@ export function CandleChart({
         const display = advanced.display;
         const transformedDatum = (b: OhlcBar) => mainSeriesDatum(
           kind, b,
-          transform === "heikinAshi" ? barColorRef.current.get(b.openTime / 1000) ?? null : null
+          transform === "heikinAshi" ? barColorRef.current.get(b.openTime / 1000) ?? null : null,
+          transformSettingsRef.current,
         );
         // A retrace that un-completes a Renko brick, or a bar that completes
         // two at once, cannot be expressed as one `update()`; both fail the
@@ -5301,7 +5317,7 @@ export function CandleChart({
             </span>
           );
         })()}
-        {settings.showStatusLine && legend && (
+        {settings.showStatusLine && legend && paneSize !== "tiny" && (
           <div
             style={legendPlate ? { backgroundColor: legendPlate } : undefined}
             /*

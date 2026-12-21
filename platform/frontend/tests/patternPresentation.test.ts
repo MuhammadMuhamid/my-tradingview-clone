@@ -290,3 +290,17 @@ test("R24 C: an enabled kind is one plain study row — no counts, no state, no 
   assert.equal(patternCountsText({ total: 23, shown: 0, view: "all", awaiting: 8 }),
     "23 found in the loaded bars · 0 drawn in the All view with the patterns switched on · 8 awaiting a breakout or invalidation");
 });
+
+test("R25: a name that would run under the price scale is not printed; the marker and a group's count stay", () => {
+  // 20px per bar, plot right edge after bar 49 (50 bars × 20px = 1000px).
+  const right = 50 * 20;
+  const single = groupPatternMarks([mark(49, {}, "Double Bottom")], 20, undefined, right);
+  assert.equal(single.length, 1, "the newest bar keeps its marker");
+  assert.equal(single[0]!.text, "", "its name would cross the plot's right edge");
+  const inside = groupPatternMarks([mark(30, {}, "Double Bottom")], 20, undefined, right);
+  assert.equal(inside[0]!.text, "Double Bottom · 80% fit", "well inside the plot it is named");
+  const group = groupPatternMarks([mark(48), mark(49)], 20, undefined, right);
+  assert.equal(group[0]!.text, "×2", "a clipped group keeps its count");
+  assert.equal(groupPatternMarks([mark(49, {}, "Double Bottom")], 20)[0]!.text, "Double Bottom · 80% fit",
+    "without an edge (the old call) nothing changes");
+});

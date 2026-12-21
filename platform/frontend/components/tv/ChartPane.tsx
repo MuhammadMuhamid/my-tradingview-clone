@@ -79,7 +79,7 @@ import {
 } from "@/lib/patternPresentation";
 import { usePatternAnalysis, type CandleOverlayState } from "@/lib/useCandleOverlay";
 import { PatternOverlayControls } from "@/components/tv/PatternOverlayControls";
-import { useDockClearance } from "@/lib/dockClearance";
+import { useAxisInset, useDockClearance } from "@/lib/dockClearance";
 import {
   classicalMarkers, classicalNotice, classicalOverlays,
 } from "@/lib/classicalPatterns";
@@ -1244,7 +1244,8 @@ function ChartPaneImpl(props: ChartPaneProps) {
     : patternPanel === "chart" ? !!props.classicalOverlay?.enabled : false;
   const dockOpen = active && (occurrence !== null && occurrence !== undefined || panelKindOn);
   const closePatternPanel = useCallback(() => setPatternPanel(null), []);
-  const dockTopPx = useDockClearance(plotBoxRef, dockRef, !replayActive && dockOpen);
+  const dockRightPx = useAxisInset(plotBoxRef, !replayActive && dockOpen);
+  const dockTopPx = useDockClearance(plotBoxRef, dockRef, !replayActive && dockOpen, dockRightPx);
   const onLocateOccurrence = props.onLocateScannerOccurrence;
   useEffect(() => {
     if (!occurrence) { locatedOccurrence.current = null; return; }
@@ -1416,8 +1417,14 @@ function ChartPaneImpl(props: ChartPaneProps) {
         }
       });
     }
-    return marks.length === 0 ? NO_FIRED : groupPatternMarks(marks, barSpacing, labelAllowed);
-  }, [candlesShown, shownClassicalAnalysis, visibleCandles, barSpacing, labelAllowed, patternHidden]);
+    if (marks.length === 0) return NO_FIRED;
+    // R25: the plot's right edge in the marks' own coordinates (index × spacing).
+    let lastVisible = visibleCandles.length - 1;
+    if (visibleRange) {
+      while (lastVisible > 0 && visibleCandles[lastVisible]!.openTime > visibleRange.toMs) lastVisible -= 1;
+    }
+    return groupPatternMarks(marks, barSpacing, labelAllowed, (lastVisible + 1) * barSpacing);
+  }, [candlesShown, shownClassicalAnalysis, visibleCandles, visibleRange, barSpacing, labelAllowed, patternHidden]);
 
   /*
    * Everything drawn ON a bar, in one list.
@@ -1509,8 +1516,14 @@ function ChartPaneImpl(props: ChartPaneProps) {
         is where TradingView puts a transient chart notice.
       */}
       {history.error && history.errorLevel !== "notice" && (
-        <div className="flex items-center gap-1.5 border-b border-down/30 bg-down/10 px-2 py-1 text-[11px] text-down">
-          <div title={history.errorDetail ?? undefined} className="flex min-w-0 items-center gap-1.5">
+        /*
+          R25: `flex-wrap`, and the sentence takes a 12rem basis. In a grid
+          pane (260px in a 4×4) the two actions kept their width and the
+          sentence was squeezed to one word per line, filling the pane; now
+          it keeps its own line and the actions wrap beneath it.
+        */
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-down/30 bg-down/10 px-2 py-1 text-[11px] text-down">
+          <div title={history.errorDetail ?? undefined} className="flex min-w-0 flex-[1_1_12rem] items-center gap-1.5">
             <span>{history.error}</span>
             {history.errorDetail && <span aria-hidden="true" className="opacity-60">&#9432;</span>}
           </div>
@@ -1549,6 +1562,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
         {history.liveStatus && relayBadgeShown(history.liveStatus)
           && !(history.error && history.errorLevel === "notice") && ((status) => {
           const words = describeRelayStatus(status);
+          // R25 (P-12): in a small grid pane a plain "Market closed" chip sat
+          // on the price scale's top labels; the legend's status dot already
+          // says closed (its tooltip names it). Warnings and errors stay.
+          if (words.tone === "closed" && (density === "small" || density === "tiny")) return null;
           return (
             <div
               role="status"
@@ -1629,9 +1646,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
             OHLC readout, the relay chip — measured by `useDockClearance`; it is
             never shrunk or dropped to make room.
           */
-          <div ref={dockRef} data-pattern-dock="" style={{ top: dockTopPx, maxHeight: `calc(100% - ${dockTopPx + 8}px)` }}
-            className="absolute right-2 z-20 flex
-            max-w-[calc(100%-1rem)] flex-col items-end gap-2 overflow-y-auto">
+          <div ref={dockRef} data-pattern-dock=""
+            style={{ top: dockTopPx, right: dockRightPx, maxHeight: `calc(100% - ${dockTopPx + 8}px)`,
+              maxWidth: `calc(100% - ${dockRightPx + 8}px)` }}
+            className="absolute z-20 flex flex-col items-end gap-2 overflow-y-auto">
             {occurrenceMessage && (
               <div className="w-72 max-w-full">
                 <Notice role="status" onDismiss={props.onDismissScannerOccurrence}>{occurrenceMessage}</Notice>
@@ -1814,6 +1832,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             replaying={replayActive}
             fill
             compact={density !== "large"}
+            paneSize={density}
             rangeRowTarget={props.rangeRowTarget}
             onLiveBarBoundary={replayActive ? undefined : liveBarBoundary}
             /* R24b: range buttons switch this pane's interval (and any panes

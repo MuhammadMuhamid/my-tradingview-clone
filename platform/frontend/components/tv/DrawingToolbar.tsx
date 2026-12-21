@@ -1296,7 +1296,12 @@ export function DrawingToolbar({
         "pointer-events-none absolute left-full top-[7px] z-[60] ml-[1px] hidden h-[24px] "
         + "items-center whitespace-nowrap rounded-[4px] px-[7px] "
         + "bg-[var(--ts-tooltip-bg)] text-[14px] leading-none text-white "
-        + (flyout !== null ? "" : trigger === "peer" ? "peer-hover/cell:flex" : "group-hover/tip:flex")
+        // Hover-capable pointers only (R25): a tap on a phone leaves the
+        // emulated :hover stuck on the cell, and the pill stayed over the
+        // chart for the whole stroke that followed.
+        + (flyout !== null ? "" : trigger === "peer"
+          ? "[@media(hover:hover)]:peer-hover/cell:flex"
+          : "[@media(hover:hover)]:group-hover/tip:flex")
       }
     >{label}</span>
   );

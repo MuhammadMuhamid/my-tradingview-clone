@@ -329,6 +329,13 @@ export interface TransformSettings {
   kagiReversalPercent?: number;
   pnfBoxPercent?: number;
   pnfReversalBoxes?: number;
+  /**
+   * R25 (P-18): Kagi's yang/yin tones — the chart's up/down colours as the
+   * user set them. Absent → the default up/down tokens. Only a Kagi chart
+   * carries these, so a colour edit rebuilds no other transform.
+   */
+  kagiYang?: string;
+  kagiYin?: string;
 }
 
 export function renkoParams(type: ChartType, settings?: TransformSettings): RenkoParams | null {
@@ -467,7 +474,9 @@ export interface MainSeriesDatum {
  * more, so it can never be the place a synthetic price leaks in.
  */
 export function mainSeriesDatum(
-  type: ChartType, bar: OhlcBar, color?: string | null
+  type: ChartType, bar: OhlcBar, color?: string | null,
+  /** Kagi's tones from the chart settings (`TransformSettings.kagiYang/kagiYin`). */
+  tones?: Pick<TransformSettings, "kagiYang" | "kagiYin"> | null,
 ): MainSeriesDatum {
   const time = bar.openTime / 1000;
   const kind = renderKind(type);
@@ -482,7 +491,7 @@ export function mainSeriesDatum(
     if (type === "kagi" && bar.kagiTone) {
       return {
         time, value: bar.close,
-        color: bar.kagiTone === "yang" ? KAGI_YANG : KAGI_YIN,
+        color: bar.kagiTone === "yang" ? tones?.kagiYang ?? KAGI_YANG : tones?.kagiYin ?? KAGI_YIN,
       };
     }
     return { time, value: bar.close };
