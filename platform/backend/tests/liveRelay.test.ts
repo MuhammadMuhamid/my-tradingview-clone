@@ -415,7 +415,7 @@ test("DATA-06: a chart opened on an idle relay that streamed before says Connect
   await settle();
   upstream.last.ready();
   assert.equal(first.lastStatus, "live:streaming");
-  sub.ok && sub.unsubscribe();
+  if (sub.ok) sub.unsubscribe();
   assert.equal(r.stats().phase, "idle");
 
   await clock.advance(10 * MIN);

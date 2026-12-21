@@ -10,7 +10,7 @@
  */
 import { after, afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { advance, closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { AppRoute } from "./harness/routing";
 import BotPage from "@/app/bot/page";

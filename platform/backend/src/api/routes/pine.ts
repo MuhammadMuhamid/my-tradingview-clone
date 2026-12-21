@@ -23,7 +23,7 @@ import type { BrokerOptions } from "../../engine/broker";
 import {
   DEFAULT_COMMISSION_PCT, DEFAULT_INITIAL_CAPITAL, DEFAULT_SLIPPAGE_TICKS,
 } from "./backtests";
-import { INTERVAL_MS, isInterval, type Candle, type Interval } from "../../types/market";
+import { INTERVAL_MS, isInterval, type Candle } from "../../types/market";
 import { calendarRefusal, parseResolution, type ResolutionPlan } from "../../data/resolution";
 import { ensureResolvedCoverage, readResolvedCandles, sourceInterval } from "../../data/resolvedCandles";
 import { admitHistoryRequest, MAX_HISTORY_BARS } from "../historyAdmission";
@@ -31,7 +31,6 @@ import { completedAtOrBefore } from "../../pine/horizon";
 import { paramsProblem, runSettingsProblem } from "../backtestRequest";
 import { userIdOf } from "../../security/requestUser";
 import { authorizeMutation } from "../../security/aiTokens";
-import type { CanonicalInstrument } from "../../market/model";
 import { EQUITY_ADJUSTMENT_MODES, type EquityAdjustmentMode } from "../../market/provider";
 import { chartAdjustmentAnchor, EquitySemanticError } from "../../market/usEquities";
 import { providerRegistry } from "../../market/providers";

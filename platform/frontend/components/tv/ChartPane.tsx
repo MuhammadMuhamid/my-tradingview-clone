@@ -60,7 +60,6 @@ import { drawingVisibleOnTimeframe, type Drawing, type DrawingTool } from "@/lib
 import { useCandleHistory } from "@/lib/useCandleHistory";
 import { chartMarketClosed, useMarketSession } from "@/lib/useMarketSession";
 import { useMarketTrades } from "@/lib/useMarketTrades";
-import { api } from "@/lib/api";
 import { datasetKey } from "@/lib/liveDataset";
 import { describeRelayStatus, relayBadgeShown } from "@/lib/marketStream";
 import { paneDensity, type PaneDensity } from "@/lib/layoutPresets";

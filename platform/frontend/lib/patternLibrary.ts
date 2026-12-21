@@ -25,7 +25,7 @@
  */
 import type { PatternDirection } from "./candleOverlay";
 import type { ClassicalDirection, ClassicalFormation, ClassicalStatus } from "./classicalPatterns";
-import { canonicalDisplayParts, displayVenue, legacyBinanceSpotTicker } from "./instrument";
+import { canonicalDisplayParts, legacyBinanceSpotTicker } from "./instrument";
 import { isInterval, type Interval } from "./types";
 
 export type PatternKind = "candles" | "classical";

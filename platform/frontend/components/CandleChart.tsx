@@ -12,7 +12,7 @@ import { PointFigurePrimitive } from "@/lib/pointFigurePrimitive";
 import { VolumeCandlePrimitive } from "@/lib/volumeCandlePrimitive";
 import { PriceTicksPrimitive } from "@/lib/priceAxisTicks";
 import {
-  VOLUME_INSTANCE_ID, formatVolume, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
+  VOLUME_INSTANCE_ID, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
 } from "@/lib/volumeIndicator";
 import type { PointFigureColumn } from "@/lib/chartTransforms";
 import {
@@ -38,7 +38,7 @@ import { AssetMark } from "@/components/tv/AssetMark";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
-  baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
+  baseChartOptions, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
   PRICE_AXIS_WIDTH, priceAxisWidthFor, chartInkMuted, CHART_FONT,
   chartWatermarkColor, subscribeChartTheme,

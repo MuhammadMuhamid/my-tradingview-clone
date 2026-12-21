@@ -30,7 +30,6 @@ const C = CANDLES.map((c) => c.close);
 const V = CANDLES.map((c) => c.volume);
 const N = CANDLES.length;
 const HL2 = H.map((h, i) => (h + L[i]!) / 2);
-const HLC3 = H.map((h, i) => (h + L[i]! + C[i]!) / 3);
 
 // ── Reference primitives (Pine semantics: na in a window → na) ─────────────
 type S = readonly number[];
@@ -43,22 +42,12 @@ function window(src: S, len: number, f: (w: number[]) => number): number[] {
     return w.some((x) => !Number.isFinite(x)) ? NaN : f(w);
   });
 }
-const sum = (src: S, len: number) => window(src, len, (w) => w.reduce((a, b) => a + b, 0));
 const sma = (src: S, len: number) => window(src, len, (w) => w.reduce((a, b) => a + b, 0) / len);
 const highest = (src: S, len: number) => window(src, len, (w) => Math.max(...w));
 const lowest = (src: S, len: number) => window(src, len, (w) => Math.min(...w));
 const stdevPop = (src: S, len: number) => window(src, len, (w) => {
   const m = w.reduce((a, b) => a + b, 0) / len;
   return Math.sqrt(w.reduce((a, b) => a + (b - m) ** 2, 0) / len);
-});
-const meanDev = (src: S, len: number) => window(src, len, (w) => {
-  const m = w.reduce((a, b) => a + b, 0) / len;
-  return w.reduce((a, b) => a + Math.abs(b - m), 0) / len;
-});
-const wma = (src: S, len: number) => window(src, len, (w) => {
-  let num = 0;
-  for (let k = 0; k < len; k++) num += w[k]! * (k + 1);
-  return num / ((len * (len + 1)) / 2);
 });
 function smooth(src: S, len: number, alpha: number): number[] {
   const out = nan();
@@ -82,29 +71,7 @@ function smooth(src: S, len: number, alpha: number): number[] {
   return out;
 }
 const ema = (src: S, len: number) => smooth(src, len, 2 / (len + 1));
-const rma = (src: S, len: number) => smooth(src, len, 1 / len);
-const change = (src: S, n = 1) => map((i) => (i < n ? NaN : src[i]! - src[i - n]!));
-const lag = (src: S, n: number) => map((i) => (i < n ? NaN : src[i - n]!));
-const tr1 = map((i) => (i === 0
-  ? NaN // `ta.tr` (handle_na=false) — used by Vortex / Choppiness through atr(1)
-  : Math.max(H[i]! - L[i]!, Math.abs(H[i]! - C[i - 1]!), Math.abs(L[i]! - C[i - 1]!))));
-const trTrue = map((i) => (i === 0 ? H[0]! - L[0]! : tr1[i]!)); // `ta.tr(true)`, as in `ta.atr`
 const zip = (a: S, b: S, f: (x: number, y: number) => number) => map((i) => f(a[i]!, b[i]!));
-function cum(src: S): number[] {
-  let acc = 0;
-  return src.map((v) => (acc += Number.isFinite(v) ? v : 0));
-}
-function rsi(src: S, len: number): number[] {
-  const ch = change(src);
-  const up = rma(ch.map((x) => Math.max(x, 0)), len);
-  const dn = rma(ch.map((x) => Math.max(-x, 0)), len);
-  return zip(up, dn, (u, d) => (Number.isNaN(u) || Number.isNaN(d) ? NaN : d === 0 ? 100 : u === 0 ? 0 : 100 - 100 / (1 + u / d)));
-}
-const stoch = (src: S, hi: S, lo: S, len: number) => {
-  const hh = highest(hi, len);
-  const ll = lowest(lo, len);
-  return map((i) => (hh[i] === ll[i] ? NaN : (100 * (src[i]! - ll[i]!)) / (hh[i]! - ll[i]!)));
-};
 
 // ── Comparison ──────────────────────────────────────────────────────────────
 const TOLERANCE = 1e-9;

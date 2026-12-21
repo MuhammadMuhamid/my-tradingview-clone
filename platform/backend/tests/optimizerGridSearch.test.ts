@@ -10,6 +10,7 @@ import {
 } from "../src/optimizer/gridSearch";
 import { engineDefaultParams } from "../src/engine/backtester";
 import path from "node:path";
+import { readFileSync } from "node:fs";
 import type { BacktestMetrics } from "../src/types/backtest";
 
 const DEFAULTS = engineDefaultParams("ma_rr_v9");
@@ -199,7 +200,7 @@ test("input fingerprints: candles by value, manifests independent of key order",
 });
 
 test("a native backtest records the fingerprint of the candles it simulated", () => {
-  const src = require("node:fs").readFileSync(path.resolve(__dirname, "../src/engine/backtester.ts"), "utf8") as string;
+  const src = readFileSync(path.resolve(__dirname, "../src/engine/backtester.ts"), "utf8") as string;
   // OWNER17:CMP-03: the fingerprint and the simulated columns are made from the same candles in
   // `prepareFeed` (cached as one prepared feed; tests/feedCacheDb proves a hit is bit-identical).
   assert.match(src, /datasetFeeds\[`\$\{symbol\} \$\{need\.interval\}`\] = prepared\.dataset/);

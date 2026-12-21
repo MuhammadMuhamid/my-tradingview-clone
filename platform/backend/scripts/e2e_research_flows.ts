@@ -79,7 +79,7 @@ async function stress() {
 }
 
 (async () => {
-  const id = await backtest();
+  await backtest();
   const s = await search();
   await search(4000);
   await stress();
