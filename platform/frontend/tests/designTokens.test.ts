@@ -53,9 +53,9 @@ const THEMED_ROLES = [
   "--ts-plot", "--ts-bg", "--ts-surface", "--ts-surface-2", "--ts-surface-3", "--ts-popover", "--ts-popover-glass",
   "--ts-line", "--ts-line-strong", "--ts-control-border", "--ts-ink", "--ts-ink-muted", "--ts-ink-faint", "--ts-icon",
   "--ts-accent", "--ts-positive", "--ts-negative", "--ts-caution", "--ts-state-hover", "--ts-state-active",
-  "--ts-chart-grid", "--ts-chart-black-grid", "--ts-chart-crosshair", "--ts-chart-label",
+  "--ts-chart-grid", "--ts-chart-black-grid", "--ts-chart-crosshair", "--ts-chart-label", "--ts-sell",
 ];
-const SHARED_ROLES = ["--ts-candle-up", "--ts-candle-down", "--ts-buy", "--ts-sell", "--ts-disabled-opacity"];
+const SHARED_ROLES = ["--ts-candle-up", "--ts-candle-down", "--ts-buy", "--ts-disabled-opacity"];
 
 test("every role is declared in both themes, or once on purpose for both", () => {
   const { dark, light, shared } = blocks();
@@ -153,9 +153,15 @@ test("text roles clear AA on the surfaces they sit on, in both themes", () => {
       assert.ok(ratio >= 4.5, `${name}: ${ink} text on the surface is ${ratio.toFixed(2)}:1`);
     }
   }
-  for (const fill of ["--ts-buy", "--ts-sell"]) {
-    const ratio = contrast("#ffffff", shared[fill]!);
-    assert.ok(ratio >= 4.5, `white on ${fill} is ${ratio.toFixed(2)}:1`);
+  // R24 (owner round 2): buy/sell are TradingView's action colours, used as quote TEXT and outlines
+  // (no white-on-fill use remains) — so the contract is text contrast on each theme's ground.
+  for (const [name, t] of [["dark", { ...shared, ...dark }], ["light", { ...shared, ...light }]] as const) {
+    for (const ink of ["--ts-buy", "--ts-sell"]) {
+      const ratio = contrast(t[ink]!, t["--ts-plot"] ?? t["--ts-surface"]!);
+      // Recorded deviation (owner: "use the same values as TradingView"): TradingView's blue #2962FF is
+      // 4.29:1 on black — kept for the SEMIBOLD quote text; every other text role keeps 4.5:1.
+      assert.ok(ratio >= 4.2, `${name}: ${ink} text is ${ratio.toFixed(2)}:1`);
+    }
   }
 });
 

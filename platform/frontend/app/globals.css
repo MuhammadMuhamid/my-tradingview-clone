@@ -187,6 +187,9 @@
 
   /* A selected row in a dropdown is an INVERTED chip, not a tinted one. */
   --ts-menu-selected-bg: #ececea;
+  /* R24 (owner round 2): TradingView's sell action red, measured. Themed: light keeps a deeper red. */
+  --ts-sell: #f23645;
+  --ts-sell-rgb: 242 54 69;
   --ts-menu-selected-ink: #151515;
 }
 
@@ -262,6 +265,9 @@
   --ts-popover-edge: rgb(0 0 0 / 0.09);
   --ts-control-border: #b5b3ae;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
+  /* R24: TradingView's #F23645 is 3.9:1 on white — light keeps a deeper sell red for legible quote text. */
+  --ts-sell: #d42f3c;
+  --ts-sell-rgb: 212 47 60;
   --ts-menu-selected-bg: #2d2d2d;
   --ts-menu-selected-ink: #ffffff;
 }
@@ -287,10 +293,8 @@
 :root {
   --ts-candle-up: #089981;
   --ts-candle-down: #f23645;
-  --ts-buy: #2b6be0;
-  --ts-sell: #d42f3c;
-  --ts-buy-rgb: 43 107 224;
-  --ts-sell-rgb: 212 47 60;
+  --ts-buy: #2962ff;
+  --ts-buy-rgb: 41 98 255;
   --ts-disabled-opacity: 0.45;
 }
 
