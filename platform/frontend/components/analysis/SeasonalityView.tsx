@@ -15,11 +15,12 @@ import { CancellableRequest, LatestRequest, isAbortError } from "@/lib/requestGu
 import { causeText, failureReason } from "@/lib/errorCopy";
 import { isEquityInstrumentId, isSessionMarketId, marketCalendarFor } from "@/lib/instrument";
 import {
-  MONTHS, SEASONALITY_BARS, averageEligible, averagePath, seasonalReadout, seasonality, templateLabel,
+  MONTHS, SEASONALITY_BARS, averageEligible, averagePath, seasonalReadout, seasonalSummary, seasonality, templateLabel,
   type MonthCell, type Seasonality, type YearPath,
 } from "@/lib/analysis/seasonality";
 import { niceTicks, useWidth } from "@/components/analysis/charts";
 import { Notice } from "@/components/ui";
+import { KeyFigures, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const MEMO_MS = 60_000;
 /** true: proven first bar · false: bounded, more exists · "unknown": the older read failed · null: checking. */
@@ -257,6 +258,7 @@ function SeasonalityBody({ model, equity, session, inception }: {
         )}
       </div>
 
+      <SummaryFigures inRange={inRange} eligible={eligible} average={average} />
       {mode === "chart" ? (
         <>
           <YearRange first={first} last={last} value={range} onChange={setRange} />
@@ -303,6 +305,32 @@ function SeasonalityBody({ model, equity, session, inception }: {
       </details>
     </div>
   );
+}
+
+/** R26 §2: the headline over the chosen range of years — this year vs the average to the same date, best / worst, sample. */
+function SummaryFigures({ inRange, eligible, average }: {
+  inRange: YearPath[]; eligible: YearPath[]; average: { x: number; pct: number }[] | null;
+}): ReactNode {
+  const s = seasonalSummary(inRange, eligible, average);
+  const yrs = (list: number[]) => list.length === 0 ? "none" : list.length > 2 && list[list.length - 1]! - list[0]! === list.length - 1
+    ? `${list[0]}–${list[list.length - 1]}` : list.join(", ");
+  const items: KeyFigure[] = [];
+  if (s.current) {
+    items.push({ key: "current", label: `${s.current.year} so far`, value: pct(s.current.pct), tone: s.current.pct < 0 ? "down" : s.current.pct > 0 ? "up" : undefined,
+      sub: `to ${shortDate(s.current.asOf)} · year in progress`, help: "Change from the previous year's last close to the latest completed daily close." });
+    items.push({ key: "average_at_date", label: `Average to ${shortDate(s.current.asOf)}`, value: pct(s.averageAtDate),
+      missing: s.averageAtDate === null ? "needs two complete years in the range" : null,
+      sub: s.averageAtDate === null ? undefined : `${s.current.year} ${s.current.pct < s.averageAtDate ? "trails" : "leads"} it by ${Math.abs(s.current.pct - s.averageAtDate).toFixed(1)} pts`,
+      help: `Mean of the complete years ${yrs(s.complete)} on the same calendar date.` });
+  }
+  items.push({ key: "best", label: "Best complete year", value: s.best ? pct(s.best.pct) : "—", tone: s.best && s.best.pct < 0 ? "down" : s.best ? "up" : undefined,
+    sub: s.best ? String(s.best.year) : undefined, missing: s.best ? null : "no complete year in the range" });
+  items.push({ key: "worst", label: "Worst complete year", value: s.worst ? pct(s.worst.pct) : "—", tone: s.worst && s.worst.pct < 0 ? "down" : s.worst ? "up" : undefined,
+    sub: s.worst ? String(s.worst.year) : undefined, missing: s.worst ? null : "needs two complete years" });
+  items.push({ key: "sample", label: "Sample", value: `${s.complete.length} complete yr${s.complete.length === 1 ? "" : "s"}`,
+    sub: `${s.complete.length ? `${s.up} up · ` : ""}${s.partial.length ? `part-years ${yrs(s.partial)} not averaged` : `${yrs(s.complete)}`}`,
+    help: `Complete calendar years in the range: ${yrs(s.complete)}. Part-years (${yrs(s.partial)}) and the year in progress are drawn but never averaged.` });
+  return <KeyFigures label="Seasonal summary" items={items} />;
 }
 
 /** A two-handle year range over the listing's history: pointer, touch and keyboard. */

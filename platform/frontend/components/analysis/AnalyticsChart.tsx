@@ -44,8 +44,14 @@ const FIXED_SLOT: Record<string, number> = {
 export function seriesColour(s: DailySeries, index: number): string {
   // A funding panel never carries a price line, so its fifth venue may wear slot 2.
   if (s.key === "funding_deribit") return PRICE;
+  /*
+   * R26: liquidations follow the market convention — LONG liquidations (longs force-closed at a loss, forced
+   * selling) in the loss colour, SHORT liquidations in the gain colour — whichever side of zero each is drawn on.
+   */
+  if (s.key === "liq_long") return "var(--ts-negative)";
+  if (s.key === "liq_short") return "var(--ts-positive)";
   if (s.tone === "up") return "var(--ts-positive)";
-  // A loss measure (drawdown) and a downward magnitude (short liquidations) both wear the loss token.
+  // A loss measure (drawdown) and a downward magnitude wear the loss token.
   if (s.tone === "down" || s.tone === "loss") return "var(--ts-negative)";
   if (s.role === "price") return PRICE;
   return SLOT[FIXED_SLOT[s.key] ?? index % SLOT.length]!;
@@ -178,7 +184,7 @@ function scaleFor(ext: [number, number], log: boolean, bars: boolean, refs: numb
 
 const PAD = { top: 12, bottom: 26 };
 
-const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", ratio: "ratio", count: "count", "TH/s": "hash rate" };
+const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", ratio: "ratio", count: "count", "TH/s": "H/s" };
 /** "Drawdown from high, %" / "Price, USD · log" — what an axis measures, for a two-axis chart's captions. */
 function axisCaption(list: Array<{ s: DailySeries }>, unit: string, log: boolean): string {
   const names = list.map((v) => v.s.label).join(" · ");

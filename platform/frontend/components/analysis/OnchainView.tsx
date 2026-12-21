@@ -13,7 +13,7 @@ import type { OnchainAnalysis, Panel } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { formatValue } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { Coverage, KeyFigures, NotShown, PanelGrid, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** The newest value of a panel's first metric series, with the change over 30 days. Exported for tests. */
 export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyFigure | null {
@@ -32,8 +32,10 @@ export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyF
   const change = now7 !== null && prev7 !== null && prev7 !== 0 && s.unit !== "%" ? ((now7 - prev7) / Math.abs(prev7)) * 100 : null;
   const on = new Date(s.t0 + i * 86_400_000).toISOString().slice(0, 10);
   return { key: `${p.key}:${s.key}`, label: label ?? s.label, value: formatValue(v, s.unit),
-    sub: change === null ? `on ${on}` : `7-day avg ${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs a month earlier`,
-    help: `${s.label} on ${on} (daily).` };
+    // Short enough for one line under the number; the exact comparison is in the tooltip.
+    sub: change === null ? `on ${on}` : `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs 30 days earlier`,
+    help: change === null ? `${s.label} on ${on} (daily).`
+      : `${s.label} on ${on} (daily). Change: the 7-day average to ${on} against the 7-day average 30 days earlier (daily counts swing with the weekday).` };
 }
 
 const SUMMARY: Record<"network" | "ownership" | "social", Array<[panel: string, series?: string, label?: string]>> = {
@@ -43,12 +45,29 @@ const SUMMARY: Record<"network" | "ownership" | "social", Array<[panel: string, 
   ownership: [["addresses_with_balance", "addresses_with_balance"], ["exchange_supply", "exchange_share"], ["exchange_supply", "exchange_supply"]],
 };
 
+/**
+ * R26 §2: each view is organised by the question its panels answer, not as one uniform grid. Panels the
+ * server sends that no group names still appear (under "More"), so a new panel is never dropped.
+ */
+const SECTIONS: Record<"network" | "ownership" | "social", Array<[title: string, keys: string[]]>> = {
+  network: [["Usage — who transacts, how much, at what cost", ["address_activity", "transactions", "fees"]],
+    ["Mining and security", ["miner_revenue", "puell", "hashprice", "hashrate", "difficulty"]]],
+  ownership: [["Holders", ["addresses_with_balance"]], ["Exchange holdings and flows", ["exchange_supply", "exchange_netflow"]]],
+  social: [["Attention", ["wikipedia_views"]]],
+};
+export function sectionPanels(kind: "network" | "ownership" | "social", panels: Panel[]): Array<{ title: string; panels: Panel[] }> {
+  const named = SECTIONS[kind].map(([title, keys]) => ({ title, panels: panels.filter((p) => keys.includes(p.key)) }));
+  const rest = panels.filter((p) => !SECTIONS[kind].some(([, keys]) => keys.includes(p.key)));
+  return [...named, { title: "More", panels: rest }].filter((g) => g.panels.length > 0);
+}
+
 export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" | "ownership" | "social" }): ReactNode {
   const id = analysisInstrumentId(symbol) ?? symbol;
   const [load, retry] = useSectionLoad(`${kind}|${id}`, (signal) => api.analysisOnchain(kind, id, signal));
   const noun = kind === "network" ? "network data" : kind === "ownership" ? "ownership data" : "attention data";
   if (load.status !== "ready") return <ViewState state={load} what={noun} retry={retry} />;
   const a: OnchainAnalysis = load.value;
+  const sections = sectionPanels(kind, a.panels);
   const figures = SUMMARY[kind].map(([pk, sk, label]) => {
     const p = a.panels.find((x) => x.key === pk);
     return p ? latestFigure(p, sk, label) : null;
@@ -69,9 +88,16 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" 
           <SourceChip sources={a.sources} />
         </div>
         {figures.length > 0 && <KeyFigures label={`${a.identity.entryName} ${kind} latest`} items={figures} />}
+        <Coverage panels={a.panels} notShown={a.unavailable.length} />
       </section>
-      <PanelGrid panels={a.panels} sources={a.sources} />
-      <NotShown what={a.identity.entryName} items={a.unavailable} />
+      {sections.map((g) => (
+        <section key={g.title} className="space-y-4" data-view-section={g.title}>
+          {sections.length > 1 && <ViewHeading>{g.title}</ViewHeading>}
+          <PanelGrid panels={g.panels} sources={a.sources} />
+        </section>
+      ))}
+      {/* Social: what is missing IS most of the story (no permissible social-media source) — the reasons start open. */}
+      <NotShown what={a.identity.entryName} items={a.unavailable} defaultOpen={kind === "social"} />
     </div>
   );
 }

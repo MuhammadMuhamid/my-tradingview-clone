@@ -19,7 +19,9 @@ import { isoDay } from "@/lib/analysis/seasonality";
 import { InfoTip, Notice } from "@/components/ui";
 import { AnnualBars, compact } from "@/components/analysis/charts";
 import { ChartHeading } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, SecondaryFigures, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
+
+const PRIMARY_EQUITY = ["market_value", "pe", "revenue", "net_income"];
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 
 const ROWS: Array<{ key: ConceptKey; label: string; eps?: boolean }> = [
@@ -169,7 +171,9 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
           </p>
           <SourceChip sources={[source]} />
         </div>
-        <KeyFigures label={`${a.identity.name} key figures`} items={figures} />
+        {/* R26 §2: the same hierarchy as crypto Financials — size and earnings power first, the rest quieter. */}
+        <KeyFigures size="primary" label={`${a.identity.name} key figures`} items={PRIMARY_EQUITY.map((k) => figures.find((f) => f.key === k)!)} />
+        <SecondaryFigures label={`${a.identity.name} more figures`} items={figures.filter((f) => !PRIMARY_EQUITY.includes(f.key))} />
         <p className="text-[12px] text-ink-faint">Valuation uses this listing&apos;s last completed raw close against the latest annual filing, only when no split has happened since that fiscal year ended.</p>
       </section>
 

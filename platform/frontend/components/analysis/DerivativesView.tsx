@@ -31,7 +31,7 @@ import { compact } from "@/components/analysis/charts";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { useCryptoAnalysis } from "@/components/analysis/AssetFactsView";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
-import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, SecondaryFigures, NotShown, PanelGrid, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const YEAR_MS = 365 * 86_400_000;
 const USD_LIKE: Record<string, string | null> = { USD: null, USDT: "USDT counted 1:1 with USD", USDC: "USDC counted 1:1 with USD" };
@@ -108,7 +108,7 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
     { key: "oi_volume", label: "Open interest ÷ volume", value: pairedVol > 0 ? (pairedOi / pairedVol).toFixed(2) : "—",
       sub: "contracts reporting both", help: "Over the contracts that report both, in USD." },
     { key: "funding", label: "Funding, annualised", value: w > 0 ? signedPct(wSum / w, 2) : "—",
-      tone: w > 0 ? (wSum / w >= 0 ? "up" : "down") : undefined,
+      // No gain/loss colour: positive funding is a transfer from longs to shorts, not a gain for the reader.
       sub: funding.length ? `range ${signedPct(Math.min(...funding), 1)} to ${signedPct(Math.max(...funding), 1)}` : "not reported",
       help: "Open-interest-weighted mean of each venue's current rate × its periods per year. Positive: longs pay shorts." },
   ];
@@ -200,7 +200,9 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
           <ContextNote label={label} />
           {history.status === "ready" && <SourceChip sources={history.value.sources} label="History sources" />}
         </div>
-        {summary && rows.length > 0 && <KeyFigures label={`${label} derivatives at a glance`} items={[...summary.figures, ...liqFigures]} />}
+        {/* R26 §2: the market-wide measures lead; one venue's liquidations are secondary. */}
+        {summary && rows.length > 0 && <KeyFigures size="primary" label={`${label} derivatives at a glance`} items={summary.figures} />}
+        {liqFigures.length > 0 && <SecondaryFigures label={`${label} liquidations`} items={liqFigures} />}
       </section>
 
       <section className="space-y-2">

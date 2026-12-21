@@ -71,7 +71,7 @@ export function SecondaryFigures({ items, label }: { items: KeyFigure[]; label: 
   if (items.length === 0) return null;
   return (
     <dl aria-label={label} data-secondary-figures=""
-      className="grid grid-cols-2 gap-x-6 gap-y-3 border-y border-border py-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+      className={`grid grid-cols-2 gap-x-6 gap-y-3 border-y border-border py-3 sm:grid-cols-3 lg:grid-cols-4 ${items.length > 4 ? "xl:grid-cols-6" : ""}`}>
       {items.map((f) => (
         <div key={f.key} className="min-w-0" data-fact={f.key}>
           <dt className="truncate text-[12px] leading-4 text-ink-muted" title={f.help}>{f.label}</dt>
@@ -199,16 +199,40 @@ export function PanelGrid({ panels, sources }: { panels: Panel[]; sources: Analy
   );
 }
 
-export function NotShown({ items, what }: { items: Unavailable[]; what: string }): ReactNode {
+export function NotShown({ items, what, defaultOpen }: { items: Unavailable[]; what: string; defaultOpen?: boolean }): ReactNode {
   if (items.length === 0) return null;
   return (
-    <Disclosure summary={`Not shown for ${what} (${items.length}) — why`}>
+    <Disclosure defaultOpen={defaultOpen} summary={`Not shown for ${what} (${items.length}) — why`}>
       <ul className="max-w-[860px] space-y-1.5 pt-1 text-[12.5px] leading-[18px]" data-not-shown="">
         {items.map((u) => (
           <li key={u.key}><b className="font-medium text-ink">{u.title}.</b> <span className="text-ink-muted">{u.reason}</span></li>
         ))}
       </ul>
     </Disclosure>
+  );
+}
+
+/**
+ * R26 §2: what the view covers, truthfully — the daily span its charts draw and how many families it cannot
+ * show (their reasons are in "Not shown" at the end of the view).
+ */
+export function Coverage({ panels, notShown }: { panels: Panel[]; notShown: number }): ReactNode {
+  let first = Infinity, last = -Infinity;
+  for (const p of panels) for (const s of p.series) {
+    if (s.role === "price") continue;
+    const i0 = s.values.findIndex((v) => v !== null);
+    if (i0 < 0) continue;
+    let i1 = s.values.length - 1;
+    while (i1 > i0 && s.values[i1] === null) i1--;
+    first = Math.min(first, s.t0 + i0 * 86_400_000); last = Math.max(last, s.t0 + i1 * 86_400_000);
+  }
+  if (!Number.isFinite(first) && notShown === 0) return null;
+  const d = (t: number) => new Date(t).toISOString().slice(0, 10);
+  return (
+    <p className="text-[12px] text-ink-faint" data-coverage="">
+      {Number.isFinite(first) && <>{panels.length} chart{panels.length === 1 ? "" : "s"} · daily, UTC · {d(first)} to {d(last)}</>}
+      {notShown > 0 && <>{Number.isFinite(first) ? " · " : ""}{notShown} not shown (reasons at the end)</>}
+    </p>
   );
 }
 

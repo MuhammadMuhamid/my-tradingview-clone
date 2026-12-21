@@ -47,3 +47,28 @@ test("Financials order: dominance (only when a real history came) then drawdown 
   assert.equal(dd.tone, "loss");
   assert.equal(seriesColour(dd, 0), "var(--ts-negative)");
 });
+
+test("liquidations: long liquidations in the loss colour, short in the gain colour (market convention), whatever side they are drawn on", () => {
+  const bar = (key: string, tone: "up" | "down") => ({ key, label: key, unit: "USD", axis: "left" as const, kind: "bar" as const, role: "metric" as const, tone, t0: 0, values: [1] });
+  assert.equal(seriesColour(bar("liq_long", "up"), 0), "var(--ts-negative)");
+  assert.equal(seriesColour(bar("liq_short", "down"), 1), "var(--ts-positive)");
+});
+
+test("Seasonals summary: the year in progress against the complete-year average on the same date; part-years counted, never averaged", async () => {
+  const { seasonalSummary, averagePath } = await import("../lib/analysis/seasonality");
+  const year = (y: number, pcts: number[], flags: string[] = [], returnPct: number | null = pcts[pcts.length - 1]!) => ({
+    year: y, basis: "prior_year_close", basisClose: 100, basisDate: `${y - 1}-12-31`, firstDate: `${y}-01-01`, lastDate: `${y}-12-31`,
+    points: pcts.map((pct, i) => ({ x: i * 100, date: `${y}-0${i + 1}-01`, pct })), flags, returnPct: flags.length ? null : returnPct, missingDays: 0,
+  }) as unknown as import("../lib/analysis/seasonality").YearPath;
+  const full = [year(2023, [0, 10, 20, 40]), year(2024, [0, -10, -20, -30])];
+  const part = year(2022, [0, 5], ["starts_late"]);
+  const cur = year(2026, [0, 30], ["current_year"]);
+  const s = seasonalSummary([part, ...full, cur], full, averagePath(full));
+  assert.deepEqual(s.current, { year: 2026, pct: 30, asOf: "2026-02-01", x: 100 });
+  assert.equal(s.averageAtDate, 0, "mean of +10 and −10 on the same date");
+  assert.deepEqual(s.best, { year: 2023, pct: 40 });
+  assert.deepEqual(s.worst, { year: 2024, pct: -30 });
+  assert.deepEqual(s.complete, [2023, 2024]);
+  assert.deepEqual(s.partial, [2022]);
+  assert.equal(s.up, 1);
+});

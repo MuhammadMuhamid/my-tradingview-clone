@@ -21,7 +21,7 @@ import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad, type SectionLoad } from "@/components/analysis/useSectionLoad";
-import { Definitions, KeyFigures, NotShown, PanelGrid, SecondaryFigures, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { Coverage, Definitions, KeyFigures, NotShown, PanelGrid, SecondaryFigures, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** `symbol` null reads nothing (a contract listing has no asset record of its own). */
 export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAnalysis>, () => void] {
@@ -156,7 +156,10 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
         {cgFailed && <Notice tone="warn">CoinGecko could not be read ({cgFailed}); its figures are missing below, not zero.</Notice>}
         <KeyFigures size="primary" label={`${a.identity.entryName} key figures`} items={primary} />
         <SecondaryFigures label={`${a.identity.entryName} more figures`} items={secondary.filter((x) => x.value !== "—" || x.key !== "mcap_tvl" || !!x.missing)} />
-        <Definitions items={definitions(a, panels)} />
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
+          <Definitions items={definitions(a, panels)} />
+          <Coverage panels={panels} notShown={(a.unavailable ?? []).length} />
+        </div>
       </section>
       {lead.length > 0 && <PanelGrid panels={lead} sources={a.sources} />}
       {rest.length > 0 && (
