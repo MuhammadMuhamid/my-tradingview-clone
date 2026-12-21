@@ -22,7 +22,7 @@ import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
-import { runFailure } from "@/lib/backtestFigures";
+import { fillModelNotes, runFailure } from "@/lib/backtestFigures";
 import { waitingNote } from "@/components/research/jobState";
 
 function isoDaysAgo(days: number): string {
@@ -741,6 +741,17 @@ export function StrategyTester({
                 </dl>
               )}
               <p className="text-xs text-ink-muted" data-planned-run-summary="">Next run: {planned}.</p>
+              {(() => {
+                const fills = fillModelNotes(pineMode ? "pine" : "native", run && run.status === "done" ? run : null);
+                return (
+                  <div className="text-xs text-ink-muted" data-fill-model="">
+                    <div className="text-ink">{fills.heading}</div>
+                    <ul className="mt-0.5 list-disc space-y-0.5 pl-4">
+                      {fills.notes.map((n) => <li key={n}>{n}</li>)}
+                    </ul>
+                  </div>
+                );
+              })()}
               <Button variant="ghost" onClick={() => { close(); onOpenSettings(pineMode ? { name: pineScript.name } : undefined); }}>
                 Change in strategy settings…
               </Button>

@@ -153,3 +153,22 @@ test("R26-D1 — a library strategy is found by its name and by the strategy() t
   }
   assert.ok(!scriptMatches("EMA Crossover Strategy", "RSI Mean Reversion with SL/TP"));
 });
+
+// ── Tester: the close-based stop / target fill is said, not changed ────────
+
+test("R26-D1 — the tester states how stops and targets fill, from the run's own engine corrections", async () => {
+  const { fillModelNotes } = await import("@/lib/backtestFigures");
+  const byDefault = fillModelNotes("native", null);
+  assert.match(byDefault.heading, /engine default/);
+  assert.ok(byDefault.notes.some((n) => /fills at that bar's CLOSE/.test(n) && /TradingView fills at the order price/.test(n)));
+  assert.ok(byDefault.notes.some((n) => /bar magnifier/.test(n)));
+  const legacy = fillModelNotes("native", { engineFingerprint: "engine:v2-corrected:netAvgTrade+lotDustExit" });
+  assert.doesNotMatch(legacy.heading, /default/);
+  assert.ok(legacy.notes.some((n) => /fill at their own price/.test(n)));
+  assert.ok(!legacy.notes.some((n) => /bar magnifier/.test(n)));
+  const recorded = fillModelNotes("native", { engineFingerprint: "engine:v2-corrected:executableCloseFills+barMagnifier" });
+  assert.ok(recorded.notes.some((n) => /CLOSE/.test(n)));
+  const pine = fillModelNotes("pine", null);
+  assert.ok(pine.notes.some((n) => /fill at their own price/.test(n)));
+  assert.ok(!pine.notes.some((n) => /CLOSE/.test(n)));
+});
