@@ -2938,9 +2938,38 @@ export function marketStructure(
   };
   const bearish = (k: number) => k >= 0 && k < n && open[k]! > close[k]!;
   const bullish = (k: number) => k >= 0 && k < n && open[k]! < close[k]!;
+  /*
+   * R26 perf: the scans below ran a `for` loop over the bars between two
+   * pivots, four times per bar — O(bars × swing length), about half of every
+   * msb_sr / msb_st run. The candle tests are fixed per bar, so the same
+   * answer comes from the nearest matching bar at or before / at or after a
+   * bound, precomputed once (`prev*` / `next*`). Non-integer bounds (never
+   * produced here: bar indices and integer lengths) keep the loop.
+   */
+  const nearest = (test: (k: number) => boolean): { prev: Int32Array; next: Int32Array } => {
+    const prev = new Int32Array(n);
+    const next = new Int32Array(n);
+    let last = -1;
+    for (let k = 0; k < n; k++) { if (test(k)) last = k; prev[k] = last; }
+    last = n;
+    for (let k = n - 1; k >= 0; k--) { if (test(k)) last = k; next[k] = last; }
+    return { prev, next };
+  };
+  const bearishAt = nearest(bearish);
+  const bullishAt = nearest(bullish);
   // `for i = a to b` (either direction); the LAST match in iteration order wins.
   const lastMatch = (a: number, b: number, test: (k: number) => boolean, carry: number): number => {
     if (!Number.isFinite(a) || !Number.isFinite(b)) return carry;
+    const at = test === bearish ? bearishAt : test === bullish ? bullishAt : null;
+    if (at && Number.isInteger(a) && Number.isInteger(b)) {
+      // Upward: the highest match in [a, b]; downward: the lowest in [b, a]. Bars outside 0..n-1 never match.
+      const lo = Math.max(Math.min(a, b), 0);
+      const hi = Math.min(Math.max(a, b), n - 1);
+      if (lo > hi) return carry;
+      if (a <= b) { const k = at.prev[hi]!; return k >= lo ? k : carry; }
+      const k = at.next[lo]!;
+      return k <= hi ? k : carry;
+    }
     let found = carry;
     const step = a <= b ? 1 : -1;
     for (let k = a; step > 0 ? k <= b : k >= b; k += step) if (test(k)) found = k;

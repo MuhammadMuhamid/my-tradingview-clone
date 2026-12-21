@@ -20,13 +20,22 @@
 import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import v8 from "node:v8";
-import { MODULES, nativeEngineIdentity, simulateNative, type NativeSimulationInput } from "../src/engine/nativeRun";
-import { runNativeInWorker } from "../src/pine/runInWorker";
+import path from "node:path";
+import type { NativeSimulationInput } from "../src/engine/nativeRun";
 import type { Bars } from "../src/engine/mtf";
 import type { maRrV9Module } from "../src/engine/strategies/ma_rr_v9";
 import { INTERVAL_MS, type Interval } from "../src/types/market";
 import { synthetic } from "../tests/support/nativeSynthetic";
-import * as mtf from "../src/engine/mtf";
+
+/*
+ * BENCH_DIST=<dir>: the engine, worker pool and worker threads from a compiled build (`npm run build`'s
+ * dist/, or `tsc --outDir <dir>`) — what a built server runs — instead of the TypeScript source.
+ */
+const LIB = process.env.BENCH_DIST ? path.resolve(process.env.BENCH_DIST) : path.join(__dirname, "../src");
+/* eslint-disable @typescript-eslint/no-require-imports */
+const { MODULES, nativeEngineIdentity, simulateNative } = require(path.join(LIB, "engine/nativeRun")) as typeof import("../src/engine/nativeRun");
+const { runNativeInWorker } = require(path.join(LIB, "pine/runInWorker")) as typeof import("../src/pine/runInWorker");
+const mtf = require(path.join(LIB, "engine/mtf")) as typeof import("../src/engine/mtf");
 
 /** R26: mark the fixture's feeds shared, as the prepared-feed cache marks its entries (absent before R26). */
 const markShared = (feeds: Bars[]): void => {
@@ -118,7 +127,7 @@ function variants(c: Case, base: NativeSimulationInput): NativeSimulationInput[]
 }
 
 async function main(): Promise<void> {
-  console.log(JSON.stringify({ node: process.version, execArgv: process.execArgv, repeat: REPEAT, grid: GRID }));
+  console.log(JSON.stringify({ node: process.version, execArgv: process.execArgv, lib: LIB, repeat: REPEAT, grid: GRID }));
   for (const c of CASES) {
     if (ONLY && !ONLY.includes(c.name)) continue;
     const base = input(c.key, c.tf, c.n, c.params);
