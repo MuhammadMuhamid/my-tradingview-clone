@@ -94,6 +94,7 @@ import {
   TOOLBAR_OVERFLOW_FROM, toolbarGroup, type OverflowControlId, type ToolbarControlId,
 } from "@/lib/toolbarLayout";
 import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
+import { useShortcutHint } from "@/components/tv/ProductMenu";
 import { TOOLBAR_SEPARATOR_TIERS, TOOLBAR_TIERS } from "@/components/tv/toolbarDensity";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { InstrumentViewSwitcher } from "@/components/analysis/InstrumentViewSwitcher";
@@ -167,6 +168,14 @@ function Glyph(props: {
 }
 
 export interface ChartToolbarProps {
+  /**
+   * R25 owner review C4: opens / closes the bottom workstation (Positions &
+   * Orders, Strategy Tester, Pine Editor). A closed dock draws no launcher on
+   * the chart, so ⋯ carries it at every width — on a phone it is the touch way in.
+   */
+  onToggleWorkstation?: () => void;
+  /** The Pine editor in the dock holds unsaved work. */
+  workstationUnsaved?: boolean;
   /** The focused pane's instrument and timeframe. */
   symbol: string;
   interval: Resolution;
@@ -980,6 +989,30 @@ function TradeButton(props: ChartToolbarProps & { className: string }) {
   );
 }
 
+/** R25 C4: the workstation dock's row in ⋯ — the same name and chord as the product menu's row. */
+function WorkstationRow({ onToggle, unsaved }: { onToggle: () => void; unsaved: boolean }) {
+  const hint = useShortcutHint("bottom-panel");
+  return (
+    <button type="button" onClick={onToggle} data-workstation-row=""
+      aria-label={`Workstation dock — Positions & Orders, Strategy Tester, Pine Editor${unsaved ? " (unsaved editor changes)" : ""}`}
+      data-tooltip="Workstation dock — Positions & Orders, Strategy Tester, Pine Editor (open / close)"
+      className="flex min-h-[38px] w-full items-center gap-1 rounded-md py-1 pr-3 text-left text-sm leading-5 text-ink hover:bg-state-hover">
+      {/* The glyph in a toolbar-sized cell, so it lines up with the control rows above. */}
+      <span aria-hidden="true" className="flex h-[34px] w-[38px] shrink-0 items-center justify-center text-ink-muted">
+        <svg width="20" height="20" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.3">
+          <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 10.5h13" />
+        </svg>
+      </span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>Workstation dock</span>
+        <span className="truncate text-[12px] leading-4 text-ink-faint">Positions · Strategy Tester · Pine Editor</span>
+      </span>
+      {unsaved && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
+      {hint && <span aria-hidden="true" className="shrink-0 text-[12px] text-ink-faint max-sm:hidden">{hint}</span>}
+    </button>
+  );
+}
+
 export function ChartToolbar(props: ChartToolbarProps) {
   const { symbol, interval, replayActive } = props;
   /*
@@ -1254,6 +1287,9 @@ export function ChartToolbar(props: ChartToolbarProps) {
                 <WorkspaceActions {...props} placement="menu" overflowed={overflowed} />
                 {overflowed?.has("trade") && (
                   <TradeButton {...props} className={`my-1 ml-1 self-start ${tier("trade", "menu")}`} />
+                )}
+                {props.onToggleWorkstation && (
+                  <WorkstationRow onToggle={props.onToggleWorkstation} unsaved={props.workstationUnsaved === true} />
                 )}
                 {/* Always present, so ⋯ never opens an empty panel: the strip, by name. */}
                 <div aria-hidden="true" className="mx-1 my-1 h-px bg-border" />

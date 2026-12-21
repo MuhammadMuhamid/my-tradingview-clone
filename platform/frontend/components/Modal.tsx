@@ -22,6 +22,13 @@ import { createPortal } from "react-dom";
 const openDialogs: symbol[] = [];
 
 /** Everything that can hold keyboard focus inside the panel. */
+/** An element's ancestors below <body>, nearest first — recorded while they are still on the page. */
+function ancestorsOf(node: HTMLElement | null): HTMLElement[] {
+  const chain: HTMLElement[] = [];
+  for (let el = node?.parentElement ?? null; el && el !== document.body; el = el.parentElement) chain.push(el);
+  return chain;
+}
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -104,6 +111,7 @@ export function Modal({
    * must ignore focus landing in any dialog, not only its own.
    */
   const lastOutsideFocus = useRef<HTMLElement | null>(null);
+  const lastOutsideChain = useRef<HTMLElement[]>([]);
   const titleId = useId();
 
   useEffect(() => {
@@ -111,6 +119,7 @@ export function Modal({
       const target = e.target as HTMLElement | null;
       if (!target?.closest || target.closest('[role="dialog"]')) return;
       lastOutsideFocus.current = target;
+      lastOutsideChain.current = ancestorsOf(target);
     };
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
@@ -120,6 +129,8 @@ export function Modal({
     const panel = panelRef.current;
     if (!panel) return [];
     return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      // R25 D: a `tabIndex={-1}` button (a list row the arrow keys own) is not a Tab stop.
+      .filter((el) => el.getAttribute("tabindex") !== "-1")
       // A control inside a collapsed section is in the DOM but cannot be
       // reached, and including it would put an invisible stop in the tab order.
       .filter((el) => el.offsetParent !== null || el === document.activeElement);
@@ -133,7 +144,8 @@ export function Modal({
     if (!open) return;
     const active = document.activeElement as HTMLElement | null;
     restoreTo.current =
-      active && !panelRef.current?.contains(active) ? active : lastOutsideFocus.current;
+      // <body> is not an opener: it is where focus falls when the opener (a menu row) was just removed.
+      active && active !== document.body && !panelRef.current?.contains(active) ? active : lastOutsideFocus.current;
     /*
      * The PANEL takes focus, not the first focusable.
      *
@@ -144,11 +156,23 @@ export function Modal({
      * then lands on a real control instead of on "cancel this".
      */
     (panelRef.current ?? focusables()[0])?.focus();
+    /*
+     * R25 owner review D: a dialog opened from a menu row (the ⋯ menu's
+     * Chart settings on a phone) lost focus to <body> on close — the row was
+     * unmounted with its menu. Keep the opener's ancestors; on close, the
+     * nearest one still on the page hands focus to its first control (the ⋯
+     * button that opened the menu).
+     */
+    const chain = restoreTo.current === lastOutsideFocus.current ? lastOutsideChain.current : ancestorsOf(restoreTo.current);
     return () => {
       // `isConnected` guards the case where the trigger itself was removed by
       // whatever the dialog just did — deleting the alert it was opened from.
       const target = restoreTo.current;
-      if (target?.isConnected) target.focus();
+      if (target?.isConnected) { target.focus(); return; }
+      const host = chain.find((el) => el.isConnected);
+      const fallback = host && [...host.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .find((el) => el.getAttribute("tabindex") !== "-1" && !el.closest('[role="dialog"]'));
+      fallback?.focus();
     };
   }, [open, focusables]);
 
@@ -174,16 +198,22 @@ export function Modal({
       if (e.key !== "Tab") return;
       const items = focusables();
       if (items.length === 0) { e.preventDefault(); return; }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !panelRef.current?.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
+      /*
+       * R25 owner review D: the dialog moves focus itself, every time. Leaving
+       * the middle steps to the browser let Tab out of the command search —
+       * measured: 11 of 12 presses landed behind it, because its focus sat on
+       * a control the list filters out (or outside the panel) and only the
+       * exact first / last element was ever caught. One ordered list, wrapped.
+       */
+      // A code field inside a dialog may claim Tab for indentation; it does so on its own handler.
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const edge = e.shiftKey ? at === 0 : at === items.length - 1;
+      if ((document.activeElement as HTMLElement | null)?.tagName === "TEXTAREA" && at >= 0 && !edge) return;
+      e.preventDefault();
+      const next = at < 0
+        ? (e.shiftKey ? items.length - 1 : 0)
+        : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length;
+      items[next]!.focus();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);

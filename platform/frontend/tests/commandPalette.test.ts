@@ -288,3 +288,15 @@ test("R25 finish-1: an exact alias or acronym ranks first — 'rsi' is Relative 
   const top = rankCommands(all, "rsi")[0];
   assert.match(top?.label ?? "", /^Relative Strength Index/, `first was ${top?.label}`);
 });
+
+test("R25 owner review D: two tools with one name are told apart; the real rail lists no duplicate rows", async () => {
+  const groups = [
+    { id: "cursors", title: "Cursors", sections: [{ tools: [{ tool: "arrowCursor", label: "Arrow" }] }] },
+    { id: "annotation", title: "Annotation", sections: [{ heading: "Arrows", tools: [{ tool: "arrow", label: "Arrow" }] }] },
+  ];
+  const labels = buildCommands(groups, true).filter((c) => c.kind === "drawing").map((c) => c.label);
+  assert.deepEqual(labels, ["Arrow — Cursors", "Arrow"]);
+  const { GROUPS: RAIL } = await import("../components/tv/DrawingToolbar");
+  const rows = buildCommands(RAIL, true).map((c) => `${c.group}|${c.label}`);
+  assert.deepEqual(rows.filter((r, i) => rows.indexOf(r) !== i), [], "a search group lists the same name twice");
+});

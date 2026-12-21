@@ -1272,7 +1272,9 @@ function FieldRow({ label, children, indent = false, note }: {
     <>
       <span
         style={{ paddingLeft: indent ? 26 : 0 }}
-        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink max-sm:min-h-[44px] max-sm:whitespace-normal"
+        /* R25 owner review D: on a phone a compound control (dropdown + line style / swatch) wraps to a
+           second line; the label stays level with the FIRST line instead of floating between the two. */
+        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink max-sm:mt-1 max-sm:min-h-[44px] max-sm:self-start max-sm:whitespace-normal"
       >
         {label}
       </span>
