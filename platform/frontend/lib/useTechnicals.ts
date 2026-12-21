@@ -105,10 +105,13 @@ export function useTechnicals(
     setState({ ...IDLE, status: "loading", key });
     void (async () => {
       try {
-        const bars = await load(symbol, interval, TECHNICALS_BARS, signal);
-        const pivotBars = pivotPeriod === interval
-          ? bars
-          : await load(symbol, pivotPeriod, pivotBarsFor(pivotPeriod), signal);
+        // R25 P-40: the pivot period's few bars load alongside the window, not after it.
+        const [bars, pivotBars] = pivotPeriod === interval
+          ? await load(symbol, interval, TECHNICALS_BARS, signal).then((b) => [b, b] as const)
+          : await Promise.all([
+            load(symbol, interval, TECHNICALS_BARS, signal),
+            load(symbol, pivotPeriod, pivotBarsFor(pivotPeriod), signal),
+          ]);
         if (!seq.current.isCurrent(token)) return;
         setState({ status: "ready", bars, pivotBars, error: null, errorDetail: null, key });
       } catch (cause) {
