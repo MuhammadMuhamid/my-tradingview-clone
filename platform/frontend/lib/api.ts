@@ -2906,13 +2906,21 @@ export interface ResearchRecipeResults {
   kind: string; provisional: boolean; readAt: string;
   /** Review L1: what this summary does not hold, in words (null/absent: everything the run wrote). */
   incomplete?: string | null;
+  /** R25: why these results are partial (a stopped run: "Stopped at N of M evaluations…"); null/absent: the run ran to its end. */
+  partial?: string | null;
   /** OWNER17:D1: computed on one of the account's own computers (its own Research service and data). */
   computedOn?: { where: "device"; deviceName: string } | null;
-  search?: { symbol: string; score: number | null; metrics: ResearchRecipeMetrics; inputs: Record<string, unknown> }[];
+  /** `metrics` is in-sample; `outOfSample` the holdout after it and `full` the whole window, as the engine wrote them (null: none written). */
+  search?: {
+    symbol: string; score: number | null; metrics: ResearchRecipeMetrics;
+    outOfSample?: ResearchRecipeMetrics | null; full?: ResearchRecipeMetrics | null; inputs: Record<string, unknown>;
+  }[];
   folds?: {
     fold: string; symbol: string; skipped: string | null;
     train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
     test: { start: string | null; end: string | null } | null;
+    /** R25: the fee the engine applied for this fold's market, % per side (absent/null: not written). */
+    fee?: { appliedPct: number | null; basis: string | null } | null;
     rules: { rule: string; trainScore: number | null; train: ResearchRecipeMetrics; test: ResearchRecipeMetrics | null; inputs: Record<string, unknown> }[];
   }[];
   retests?: {
@@ -2954,6 +2962,7 @@ export interface ResearchRecipeRun {
   computerLastSeenAt?: string | null;
 }
 export interface ResearchRecipeStart {
+  /** `effort`: a search's budget (required), or a walk-forward's smaller training budget (absent: the recipe's own). */
   treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";
   workers?: ResearchComputerUse; folds?: string[]; topN?: number;
   /** RES-02: the account's own finished search a holdout/replay re-tests. */

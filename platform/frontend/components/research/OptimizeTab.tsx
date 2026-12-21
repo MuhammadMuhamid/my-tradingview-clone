@@ -1135,6 +1135,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
   const [treeId, setTreeId] = useState("");
   const [picked, setPicked] = useState<string[]>([]);
   const [effort, setEffort] = useState<"quick" | "standard" | "thorough">("quick");
+  // R25: a walk-forward's training budget: "" = the recipe's own; else a smaller named one.
+  const [wfBudget, setWfBudget] = useState<"" | "quick" | "standard" | "thorough">("");
   const [use, setUse] = useState<ResearchComputerUse | "">("");
   const [folds, setFolds] = useState<string[]>([]);
   const [topN, setTopN] = useState("");
@@ -1207,6 +1209,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     const runnable = list.filter((s) => !(recipe.history?.symbols.find((h) => h.symbol === s)?.bars === 0));
     setPicked((p) => (p.length > 0 && p.every((s) => runnable.includes(s)) ? p : runnable.slice(0, 1)));
     setFolds(recipe.folds ?? []);
+    setWfBudget("");
     setTopN(recipe.topN ? String(recipe.topN) : "");
     setFromRun(recipe.retestsOwn?.runs[0]?.id ?? "");
   }, [recipe?.treeId]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1232,6 +1235,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
     setErr(null);
     const body: ResearchRecipeStart = { treeId: recipe.treeId, symbols: chosen };
     if (kind === "search") body.effort = effort;
+    if (kind === "walk-forward" && wfBudget) body.effort = wfBudget;
     if (kind === "walk-forward" && (recipe.folds ?? []).some((f) => !folds.includes(f))) body.folds = folds;
     if ((kind === "holdout" || kind === "replay") && recipe.topN && topNValue !== recipe.topN) body.topN = topNValue;
     if (use) body.workers = use;
@@ -1275,7 +1279,8 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
       + (ownResults ? "This is a fresh search of its own." : `Earlier runs of this recipe are included in the ranking${recipe.earlierSettings !== null ? ` (${recipe.earlierSettings.toLocaleString("en-US")} earlier settings)` : ""}.`)
     : kind === "walk-forward"
       ? `Walk-forward on ${names}, ${recipe.timeframe}: ${folds.length} of ${(recipe.folds ?? []).length} folds, each trained on earlier data and checked on the data after it, `
-        + `${recipe.ownBudget ? `${recipe.ownBudget.toLocaleString("en-US")} settings per symbol per fold (the recipe’s own budget)` : "the recipe’s own budget"}, with ${workersText}.`
+        + `${wfBudget ? `${recipe.effort[wfBudget].toLocaleString("en-US")} settings per symbol per fold (smaller than the recipe’s own${recipe.ownBudget ? ` ${recipe.ownBudget.toLocaleString("en-US")}` : ""})`
+          : recipe.ownBudget ? `${recipe.ownBudget.toLocaleString("en-US")} settings per symbol per fold (the recipe’s own budget)` : "the recipe’s own budget"}, with ${workersText}.`
       : `${KIND_LABEL[kind]} on ${names}, ${recipe.timeframe}: re-tests up to ${topNValid ? topNValue.toLocaleString("en-US") : "?"} ${own ? "of the settings your search found" : "saved settings"} per symbol over this recipe’s fixed dates (${dateText(recipe)}), with ${workersText}.`) + keptAs;
 
   return (
@@ -1320,6 +1325,16 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                       <Select aria-label="Effort" value={effort} onChange={(e) => setEffort(e.target.value as typeof effort)}>
                         {EFFORTS.map(([k, label]) => (
                           <option key={k} value={k}>{label} ({recipe.effort[k]} settings per symbol)</option>
+                        ))}
+                      </Select>
+                    </Field>
+                  )}
+                  {kind === "walk-forward" && typeof recipe.ownBudget === "number" && (
+                    <Field label="Training budget">
+                      <Select aria-label="Training budget" value={wfBudget} onChange={(e) => setWfBudget(e.target.value as typeof wfBudget)}>
+                        <option value="">Recipe&rsquo;s own ({(recipe.ownBudget as number).toLocaleString("en-US")} settings per symbol per fold)</option>
+                        {EFFORTS.filter(([k]) => recipe.effort[k] < (recipe.ownBudget as number)).map(([k, label]) => (
+                          <option key={k} value={k}>{label} ({recipe.effort[k].toLocaleString("en-US")} per symbol per fold: shorter, less searched)</option>
                         ))}
                       </Select>
                     </Field>

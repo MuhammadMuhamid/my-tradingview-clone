@@ -30,11 +30,22 @@ export interface ArtifactPreview { format?: string; content?: unknown; truncated
 export interface Metrics {
   netPct: number | null; ddPct: number | null; winRate: number | null; trades: number | null; profitFactor: number | null;
 }
-export interface SearchBest { symbol: string; score: number | null; metrics: Metrics; inputs: Record<string, unknown> }
+/**
+ * R25: a search's best setting, with every figure the engine wrote for it.
+ * `metrics` is IN-SAMPLE (the setting was chosen and scored on those dates);
+ * `outOfSample` is the holdout after them (the engine's `oos_*` figures) and
+ * `full` the whole window (`full_*`); null when the engine wrote none.
+ */
+export interface SearchBest {
+  symbol: string; score: number | null; metrics: Metrics;
+  outOfSample: Metrics | null; full: Metrics | null; inputs: Record<string, unknown>;
+}
 export interface FoldResult {
   fold: string; symbol: string; skipped: string | null;
   train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
   test: { start: string | null; end: string | null } | null;
+  /** R25: the fee the engine applied for this fold's market (its `market.fee`), % per side; null when not written. */
+  fee: { appliedPct: number | null; basis: string | null } | null;
   rules: { rule: string; trainScore: number | null; train: Metrics; test: Metrics | null; inputs: Record<string, unknown> }[];
 }
 export interface RetestResult {
@@ -52,7 +63,13 @@ export interface RecipeResults {
    * holds), in words; null when it holds all of it. Never silent.
    */
   incomplete: string | null;
-  search?: SearchBest[];
+  /**
+   * R25: why these results are partial (the run was stopped before its end,
+   * e.g. "Stopped at 420 of 25,000 evaluations"), in words; null/absent when
+   * the run ran to its end or is still going.
+   */
+  partial?: string | null;
+search?: SearchBest[];
   folds?: FoldResult[];
   retests?: RetestResult[];
 }
@@ -67,12 +84,36 @@ const SYMBOL = /^[A-Za-z0-9._:-]{1,120}$/;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" && v.length <= 64 ? v : null);
 
-function metricsOf(raw: unknown): Metrics {
+function metricsOf(raw: unknown, prefix = ""): Metrics {
   const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    netPct: num(m.net_pct), ddPct: num(m.dd_pct), winRate: num(m.win_rate),
-    trades: num(m.trades), profitFactor: num(m.profit_factor),
+    netPct: num(m[`${prefix}net_pct`]), ddPct: num(m[`${prefix}dd_pct`]), winRate: num(m[`${prefix}win_rate`]),
+    trades: num(m[`${prefix}trades`]), profitFactor: num(m[`${prefix}profit_factor`]),
   };
+}
+
+/** R25: the `oos_*` / `full_*` figures of a search's metrics, or null when the engine wrote none of them. */
+function prefixedMetricsOf(raw: unknown, prefix: "oos_" | "full_"): Metrics | null {
+  const m = metricsOf(raw, prefix);
+  return Object.values(m).some((v) => v !== null) ? m : null;
+}
+
+/** How a run's progress is counted, by kind (the controller's `progress` units). */
+const UNIT: Record<string, string> = { search: "evaluations", "walk-forward": "evaluations" };
+
+/**
+ * R25: a stopped run's results are what it wrote before it was stopped: say
+ * so, with how far it got when the controller says (never estimated).
+ */
+export function partialNote(kind: string, state: string, progress?: { completed?: number | null; total?: number | null } | null): string | null {
+  if (state !== "stopped") return null;
+  const done = num(progress?.completed);
+  const total = num(progress?.total);
+  const unit = UNIT[kind] ?? "steps";
+  if (done !== null && total !== null && total > 0) {
+    return `Stopped at ${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${unit}: these are partial results, from the work done before the stop.`;
+  }
+  return "Stopped before its end: these are partial results, from the work done before the stop.";
 }
 
 /** A setting's inputs: plain values only, bounded. */
@@ -111,8 +152,8 @@ export function allResultFiles(kind: string, records: readonly ArtifactRecord[])
  * to its preview (or null when it could not be read: left out, never guessed).
  */
 export function summarise(kind: string, provisional: boolean, files: readonly string[],
-  read: (path: string) => ArtifactPreview | null, totalFiles = files.length): RecipeResults {
-  const out: RecipeResults = { kind, provisional, readAt: new Date().toISOString(), incomplete: null };
+  read: (path: string) => ArtifactPreview | null, totalFiles = files.length, partial: string | null = null): RecipeResults {
+  const out: RecipeResults = { kind, provisional, readAt: new Date().toISOString(), incomplete: null, partial };
   const gaps: string[] = [];
   if (totalFiles > files.length) gaps.push(`${files.length} of its ${totalFiles} result files are shown`);
   if (kind === "search") {
@@ -121,7 +162,11 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
       const symbol = path.slice(`${OUT}best/`.length, -".json".length);
       const rec = read(path)?.content as Record<string, unknown> | undefined;
       if (!SYMBOL.test(symbol) || !rec || typeof rec !== "object") continue;
-      out.search.push({ symbol, score: num(rec.score), metrics: metricsOf(rec.metrics), inputs: inputsOf(rec.inputs_to_apply ?? rec.params) });
+      out.search.push({
+        symbol, score: num(rec.score), metrics: metricsOf(rec.metrics),
+        outOfSample: prefixedMetricsOf(rec.metrics, "oos_"), full: prefixedMetricsOf(rec.metrics, "full_"),
+        inputs: inputsOf(rec.inputs_to_apply ?? rec.params),
+      });
     }
     out.search.sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.symbol.localeCompare(b.symbol));
   } else if (kind === "walk-forward") {
@@ -136,6 +181,8 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
         fold: str(rec.fold) ?? fold, symbol, skipped: str(rec.skipped),
         train: rec.train ? { start: str(rec.train.start), end: str(rec.train.end), evaluations: num(rec.train.evals), valid: num(rec.train.valid) } : null,
         test: rec.test ? { start: str(rec.test.start), end: str(rec.test.end) } : null,
+        fee: rec.market?.fee && typeof rec.market.fee === "object"
+          ? { appliedPct: num(rec.market.fee.appliedPct), basis: str(rec.market.fee.basis) } : null,
         rules: rules.slice(0, 10).map(([rule, r]) => ({
           rule: rule.slice(0, 40), trainScore: num(r?.train_score), train: metricsOf(r?.train_metrics),
           test: r?.test_metrics ? metricsOf(r.test_metrics) : null, inputs: inputsOf(r?.inputs_to_apply),

@@ -897,6 +897,30 @@ test("CMP-01: a walk-forward runs chosen folds with its own budget and the chose
   assert.deepEqual(sent, { treeId: "optimizer1y15m_wf", symbols: ["SOLUSDT"], folds: ["f1", "f3"], workers: "balanced" });
 });
 
+test("R25: a walk-forward may run with a smaller training budget, never more than the recipe's own", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: 200, workers: null };
+  });
+  await openRecipes();
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "optimizer1y15m_wf" } });
+  await settle(3);
+  const budget = screen.getByRole("combobox", { name: "Training budget" }) as HTMLSelectElement;
+  assert.equal(budget.value, "", "the recipe's own budget by default");
+  assert.deepEqual([...budget.options].map((o) => o.value), ["", "quick", "standard", "thorough"]);
+  fireEvent.change(budget, { target: { value: "standard" } });
+  await settle(2);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "",
+    /200 settings per symbol per fold \(smaller than the recipe.s own 25,000\)/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "optimizer1y15m_wf", symbols: ["SOLUSDT"], effort: "standard" });
+});
+
 test("CMP-01: a replay re-tests saved settings on Binance pairs only; the market chosen above is not offered", async () => {
   serve();
   const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
@@ -1153,7 +1177,9 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   server.routes.set(`GET /api/research/optimize/runs/${OWN_SEARCH}/results`, () => ({
     id: OWN_SEARCH, scope: "run", state: "completed", kind: "search", fromRun: null,
     results: { kind: "search", provisional: false, readAt: "2026-12-18T13:00:00Z",
-      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, inputs: { "Fast length": 20 } }] },
+      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 },
+        outOfSample: { netPct: -4.4, ddPct: 6.6, winRate: 30, trades: 47, profitFactor: 0.8 },
+        full: { netPct: 3.4, ddPct: 7.7, winRate: null, trades: null, profitFactor: null }, inputs: { "Fast length": 20 } }] },
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${OWN_SEARCH}`);
   await mount();
@@ -1163,6 +1189,38 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   assert.match(results!.textContent ?? "", /yours only: no other account sees them, and they are not ranked against anyone/);
   const row = within(results as HTMLElement).getByText("BTCUSDT").closest("tr")!;
   assert.match(row.textContent ?? "", /12\.50.*8\.20%.*3\.10%.*61.*Fast length 20/);
+  // R25: the holdout and whole-window figures the engine wrote are shown next to the in-sample ones, labelled.
+  const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
+  assert.deepEqual(cells.slice(2, 10), ["+8.20%", "+3.10%", "61", "-4.40%", "+6.60%", "47", "+3.40%", "+7.70%"]);
+  const head = results!.querySelector("[data-recipe-results-search] thead")!.textContent ?? "";
+  assert.match(head, /In-sample.*Out-of-sample.*Full/);
+});
+
+test("R25: a stopped walk-forward says its results are partial and how far it got, with the evaluations each fold trained on", async () => {
+  serve();
+  const WF = "bt-20261221T120450Z-62a07099a9c0";
+  const NOTE = "Stopped at 420 of 25,000 evaluations: these are partial results, from the work done before the stop.";
+  server.routes.set("GET /api/research/optimize/recipes", () => OWN_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [
+    { id: WF, name: "Walk-forward ma_rr_v9 15m", treeId: "optimizer1y15m_wf", createdAt: "2026-12-21T12:04:50Z", state: "stopped",
+      startedAt: null, endedAt: null, stopReason: "stopped-from-platform", symbolCount: 1, kind: "walk-forward", resultsScope: "run" }] }));
+  server.routes.set(`GET /api/research/optimize/runs/${WF}/results`, () => ({
+    id: WF, scope: "run", state: "stopped", kind: "walk-forward", fromRun: null,
+    results: { kind: "walk-forward", provisional: false, readAt: "2026-12-21T12:30:00Z", partial: NOTE,
+      folds: [{ fold: "F1", symbol: "BTCUSDT", skipped: null,
+        train: { start: "2024-08-01T00:00:00.000Z", end: "2025-08-01T00:00:00Z", evaluations: 420, valid: 420 },
+        test: { start: "2025-08-01T00:00:00Z", end: "2025-10-01T00:00:00Z" }, fee: { appliedPct: 0.6, basis: "venue_default_taker" },
+        rules: [{ rule: "peak", trainScore: 1, train: { netPct: -21.59, ddPct: 22, winRate: 30, trades: 40, profitFactor: 0.4 },
+          test: { netPct: -17.4, ddPct: 17.4, winRate: 25, trades: 12, profitFactor: 0.1 }, inputs: {} }] }] },
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${WF}`);
+  await mount();
+  await settle(8);
+  assert.equal(document.querySelector("[data-recipe-results-partial]")?.textContent, NOTE);
+  const row = within(document.querySelector("[data-recipe-results-folds]") as HTMLElement).getByText("peak").closest("tr")!;
+  assert.match(row.textContent ?? "", /F1.*BTCUSDT.*420 evaluations.*peak.*-21\.59%.*-17\.40%/);
+  // The fee the engine applied for the venue, as the fold recorded it (not the recipe's 0.1% default).
+  assert.equal(document.querySelector("[data-recipe-results-fees]")?.textContent, ". Fee applied per side: BTCUSDT 0.60% (venue default taker)");
 });
 
 // ── OWNER17:D1: recipes on the account's own computers (a hosted site) ──

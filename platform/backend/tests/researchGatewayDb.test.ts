@@ -348,7 +348,7 @@ test("research gateway: every account, own runs only, honest when Research is do
     // CMP-01: a replay is a recipe now, but Effort is a search's budget and is refused for it, not ignored.
     const replay = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "lean3y15m", symbols: ["SOLUSDT"], effort: "quick" });
     assert.equal(replay.statusCode, 422);
-    assert.match(replay.json().error, /Effort applies to a search/);
+    assert.match(replay.json().error, /Effort applies to a search or a walk-forward; a replay runs with its own budget/);
     const stress = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "stress-study", symbols: ["SOLUSDT"] });
     assert.equal(stress.statusCode, 422, "a kind the gateway does not start is refused");
     const outside = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "optimizer1y15m", symbols: ["DOGEUSDT"], effort: "quick" });
@@ -447,6 +447,11 @@ test("research gateway: every account, own runs only, honest when Research is do
     const wfAll = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT", "instrument:v1:COINBASE:spot:BTC:USD:USD:spot"] });
     assert.equal(wfAll.statusCode, 201, "a walk-forward also runs on a market off Binance");
     assert.deepEqual(created(), { name: "Walk-forward mtf_lean 15m", tree: "lean_wf_15m_current", symbols: ["SOLUSDT", "instrument:v1:COINBASE:spot:BTC:USD:USD:spot"] });
+    // R25: a smaller training budget per symbol per fold passes through, bounded by the recipe's own (12,000 here).
+    const small = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], effort: "thorough" });
+    assert.equal(small.statusCode, 201, small.body);
+    assert.equal(small.json().evaluationBudget, 1000);
+    assert.deepEqual(created(), { name: "Walk-forward mtf_lean 15m · thorough", tree: "lean_wf_15m_current", symbols: ["SOLUSDT"], evaluationBudget: 1000 });
     const badFold = await as(admin, "POST", "/api/research/optimize/runs", { treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], folds: ["f9"] });
     assert.equal(badFold.statusCode, 422);
     assert.match(badFold.json().error, /f9/);
@@ -461,6 +466,7 @@ test("research gateway: every account, own runs only, honest when Research is do
       [{ treeId: "optimizer1y15m", symbols: ["SOLUSDT"], effort: "quick", topN: 5 }, 422],
       [{ treeId: "optimizer1y15m", symbols: ["SOLUSDT"] }, 400],
       [{ treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], folds: [] }, 400],
+      [{ treeId: "lean_wf_15m_current", symbols: ["SOLUSDT"], effort: "max" }, 400],
     ] as const) {
       const r = await as(admin, "POST", "/api/research/optimize/runs", payload);
       assert.equal(r.statusCode, status, `${JSON.stringify(payload)}: ${r.body}`);
@@ -675,7 +681,7 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.equal(running.json().scope, "run");
     assert.equal(running.json().results.provisional, true);
     assert.deepEqual(running.json().results.search, [{ symbol: "SOLUSDT", score: 12.5, inputs: { "Fast length": 20 },
-      metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 } }]);
+      metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, outOfSample: null, full: null }]);
     assert.ok(!running.body.includes("/secret/home"), "no path from the Research computer");
     assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE run_id = $1", [OWN_SEARCH])).rowCount, 0);
 

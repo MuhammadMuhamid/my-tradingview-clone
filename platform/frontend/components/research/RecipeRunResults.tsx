@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Notice } from "@/components/ui";
-import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeRunResults } from "@/lib/api";
+import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeResults, type ResearchRecipeRunResults } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import { displayTicker } from "@/lib/instrument";
 import { fmtDate, fmtNum, fmtPct } from "@/lib/format";
@@ -22,6 +22,24 @@ const pct = (n: number | null) => (n === null ? "—" : fmtPct(n));
 const num = (n: number | null, d = 2) => (n === null ? "—" : fmtNum(n, d));
 const inputsText = (inputs: Record<string, unknown>) =>
   Object.entries(inputs).slice(0, 12).map(([k, v]) => `${k} ${String(v)}`).join(", ") || "—";
+
+/** A fold's training count as the engine wrote it: "420 evaluations" (with "N valid" when some failed). */
+function trainedOn(t: { evaluations: number | null; valid: number | null } | null): string {
+  if (!t || t.evaluations === null) return "—";
+  const n = `${t.evaluations.toLocaleString("en-US")} evaluations`;
+  return t.valid !== null && t.valid !== t.evaluations ? `${n} (${t.valid.toLocaleString("en-US")} valid)` : n;
+}
+
+/** R25: the fee the engine applied per market, as its fold results record it (never the recipe's default). */
+function foldFees(folds: NonNullable<ResearchRecipeResults["folds"]>): string | null {
+  const bySymbol = new Map<string, string>();
+  for (const f of folds) {
+    if (f.fee?.appliedPct == null || bySymbol.has(f.symbol)) continue;
+    const basis = f.fee.basis ? ` (${f.fee.basis.replaceAll("_", " ")})` : "";
+    bySymbol.set(f.symbol, `${displayTicker(f.symbol)} ${fmtNum(f.fee.appliedPct, 2)}%${basis}`);
+  }
+  return bySymbol.size > 0 ? `Fee applied per side: ${[...bySymbol.values()].join(", ")}` : null;
+}
 
 function MetricCells({ m }: { m: ResearchRecipeMetrics | null }) {
   return (
@@ -86,22 +104,44 @@ export function RecipeRunResults({ runId }: { runId: string }) {
           by that computer; this site kept the results and did not re-run them.
         </p>
       )}
+      {(r.partial || data.state === "stopped") && (
+        <p data-recipe-results-partial className="text-warn">
+          {/* Results kept before R25 carry no note: the run's state still says it was stopped. */}
+          {r.partial ?? "Stopped before its end: these are partial results, from the work done before the stop."}
+        </p>
+      )}
       {r.incomplete && <p data-recipe-results-incomplete className="text-warn">{r.incomplete}</p>}
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (
         <div className="overflow-x-auto">
-        <table data-recipe-results-search className="w-full min-w-[560px] text-left">
-          <caption className="pb-1 text-left text-ink-muted">Best setting per symbol (in-sample: chosen and scored on the same dates)</caption>
-          <thead><tr className="text-ink-faint">
-            <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Score</th><th className="px-2 py-1 text-right">Net</th>
-            <th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th><th className="px-2 py-1">Inputs</th>
-          </tr></thead>
+        <table data-recipe-results-search className="w-full min-w-[760px] text-left">
+          <caption className="pb-1 text-left text-ink-muted">
+            Best setting per symbol. In-sample: chosen and scored on the same dates. Out-of-sample: the same setting on the later
+            dates it was not chosen on. Full: the whole window. &ldquo;—&rdquo;: the engine wrote no such figure.
+          </caption>
+          <thead>
+            <tr className="text-ink-faint">
+              <th className="px-2 py-1" rowSpan={2}>Symbol</th><th className="px-2 py-1 text-right" rowSpan={2}>Score</th>
+              <th className="px-2 py-1 text-center" colSpan={3}>In-sample</th>
+              <th className="px-2 py-1 text-center" colSpan={3}>Out-of-sample</th>
+              <th className="px-2 py-1 text-center" colSpan={2}>Full</th>
+              <th className="px-2 py-1" rowSpan={2}>Inputs</th>
+            </tr>
+            <tr className="text-ink-faint">
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th>
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th>
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th>
+            </tr>
+          </thead>
           <tbody>
             {r.search.map((b) => (
               <tr key={b.symbol} className="border-t border-border">
                 <td className="px-2 py-1">{displayTicker(b.symbol)}</td>
                 <td className="px-2 py-1 text-right">{num(b.score)}</td>
                 <MetricCells m={b.metrics} />
+                <MetricCells m={b.outOfSample ?? null} />
+                <td className="px-2 py-1 text-right">{b.full ? pct(b.full.netPct) : "—"}</td>
+                <td className="px-2 py-1 text-right">{b.full ? pct(b.full.ddPct) : "—"}</td>
                 <td className="px-2 py-1 text-ink-muted">{inputsText(b.inputs)}</td>
               </tr>
             ))}
@@ -111,10 +151,15 @@ export function RecipeRunResults({ runId }: { runId: string }) {
       )}
       {r.folds && r.folds.length > 0 && (
         <div className="overflow-x-auto">
-        <table data-recipe-results-folds className="w-full min-w-[560px] text-left">
-          <caption className="pb-1 text-left text-ink-muted">Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)</caption>
+        <table data-recipe-results-folds className="w-full min-w-[680px] text-left">
+          <caption className="pb-1 text-left text-ink-muted">
+            Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)
+            {foldFees(r.folds) && <span data-recipe-results-fees>. {foldFees(r.folds)}</span>}
+          </caption>
           <thead><tr className="text-ink-faint">
-            <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th><th className="px-2 py-1">Rule</th>
+            <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th>
+            <th className="px-2 py-1 text-right" title="Settings evaluated on the training window (valid of evaluated)">Trained on</th>
+            <th className="px-2 py-1">Rule</th>
             <th className="px-2 py-1 text-right">Train net</th><th className="px-2 py-1 text-right">Test net</th>
             <th className="px-2 py-1 text-right">Test DD</th><th className="px-2 py-1 text-right">Test trades</th>
           </tr></thead>
@@ -122,11 +167,13 @@ export function RecipeRunResults({ runId }: { runId: string }) {
             {r.folds.flatMap((f) => (f.skipped || f.rules.length === 0
               ? [<tr key={`${f.fold}-${f.symbol}`} className="border-t border-border">
                 <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                <td className="px-2 py-1 text-right">{trainedOn(f.train)}</td>
                 <td className="px-2 py-1 text-ink-muted" colSpan={5}>Skipped: {(f.skipped ?? "no result").replaceAll("_", " ")}</td>
               </tr>]
               : f.rules.map((rule) => (
                 <tr key={`${f.fold}-${f.symbol}-${rule.rule}`} className="border-t border-border">
                   <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                  <td className="px-2 py-1 text-right">{trainedOn(f.train)}</td>
                   <td className="px-2 py-1">{rule.rule}</td>
                   <td className="px-2 py-1 text-right">{pct(rule.train.netPct)}</td>
                   <MetricCells m={rule.test} />
