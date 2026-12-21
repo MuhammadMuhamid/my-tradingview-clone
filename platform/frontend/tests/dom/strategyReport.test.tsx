@@ -195,7 +195,7 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
 
   // R24 (owner round 2): one scrolling report, as Research's; the list of trades is the table view.
   assertPresent(screen.queryByRole("tablist", { name: "Trades analysis" }), "the same analysis as Research");
-  assertPresent(screen.queryByRole("tablist", { name: "Performance analysis" }));
+  assertPresent(screen.queryByRole("tablist", { name: "Performance analysis" }), "and its performance analysis");
 
   fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
   assertAbsent(screen.queryByRole("columnheader", { name: "Side" }), "a long-only run carries no side column");

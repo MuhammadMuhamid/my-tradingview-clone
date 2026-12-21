@@ -1154,8 +1154,8 @@ select:not([multiple]):not([size]) {
  *
  * The strategy report's view switches (Equity · Cumulative P&L · Drawdown,
  * Breakdown · Periodical …) sit on a filled track with the current choice as
- * a raised chip — measured on the reference report: track rgb(36), chip a
- * step lighter; light theme a grey track with a white chip. `Segmented
+ * a raised chip — measured on the reference report: track rgb(34), chip
+ * rgb(70); light theme a grey track with a white chip. `Segmented
  * filled` and the report's section tabs carry `data-seg="filled"`; every
  * other segmented group keeps the outlined form.
  */
@@ -1166,7 +1166,8 @@ select:not([multiple]):not([size]) {
 :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-selected="true"]::before,
 :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-pressed="true"]:hover::before,
 :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-selected="true"]:hover::before {
-  background-color: var(--ts-line-strong);
+  /* Measured: the reference's chip is rgb(70) on its rgb(34) track — a fifth of the ink over the track. */
+  background-color: color-mix(in srgb, var(--ts-ink) 20%, var(--ts-surface-3));
 }
 :root[data-theme="light"] :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-pressed="true"]::before,
 :root[data-theme="light"] :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-selected="true"]::before,
