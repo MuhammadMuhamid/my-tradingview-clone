@@ -43,7 +43,7 @@ test("Coin Metrics: one request per asset, cached; only catalogued community met
   await cm.read(CM_ASSETS.SOL!);
   await cm.read(CM_ASSETS.SOL!);
   assert.equal(urls.length, 1, "second read is served from the cache");
-  assert.match(urls[0]!, /assets=sol&metrics=PriceUSD&frequency=1d&page_size=10000/);
+  assert.match(urls[0]!, /assets=sol&metrics=PriceUSD,CapMrktEstUSD&frequency=1d&page_size=10000/);
   assert.equal(CM_ASSETS.BTC!.proofOfWork, true);
   assert.equal(CM_ASSETS.ETH!.proofOfWork, false, "Ethereum is proof of stake: no mining metrics");
   assert.ok(!CM_ASSETS.ETH!.metrics.includes("HashRate"));
@@ -79,7 +79,11 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
   const sol = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!, cm: { PriceUSD: days(3, () => 60) }, cmWhy: null,
     marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: "DefiLlama did not answer" });
-  assert.match(sol.panels.find((p) => p.key === "market_cap")!.definition, /365 days/);
+  assert.match(sol.panels.find((p) => p.key === "market_cap")!.definition, /365 days/, "without Coin Metrics' estimate, CoinGecko's year");
+  const solEst = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!,
+    cm: { PriceUSD: days(3, () => 60), CapMrktEstUSD: days(3, () => 3e10) }, cmWhy: null, marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: null });
+  assert.match(solEst.panels.find((p) => p.key === "market_cap")!.definition, /ESTIMATE/);
+  assert.equal(solEst.panels.find((p) => p.key === "market_cap")!.series[0]!.label, "Market cap (estimated supply)");
   assert.deepEqual(sol.panels.find((p) => p.key === "market_cap")!.sources, ["coingecko"]);
   assert.ok(sol.unavailable.some((u) => u.key === "mvrv"));
   assert.equal(sol.unavailable.find((u) => u.key === "tvl")!.reason, "DefiLlama did not answer");

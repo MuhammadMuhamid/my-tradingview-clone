@@ -62,13 +62,16 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
 
   // Market capitalization — Coin Metrics' full history where it has one, else CoinGecko's last 365 days.
   const cmCap = i.cm?.CapMrktCurUSD ? series({ key: "market_cap", label: "Market cap", unit: "USD", axis: "left", kind: "area", role: "metric" }, i.cm.CapMrktCurUSD) : null;
-  const cgCap = !cmCap && i.marketCap365 ? series({ key: "market_cap", label: "Market cap", unit: "USD", axis: "left", kind: "area", role: "metric" }, i.marketCap365) : null;
-  if (cmCap || cgCap) {
-    panels.push({ key: "market_cap", title: "Market capitalization", logAllowed: true, scale: cmCap ? "log" : "linear",
+  // Next best: Coin Metrics' market cap on the ESTIMATED circulating supply (Solana), labelled as such; then CoinGecko's last 365 days.
+  const estCap = !cmCap && i.cm?.CapMrktEstUSD ? series({ key: "market_cap", label: "Market cap (estimated supply)", unit: "USD", axis: "left", kind: "area", role: "metric" }, i.cm.CapMrktEstUSD) : null;
+  const cgCap = !cmCap && !estCap && i.marketCap365 ? series({ key: "market_cap", label: "Market cap", unit: "USD", axis: "left", kind: "area", role: "metric" }, i.marketCap365) : null;
+  if (cmCap || estCap || cgCap) {
+    panels.push({ key: "market_cap", title: "Market capitalization", logAllowed: true, scale: cmCap || estCap ? "log" : "linear",
       description: "The asset's total value at the market price, day by day.",
       definition: cmCap ? `${CM_METRICS.CapMrktCurUSD} (Coin Metrics, daily, full history).`
-        : `CoinGecko's daily market capitalization (circulating supply × aggregate price). CoinGecko's free API serves the last 365 days only; longer history is a paid plan.`,
-      defaultRange: cmCap ? "5Y" : "1Y", series: [cmCap ?? cgCap!], sources: [cmCap ? CM : CG] });
+        : estCap ? `${CM_METRICS.CapMrktEstUSD} (Coin Metrics, daily). Coin Metrics publishes no exact current-supply series for ${i.entryName} in its free tier, so this uses its supply ESTIMATE; CoinGecko's figure in the summary uses CoinGecko's circulating supply and can differ.`
+          : `CoinGecko's daily market capitalization (circulating supply × aggregate price). CoinGecko's free API serves the last 365 days only; longer history is a paid plan.`,
+      defaultRange: cmCap || estCap ? "5Y" : "1Y", series: [cmCap ?? estCap ?? cgCap!], sources: [cmCap || estCap ? CM : CG] });
   } else unavailable.push({ key: "market_cap", title: "Market-cap history", reason: "Neither Coin Metrics nor CoinGecko answered with a history." });
 
   // Supply over time, against the protocol's maximum where one exists.

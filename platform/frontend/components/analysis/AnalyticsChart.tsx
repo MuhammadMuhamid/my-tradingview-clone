@@ -296,6 +296,13 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
   };
 
   const ticksX = timeTicks(tStart, tEnd, Math.max(3, Math.floor(plotW / 90)));
+  // A tick label that a latest-value tag would cover is not drawn (the tag carries the value there).
+  const tagYs = (list: Visible[], sc: typeof yL) => sc ? list.flatMap((v) => {
+    for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined && (!sc.log || val > 0)) return [yOf(sc)(val)]; }
+    return [];
+  }) : [];
+  const tagsL = tagYs(left, yL), tagsR = tagYs(right, yR);
+  const clear = (y: number, tags: number[]) => tags.every((t) => Math.abs(t - y) > 11);
   const lastOf = (v: Visible): { t: number; value: number } | null => {
     for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined) return { t: v.s.t0 + i * DAY, value: val }; }
     return null;
@@ -336,9 +343,9 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
           {yL && yL.ticks.map((v) => { const y = yOf(yL)(v); return (
             <g key={`l${v}`}>
               <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-chart-grid)" strokeWidth={1} />
-              <text x={padL - 8} y={y + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, leftUnit)}</text>
+              {clear(y, tagsL) && <text x={padL - 8} y={y + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, leftUnit)}</text>}
             </g>); })}
-          {yR && yR.ticks.map((v) => (
+          {yR && yR.ticks.filter((v) => clear(yOf(yR)(v), tagsR)).map((v) => (
             <text key={`r${v}`} x={padL + plotW + 8} y={yOf(yR)(v) + 3.5} fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, rightUnit)}</text>
           ))}
           {ticksX.map((tk) => (

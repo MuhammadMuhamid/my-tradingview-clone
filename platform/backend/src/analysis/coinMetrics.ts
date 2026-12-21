@@ -43,6 +43,7 @@ export const CM_METRICS = {
   PriceUSD: "Coin Metrics reference rate, USD, at the end of the UTC day",
   CapMrktCurUSD: "Market capitalization: current supply × reference price, USD",
   CapMVRVCur: "MVRV: market capitalization ÷ realized capitalization",
+  CapMrktEstUSD: "Market capitalization on the ESTIMATED circulating supply × reference price, USD",
   SplyCur: "Current supply: native units ever created, less units provably destroyed",
   AdrActCnt: "Active addresses: unique addresses active (sender or recipient) in the day",
   AdrBalCnt: "Addresses with a non-zero balance at the end of the day",
@@ -78,7 +79,7 @@ export const CM_ASSETS: Readonly<Record<string, CmAsset>> = Object.freeze({
       "FeeTotNtv", "SplyExNtv", "FlowInExUSD", "FlowOutExUSD"],
     evidence: "catalog-v2/asset-metrics?assets=eth: listed metrics community:true at 1d (from 2015). Read 2026-12-21." },
   // Solana: the community tier carries only price and an estimated market cap.
-  SOL: { asset: "sol", proofOfWork: false, metrics: ["PriceUSD"],
+  SOL: { asset: "sol", proofOfWork: false, metrics: ["PriceUSD", "CapMrktEstUSD"],
     evidence: "catalog-v2/asset-metrics?assets=sol: community 1d = PriceUSD, CapMrktEstUSD, ReferenceRate*, volume only. Read 2026-12-21." },
 });
 
