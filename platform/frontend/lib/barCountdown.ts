@@ -141,6 +141,79 @@ export function barCloseCountdownMs(
   return lastCloseTime + slots * intervalMs - nowMs;
 }
 
+/* ── R25 owner C3: when the countdown is shown ─────────────────────────────
+ *
+ * The reference shows the countdown on some captures and not on others, so
+ * the rule is ours, stated from what a reader can observe: a countdown is
+ * only meaningful while a CLOCK will close the forming bar of a market that
+ * is trading, on a bar whose close time we actually know.
+ *
+ *   auto  shown only for a live, time-based bar with a trustworthy close
+ *         time on an open market; hidden for a closed or delayed market,
+ *         replay/history, non-time bars (Renko, Kagi, P&F, Range, Line
+ *         break) and a tail older than one bar (no current bar to count to).
+ *   on    the user asked for it: shown wherever there is a clock at all —
+ *         including "Market closed" on a closed session and replay's count —
+ *         but never on a non-time bar or an unknown close time (there is
+ *         nothing true to print).
+ *   off   never.
+ *
+ * Hidden reserves nothing: the plate is then one row (`platePlan`).
+ */
+export type CountdownMode = "auto" | "on" | "off";
+export const COUNTDOWN_MODES: readonly CountdownMode[] = ["auto", "on", "off"];
+
+export interface CountdownContext {
+  /** The bars are a replay, not the market. */
+  replaying: boolean;
+  /** The session is closed (relay `market_closed`). */
+  marketClosed: boolean;
+  /** The pane's market mark: open / closed / delayed, or null when unknown. */
+  marketStatus: "open" | "closed" | "delayed" | null;
+  /** The chart type's bars are not produced by a clock (`isSyntheticTimeBase`). */
+  syntheticTime: boolean;
+  /** The last bar's close time (epoch ms); not finite = unknown. */
+  closeTime: number | null | undefined;
+  /** The bar length (ms); 0 / NaN = unknown (a calendar period passes `calendar`). */
+  intervalMs: number;
+  /** The interval is a calendar period (week/month), whose length varies. */
+  calendar?: boolean;
+  nowMs: number;
+}
+
+export function countdownShown(mode: CountdownMode, ctx: CountdownContext): boolean {
+  if (mode === "off") return false;
+  if (ctx.syntheticTime) return false;
+  if (typeof ctx.closeTime !== "number" || !Number.isFinite(ctx.closeTime)) return false;
+  if (mode === "on") return true;
+  // auto
+  if (ctx.replaying || ctx.marketClosed) return false;
+  if (ctx.marketStatus !== "open") return false;
+  if (ctx.calendar) return true;
+  if (!(ctx.intervalMs > 0)) return false;
+  // A tail more than one bar old: no forming bar we know of to count to.
+  return ctx.nowMs - ctx.closeTime < ctx.intervalMs;
+}
+
+/**
+ * Reads a stored setting, migrating the pre-R25-C3 boolean
+ * `countdownToBarClose`:
+ *   - before appearance v6 the boolean defaulted to TRUE, so a stored `true`
+ *     was the old default (→ auto) and a stored `false` a user's choice (→ off);
+ *   - from v6 it defaulted to FALSE, so a stored `false` was the default
+ *     (→ auto) and a stored `true` a user's choice (→ on).
+ * A valid `countdownMode` always wins; anything else is auto.
+ */
+export function storedCountdownMode(raw: Record<string, unknown>): CountdownMode {
+  const mode = raw.countdownMode;
+  if (typeof mode === "string" && (COUNTDOWN_MODES as readonly string[]).includes(mode)) return mode as CountdownMode;
+  const legacy = raw.countdownToBarClose;
+  if (typeof legacy !== "boolean") return "auto";
+  const version = typeof raw.appearanceVersion === "number" ? raw.appearanceVersion : 0;
+  if (version < 6) return legacy ? "auto" : "off";
+  return legacy ? "on" : "auto";
+}
+
 /**
  * The countdown's text (F-07).
  *

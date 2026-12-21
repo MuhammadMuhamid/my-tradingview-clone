@@ -6,7 +6,7 @@ import {
   calendarPeriod, isCalendarResolution, partialCalendarBarNote, parseResolution, resolutionMs, UTC_CALENDAR, type Resolution,
 } from "@/lib/resolution";
 import {
-  BarCountdownPrimitive, barCloseCountdownMs, countdownText,
+  BarCountdownPrimitive, barCloseCountdownMs, countdownShown, countdownText,
 } from "@/lib/barCountdown";
 import { PointFigurePrimitive } from "@/lib/pointFigurePrimitive";
 import { VolumeCandlePrimitive } from "@/lib/volumeCandlePrimitive";
@@ -5088,6 +5088,8 @@ export function CandleChart({
 
   /* R25 C3: the main axis's own tick labels + horizontal grid (`lib/priceAxisTicks`). */
   const ticksRef = useRef<PriceTicksPrimitive | null>(null);
+  /** R25 owner C2/C3: the plate has its countdown row now — the tick labels clear it. */
+  const countdownVisibleRef = useRef(false);
   useEffect(() => {
     const series = seriesRef.current;
     if (!series) return;
@@ -5121,6 +5123,7 @@ export function CandleChart({
         const last = candlesRef.current[candlesRef.current.length - 1];
         return settings.lastValueLabel && last ? last.close : null;
       },
+      plateRows: () => (countdownVisibleRef.current ? 2 : 1),
     } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick re-reads the scale text token
   }, [chartReady, chartType, customTicks, scale.mode, settings.scaleTextColor, settings.scaleFontSize,
@@ -5167,6 +5170,9 @@ export function CandleChart({
   const countdownIntervalMs = useMemo(() => {
     try { return resolutionMs(heldInterval); } catch { return 0; }
   }, [heldInterval]);
+  /** The pane's market mark, resolved once: the prop, else the instrument-type rule (24/7 crypto). */
+  const resolvedMarketStatus: "open" | "closed" | "delayed" | null =
+    marketStatus !== undefined ? marketStatus : marketOpen(symbol) === true ? "open" : null;
   const countdownCalendar = useMemo(() => {
     const plan = parseResolution(heldInterval);
     return plan?.calendar ? plan : null;
@@ -5226,8 +5232,18 @@ export function CandleChart({
     // R25 (P-12): a small grid pane's plate is the price alone — the second
     // row ("Market closed" / the countdown) doubled a plate that already
     // covered a fifth of a 190px-tall plot.
-    const counting = shown && settings.countdownToBarClose && paneSize !== "small" && paneSize !== "tiny";
-    const paint = (): void => primitive.update({
+    // R25 owner C3: Auto / On / Off, decided by ONE rule (`countdownShown`).
+    const eligible = shown && settings.countdownMode !== "off" && paneSize !== "small" && paneSize !== "tiny";
+    const visibleAt = (nowMs: number): boolean => eligible && countdownShown(settings.countdownMode, {
+      replaying, marketClosed, marketStatus: resolvedMarketStatus,
+      syntheticTime: isSyntheticTimeBase(chartType), closeTime: last?.closeTime,
+      intervalMs: countdownIntervalMs, calendar: countdownCalendar !== null, nowMs,
+    });
+    const paint = (): void => {
+      const now = Date.now();
+      const visible = visibleAt(now);
+      countdownVisibleRef.current = visible;
+      primitive.update({
       /*
        * The last CANDLE's close, the anchor the primitive falls back to when
        * it cannot read the series — one price, one coordinate, so the two
@@ -5236,7 +5252,7 @@ export function CandleChart({
        * time, so a live tick moves the plate in the frame it is drawn in.
        */
       price: shown ? last.close : null,
-      text: counting ? countdownLabel(last.closeTime) : null,
+      text: visible ? countdownLabel(last.closeTime, now) : null,
       /*
        * A8: the SERIES' colours, from which the primitive picks the last
        * bar's at draw time — up or down for a bar with an open, the line's
@@ -5245,14 +5261,17 @@ export function CandleChart({
        */
       palette: { up: upColor, down: downColor, line: CHART_SERIES },
       ownsPriceRow: shown && settings.lastValueLabel,
-    });
+      });
+    };
     paint();
-    // The countdown moves every second; only the plate repaints for it.
-    if (!counting) return undefined;
+    // The countdown moves every second; only the plate repaints for it (and an
+    // Auto countdown appears/disappears on the second its rule changes).
+    if (!eligible) return undefined;
     const timer = window.setInterval(paint, 1000);
     return () => window.clearInterval(timer);
   }, [
-    candles, settings.countdownToBarClose, countdownLabel, paneSize,
+    candles, settings.countdownMode, countdownLabel, paneSize, replaying, marketClosed,
+    resolvedMarketStatus, countdownIntervalMs, countdownCalendar,
     settings.lastValueLabel, priceHidden, upColor, downColor,
     // Re-stated after a re-attach: a rebuilt primitive starts empty, and
     // waiting for the next second to fill it is a second with no plate.
@@ -5339,7 +5358,11 @@ export function CandleChart({
         be the thing that overlaps the price chip — which is exactly what the
         element it replaces did.
       */}
-      {settings.countdownToBarClose && candles.length > 0 && !priceHidden && (
+      {settings.countdownMode !== "off" && candles.length > 0 && !priceHidden && countdownShown(settings.countdownMode, {
+        replaying, marketClosed, marketStatus: resolvedMarketStatus,
+        syntheticTime: isSyntheticTimeBase(chartType), closeTime: candles[candles.length - 1]!.closeTime,
+        intervalMs: countdownIntervalMs, calendar: countdownCalendar !== null, nowMs: Date.now(),
+      }) && (
         <span data-bar-close-countdown className="sr-only">
           <Ticking render={(now) => countdownLabel(candles[candles.length - 1]!.closeTime, now)} />
         </span>
@@ -5539,7 +5562,7 @@ export function CandleChart({
         {settings.showStatusLine ? <>{identity}</> : null}
         {settings.showStatusLine && settings.statusSymbol && settings.statusMarketStatus && (() => {
           /* R23 S2: open / closed / delayed from the pane's session and feed; nothing when unknown. */
-          const status = marketStatus !== undefined ? marketStatus : marketOpen(symbol) === true ? "open" : null;
+          const status = resolvedMarketStatus;
           if (status === null || replaying) return null;
           const text = status === "open" ? "Market open" : status === "closed" ? "Market closed"
             : "Data delayed — the newest bar is older than this interval or the stream is not live";
@@ -5580,12 +5603,12 @@ export function CandleChart({
                     never the qualified `BINANCE:BTC/USDT · SPOT` form, which
                     the reference does not offer and §5 keeps out of primary
                     copy. R3b-16: one ink for the whole line. */}
-                <span className="text-[15px] text-ink">{
+                <span className="text-[length:var(--ts-chart-title-size)] text-ink">{
                   settings.statusTitle === "symbol" ? displayTicker(symbol)
                     : settings.statusTitle === "description" ? displayDescription(symbol)
                       : displayName(symbol)
                 }</span>
-                <span className="text-[15px] text-ink">· {heldInterval} ·</span>
+                <span className="text-[length:var(--ts-chart-title-size)] text-ink">· {heldInterval} ·</span>
               </>
             )}
             {/*
@@ -6389,11 +6412,13 @@ export function tradeMarkerCount(
  * the row, and a screen reader reading "B" before "Bitcoin / TetherUS" would
  * be reading the decoration twice.
  */
+/** R25 owner C1: equals `--ts-chart-mark-size` in globals.css (AssetMark sizes in px, not CSS). */
+const CHART_MARK_PX = 19;
 function InstrumentLogo({ symbol }: { symbol: string }) {
-  /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
+  /* R25 owner C1: the shared disc at `--ts-chart-mark-size` (19px) beside the 16px title. */
   return (
     <span data-status-logo="" className="flex shrink-0 self-center">
-      <AssetMark asset={markAsset(symbol)} size={18} title={displayName(symbol)} identity={symbol} />
+      <AssetMark asset={markAsset(symbol)} size={CHART_MARK_PX} title={displayName(symbol)} identity={symbol} />
     </span>
   );
 }

@@ -255,7 +255,7 @@ export function PaneLegend(props: PaneLegendProps) {
       >
         {titleVisible && (<>
         <button
-          {...{ className: `${HIT} tvc-control -mx-1 flex h-[22px] items-center rounded-md px-1 !text-[15px] leading-[22px] text-ink ${
+          {...{ className: `${HIT} tvc-control -mx-1 flex h-[22px] items-center rounded-md px-1 !text-[length:var(--ts-chart-title-size)] leading-[22px] text-ink ${
             "shrink-0"}` }}
           onClick={() => props.onOpenSymbolSearch(paneId)}
           title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
@@ -278,7 +278,7 @@ export function PaneLegend(props: PaneLegendProps) {
           autonomous without being a second, divergent implementation of the
           timeframe UI.
         */}
-        {!dense && <span aria-hidden="true" className="shrink-0 text-[15px] text-ink">&middot;</span>}
+        {!dense && <span aria-hidden="true" className="shrink-0 text-[length:var(--ts-chart-title-size)] text-ink">&middot;</span>}
         {/*
           R3-14: the interval reads as TEXT, at the headline's own size.
 
@@ -290,7 +290,7 @@ export function PaneLegend(props: PaneLegendProps) {
           than by forking a second timeframe control.
         */}
         <LegendTimeframe
-          className={`${HIT} [&>button]:h-[22px] [&>button]:!text-[15px] [&>button]:font-normal
+          className={`${HIT} [&>button]:h-[22px] [&>button]:!text-[length:var(--ts-chart-title-size)] [&>button]:font-normal
             [&>button]:!px-0 [&>button]:text-ink [&>button>svg]:hidden`}
           scope={paneId}
           interval={interval}
@@ -300,7 +300,7 @@ export function PaneLegend(props: PaneLegendProps) {
         />
 
         {venueLabel && !dense && (
-          <span className="shrink-0 text-[15px] text-ink" title={symbolLabel}>
+          <span className="shrink-0 text-[length:var(--ts-chart-title-size)] text-ink" title={symbolLabel}>
             &middot; {venueLabel}
           </span>
         )}

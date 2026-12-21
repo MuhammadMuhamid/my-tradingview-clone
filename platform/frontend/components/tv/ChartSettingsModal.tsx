@@ -76,6 +76,12 @@ import {
   PRICE_SCALE_MODES, priceScaleModeLabel, type PriceScaleMode, type PriceScaleState,
 } from "@/lib/priceScale";
 import { CHART_TIME_ZONES } from "@/lib/chartClock";
+import { COUNTDOWN_MODES, type CountdownMode } from "@/lib/barCountdown";
+
+/** R25 owner C3: the countdown policy's labels — Auto says what it does. */
+const COUNTDOWN_MODE_LABEL: Record<CountdownMode, string> = {
+  auto: "Auto (live bars)", on: "On", off: "Off",
+};
 
 /** The `Title` dropdown writes one of the three forms and nothing else. */
 function statusTitleForm(value: string): StatusTitleForm {
@@ -847,9 +853,15 @@ export function ChartSettingsModal(props: {
                 onChange={(v) => set("noOverlappingLabels", v)} />
               <CheckRow label="Plus button" checked={settings.plusButton}
                 onChange={(v) => set("plusButton", v)} />
-              {/* R25 C3: off by default (the price badge is one line); turning it on adds the countdown row. */}
-              <CheckRow label="Countdown to bar close" checked={settings.countdownToBarClose}
-                onChange={(v) => set("countdownToBarClose", v)} />
+              {/*
+                R25 owner C3: Auto (live time-based bar on an open market only) / On / Off.
+                Hidden, the price badge is one line and the axis reserves nothing for it.
+              */}
+              <FieldRow label="Countdown to bar close">
+                <Dropdown value={settings.countdownMode} label="Countdown to bar close" width={150}
+                  onChange={(v) => set("countdownMode", v as CountdownMode)}
+                  options={COUNTDOWN_MODES.map((m) => ({ value: m, label: COUNTDOWN_MODE_LABEL[m] }))} />
+              </FieldRow>
               {/*
                 R6 SC-1: one row, two controls. The same four settings were two
                 rows and five controls, and the three appearance controls

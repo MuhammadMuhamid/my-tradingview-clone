@@ -24,11 +24,24 @@ import type { CanvasRenderingTarget2D } from "fancy-canvas";
 
 export interface PriceTick { value: number; major: boolean }
 
+/**
+ * R25 owner C2: label density, CSS px. The reference's BTC axis (owner
+ * screenshot 03) prints a 250 step ≈33 px apart where this axis, with a ≥36 px
+ * floor, fell to 500 steps ≈62 px apart. Labels are now never closer than
+ * `PRICE_LABEL_MIN_GAP_PX` (≈2 label heights at the 11–12 px scale font) and,
+ * of the two nice steps either side of the floor, the one nearer
+ * `PRICE_LABEL_TARGET_GAP_PX` wins — so the spacing stays ≈22–45 px instead of
+ * jumping between 36 and 90 with the 1-2-2.5-5 sequence.
+ */
+export const PRICE_LABEL_MIN_GAP_PX = 22;
+export const PRICE_LABEL_TARGET_GAP_PX = 32;
+
 /** The 1-2-2.5-5 step at or above `raw`, and how many steps make a "round" (major) value. */
 export function niceStep(raw: number): { step: number; majorEvery: number } {
   if (!(raw > 0) || !Number.isFinite(raw)) return { step: 1, majorEvery: 5 };
   const mag = 10 ** Math.floor(Math.log10(raw));
-  for (const [base, every] of [[1, 5], [2, 5], [2.5, 4], [5, 2], [10, 5]] as const) {
+  // R25 owner C2: a 2.5 step's round value is every 2nd (250 → 500, 47,500 / 48,000), as on the reference.
+  for (const [base, every] of [[1, 5], [2, 5], [2.5, 2], [5, 2], [10, 5]] as const) {
     if (base * mag >= raw * (1 - 1e-9)) return { step: base * mag, majorEvery: every };
   }
   return { step: 10 * mag, majorEvery: 5 };
@@ -44,10 +57,16 @@ function clean(value: number, step: number): number {
  * Linear ticks over [low, high] for an axis `heightPx` tall: a nice step that
  * leaves at least `minGapPx` between labels.
  */
-export function linearTicks(low: number, high: number, heightPx: number, minGapPx = 36): PriceTick[] {
+export function linearTicks(
+  low: number, high: number, heightPx: number, minGapPx = PRICE_LABEL_MIN_GAP_PX,
+): PriceTick[] {
   if (!(high > low) || !(heightPx > 0)) return [];
+  const pxPerUnit = heightPx / (high - low);
   const count = Math.max(1, Math.floor(heightPx / minGapPx));
-  const { step, majorEvery } = niceStep((high - low) / count);
+  const dense = niceStep((high - low) / count);
+  const loose = niceStep(dense.step * 1.000001);
+  const off = (step: number): number => Math.abs(Math.log((step * pxPerUnit) / PRICE_LABEL_TARGET_GAP_PX));
+  const { step, majorEvery } = dense.step * pxPerUnit >= minGapPx && off(dense.step) <= off(loose.step) ? dense : loose;
   const out: PriceTick[] = [];
   const first = Math.ceil(low / step);
   for (let i = first; i * step <= high + step * 1e-9 && out.length < 200; i += 1) {
@@ -64,7 +83,8 @@ export function linearTicks(low: number, high: number, heightPx: number, minGapP
  * nice sequence, thinned to the same gap where log spacing squeezes it.
  */
 export function logTicks(
-  low: number, high: number, heightPx: number, toY: (price: number) => number | null, minGapPx = 36,
+  low: number, high: number, heightPx: number, toY: (price: number) => number | null,
+  minGapPx = PRICE_LABEL_MIN_GAP_PX,
 ): PriceTick[] {
   if (!(low > 0) || !(high > low) || !(heightPx > 0)) return [];
   const keepGap = (ticks: PriceTick[]): PriceTick[] => {
@@ -134,9 +154,22 @@ export interface PriceTicksStyle {
   mode: "linear" | "log";
   /** The last price, whose plate owns that row — no tick label is drawn under it. */
   lastPrice: () => number | null;
+  /** Rows the last-price plate has (2 with the countdown); the rows below the price are its too. */
+  plateRows?: () => number;
 }
 
 const LABEL_X = 10;
+
+/**
+ * Whether a tick label at `y` would sit under the last-price plate at `lastY`:
+ * one label height (+ 4 px air) around the price row, plus one plate row
+ * (`platePlan`'s 1 + 2·2.5/12 font heights) for each row below it.
+ */
+export function plateCovers(lastY: number, y: number, fontSize: number, rows: number): boolean {
+  const reach = fontSize + 4;
+  const below = Math.max(0, rows - 1) * fontSize * (1 + 5 / 12);
+  return y > lastY - reach && y < lastY + reach + below;
+}
 
 /**
  * Draws the tick labels on the price axis and the matching horizontal grid in
@@ -201,8 +234,9 @@ export class PriceTicksPrimitive implements ISeriesPrimitive<Time> {
         const y = series.priceToCoordinate(tick.value);
         if (y === null || y < style.fontSize / 2 || y > mediaSize.height - style.fontSize / 2) continue;
         // The last-price plate owns its row; a tick under it would read through the plate's edges.
-        if (lastY !== null && Math.abs(lastY - y) < style.fontSize + 4) continue;
-        context.font = `${tick.major ? 600 : 400} ${style.fontSize}px ${style.fontFamily}`;
+        if (lastY !== null && plateCovers(lastY, y, style.fontSize, style.plateRows?.() ?? 1)) continue;
+        // R25 owner C2: round values at 700 (the reference's 48,000 / 47,500 read clearly heavier than 600 did).
+        context.font = `${tick.major ? 700 : 400} ${style.fontSize}px ${style.fontFamily}`;
         context.fillStyle = style.text;
         context.fillText(style.format(tick.value), LABEL_X, y);
       }

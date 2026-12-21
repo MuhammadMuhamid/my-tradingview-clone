@@ -1127,7 +1127,8 @@ test("CLOCK — the timer only runs while the clock or countdown is on screen", 
   // the plate's own interval runs only while it is counting down.
   assert.doesNotMatch(CHART, /setNowMs|setClock\(/, "a per-second state re-renders the whole chart");
   assert.match(CHART, /\{showBottomBar \? \(\s*<span[\s\S]{0,400}<Ticking render=\{\(now\) => fmtChartClock/);
-  assert.match(CHART, /if \(!counting\) return undefined;\s*const timer = window\.setInterval\(paint, 1000\);/);
+  // R25 owner C3: `eligible` = a countdown mode other than Off on a pane big enough for it (Auto re-decides each second).
+  assert.match(CHART, /if \(!eligible\) return undefined;\s*const timer = window\.setInterval\(paint, 1000\);/);
   assert.match(CHART, /function Ticking[\s\S]{0,600}return \(\) => window\.clearInterval\(timer\);/);
 });
 

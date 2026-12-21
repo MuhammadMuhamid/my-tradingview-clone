@@ -192,17 +192,17 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
         aria-label={`${SIDE_LABEL[s]} ${ticker}${price !== null ? ` at ${format(price)}` : ""}${route.kind === "view" ? " (view only)" : ""}`}
         /* R25 (3B): a compact two-line control — price over action — at ONE
            size for every instrument. 32px tall (40 on a phone, a touch target),
-           R25 C1: 30px, min 72px — the box follows its PRICE's width (a 9-character BTC
+           R25 owner C1: the `--ts-quote-*` tokens (32px, 8px sides, min 64px) — the box follows its PRICE's width (a 9-character BTC
            price give boxes of the same proportion (a long price grows the box,
            never clips), the price in tabular figures so it does not jitter as
            digits change. */
-        className={`pointer-events-auto flex h-[30px] min-w-[60px] flex-col items-center justify-center gap-px rounded-md border px-1
+        className={`pointer-events-auto flex h-[var(--ts-quote-box-height)] min-w-[var(--ts-quote-box-min-width)] flex-col items-center justify-center gap-px rounded-md border px-[var(--ts-quote-box-pad-x)]
           leading-none tabular transition-colors max-sm:h-10 max-sm:min-w-[84px] disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
         <span data-trade-price={price !== null ? "" : undefined}
-          className={`text-[11.5px] font-semibold leading-[13px] [font-variant-numeric:tabular-nums] ${price !== null ? ink : "text-ink-faint"}`}>
+          className={`text-[length:var(--ts-quote-price-size)] font-semibold leading-[14px] [font-variant-numeric:tabular-nums] ${price !== null ? ink : "text-ink-faint"}`}>
           {price !== null ? format(price) : "—"}</span>
-        <span className={`text-[10px] font-medium uppercase leading-[11px] tracking-[0.06em] ${ink}`}>{SIDE_LABEL[s]}</span>
+        <span className={`text-[length:var(--ts-quote-action-size)] font-medium uppercase leading-[12px] tracking-[0.06em] ${ink}`}>{SIDE_LABEL[s]}</span>
       </button>
     );
   };
