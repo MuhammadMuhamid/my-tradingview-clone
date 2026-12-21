@@ -346,5 +346,5 @@ test("disk cache: the last good answer survives a restart", async () => {
   assert.deepEqual((await b.get("k", async () => { called++; return [2]; })).value, [1]);
   assert.equal(called, 0, "read from disk, not the source");
   t += 20_000;
-  await assert.rejects(b.get("k", async () => { throw new Error("down"); }), /down; next try after/);
+  await assert.rejects(b.get("k", async () => { throw new Error("down"); }), /down and the last copy is too old to show; next try after/);
 });
