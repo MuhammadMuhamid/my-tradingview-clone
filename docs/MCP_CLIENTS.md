@@ -102,7 +102,13 @@ command codex exec --sandbox read-only --skip-git-repo-check --ephemeral \
 
 * **Pine runs are stored (D-6 over MCP):** `research_start` with `pine_script_id` creates the same stored Research run the
   website's Optimize page creates (script source and revision frozen with the run); `research_get`/`research_list` name the
-  script. A *single chart-tester* backtest in the browser is still not saved as a Research run (owner item D-6).
+  script. A *single chart-tester* backtest in the browser is still not saved as a Research run (owner item D-6). Why it was
+  not wired onto the same run type (R26): that type is a *settings search* — it requires at least one varied input (a script
+  with no inputs cannot be stored), ranks on the in-sample part with a holdout split and shows the "many settings were
+  compared" caution, and loads warm-up by its own rule, so its figures are not the chart tester's full-period figures.
+  Storing tester runs honestly needs a single-run Pine row in the backtest worker (the migration + worker change D-6 names).
+  What the owner sees today: the tester's Pine result is labelled "not stored: Research → Optimize stores Pine runs";
+  Research → Optimize (or `research_start` here) with one value for one input stores the run.
 * **Recipes (D-8):** only results Trading Scene has already kept (finished, run-scope, own account) are readable
   (`computed_on` keeps a connected computer's caveat; credential-named settings are left out); the live
   recipe list/results routes write and call the Research controller, so they stay browser-only, as do start/stop.
