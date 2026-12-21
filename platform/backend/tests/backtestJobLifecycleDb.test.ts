@@ -422,4 +422,39 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     const again = await app.inject({ method: "POST", url: `/api/stress/runs/${coordinator.id}/cancel` });
     assert.equal(again.statusCode, 409);
   });
+
+  await t.test("R26 verify: an unknown setting is ignored and said, on create, on read and on a re-run of a stored run", async () => {
+    await clearQueue();
+    const body = (params: Record<string, unknown>) => ({
+      strategyKey: "ma_rr_v9", symbol: "BTCUSDT", timeframe: "1h",
+      startTime: "2025-01-01T00:00:00.000Z", endTime: "2025-02-01T00:00:00.000Z",
+      initialCapital: 1000, params,
+    });
+    // A new request with a typo: queued (not refused), with the warning.
+    const typo = await app.inject({ method: "POST", url: "/api/backtests", payload: body({ qty_cash: 500, rrRatoi: 3 }) });
+    assert.equal(typo.statusCode, 201, typo.body);
+    assert.deepEqual(typo.json().warnings, ["ignored unknown setting rrRatoi for ma_rr_v9"]);
+    assert.deepEqual((await read(typo.json().id)).warnings, ["ignored unknown setting rrRatoi for ma_rr_v9"], "said on every read");
+    await clearQueue();
+
+    // A stored run whose settings carry a key a later version removed, re-run with the same settings.
+    const stored = await queue();
+    await query("UPDATE backtests SET params = $2, status = 'done' WHERE id = $1",
+      [stored.id, JSON.stringify({ qty_cash: 500, removedSinceKey: true })]);
+    const old = await read(stored.id);
+    assert.deepEqual(old.warnings, ["ignored unknown setting removedSinceKey for ma_rr_v9"]);
+    const rerun = await app.inject({ method: "POST", url: "/api/backtests", payload: body(old.params) });
+    assert.equal(rerun.statusCode, 201, `a re-run of a stored run is not refused: ${rerun.body}`);
+    assert.deepEqual(rerun.json().warnings, ["ignored unknown setting removedSinceKey for ma_rr_v9"]);
+    assert.equal(rerun.json().params.removedSinceKey, true, "stored as sent, so the chart's exact-match reuse still works");
+    const listed = ((await app.inject({ method: "GET", url: "/api/backtests?view=summary" })).json() as { id: string; warnings?: string[] }[])
+      .find((r) => r.id === rerun.json().id);
+    assert.deepEqual(listed?.warnings, ["ignored unknown setting removedSinceKey for ma_rr_v9"]);
+    // A run with only known settings carries no warnings field.
+    await clearQueue();
+    const clean = await app.inject({ method: "POST", url: "/api/backtests", payload: body({ qty_cash: 500 }) });
+    assert.equal(clean.statusCode, 201, clean.body);
+    assert.equal(clean.json().warnings, undefined);
+    await clearQueue();
+  });
 });

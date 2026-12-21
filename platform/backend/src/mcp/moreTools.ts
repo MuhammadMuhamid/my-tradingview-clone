@@ -703,7 +703,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
         throw new ToolError("PERMISSION_DENIED", "This connection may not read my scripts, so it cannot run one.",
           remedyForScope("scripts:read"));
       }
-      const res = await api<{ run: RunView; progress: unknown; error?: string }>("POST", "/api/optimizer/runs", {
+      const res = await api<{ run: RunView; progress: unknown; error?: string; warnings?: string[] }>("POST", "/api/optimizer/runs", {
         ...(pine_script_id !== undefined ? { pineScriptId: pine_script_id } : { strategyKey: strategy_key }),
         symbol, timeframe, startTime: start, endTime: end, varied, budget,
         ...(base_params ? { baseParams: base_params } : {}),
@@ -716,6 +716,8 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
         "Use a crypto spot market, U.S. stock/ETF, OANDA FX pair or OANDA metal: see research_markets.");
       if (res.status !== 201) throw new ToolError(res.status === 404 ? "NOT_FOUND" : "INVALID_INPUT", said(res.body) || "Refused.");
       return { ...runSummary(res.body.run), progress: res.body.progress,
+        // R26 verify: base_params the strategy does not have are ignored by the engine, and said here.
+        ...(res.body.warnings?.length ? { warnings: res.body.warnings } : {}),
         next: "Poll with research_get; results appear as settings finish." };
     }));
 

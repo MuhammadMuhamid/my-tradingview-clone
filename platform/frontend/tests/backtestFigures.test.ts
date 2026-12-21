@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   compareRuns, deleteBlocked, olderEngineNotice, olderEngineTitle, orderSizeHint, profitFactorText,
-  profitFactorTone, refusedSettingsNotice, rerunRequest, runFailure, runFormProblem, runMatches,
+  profitFactorTone, refusedSettingsNotice, ignoredSettingsNotice, rerunRequest, runFailure, runFormProblem, runMatches,
   runSettings, tradeFigures, tradeNetPct, validationFractionOf, winRateText,
   friendlyIds, idsTitle, runSymbolLabel, runSymbolTitle,
 } from "../lib/backtestFigures";
@@ -385,4 +385,13 @@ test("R20-03: a run's market and a server-written title say ticker · venue; the
   const r = { symbol: id, timeframe: "15m", status: "done" } as const;
   assert.equal(runMatches(r, null, "coinbase", "all"), true);
   assert.equal(runMatches(r, null, "btcusd", "all"), true);
+});
+
+test("R26 verify: settings a strategy does not have are said, not hidden", () => {
+  assert.equal(ignoredSettingsNotice({ warnings: ["ignored unknown setting rrRatoi for ma_rr_v9"] }),
+    "Ignored a setting this strategy does not have: rrRatoi. The run used the strategy's defaults instead.");
+  assert.match(ignoredSettingsNotice({ warnings: ["ignored unknown setting a for x", "ignored unknown setting b for x"] }) ?? "",
+    /^Ignored 2 settings this strategy does not have: a, b\./);
+  assert.equal(ignoredSettingsNotice({}), null);
+  assert.equal(ignoredSettingsNotice({ warnings: [] }), null);
 });
