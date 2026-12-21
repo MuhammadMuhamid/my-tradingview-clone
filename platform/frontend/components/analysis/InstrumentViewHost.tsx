@@ -16,7 +16,7 @@
  * here. Read-only: nothing here writes the layout, preferences or an order.
  */
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Resolution } from "@/lib/resolution";
 import {
   INSTRUMENT_VIEW_GROUP_LABEL, SECTION_PURPOSE, instrumentView, instrumentViews, offeredViews,
@@ -146,6 +146,30 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
     // Centre the selected tab in the scrolling row (layout-relative, so it holds on first paint too).
     row.scrollLeft = Math.max(0, tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2);
   }, [view, tabCount]);
+  /*
+   * The group names ("Fundamentals", "Analysis") head their tabs only while the whole row fits: when the
+   * workspace is narrower (watchlist open on a laptop, a tablet, a phone) they give their room to the tabs
+   * and the divider alone separates the groups. Measured, not guessed from the viewport — the workspace's
+   * width depends on the side panels. `needed` remembers the width the labelled row took.
+   */
+  const [groupLabels, setGroupLabels] = useState(true);
+  const needed = useRef(0);
+  useLayoutEffect(() => {
+    const row = tabs.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      if (row.querySelector("[data-view-group-label]") && row.scrollWidth > row.clientWidth + 1) {
+        needed.current = row.scrollWidth;
+        setGroupLabels(false);
+      } else if (needed.current > 0 && row.clientWidth >= needed.current) {
+        setGroupLabels(true);
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [groupLabels, tabCount]);
   /* Review G1-10: tabs are one Tab stop with arrow-key roving (Home/End too), as ARIA tabs are. */
   const onTabKey = (e: React.KeyboardEvent) => {
     const i = order.indexOf(view);
@@ -190,9 +214,12 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
             <div key={g} role="presentation" data-view-group={g} className="flex shrink-0 items-center gap-1">
               {gi > 0 && <span aria-hidden="true" className="mx-2 h-4 w-px bg-border-strong" />}
               {/* The group's name heads its tabs: Fundamentals | Analysis. */}
-              <span aria-hidden="true" className="mr-1 hidden select-none text-[11px] uppercase tracking-[0.04em] text-ink-faint sm:inline">
-                {INSTRUMENT_VIEW_GROUP_LABEL[g]}
-              </span>
+              {groupLabels && (
+                <span aria-hidden="true" data-view-group-label=""
+                  className="mr-1 hidden select-none text-[11px] uppercase tracking-[0.04em] text-ink-faint sm:inline">
+                  {INSTRUMENT_VIEW_GROUP_LABEL[g]}
+                </span>
+              )}
               {items.map((v) => {
                 const on = v.id === view;
                 return (
@@ -202,7 +229,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
                     title={v.section ? SECTION_PURPOSE[v.section] : undefined}
                     /* Active = the shared `.tvc-control` selected chip (as Technicals' timeframe chips); others quiet until hovered. */
                     /* Text-only tabs: the view menu carries the glyphs; here eight labels and two group names fit one row. */
-                    className={`tvc-control flex h-8 shrink-0 snap-start items-center whitespace-nowrap px-3 text-[13px] ${
+                    className={`tvc-control flex h-8 shrink-0 snap-start items-center whitespace-nowrap px-2.5 text-[13px] ${
                       on ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
                     <span>{v.label}</span>
                   </button>
