@@ -43,8 +43,11 @@ export function applyTheme(next: ThemeName): void {
  * other page has `Nav`'s right-hand cluster, and both already hold controls of
  * exactly this kind.
  */
-export function ThemeToggle({ className = "", role, withLabel = false }: {
+export function ThemeToggle({ className = "", role, withLabel = false, glyphSize = 18, glyphStroke = 1.8 }: {
   className?: string;
+  /** The glyph's box and stroke: the page bar draws it on the toolbar's 28px canvas at a hairline. */
+  glyphSize?: number;
+  glyphStroke?: number;
   role?: string;
   /** Menu rows say what they do in words; an icon button does not. */
   withLabel?: boolean;
@@ -63,11 +66,11 @@ export function ThemeToggle({ className = "", role, withLabel = false }: {
       aria-label={`Use ${next} theme`} title={`Use ${next} theme`}>
       {withLabel && <span className="flex-1 text-left">{`Use ${next} theme`}</span>}
       {theme === "dark" ? (
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={glyphStroke} aria-hidden="true">
           <circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/>
         </svg>
       ) : (
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+        <svg width={glyphSize} height={glyphSize} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={glyphStroke} aria-hidden="true">
           <path d="M20.5 14.2A8 8 0 019.8 3.5 8.5 8.5 0 1020.5 14.2z"/>
         </svg>
       )}

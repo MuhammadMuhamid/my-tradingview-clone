@@ -20,6 +20,7 @@ import { currentFirst, freshnessOf } from "@/lib/scanner/freshness";
 import { fmtTime } from "@/lib/scanner/format";
 import { Cell } from "./Cell";
 import { RowDetail } from "./RowDetail";
+import { TickerChip } from "@/components/ui";
 import { applyFilters, type Filters } from "./FilterPanel";
 
 interface Props {
@@ -354,7 +355,8 @@ export function ScreenerTable({
                           <span className="mr-1 inline-block text-ink-muted" aria-hidden="true">
                             <Chevron open={isOpen} />
                           </span>
-                          {rowTicker(data)}
+                          {/* R24c: TradingView's ticker chip; the full ticker, never shortened. */}
+                          <TickerChip>{rowTicker(data)}</TickerChip>
                           {notCurrent && (
                             /* Visible short state; the reason on the shared help bubble
                                (hover, long press or keyboard focus) and to screen readers. */

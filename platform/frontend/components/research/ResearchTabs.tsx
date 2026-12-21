@@ -8,6 +8,7 @@
  * shared primitive; local to Research.
  */
 import { useEffect, useState } from "react";
+import { PAGE_TAB } from "@/components/ui";
 
 export const RESEARCH_TABS = ["backtest", "optimize", "stress", "results", "computers"] as const;
 export type ResearchTab = (typeof RESEARCH_TABS)[number];
@@ -62,12 +63,12 @@ export function ResearchTabStrip({ value, onChange, className = "" }: {
   value: ResearchTab; onChange: (t: ResearchTab) => void; className?: string;
 }) {
   return (
-    <div role="tablist" aria-label="Research tasks" className={`flex flex-wrap gap-0.5 ${className}`}>
+    <div role="tablist" aria-label="Research tasks" className={`flex flex-wrap gap-2 ${className}`}>
       {RESEARCH_TABS.map((t) => (
         <button key={t} type="button" role="tab" id={`research-tab-${t}`}
           aria-selected={value === t} aria-pressed={value === t} aria-controls={`research-panel-${t}`}
           onClick={() => onChange(t)}
-          className="tvc-control mb-1 flex h-[32px] items-center whitespace-nowrap px-3 text-[14px] text-ink">
+          className={PAGE_TAB}>
           {TAB_LABEL[t]}
         </button>
       ))}

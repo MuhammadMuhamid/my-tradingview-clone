@@ -18,14 +18,14 @@ import { assertAbsent, closeBrowser, render, resetBrowser, server, settle } from
 import { giveLayout } from "./harness/register";
 import { AppRoute } from "./harness/routing";
 import { ChromeTooltip, HELP_DWELL_MS, InfoTip, LONG_PRESS_MS, TOOLTIP_NAME_DELAY_MS } from "@/components/ui";
-import { PageFrame, RAIL_LABELS_QUERY, RAIL_PREFERENCE_KEY, SESSION_CHECK_NOTICE } from "@/components/PageFrame";
+import { PageFrame, SESSION_CHECK_NOTICE } from "@/components/PageFrame";
 import { Nav } from "@/components/Nav";
 import { resetSessionForTests } from "@/lib/session";
 
 const desktopMatchMedia = window.matchMedia;
 function viewport(wide: boolean): void {
   window.matchMedia = ((query: string) => ({
-    matches: wide && query === RAIL_LABELS_QUERY, media: query, onchange: null,
+    matches: wide && query === "(min-width: 1280px)", media: query, onchange: null,
     addListener: () => {}, removeListener: () => {},
     addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false,
   })) as typeof window.matchMedia;
@@ -317,45 +317,38 @@ async function mountFrame(path = "/alerts"): Promise<HTMLElement> {
 
 const railLinks = (rail: HTMLElement): HTMLAnchorElement[] => [...rail.querySelectorAll("a")];
 
-test("at 1280px and wider the rail names every destination beside its icon", async () => {
-  viewport(true);
-  account("admin");
-  const rail = await mountFrame();
-  const names = railLinks(rail).map((a) => a.textContent);
-  assert.deepEqual(names, ["Chart", "Screener", "Trading", "Alerts", "Research", "Operations", "Shariah screening"]);
-  for (const a of railLinks(rail)) {
-    assert.equal(a.getAttribute("data-tooltip"), null, `${a.textContent} repeats its visible name in a tooltip`);
-    assert.ok(a.getAttribute("data-help"), `${a.textContent} has no explanation`);
+/*
+ * R24c (owner, round 3 — intentional): the 184px text sidebar is gone. The
+ * pages' rail is the chart's drawing rail at every width — 52px of icons, each
+ * named by aria-label and the shared tooltip, with its explanation on dwell —
+ * so the collapse toggle and its remembered preference went with the labels.
+ */
+test("the rail is the chart's icon rail at every width: each destination named by aria-label and tooltip", async () => {
+  for (const wide of [true, false]) {
+    cleanup();
+    viewport(wide);
+    account("admin");
+    const rail = await mountFrame();
+    assert.equal(rail.getAttribute("data-drawing-rail"), "true", "the rail wears the drawing rail's grammar");
+    const links = railLinks(rail);
+    assert.deepEqual(links.map((a) => a.getAttribute("aria-label")),
+      ["Chart", "Screener", "Trading", "Alerts", "Research", "Operations", "Shariah screening"]);
+    for (const a of links) {
+      assert.equal(a.textContent, "", "no label drawn beside the icon");
+      assert.equal(a.getAttribute("data-tooltip"), a.getAttribute("aria-label"));
+      assert.ok(a.getAttribute("data-help"), `${a.getAttribute("href")} has no explanation`);
+    }
+    assertAbsent(within(rail).queryByRole("button", { name: /page names/ }), "no label toggle on an icon rail");
   }
 });
 
-test("below 1280px the rail is icons, each with an accessible name and a tooltip", async () => {
-  viewport(false);
-  account("admin");
-  const rail = await mountFrame();
-  for (const a of railLinks(rail)) {
-    assert.equal(a.textContent, "", "no label drawn at this width");
-    assert.ok(a.getAttribute("aria-label"), `${a.getAttribute("href")} has no accessible name`);
-    assert.equal(a.getAttribute("data-tooltip"), a.getAttribute("aria-label"));
-  }
-  assertAbsent(within(rail).queryByRole("button", { name: /page names/ }), "no toggle when there is no room for names");
-});
-
-test("the reader can collapse the rail to icons, and the choice is remembered", async () => {
+test("the current destination is the rail's selected chip", async () => {
   viewport(true);
   account("admin");
-  const rail = await mountFrame();
-  fireEvent.click(within(rail).getByRole("button", { name: "Hide page names" }));
-  await settle();
-  assert.ok(railLinks(rail).every((a) => a.textContent === "" && a.getAttribute("aria-label")));
-  assert.equal(window.localStorage.getItem(RAIL_PREFERENCE_KEY), "icons");
-
-  cleanup(); // a reload: the frame unmounts, storage stays
-  const again = await mountFrame();
-  assert.ok(railLinks(again).every((a) => a.textContent === ""), "the collapse did not survive a reload");
-  fireEvent.click(within(again).getByRole("button", { name: "Show page names" }));
-  await settle();
-  assert.equal(railLinks(again)[0]!.textContent, "Chart");
+  const rail = await mountFrame("/journal");
+  const pressed = railLinks(rail).filter((a) => a.getAttribute("aria-pressed") === "true");
+  assert.deepEqual(pressed.map((a) => a.getAttribute("href")), ["/trading"], "Journal belongs to Trading");
+  assert.equal(pressed[0]!.getAttribute("aria-current"), "page");
 });
 
 test("every control in the rail and the header has an accessible name", async () => {

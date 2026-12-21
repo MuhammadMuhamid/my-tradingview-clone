@@ -13,7 +13,7 @@
  * is published until that account approves it here (OWNER17:ACCT-B).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput, TickerChip } from "@/components/ui";
 import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import type { SymbolSearchResult } from "@/lib/api";
@@ -596,7 +596,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               </div>
               <div role="region" aria-label="Available assets" tabIndex={0}
                 className="max-h-[480px] w-full min-w-0 overflow-x-auto overflow-y-auto rounded-md border border-border">
-                <table className="w-full min-w-[34rem] text-left text-sm">
+                <table className="ts-page-table w-full min-w-[34rem] text-left">
                   <thead className="sticky top-0 bg-surface text-xs text-ink-faint">
                     <tr>
                       {canManage && <th scope="col" className="w-16 px-2 py-1.5 font-medium">Select</th>}
@@ -615,12 +615,16 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                         <tr key={key} className="border-t border-border">
                           {canManage && (
                             <td className="px-2 py-1">
-                              <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
-                                label={`Select ${name}`} />
+                              {/* R24c: a flex cell, so the box sits on the row's centre line, not its text baseline. */}
+                              <span className="flex items-center">
+                                <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
+                                  label={`Select ${name}`} />
+                              </span>
                             </td>
                           )}
                           <td className="px-2 py-1 font-medium text-ink">
-                            {name}
+                            {/* R24c: TradingView's ticker chip, with the full listing name. */}
+                            <TickerChip>{name}</TickerChip>
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
                             {a.identityChecks && a.identityChecks.length > 0 && (
                               <span className="ml-2 text-[11px] font-normal text-warn" data-help={a.identityChecks.join(" ")}
@@ -899,7 +903,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
               <details className="group" open={fileTally.ready + fileTally.needs_attention > 0 || batch.files.length <= 4}>
                 <summary className="cursor-pointer text-xs text-ink-muted hover:text-ink">Per-file details ({batch.files.length})</summary>
               <div role="region" aria-label="Returned research files" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
-                <table className="w-full min-w-[25rem] text-left text-xs">
+                <table className="ts-page-table w-full min-w-[25rem] text-left">
                   <thead className="text-ink-faint">
                     <tr><th scope="col" className="py-1 font-medium">File</th><th scope="col" className="py-1 font-medium">Assets</th>
                       <th scope="col" className="py-1 font-medium">Result</th></tr>
@@ -1130,7 +1134,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             )}
             {decisions && decisions.length > 0 && (
               <div role="region" aria-label="Recorded decisions" tabIndex={0} className="w-full min-w-0 overflow-x-auto">
-                <table className="w-full min-w-[46rem] text-left text-xs">
+                <table className="ts-page-table w-full min-w-[46rem] text-left">
                   <thead className="text-ink-faint">
                     <tr>
                       <th scope="col" className="py-1 pr-2 font-medium">When (UTC)</th>

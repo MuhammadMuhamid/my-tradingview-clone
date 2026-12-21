@@ -252,7 +252,7 @@ export function DecisionExchange({ onDone, onChanged, onError }: {
                 .map((c) => `${preview.counts[c]} ${EXCHANGE_CATEGORY_LABEL[c].toLowerCase()}`).join(", ")}.
             </p>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[46rem] text-left text-xs">
+              <table className="ts-page-table w-full min-w-[46rem] text-left">
                 <thead className="text-ink-faint">
                   <tr>
                     <th scope="col" className="py-1 font-medium">Listing</th>
