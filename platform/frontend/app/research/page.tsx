@@ -301,7 +301,7 @@ function BacktestsView() {
                           </span>
                         )}
                       </td>
-                      <td className={`px-3 py-2 text-ink-muted ${STACK.cell}`} title={strategy ? `key ${strategy.key}` : undefined}>
+                      <td className={`min-w-[190px] px-3 py-2 text-ink-muted ${STACK.cell}`} title={strategy ? `key ${strategy.key}` : undefined}>
                         {strategy ? strategy.name : strategies.length === 0 ? "—" : `#${r.strategyId}`}
                       </td>
                       <td className={`px-3 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe}</td>
