@@ -145,14 +145,14 @@ export function EntriesCard({ panel, operator, canCommand, commandsBlocked, twoF
           Pausing stops new BUYs only. Exits, TP/SL, Close and Partial keep working. It is separate from the halt.
         </p>
         {note && <Notice tone="warn">{note}</Notice>}
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-md border border-border p-3" data-entries-half="platform">
+        <div className="grid grid-cols-1 gap-x-8 gap-y-3 border-t border-border pt-3 sm:grid-cols-2">
+          <div data-entries-half="platform">
             <h3 className="text-sm font-semibold text-ink">Platform half <span className="font-normal text-ink-muted">· {platformHalf ? pausedWord(platformHalf.paused) : "unknown"}</span></h3>
             <p className="mt-1 text-xs text-ink-muted">This Platform&apos;s strategy BUYs, the test signal and manual BUYs from the Trade panel.</p>
             {platformHalf?.paused && <p className="mt-1 text-xs text-ink-faint">
               Since {fmtDateTime(platformHalf.pausedAt)}{platformHalf.reason ? ` · ${platformHalf.reason}` : ""}</p>}
           </div>
-          <div className="rounded-md border border-border p-3" data-entries-half="bot">
+          <div className="sm:border-l sm:border-border sm:pl-8" data-entries-half="bot">
             <h3 className="text-sm font-semibold text-ink">Bot half <span className="font-normal text-ink-muted">· {botEntries ? pausedWord(botEntries.paused) : "unknown"}</span></h3>
             <p className="mt-1 text-xs text-ink-muted">BUYs at the Bot: webhook signals and manual BUYs sent through it.</p>
             {botEntries?.paused && <p className="mt-1 text-xs text-ink-faint">

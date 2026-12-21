@@ -20,7 +20,8 @@
  * emergency limits, set by the operator, still count every account together.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, CardHeader, Chip, Field, Loading, Notice, TextInput } from "@/components/ui";
+import type { ReactNode } from "react";
+import { Button, Card, CardHeader, Chip, Disclosure, Field, Loading, Notice, TextInput } from "@/components/ui";
 import { botControlApi, type AccountDeliveriesHalf, type BotAccountLimits, type BotAccountStatus } from "@/lib/api";
 import { fmtDateTime } from "@/lib/format";
 import { StepUpDialog } from "./StepUpDialog";
@@ -149,7 +150,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
       <CardHeader title="Your trading" right={status?.dryRun
         ? <Chip tone="warn" title="The Bot is in dry run: nothing reaches an exchange.">Dry run · nothing reaches an exchange</Chip>
         : undefined} />
-      <div className="space-y-3 px-4 py-3">
+      <div className="space-y-4 px-4 py-4">
         {deliveryNote && <Notice tone="success" role="status">{deliveryNote}</Notice>}
         <OutcomeNotices outcomes={commands.outcomes} onRecheck={commands.recheck} onDismiss={commands.dismiss} />
         {!loaded && <Loading>Reading your trading status…</Loading>}
@@ -157,63 +158,79 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         {error && <Notice tone="warn"><span title={error}>Your own halt and pause could not be read from the Bot.{deliveries ? " Your automations' deliveries below are read from Trading Scene and can still be halted, paused or resumed." : " Reload to try again."}</span></Notice>}
         {split && <Notice tone="warn" role="status">{SPLIT_STATE_NOTE}</Notice>}
         {(status || deliveries) && <>
-          {/* R22-05: the account's actual state first, then each switch beside exactly what it does. */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="rounded-md border border-border p-3" data-control="personal">
-              <h3 className="text-sm font-semibold text-ink">Your Bot halt <span className="font-normal text-ink-muted">· {botWord(personal?.halted, "halted", "not halted")}</span></h3>
-              {personal?.halted && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(personal.haltedAt)}{personal.haltedReason ? ` · ${personal.haltedReason}` : ""}</p>}
-              <h3 className="mt-2 text-sm font-semibold text-ink">Your new entries at the Bot <span className="font-normal text-ink-muted">· {botWord(personal?.entriesPaused, "paused", "not paused")}</span></h3>
-              {personal?.entriesPaused && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(personal.entriesPausedAt)}{personal.entriesPausedReason ? ` · ${personal.entriesPausedReason}` : ""}</p>}
-              <h3 className="mt-2 text-sm font-semibold text-ink" data-control="deliveries">Your automations&apos; deliveries (3Commas, webhook, paper) <span className="font-normal text-ink-muted">· {deliveriesWord}</span></h3>
-              {deliveries && (deliveries.halted || deliveries.entriesPaused) && <p className="mt-1 text-xs text-ink-faint">Since {fmtDateTime(deliveries.halted ? deliveries.haltedAt : deliveries.entriesPausedAt)}{(deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason) ? ` · ${deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason}` : ""}</p>}
-              {status && <p className="mt-2 text-xs text-ink-muted">{status.bots.active} active bot{status.bots.active === 1 ? "" : "s"} · {status.openTrades} open trade{status.openTrades === 1 ? "" : "s"} · {status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet} exchange account{status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet === 1 ? "" : "s"}</p>}
+          {/*
+            R22-05: the account's actual state first, then each switch beside exactly what it does.
+            R25: one control panel divided by hairlines — the state as a row of named facts, the two
+            switches side by side with their full effect (verbatim, never folded), then the limits as
+            used-of-limit meters. R24 drew five outlined boxes inside an outlined box.
+          */}
+          <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+            <div data-control="personal">
+              <h3 className="text-[12.5px] font-medium text-ink-muted">Your account</h3>
+              <dl className="mt-1.5 divide-y divide-border text-[14px]">
+                <StateRow label="Your Bot halt" value={botWord(personal?.halted, "halted", "not halted")} bad={personal?.halted === true}
+                  since={personal?.halted ? `Since ${fmtDateTime(personal.haltedAt)}${personal.haltedReason ? ` · ${personal.haltedReason}` : ""}` : null} />
+                <StateRow label="Your new entries at the Bot" value={botWord(personal?.entriesPaused, "paused", "not paused")} warn={personal?.entriesPaused === true}
+                  since={personal?.entriesPaused ? `Since ${fmtDateTime(personal.entriesPausedAt)}${personal.entriesPausedReason ? ` · ${personal.entriesPausedReason}` : ""}` : null} />
+                <StateRow data-control="deliveries" label={<>Your automations&apos; deliveries (3Commas, webhook, paper)</>} value={deliveriesWord}
+                  bad={deliveries?.halted === true} warn={deliveries?.entriesPaused === true}
+                  since={deliveries && (deliveries.halted || deliveries.entriesPaused) ? `Since ${fmtDateTime(deliveries.halted ? deliveries.haltedAt : deliveries.entriesPausedAt)}${(deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason) ? ` · ${deliveries.halted ? deliveries.haltedReason : deliveries.entriesPausedReason}` : ""}` : null} />
+              </dl>
+              {status && <p className="mt-2 text-[13px] text-ink-muted">{status.bots.active} active bot{status.bots.active === 1 ? "" : "s"} · {status.openTrades} open trade{status.openTrades === 1 ? "" : "s"} · {status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet} exchange account{status.exchangeAccounts.testnet + status.exchangeAccounts.mainnet === 1 ? "" : "s"}</p>}
             </div>
-            {status && <div className="rounded-md border border-border p-3" data-control="global">
-              <h3 className="text-sm font-semibold text-ink">Global halt <span className="font-normal text-ink-muted">· {global?.halted ? "halted" : "not halted"}</span></h3>
-              <h3 className="mt-1 text-sm font-semibold text-ink">Global new entries <span className="font-normal text-ink-muted">· {global?.entriesPaused ? "paused" : "not paused"}</span></h3>
-              <p className="mt-1 text-xs text-ink-muted">{GLOBAL_HALT_NOTE}</p>
+            {status && <div data-control="global">
+              <h3 className="text-[12.5px] font-medium text-ink-muted">Whole installation (operator)</h3>
+              <dl className="mt-1.5 divide-y divide-border text-[14px]">
+                <StateRow label="Global halt" value={global?.halted ? "halted" : "not halted"} bad={global?.halted === true} />
+                <StateRow label="Global new entries" value={global?.entriesPaused ? "paused" : "not paused"} warn={global?.entriesPaused === true} />
+              </dl>
+              <p className="mt-2 text-[13px] leading-snug text-ink-muted">{GLOBAL_HALT_NOTE}</p>
             </div>}
           </div>
-          <div className="grid grid-cols-1 items-start gap-3 sm:grid-cols-2">
-            <div className="rounded-md border border-border p-3" data-switch="pause">
+          <div className="grid grid-cols-1 items-start gap-x-8 gap-y-4 border-t border-border pt-4 lg:grid-cols-2">
+            <div data-switch="pause">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="mr-auto text-sm font-semibold text-ink">Pause new entries <span className="font-normal text-ink-muted">· exits continue</span></h3>
+                <h3 className="mr-auto text-[15px] font-semibold text-ink">Pause new entries <span className="font-normal text-ink-muted">· exits continue</span></h3>
                 {anyPaused && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", false)}>Resume my entries…</Button>}
                 {anyEntering && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("entries", true)}>Pause my new entries…</Button>}
               </div>
-              <p className="mt-2 text-xs text-ink-muted">{PERSONAL_PAUSE_POLICY}</p>
+              <p className="mt-2 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_PAUSE_POLICY}</p>
             </div>
-            <div className="rounded-md border border-border p-3" data-switch="halt">
+            <div data-switch="halt" className="lg:border-l lg:border-border lg:pl-8">
               <div className="flex flex-wrap items-center gap-2">
-                <h3 className="mr-auto text-sm font-semibold text-ink">Halt all automation <span className="font-normal text-ink-muted">· entries and exits</span></h3>
+                <h3 className="mr-auto text-[15px] font-semibold text-ink">Halt all automation <span className="font-normal text-ink-muted">· entries and exits</span></h3>
                 {anyHalted && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my automation…</Button>}
                 {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
               </div>
-              <p className="mt-2 text-xs text-ink-muted">{PERSONAL_HALT_POLICY}</p>
-              <p className="mt-1 text-xs text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
+              <p className="mt-2 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_HALT_POLICY}</p>
+              <p className="mt-1.5 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
             </div>
           </div>
-          {risk && <div className="rounded-md border border-border p-3" data-control="personal-limits">
+          {risk && <div className="border-t border-border pt-4" data-control="personal-limits">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-ink">Your risk limits{risk.latched ? <span className="font-normal text-down"> · daily-loss limit reached: your halt is on</span> : null}</h3>
+              <h3 className="text-[15px] font-semibold text-ink">Your risk limits{risk.latched ? <span className="font-normal text-down"> · daily-loss limit reached: your halt is on</span> : null}</h3>
               <Button disabled={!!off} title={off ?? undefined} onClick={openLimits}>Edit my limits…</Button>
             </div>
-            <dl className="mt-2 grid grid-cols-1 gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
+            <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-3">
               {LIMIT_FIELDS.map(([key, label, unit]) => {
                 const value = risk.limits.effective[key];
                 const used = key === "maxTotalExposureQuote" ? risk.snapshot.openExposureQuote
                   : key === "maxConcurrentTrades" ? risk.snapshot.openTrades : Math.max(0, -risk.snapshot.realisedPnlInWindow);
-                return <div key={key}><dt className="text-ink-muted">{label}{key === "maxDailyLossQuote" ? ` (rolling ${risk.limits.dailyLossWindowHours} h)` : ""}</dt>
-                  <dd className="tabular text-ink">{usd(used)} of {value === null ? "no limit" : `${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
-                    <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd></div>;
+                // A meter only where there is a limit to measure against; "no limit" is said, not drawn as empty.
+                const share = value !== null && value > 0 ? Math.min(1, used / value) : null;
+                return <div key={key}><dt className="text-[13px] text-ink-muted">{label}{key === "maxDailyLossQuote" ? ` (rolling ${risk.limits.dailyLossWindowHours} h)` : ""}</dt>
+                  <dd className="mt-0.5 text-[14px] tabular text-ink">{usd(used)} of {value === null ? "no limit" : `${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
+                    <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd>
+                  {share !== null && <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
+                    <div className={`h-full rounded-full ${share >= 1 ? "bg-down" : share >= 0.8 ? "bg-warn" : "bg-ink-faint"}`} style={{ width: `${share * 100}%` }} />
+                  </div>}</div>;
               })}
             </dl>
             {/* R20-06: the full rules sit one click away; the limits dialog states them again before any change. */}
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer text-ink-muted hover:text-ink">How your limits and the installation&apos;s limits work</summary>
-              <p className="mt-1 text-ink-muted">{PERSONAL_LIMITS_NOTE}</p>
-              <p className="mt-1 text-ink-faint">{INSTALLATION_LIMITS_NOTE}</p>
-            </details>
+            <Disclosure summary="How your limits and the installation's limits work" className="mt-3">
+              <p className="text-ink-muted">{PERSONAL_LIMITS_NOTE}</p>
+              <p className="text-ink-faint">{INSTALLATION_LIMITS_NOTE}</p>
+            </Disclosure>
           </div>}
           {(global?.halted || global?.entriesPaused) && <Notice tone="warn" role="status">
             The operator has {global.halted ? "halted the whole installation" : "paused new entries for the whole installation"}; that applies to your account too.
@@ -275,5 +292,19 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
         </Field>}
       </StepUpDialog>}
     </Card>
+  );
+}
+
+/** R25: one named state on the control panel — "Your Bot halt · not halted" — the state word tinted only when it is not the normal one. */
+function StateRow({ label, value, bad, warn, since, ...rest }: {
+  label: ReactNode; value: string; bad?: boolean; warn?: boolean; since?: string | null; "data-control"?: string;
+}) {
+  return (
+    <div {...rest} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-1.5">
+      {/* The " · " is spoken (and read by the tests) as the panel used to print it: "Your Bot halt · not halted". */}
+      <dt className="font-medium text-ink">{label}<span className="sr-only"> · </span></dt>
+      <dd className={`tabular ${bad ? "font-medium text-down" : warn ? "font-medium text-warn" : "text-ink-muted"}`}>{value}</dd>
+      {since && <dd className="basis-full text-[12.5px] text-ink-faint">{since}</dd>}
+    </div>
   );
 }
