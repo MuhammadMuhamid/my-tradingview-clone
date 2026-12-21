@@ -282,13 +282,8 @@ test("Bollinger %B and Band Width (20, 2)", () => {
   const basis = sma(C, 20);
   const sd = stdevPop(C, 20);
   check("Bollinger %B", run("bbpercent").b, map((i) => (C[i]! - (basis[i]! - 2 * sd[i]!)) / (4 * sd[i]!)));
-  const w = run("bbwidth").w!;
-  const ratio = map((i) => (4 * sd[i]!) / basis[i]!);
-  // TradingView's current "Bollinger BandWidth" plots ×100; older copies plot the ratio.
-  const i0 = w.findIndex((x) => Number.isFinite(x));
-  const scale = Math.abs(w[i0]! / ratio[i0]! - 100) < 1e-6 ? 100 : 1;
-  check(`Bollinger BandWidth (×${scale})`, w, ratio.map((x) => x * scale));
-  RESULTS.push(`(info) Bollinger BandWidth scale ×${scale}`);
+  // TradingView's "Bollinger BandWidth": ((upper − lower) / basis) × 100.
+  check("Bollinger BandWidth", run("bbwidth").w, map((i) => ((4 * sd[i]!) / basis[i]!) * 100));
 });
 
 test("Standard Deviation (20) and Z-Score (20)", () => {
@@ -298,12 +293,13 @@ test("Standard Deviation (20) and Z-Score (20)", () => {
   check("Z-Score(20)", run("zscore").z, map((i) => (C[i]! - m[i]!) / sd[i]!));
 });
 
-test("Envelopes (SMA 20, 2 %)", () => {
+test("Envelopes (SMA 20, 10 % — TradingView's default)", () => {
+  assert.equal(defaultParams(studyById("envelopes")!).percent, 10);
   const out = run("envelopes");
   const basis = sma(C, 20);
   check("Envelope basis", out.basis, basis);
-  check("Envelope upper", out.upper, basis.map((b) => b * 1.02));
-  check("Envelope lower", out.lower, basis.map((b) => b * 0.98));
+  check("Envelope upper", out.upper, basis.map((b) => b * 1.1));
+  check("Envelope lower", out.lower, basis.map((b) => b * 0.9));
 });
 
 test("Vortex Indicator (14) and Choppiness Index (14)", () => {
@@ -343,43 +339,23 @@ test("Linear Regression Curve (100) = ta.linreg(close, 100, 0)", () => {
   check("LinReg Curve(100)", run("linregcurve").curve, curve);
 });
 
-test("Aroon (14) — pinned to OUR definition (length bars); TradingView window to confirm", () => {
-  /*
-   * DEFINITION TO CONFIRM (ledger §E): `lib/ta/core.aroon` documents
-   * TradingView's script as `ta.highestbars(high, length)`; the classical
-   * (StockCharts) definition, and some copies of TradingView's script, use
-   * `length + 1` bars. One TradingView read-out decides it. Pinned here:
-   * window of `length` bars, ties → the most recent bar.
-   */
+test("Aroon (14) — TradingView's script: highestbars/lowestbars over length + 1", () => {
+  // `100 * (ta.highestbars(high, length + 1) + length) / length`; ties → the newest bar.
   const out = run("aroon");
   const n = 14;
   const bars = (src: S, better: (a: number, b: number) => boolean) => map((i) => {
-    if (i < n - 1) return NaN;
+    if (i < n) return NaN;
     let best = i;
-    for (let j = i; j > i - n; j--) if (better(src[j]!, src[best]!)) best = j;
+    for (let j = i; j >= i - n; j--) if (better(src[j]!, src[best]!)) best = j;
     return (100 * (n - (i - best))) / n;
   });
-  check("Aroon Up(14) [length bars]", out.up, bars(H, (a, b) => a > b));
-  check("Aroon Down(14) [length bars]", out.down, bars(L, (a, b) => a < b));
+  check("Aroon Up(14)", out.up, bars(H, (a, b) => a > b));
+  check("Aroon Down(14)", out.down, bars(L, (a, b) => a < b));
 });
 
-test("TRIX (18) — classic percent ROC of the triple EMA; differs in scale from TradingView's script", () => {
-  /*
-   * DIFFERS (ledger §E): TradingView's TRIX plots 10000 × change(EMA³(ln close)),
-   * i.e. ≈ 100 × our value (basis points of a log-smoothed series). Ours is
-   * Hutson's classic 100 × ROC₁(EMA³(close)). Pinned; the ratio is recorded.
-   */
-  const e3 = ema(ema(ema(C, 18), 18), 18);
-  const ours = map((i) => (i === 0 ? NaN : (100 * (e3[i]! - e3[i - 1]!)) / e3[i - 1]!));
-  const out = run("trix");
-  check("TRIX(18) [classic %]", out.trix, ours);
-  const tv = change(ema(ema(ema(C.map(Math.log), 18), 18), 18)).map((x) => 10000 * x);
-  let maxDev = 0;
-  for (let i = 0; i < N; i++) {
-    if (!Number.isFinite(tv[i]!) || !Number.isFinite(ours[i]!)) continue;
-    maxDev = Math.max(maxDev, Math.abs(tv[i]! - 100 * ours[i]!));
-  }
-  RESULTS.push(`(info) TRIX: |TradingView-form − 100 × ours| max ${maxDev.toExponential(2)}`);
+test("TRIX (18) — TradingView's script: 10000 × change(EMA³(ln close))", () => {
+  const e3 = ema(ema(ema(C.map(Math.log), 18), 18), 18);
+  check("TRIX(18)", run("trix").trix, change(e3).map((x) => 10000 * x));
 });
 
 test("R25 COMPAT batch 2 — summary", () => {

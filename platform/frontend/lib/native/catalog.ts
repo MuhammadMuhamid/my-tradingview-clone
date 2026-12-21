@@ -116,7 +116,7 @@ export function populatedCategories(
  *
  * exact id or name → alias → prefix → word start → substring → description.
  * Ranking rather than filtering is what makes a two-letter query useful: "BB"
- * matches Bollinger Bands by alias AND matches "Bollinger Band Width" by
+ * matches Bollinger Bands by alias AND matches "Bollinger BandWidth" by
  * substring, and the first must come first.
  */
 export function searchStudies(

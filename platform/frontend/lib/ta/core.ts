@@ -1050,7 +1050,8 @@ export function bollingerBandWidth(
     const u = b.upper[i]!;
     const l = b.lower[i]!;
     if (Number.isNaN(u) || Number.isNaN(l) || Number.isNaN(m) || m === 0) return NaN;
-    return finite((u - l) / m);
+    // ×100, as TradingView's built-in "Bollinger BandWidth" plots it (R25 COMPAT).
+    return finite(((u - l) / m) * 100);
   });
 }
 
@@ -1227,16 +1228,23 @@ export function momentum(src: number[], len: number): number[] {
   return out;
 }
 
-/** TRIX: the rate of change of a triple-smoothed EMA, in percent. */
+/**
+ * TRIX, as TradingView's built-in script defines it (R25 COMPAT):
+ * `10000 × change(EMA(EMA(EMA(ln src, len), len), len))` — the one-bar change
+ * of a triple-smoothed LOG price, in basis points. (Hutson's classic form,
+ * 100 × ROC₁ of the triple EMA of price, is ≈ 1/100 of this; this product
+ * follows the chart users compare against.) NaN for a non-positive price.
+ */
 export function trix(src: number[], len: number): number[] {
-  const e3 = ema(ema(ema(src, len), len), len);
+  const logSrc = src.map((v) => (v > 0 ? Math.log(v) : NaN));
+  const e3 = ema(ema(ema(logSrc, len), len), len);
   const n = e3.length;
   const out = new Array<number>(n).fill(NaN);
   for (let i = 1; i < n; i++) {
     const prev = e3[i - 1]!;
     const v = e3[i]!;
-    if (Number.isNaN(prev) || Number.isNaN(v) || prev === 0) continue;
-    out[i] = finite(((v - prev) / prev) * 100);
+    if (Number.isNaN(prev) || Number.isNaN(v)) continue;
+    out[i] = finite((v - prev) * 10000);
   }
   return out;
 }
@@ -1572,21 +1580,19 @@ export function aroon(high: number[], low: number[], len: number): Aroon {
   const down = new Array<number>(n).fill(NaN);
   if (len < 1) return { up, down, oscillator: subSeries(up, down) };
   /*
-   * `length` bars, not `length + 1`.
-   *
-   * TradingView's built-in is `100 * (ta.highestbars(high, length) + length) /
-   * length`, whose range is [100/length, 100] — it never reaches zero. The
-   * classical StockCharts definition looks back over `length + 1` bars and does
-   * reach zero. They are different indicators at exactly the extremes Aroon
-   * exists to flag, and this product's posture is parity with the chart a user
-   * is comparing against.
+   * `length + 1` bars — TradingView's built-in script (R25 COMPAT, from its
+   * published source): `100 * (ta.highestbars(high, length + 1) + length) /
+   * length`, the classical (StockCharts) window, range 0…100. An earlier
+   * version used `length` bars on the belief that the built-in did; public
+   * copies of the built-in's source show `length + 1`. Ties: the most recent
+   * bar (strict comparison scanning from the newest).
    */
-  outer: for (let i = len - 1; i < n; i++) {
+  outer: for (let i = len; i < n; i++) {
     let hiIdx = 0;
     let loIdx = 0;
     let hi = -Infinity;
     let lo = Infinity;
-    for (let k = 0; k < len; k++) {
+    for (let k = 0; k <= len; k++) {
       const h = high[i - k]!;
       const l = low[i - k]!;
       if (Number.isNaN(h) || Number.isNaN(l)) continue outer;

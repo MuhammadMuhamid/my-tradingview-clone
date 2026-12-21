@@ -65,11 +65,11 @@ export const bbPercentBStudy: NativeStudyDef = {
 
 export const bbWidthStudy: NativeStudyDef = {
   id: "bbwidth",
-  name: "Bollinger Band Width",
+  name: "Bollinger BandWidth",
   aliases: ["BBW", "band width", "squeeze", "bollinger bandwidth"],
   category: "volatility",
   overlay: false,
-  description: "Band width as a fraction of the basis — a squeeze reads as a trough.",
+  description: "Band width as a percentage of the basis — a squeeze reads as a trough.",
   inputs: [
     lengthInput(20),
     { kind: "number", key: "mult", title: "Std dev", defval: 2, min: 0.001, max: 50, integer: false, step: 0.1 },

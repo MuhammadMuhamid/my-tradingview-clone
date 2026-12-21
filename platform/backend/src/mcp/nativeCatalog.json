@@ -374,7 +374,7 @@
     ],
     "category": "momentum",
     "overlay": false,
-    "description": "The rate of change of a triple-smoothed EMA."
+    "description": "The one-bar change of a triple-smoothed EMA of log price, in basis points."
   },
   {
     "id": "ppo",
@@ -560,7 +560,7 @@
   },
   {
     "id": "bbwidth",
-    "name": "Bollinger Band Width",
+    "name": "Bollinger BandWidth",
     "aliases": [
       "BBW",
       "band width",
@@ -569,7 +569,7 @@
     ],
     "category": "volatility",
     "overlay": false,
-    "description": "Band width as a fraction of the basis — a squeeze reads as a trough."
+    "description": "Band width as a percentage of the basis — a squeeze reads as a trough."
   },
   {
     "id": "keltner",
