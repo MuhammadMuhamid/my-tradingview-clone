@@ -32,7 +32,7 @@ import {
 import * as liveSafety from "../repositories/liveSafety";
 import { ADMIN_USER_ID } from "../repositories/users";
 import {
-  countOpenPositions, describeRiskState, evaluateAccountAutomation, evaluateRisk, intendedExposure,
+  countOpenPositions, describeRiskState, evaluateAccountAutomation, evaluateRisk, intendedExposure, isProtectiveStopExit,
   shouldLatchHalt, type RiskSnapshot,
 } from "./riskControls";
 import { assessForEvaluation } from "../data/feedHealth";
@@ -655,6 +655,8 @@ export class LiveRunner {
       action: decision.action,
       quoteQty: decision.action === "buy" ? (dep.buyQuoteQty ?? 0) : 0,
       alreadyLong: (dep.runtimeState.position ?? "flat") === "long",
+      // R26 F-BOT-8: only the evaluator's own stop/trail SELL may pass a daily-loss latch.
+      protectiveExit: isProtectiveStopExit(decision),
     });
     if (!risk.allowed) {
       this.log.error(

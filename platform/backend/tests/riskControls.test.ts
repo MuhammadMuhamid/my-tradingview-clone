@@ -14,7 +14,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   countOpenPositions, DEFAULT_RISK_LIMITS, describeRiskState, evaluateRisk,
-  intendedExposure, realisedPnlInWindow, shouldLatchHalt,
+  intendedExposure, isProtectiveStopExit, realisedPnlInWindow, shouldLatchHalt,
   type ProposedOrder, type RiskLimits, type RiskSnapshot,
 } from "../src/engine/riskControls";
 
@@ -203,4 +203,29 @@ test("paused entries refuse a BUY, never an exit, and never latch the halt", () 
   // A limits object without the field means "not paused", exactly as before the switch existed.
   const { entriesPaused: _absent, ...legacy } = limits();
   assert.deepEqual(evaluateRisk(legacy, snap(), buy()), { allowed: true });
+});
+
+// ── R26 F-BOT-8: a daily-loss latch blocks new risk, never a stop-loss ─────────
+
+test("F-BOT-8: a daily-loss latch lets the strategy's stop exit out; nothing else", () => {
+  const loss = limits({ tradingHalted: true, haltedBy: "daily_loss", haltedReason: "loss 600 >= 500", maxDailyLossQuote: 500 });
+  const bad = snap({ realisedPnlInWindow: -600 });
+  assert.deepEqual(evaluateRisk(loss, bad, sell({ protectiveExit: true })), { allowed: true });
+  // A take-profit or signal exit, and any entry (even one claiming to be protective), stays held.
+  assert.equal(evaluateRisk(loss, bad, sell()).allowed, false);
+  assert.equal(evaluateRisk(loss, bad, buy({ protectiveExit: true })).allowed, false);
+  // Any explicit halt source is still "touch nothing", stop included.
+  for (const by of ["operator", "data_gap", "exposure", "concurrency", null] as const) {
+    const d = evaluateRisk(limits({ tradingHalted: true, haltedBy: by }), bad, sell({ protectiveExit: true }));
+    assert.equal(d.allowed, false, String(by));
+  }
+});
+
+test("F-BOT-8: only a stop/trail SELL is a protective exit", () => {
+  assert.equal(isProtectiveStopExit({ action: "sell", reason: "SL" }), true);
+  assert.equal(isProtectiveStopExit({ action: "sell", reason: "Trail" }), true);
+  assert.equal(isProtectiveStopExit({ action: "sell", reason: "Trail", exitLeg: "stop" }), true);
+  assert.equal(isProtectiveStopExit({ action: "sell", reason: "TP", exitLeg: "tp1" }), false);
+  assert.equal(isProtectiveStopExit({ action: "sell", reason: "HL Break" }), false);
+  assert.equal(isProtectiveStopExit({ action: "buy", reason: "SL", exitLeg: "stop" }), false);
 });
