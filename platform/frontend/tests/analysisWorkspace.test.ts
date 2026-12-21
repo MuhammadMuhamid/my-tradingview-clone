@@ -105,10 +105,10 @@ test("Financials is the label for every market's fundamentals; reasons name the 
 
 test("chart chrome: one decision — every chart-only control hidden in any analysis view, all of it back on the chart", () => {
   assert.deepEqual(chartChrome("chart"),
-    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true });
+    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true, phoneChartNav: true });
   assert.deepEqual(chartChrome(undefined), chartChrome("chart"));
   for (const id of ALL_IDS.filter((v) => v !== "chart") as Parameters<typeof chartChrome>[0][]) {
     assert.deepEqual(chartChrome(id),
-      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false }, String(id));
+      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false, phoneChartNav: false }, String(id));
   }
 });

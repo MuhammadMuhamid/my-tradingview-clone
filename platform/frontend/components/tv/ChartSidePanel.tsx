@@ -47,6 +47,8 @@ export type ChartPanel =
   | "watchlist" | "alerts" | "objects" | "indicators" | "ma" | "manual" | "correlation" | "technicals" | null;
 
 export interface ChartSidePanelProps {
+  /** R25: false while an instrument-analysis view covers the chart (`chartChrome().phoneChartNav`). */
+  phoneChartNav?: boolean;
   panel: ChartPanel;
   onPanel: (update: (current: ChartPanel) => ChartPanel) => void;
   onClosePanel: () => void;
@@ -596,7 +598,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
         )}
       </div>
     )}
-    <nav data-phone-nav
+    {props.phoneChartNav !== false && <nav data-phone-nav
       className="fixed inset-x-0 bottom-0 z-30 flex min-h-[var(--ts-phone-nav-height)] items-stretch justify-around border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] md:hidden">
       {([
         ["tools", "Draw", props.toolsOpen, () => { setMoreOpen(false); props.onToolsOpen(!props.toolsOpen); props.onClosePanel(); },
@@ -639,7 +641,7 @@ export function ChartSidePanel(props: ChartSidePanelProps): ReactNode {
           )}
         </button>
       ))}
-    </nav>
+    </nav>}
 
     </>
   );

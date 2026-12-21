@@ -80,3 +80,33 @@ test("too little history withholds the summary instead of calling it neutral", a
   assert.equal(view.getByTestId("technicals-summary").textContent, "Withheld");
   assert.match(view.getByTestId("technicals-view").textContent ?? "", /needs at least 200/);
 });
+
+test("R25 wide workspace: three gauges (summary centre), counts that add up, side-by-side tables, pivots below, method collapsed", async () => {
+  const view = render(<TechnicalsView symbol="BTCUSDT" defaultTimeframe="1h" variant="wide" />);
+  await settle(8);
+  const root = view.getByTestId("technicals-view");
+  const gauges = [...root.querySelectorAll<HTMLElement>("[data-rating-gauge]")];
+  assert.deepEqual(gauges.map((g) => g.getAttribute("data-rating-gauge")), ["Oscillators", "Summary", "Moving averages"]);
+  const n = (g: HTMLElement, k: string) => Number(within(g).getByText(k, { selector: "dt" }).nextElementSibling!.textContent);
+  for (const k of ["sell", "neutral", "buy"]) {
+    assert.equal(n(gauges[1]!, k), n(gauges[0]!, k) + n(gauges[2]!, k), `summary ${k} = oscillators + moving averages`);
+  }
+  assert.match(gauges[1]!.querySelector("svg")!.getAttribute("aria-label") ?? "", /^Summary: (Strong Sell|Sell|Neutral|Buy|Strong Buy), score -?\d\.\d\d on −1 to \+1$/);
+  assert.ok(gauges[1]!.querySelector("[data-gauge-needle]"), "a complete rating has a needle");
+  // Tables: Name · Settings · Value · Action; 11 + 15 rows; settings split out of the name.
+  const osc = within(root).getByRole("region", { name: "Oscillators" });
+  const ma = within(root).getByRole("region", { name: "Moving averages" });
+  assert.deepEqual(within(osc).getAllByRole("columnheader").map((h) => h.textContent), ["Name", "Settings", "Value", "Action"]);
+  assert.equal(within(osc).getAllByRole("rowheader").length, 11);
+  assert.equal(within(ma).getAllByRole("rowheader").length, 15);
+  const rsi = within(osc).getByRole("rowheader", { name: "Relative Strength Index" }).closest("tr")!;
+  assert.equal(rsi.querySelectorAll("td")[0]!.textContent, "14");
+  // Pivots come after both tables, as their own section.
+  const pivots = within(root).getByRole("region", { name: "Pivot points" });
+  assert.ok(ma.compareDocumentPosition(pivots) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.ok(within(pivots).getByRole("columnheader", { name: "DeMark" }));
+  // Method: collapsed, one essential qualification visible.
+  const method = view.getByTestId("technicals-method") as HTMLDetailsElement;
+  assert.equal(method.open, false);
+  assert.match(root.querySelector("[data-technicals-qualification]")!.textContent ?? "", /mean of the two groups/);
+});
