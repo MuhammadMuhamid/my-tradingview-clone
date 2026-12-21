@@ -9,7 +9,7 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import { Fragment, useCallback, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   COLUMNS, GROUPS, GROUP_INDICATOR, columnsFor, isNumericKind, rowMarketLabel, rowName, rowTicker, type GroupName,
@@ -70,7 +70,7 @@ const PHONE_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
   // R25 re-review: each purpose view keeps ITS question's columns on a phone; Symbol and Shariah always.
   overview: new Set(["symbol", "price", "change_24h", "shariah"]),
   performance: new Set(["symbol", "change_24h", "change_7d", "change_30d", "shariah"]),
-  technicals: new Set(["symbol", "mtf_bias", "rsi_state_1h", "st_1h", "shariah"]),
+  technicals: new Set(["symbol", "rsi_state_1h", "st_1h", "shariah"]),
 };
 
 export function ScreenerTable({
@@ -179,14 +179,28 @@ export function ScreenerTable({
    * sort orders each group; current rows always lead, then rows that show
    * their last valid values (marked, with the reason), then unresolved rows.
    */
+  /* R25 (pages-5): when the grid is wider than the screen it fades at the edge that has more, so a cut column reads as "scroll". */
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const el = scrollRef.current; if (!el) return;
+    const left = el.scrollLeft > 2; const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+  }, []);
+  useEffect(() => { measure(); window.addEventListener("resize", measure); return () => window.removeEventListener("resize", measure); });
+  const fade = edges.left || edges.right
+    ? `linear-gradient(to right, ${edges.left ? "transparent 0, black 24px" : "black 0"}, ${edges.right ? "black calc(100% - 24px), transparent 100%" : "black 100%"})`
+    : undefined;
   const sortedRows = table.getRowModel().rows;
   const ordered = currentFirst(sortedRows, (row) => row.original);
   const displayRows = [...ordered.current, ...ordered.notCurrent, ...ordered.unresolved];
   const firstNotCurrent = ordered.notCurrent[0]?.original.symbol;
 
   return (
-    <div className="relative flex-1 overflow-auto overflow-x-auto">
-      <table className="dense min-w-max w-full border-collapse">
+    <div ref={scrollRef} onScroll={measure} className="relative flex-1 overflow-auto overflow-x-auto"
+      style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}>
+      {/* R25 (pages-5): on a phone the cells take a 6px gutter (12px on wider screens), so the purpose views fit 390px. */}
+      <table className="dense min-w-max w-full border-collapse max-sm:[&_:is(th,td)]:!px-1.5">
         <thead className="sticky top-0 z-[3] bg-surface">
           {/* Group header row: collapse toggle + per-indicator timeframe selector. */}
           <tr>
@@ -364,11 +378,12 @@ export function ScreenerTable({
                     const spec = specs.find((s) => s.id === cell.column.id)!;
                     if (spec.id === "symbol") {
                       return (
-                        <td key={cell.id} className="sticky-col font-medium"
+                        <td key={cell.id} className="sticky-col font-medium max-sm:[&_[data-ticker-chip]]:px-1.5 max-sm:[&_[data-ticker-chip]]:text-[12.5px]"
                           title={data.market?.instrument_id ? `${rowTicker(data)} · ${rowMarketLabel(data)}`
                             : data.market?.spot ? `${data.symbol} · ${data.market.label ?? data.market.exchange} Spot` : data.symbol}>
                           {/* R22-04: a chevron, not "+" — a plus beside a ticker read as an add button. */}
-                          <span className="mr-1 inline-block text-ink-muted" aria-hidden="true">
+                          {/* R25 (pages-5): on a phone the whole row is the expand target; the chevron's width goes to the columns. */}
+                          <span className="mr-1 inline-block text-ink-muted max-sm:hidden" aria-hidden="true">
                             <Chevron open={isOpen} />
                           </span>
                           {/* R24c: TradingView's ticker chip; the full ticker, never shortened. */}

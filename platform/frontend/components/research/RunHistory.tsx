@@ -248,7 +248,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
           )}
         </div>
         <div className="relative overflow-x-auto">
-          <table className={`ts-page-table w-full min-w-[960px] tabular ${STACK.table}`} aria-label="Run history">
+          <table className={`ts-page-table w-full md:min-w-[880px] tabular ${STACK.table}`} aria-label="Run history">
             <thead className={STACK.head}>
               <tr className="border-b border-border text-left">
                 <th className="px-2 py-2 pl-1">Kind</th>
@@ -258,8 +258,9 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                 <th className="whitespace-nowrap px-2 py-2" title={UTC_DATE_NOTE}>Dates (UTC)</th>
                 <th className="px-2 py-2">Status</th>
                 <th className="px-2 py-2 text-right" title="Backtest: net result. Search: the rank-1 setting's net on the first part. Stress: the worst window's net.">Outcome</th>
-                <th className="whitespace-nowrap px-2 py-2">Last update</th>
-                <th className="whitespace-nowrap px-2 py-2">Where it ran</th>
+                {/* R25 (pages-5): below 1400px these two fold into the Status cell's tooltip, so the row fits a laptop with Reopen visible. */}
+                <th className="whitespace-nowrap px-2 py-2 max-[1400px]:hidden">Last update</th>
+                <th className="whitespace-nowrap px-2 py-2 max-[1400px]:hidden">Where it ran</th>
                 <th className="px-2 py-2"><span className="sr-only">Reopen</span></th>
               </tr>
             </thead>
@@ -276,36 +277,37 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                 return (
                   <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className={`border-b border-border/50 hover:bg-state-hover ${STACK.row}`}>
                     <td className={`whitespace-nowrap px-2 py-2 pl-1 text-ink-muted ${STACK.cell}`}>{kindWords(r)}</td>
-                    <td className={`min-w-[180px] max-w-[260px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="block truncate" title={whatRan(r)}>{whatRan(r)}</span></td>
+                    <td className={`min-w-[140px] max-w-[200px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="block truncate" title={whatRan(r)}>{whatRan(r)}</span></td>
                     <td className={`whitespace-nowrap px-2 py-2 font-medium text-ink ${STACK.cell}`} title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
                     <td className={`px-2 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe ?? "—"}</td>
                     <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell}`}>
                       {r.startTime && r.endTime ? `${fmtDate(r.startTime)} → ${fmtDate(r.endTime)}` : "—"}
                     </td>
-                    <td className={`px-2 py-2 ${STACK.cell}`}>
+                    <td className={`w-[150px] max-w-[160px] px-2 py-2 ${STACK.cell}`}
+                      title={[r.updatedAt ? `Last update ${fmtAgo(r.updatedAt)}` : null, `Where it ran: ${whereWords(r)}`].filter(Boolean).join(" · ")}>
                       <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <StatusBadge status={words.badge} label={words.label} />
-                        {progress && <span className="whitespace-nowrap text-[12.5px] text-ink-faint">{progress}</span>}
+                        {progress && <span className="block max-w-[140px] truncate text-[12px] text-ink-faint" title={progress}>{progress}</span>}
                       </span>
                       {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
-                        <div className="mt-0.5 max-w-[180px] truncate text-[12px] text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
+                        <div className="mt-0.5 max-w-[140px] truncate text-[12px] text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
                       )}
                     </td>
-                    <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`} data-run-outcome>
+                    <td className={`w-[200px] min-w-[150px] px-2 py-2 text-right ${STACK.cell}`} data-run-outcome>
                       {(() => {
                         const o = runOutcome(r, sources);
                         return <>
                           <span className={o.net === null ? "text-ink-faint" : signClass(o.net)}>{o.net === null ? "—" : fmtPct(o.net)}</span>
-                          {o.detail && <span className="block max-w-[170px] whitespace-normal text-[12px] leading-snug text-ink-faint">{o.detail}</span>}
+                          {o.detail && <span className="block whitespace-nowrap text-[12px] leading-snug text-ink-faint">{o.detail}</span>}
                         </>;
                       })()}
                     </td>
-                    <td className={`whitespace-nowrap px-2 py-2 text-ink-faint ${STACK.cell} ${STACK.hide}`} title={r.updatedAt ?? undefined}>
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink-faint max-[1400px]:hidden ${STACK.cell} ${STACK.hide}`} title={r.updatedAt ?? undefined}>
                       {r.updatedAt ? fmtAgo(r.updatedAt) : "—"}
                       {/* OWNER17:CMP-08: a run that should be moving and has not changed for a while says so. */}
                       {isQuiet(r, Date.now()) && <div data-run-quiet className="text-xs text-warn">no update for a while</div>}
                     </td>
-                    <td className={`max-w-[140px] px-2 py-2 text-[12.5px] leading-snug text-ink-muted ${STACK.cell} ${STACK.hide}`}>{whereWords(r)}</td>
+                    <td className={`max-w-[140px] px-2 py-2 text-[12.5px] leading-snug text-ink-muted max-[1400px]:hidden ${STACK.cell} ${STACK.hide}`}>{whereWords(r)}</td>
                     <td className={`px-2 py-2 text-right ${STACK.cell} ${STACK.end}`}>
                       {r.kind === "search" && onOpenSearch ? (
                         /* accent-is-meaning: a link-styled control that reopens this run, not a selection */
