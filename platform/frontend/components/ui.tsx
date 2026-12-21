@@ -442,6 +442,24 @@ export const TABLE = {
 } as const;
 
 /**
+ * R25 mobile (addendum 2 §4, review F5): a wide table becomes a stack of compact
+ * row cards below `md` — CSS only, so each row is still ONE element with one set
+ * of controls (no duplicated phone list for tests or screen readers to trip on).
+ * `lead` is the row's name (first, full width), `end` pushes the row's action
+ * right, `hide` drops a column a phone can live without. The header row hides.
+ */
+export const STACK = {
+  table: "max-md:block max-md:!min-w-0",
+  head: "max-md:hidden",
+  body: "max-md:block",
+  row: "max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-3 max-md:gap-y-1 max-md:py-2.5",
+  cell: "max-md:!p-0",
+  lead: "max-md:order-first max-md:basis-full max-md:!max-w-none max-md:text-[15px] max-md:font-medium",
+  end: "max-md:ml-auto",
+  hide: "max-md:hidden",
+} as const;
+
+/**
  * R25: a page's own views (Execution Bot's Overview · Bots · Exchange
  * accounts, Shariah's views, Profile's sections, a card's Open trades · Trade
  * history) are UNDERLINE tabs on a hairline (`TabStrip`). R24c drew them as
@@ -1092,6 +1110,14 @@ export function Checkbox({ checked, onChange, label, disabled = false, id }: {
       >
         <path d="M2 6.2l2.8 2.8L10 3.6" />
       </svg>
+      {/*
+        R25 mobile (review F6): on a phone the 18px box answers a 40px touch. A transparent hit area over
+        and around it toggles the same state; `preventDefault` stops a wrapping <label> toggling it twice.
+        Keyboard and screen readers still use the input itself.
+      */}
+      <span aria-hidden="true" data-checkbox-hit=""
+        onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
+        className="absolute -inset-[11px] cursor-pointer sm:hidden" />
     </span>
   );
 }

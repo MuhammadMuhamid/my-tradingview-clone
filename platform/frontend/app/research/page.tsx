@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Checkbox, Chip, Empty, Notice, PageHeader, PageShell, Section, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
+import { Button, Checkbox, Chip, Empty, Notice, PageHeader, PageShell, Section, Select, StatusBadge, TextInput, Loading, STACK } from "@/components/ui";
 import { useAsk } from "@/components/AskDialog";
 import { describeAction, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import { ApiError } from "@/lib/api";
@@ -74,6 +74,14 @@ function BacktestsView() {
   const ask = useAsk();
   /* RES-01: one Research entry with its task tabs; `?tab=` keeps the open one. */
   const [tab, chooseTab] = useResearchTab("backtest");
+  /*
+   * R25 review: a task panel, once opened, stays mounted (hidden) while another task is shown, so
+   * switching tasks from the top bar keeps what was typed (Optimize's settings, a half-filled form).
+   */
+  const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => { setVisited((v) => (v.has(tab) ? v : new Set([...v, tab]))); }, [tab]);
+  const shows = (t: string) => tab === t || visited.has(t);
+  const [recipeOpen, setRecipeOpen] = useState(0);
   /** UX-03: "could not read" is not "there are none" — an empty Strategy list said nothing. */
   const [strategiesFailed, setStrategiesFailed] = useState<FailureCopy | null>(null);
   /** Bumped when a search starts, so the list below re-reads and shows it (JOURNEYS-A). */
@@ -126,7 +134,7 @@ function BacktestsView() {
     const query = new URLSearchParams(window.location.search);
     setOpenSearch(query.get("run"));
     // A search's own link (`?run=` without `?tab=`, as before Research had tabs) opens it under Optimize.
-    if (query.get("run") && !query.get("tab")) chooseTab("optimize");
+    if (query.get("run") && !query.get("tab")) chooseTab("optimize", { replace: true });
     setLeaderTree(query.get("tree"));
     const from = query.get("from");
     // An unreadable source run leaves the form on its defaults, which is what
@@ -164,7 +172,7 @@ function BacktestsView() {
 
   const runsCard = (
       /* R25: the runs are the Backtest task's subject — a full-width Section with its filter at the heading, not a boxed card. */
-      <Section title={tab === "results" ? "Backtests · compare or delete" : "Recent runs"} flush
+      <Section title="Recent runs" flush
         count={shown.length === rows.length ? `${rows.length} runs` : `${shown.length} of ${rows.length} runs`}
         actions={rows.length > 0 && <>
             <TextInput type="search" aria-label="Filter runs" placeholder="Filter by symbol, strategy or status"
@@ -199,8 +207,8 @@ function BacktestsView() {
         ) : (
           <div className="relative overflow-x-auto">
             {/* `relative`: the sr-only header labels are clipped here, not by the page panel (UX-02). */}
-            <table className="ts-page-table w-full min-w-[940px] tabular">
-              <thead>
+            <table className={`ts-page-table w-full min-w-[940px] tabular ${STACK.table}`}>
+              <thead className={STACK.head}>
                 <tr className="border-b border-border text-left">
                   <th className="w-8 py-2 pl-1"><span className="sr-only">Compare</span></th>
                   <th className="px-3 py-2">Symbol</th>
@@ -217,7 +225,7 @@ function BacktestsView() {
                   <th className="px-3 py-2"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className={STACK.body}>
                 {shown.map((r) => {
                   /*
                    * C-07: settings the server now refuses produced figures
@@ -240,7 +248,7 @@ function BacktestsView() {
                     <tr
                       key={r.id}
                       onClick={() => clickable && router.push(`/research/${r.id}`)}
-                      className={`border-b border-border/50 ${clickable ? "hover:bg-state-hover cursor-pointer" : ""}`}
+                      className={`border-b border-border/50 ${clickable ? "hover:bg-state-hover cursor-pointer" : ""} ${STACK.row}`}
                     >
                       {/*
                         The symbol is the link, not just the row.
@@ -250,7 +258,7 @@ function BacktestsView() {
                         and no Enter handler, so opening a result was impossible
                         without a mouse, and this is the ONLY route to one.
                       */}
-                      <td className="py-2 pl-1" onClick={(e) => e.stopPropagation()}>
+                      <td className={`py-2 pl-1 ${STACK.cell}`} onClick={(e) => e.stopPropagation()}>
                         {clickable && (
                           <Checkbox checked={isPicked}
                             disabled={!isPicked && picked.length >= COMPARE_MAX}
@@ -258,7 +266,7 @@ function BacktestsView() {
                             onChange={(on) => setPicked((p) => on ? [...p, r.id].slice(-COMPARE_MAX) : p.filter((x) => x !== r.id))} />
                         )}
                       </td>
-                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink" title={runSymbolTitle(r.symbol)}>
+                      <td className={`whitespace-nowrap px-3 py-2 font-medium text-ink ${STACK.cell} ${STACK.lead}`} title={runSymbolTitle(r.symbol)}>
                         {clickable ? (
                           <Link href={`/research/${r.id}`}
                             onClick={(e) => e.stopPropagation()}
@@ -293,12 +301,12 @@ function BacktestsView() {
                           </span>
                         )}
                       </td>
-                      <td className="px-3 py-2 text-ink-muted" title={strategy ? `key ${strategy.key}` : undefined}>
+                      <td className={`px-3 py-2 text-ink-muted ${STACK.cell}`} title={strategy ? `key ${strategy.key}` : undefined}>
                         {strategy ? strategy.name : strategies.length === 0 ? "—" : `#${r.strategyId}`}
                       </td>
-                      <td className="px-3 py-2 text-ink-muted">{r.timeframe}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-muted">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
-                      <td className="px-3 py-2">
+                      <td className={`px-3 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe}</td>
+                      <td className={`whitespace-nowrap px-3 py-2 text-ink-muted ${STACK.cell}`}>{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
+                      <td className={`px-3 py-2 ${STACK.cell}`}>
                         <StatusBadge status={jobStatusLabel(r)} />
                         {/*
                           The engine's own words (`invalid SOLUSDT 1h backfill:
@@ -309,17 +317,17 @@ function BacktestsView() {
                         {failure && <div data-run-failure className={`mt-1 line-clamp-3 max-w-[260px] text-xs ${r.endReason === "cancelled" ? "text-ink-muted" : "text-down"}`}
                           title={[failure.detail, failureLineage(r, r.error)].filter(Boolean).join(" — ")}>{failure.headline}</div>}
                       </td>
-                      <td className={`px-3 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
-                      <td className={`px-3 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""}`}>
+                      <td className={`px-3 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"} ${STACK.cell}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
+                      <td className={`px-3 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""} ${STACK.cell}`}>
                         {f ? profitFactorText(f) : "—"}
                       </td>
-                      <td className="px-3 py-2 text-right">
+                      <td className={`px-3 py-2 text-right ${STACK.cell}`}>
                         {f ? f.count : "—"}
                         {f?.basis === "legs" && <span className="ml-1 text-xs text-ink-faint">legs</span>}
                       </td>
-                      <td className="px-3 py-2 text-right">{f ? winRateText(f) : "—"}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
-                      <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                      <td className={`px-3 py-2 text-right ${STACK.cell}`}>{f ? winRateText(f) : "—"}</td>
+                      <td className={`whitespace-nowrap px-3 py-2 text-ink-faint ${STACK.cell} ${STACK.hide}`}>{fmtAgo(r.createdAt)}</td>
+                      <td className={`whitespace-nowrap px-3 py-2 text-right ${STACK.cell} ${STACK.end}`} onClick={(e) => e.stopPropagation()}>
                         <CancelRunButton run={r} label={`Cancel ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           onChanged={(row) => setRows((all) => all.map((x) => (x.id === row.id ? row : x)))} />
                         <Button variant="ghost" disabled={blocked !== null || deleting === r.id}
@@ -389,7 +397,7 @@ function BacktestsView() {
         </Notice>
       )}
 
-      {tab === "backtest" && (<>
+      {shows("backtest") && (<div hidden={tab !== "backtest"} data-research-panel="backtest" className="space-y-5">
       {/*
         Keyed on the preset AND, for a preset, on whether the strategy list has
         arrived: the form reads both into its initial state, and a strategy key
@@ -415,13 +423,13 @@ function BacktestsView() {
       {batch && <BacktestBatchResults rows={batch.rows} title={batch.title} onClear={() => { setBatch(null); forget(BACKTEST_BATCH_KEY); }} />}
       {runsCard}
       {compare}
-      </>)}
+      </div>)}
 
-      {tab === "optimize" && (<>
-        <OptimizeTab key={openSearch ?? "new"} strategies={strategies} symbols={symbols} initialRunId={openSearch}
+      {shows("optimize") && (<div hidden={tab !== "optimize"} data-research-panel="optimize" className="space-y-5">
+        <OptimizeTab key={`${openSearch ?? "new"}:${recipeOpen}`} strategies={strategies} symbols={symbols} initialRunId={openSearch}
           onStarted={() => setListVersion((v) => v + 1)} />
         <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
-      </>)}
+      </div>)}
 
       {tab === "stress" && <StressPanel strategies={strategies} />}
 
@@ -432,23 +440,25 @@ function BacktestsView() {
         installation owner account's; for any other account the server says so
         and the component draws nothing.
       */}
-      {tab === "results" && (<>
+      {shows("results") && (<div hidden={tab !== "results"} data-research-panel="results" className="space-y-5">
         <RunHistory onOpenSearch={(id) => { setOpenSearch(id); chooseTab("optimize"); window.scrollTo?.({ top: 0 }); }}
           onOpenRecipe={(id) => {
             // RES-02 / CMP-08 L6: Optimize's recipe section opens on this run (`?recipeRun=`).
             const url = new URL(window.location.href);
             url.searchParams.set("recipeRun", id);
             window.history.replaceState(window.history.state, "", url.toString());
+            // The Optimize panel stays mounted once visited; a new key makes it read `?recipeRun=` again.
+            setRecipeOpen((n) => n + 1);
             chooseTab("optimize");
           }} />
-        {runsCard}
-        {compare}
+        {/* R25 review: Results lists every run ONCE (Run history, with outcomes); comparing and deleting
+            backtests is the Backtest task's Recent runs. */}
         <RecipeLeaderboards embedded initialTree={leaderTree} />
         {/* OWNER17:SHARE-01: share this account's research as a file, and adopt a shared one. */}
         <ResearchFileExchange />
-      </>)}
+      </div>)}
 
-      {tab === "computers" && <ComputersPanel />}
+      {shows("computers") && <div hidden={tab !== "computers"} data-research-panel="computers"><ComputersPanel /></div>}
     </PageShell>
   );
 }

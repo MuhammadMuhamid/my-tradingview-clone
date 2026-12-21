@@ -97,7 +97,11 @@ export function deliveriesNote(kind: "halt" | "entries", on: boolean, half: Acco
   return `Your automations' deliveries (3Commas, webhook, paper): ${state}${half.changed ? "" : " (it already was)"}.`;
 }
 
-export function PersonalControlsCard({ disabledReason }: { disabledReason?: string | null }) {
+export function PersonalControlsCard({ disabledReason, dryRunChip = true }: {
+  disabledReason?: string | null;
+  /** R25 review F12: off on the Bot page, whose Summary already states dry run beside the page title's facts. */
+  dryRunChip?: boolean;
+}) {
   const [status, setStatus] = useState<BotAccountStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** Review MEDIUM-1: the Platform half is read even when the Bot's read fails. */
@@ -147,7 +151,7 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
   return (
     <Card>
       {/* R24 F: dry run is the card's state, read first beside its title — not a line under the limits. */}
-      <CardHeader title="Your trading" right={status?.dryRun
+      <CardHeader title="Your trading" right={dryRunChip && status?.dryRun
         ? <Chip tone="warn" title="The Bot is in dry run: nothing reaches an exchange.">Dry run · nothing reaches an exchange</Chip>
         : undefined} />
       <div className="space-y-4 px-4 py-4">
@@ -181,8 +185,8 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
             {status && <div data-control="global">
               <h3 className="text-[12.5px] font-medium text-ink-muted">Whole installation (operator)</h3>
               <dl className="mt-1.5 divide-y divide-border text-[14px]">
-                <StateRow label="Global halt" value={global?.halted ? "halted" : "not halted"} bad={global?.halted === true} />
-                <StateRow label="Global new entries" value={global?.entriesPaused ? "paused" : "not paused"} warn={global?.entriesPaused === true} />
+                <StateRow label="Bot halt — every account" value={global?.halted ? "halted" : "not halted"} bad={global?.halted === true} />
+                <StateRow label="Bot new entries — every account" value={global?.entriesPaused ? "paused" : "not paused"} warn={global?.entriesPaused === true} />
               </dl>
               <p className="mt-2 text-[13px] leading-snug text-ink-muted">{GLOBAL_HALT_NOTE}</p>
             </div>}
@@ -219,7 +223,10 @@ export function PersonalControlsCard({ disabledReason }: { disabledReason?: stri
                 // A meter only where there is a limit to measure against; "no limit" is said, not drawn as empty.
                 const share = value !== null && value > 0 ? Math.min(1, used / value) : null;
                 return <div key={key}><dt className="text-[13px] text-ink-muted">{label}{key === "maxDailyLossQuote" ? ` (rolling ${risk.limits.dailyLossWindowHours} h)` : ""}</dt>
-                  <dd className="mt-0.5 text-[14px] tabular text-ink">{usd(used)} of {value === null ? "no limit" : `${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
+                  {/* R25 review F12: "0 of no limit" read as a typo — with no limit the figure is what is used, with its unit. */}
+                  <dd className="mt-0.5 text-[14px] tabular text-ink">{value === null
+                    ? `${usd(used)}${unit === "USDT" ? " USDT" : key === "maxConcurrentTrades" ? " open" : ""} · no limit`
+                    : `${usd(used)} of ${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
                     <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd>
                   {share !== null && <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
                     <div className={`h-full rounded-full ${share >= 1 ? "bg-down" : share >= 0.8 ? "bg-warn" : "bg-ink-faint"}`} style={{ width: `${share * 100}%` }} />

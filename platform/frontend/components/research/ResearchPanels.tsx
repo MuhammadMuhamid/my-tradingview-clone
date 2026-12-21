@@ -9,11 +9,11 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, CardHeader, Empty, Section, StatusBadge } from "@/components/ui";
-import { api, researchApi, type OptimizationProgress, type OptimizationRun, type ResearchMarkets } from "@/lib/api";
+import { Card, CardHeader, Empty, Section, STACK, StatusBadge } from "@/components/ui";
+import { api, researchApi, type OptimizationBest, type OptimizationProgress, type OptimizationRun, type ResearchMarkets } from "@/lib/api";
 import { useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
-import { fmtAgo, fmtDate } from "@/lib/format";
+import { fmtAgo, fmtDate, fmtNum, fmtPct, signClass } from "@/lib/format";
 import type { Strategy, StressRun } from "@/lib/types";
 
 const linkCls = "text-accent underline-offset-2 hover:underline";
@@ -75,7 +75,7 @@ export function StressPanel({ strategies }: { strategies: Strategy[] }) {
 }
 
 export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; onOpen: (id: string) => void }) {
-  const [runs, setRuns] = useState<(OptimizationRun & { progress: OptimizationProgress })[] | null>(null);
+  const [runs, setRuns] = useState<(OptimizationRun & { progress: OptimizationProgress; best?: OptimizationBest | null })[] | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => { researchApi.listOptimizations().then((r) => setRuns(r.runs)).catch(() => setFailed(true)); }, []);
   // PINEOPT-01: a Pine search names its script (the name it had when the search started).
@@ -89,27 +89,38 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
         : !runs ? <div role="status" className="py-6 text-sm text-ink-faint">Loading…</div>
         : runs.length === 0 ? <Empty>No search yet. Start one above.</Empty> : (
           <div className="relative overflow-x-auto">
-            <table className="ts-page-table w-full min-w-[760px] tabular" aria-label="Your searches">
-              <thead><tr className="border-b border-border text-left">
+            <table className={`ts-page-table w-full min-w-[980px] tabular ${STACK.table}`} aria-label="Your searches">
+              <thead className={STACK.head}><tr className="border-b border-border text-left">
                 <th className="py-2 pl-1 pr-2">Status</th><th className="px-2 py-2">Strategy or script</th><th className="px-2 py-2">Market</th>
                 <th className="px-2 py-2">TF</th><th className="whitespace-nowrap px-2 py-2">Dates (UTC)</th>
-                <th className="px-2 py-2 text-right">Tested</th><th className="px-2 py-2">Started</th>
+                <th className="px-2 py-2 text-right">Tested</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right" title="The rank-1 setting's score on the first part of the dates (in-sample), by the search's own objective">Best score</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right" title="The rank-1 setting's net result on the first part (in-sample)">Net · first part</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right" title="The same setting on the later part it was never ranked on (out-of-sample)">Net · later part</th>
+                <th className="px-2 py-2">Started</th>
               </tr></thead>
-              <tbody>
+              <tbody className={STACK.body}>
                 {runs.map((r) => (
-                  <tr key={r.id} className="cursor-pointer border-b border-border/50 hover:bg-state-hover" onClick={() => onOpen(r.id)}>
-                    <td className="py-2 pl-1 pr-2"><StatusBadge status={r.status} /></td>
-                    <td className="max-w-[360px] px-2 py-2">
+                  <tr key={r.id} className={`cursor-pointer border-b border-border/50 hover:bg-state-hover ${STACK.row}`} onClick={() => onOpen(r.id)}>
+                    <td className={`py-2 pl-1 pr-2 ${STACK.cell}`}><StatusBadge status={r.status} /></td>
+                    <td className={`max-w-[360px] px-2 py-2 ${STACK.cell} ${STACK.lead}`}>
                       <button type="button" className="line-clamp-1 text-left text-ink underline-offset-2 hover:underline"
                         onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} title={`${name(r)} · ${runSymbolTitle(r.symbol)}`}>
                         {name(r)}
                       </button>
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-ink" title={runSymbolTitle(r.symbol)}>{runSymbolLabel(r.symbol)}</td>
-                    <td className="px-2 py-2">{r.timeframe}</td>
-                    <td className="whitespace-nowrap px-2 py-2">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right">{r.progress.done} of {r.progress.total}</td>
-                    <td className="whitespace-nowrap px-2 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink ${STACK.cell}`} title={runSymbolTitle(r.symbol)}>{runSymbolLabel(r.symbol)}</td>
+                    <td className={`px-2 py-2 ${STACK.cell}`}>{r.timeframe}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 ${STACK.cell}`}>{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`}>{r.progress.done} of {r.progress.total}</td>
+                    {/* R25: the outcome — rank-1 setting, "so far" while the search still runs; — when none is ranked. */}
+                    <td className={`whitespace-nowrap px-2 py-2 text-right text-ink ${STACK.cell}`} title={r.status === "running" ? "Best so far" : undefined}>
+                      {r.best ? (r.best.infinite ? "∞" : r.best.score === null ? "—" : fmtNum(r.best.score, 2)) : "—"}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-right ${r.best?.inSample.netPct != null ? signClass(r.best.inSample.netPct) : ""} ${STACK.cell}`}>
+                      {r.best?.inSample.netPct != null ? fmtPct(r.best.inSample.netPct) : "—"}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-right ${r.best?.outOfSample.netPct != null ? signClass(r.best.outOfSample.netPct) : ""} ${STACK.cell}`}>
+                      {r.best?.outOfSample.netPct != null ? fmtPct(r.best.outOfSample.netPct) : "—"}</td>
+                    <td className={`whitespace-nowrap px-2 py-2 text-ink-faint ${STACK.cell} ${STACK.hide}`}>{fmtAgo(r.createdAt)}</td>
                   </tr>
                 ))}
               </tbody>

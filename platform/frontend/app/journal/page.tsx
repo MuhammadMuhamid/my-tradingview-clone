@@ -44,11 +44,12 @@ const sourceStyle: Record<JournalSource, string> = {
  * API contract and filter values; they are never printed as page copy.
  */
 const SOURCE_LABEL: Record<JournalSource, string> = {
-  MANUAL: "Manual order", AUTOMATED: "Automation", PAPER: "Paper automation",
+  // R25 review F10: a summary line groups manual paper orders and paper automations, so it names both.
+  MANUAL: "Manual order", AUTOMATED: "Automation", PAPER: "Paper (manual or automation)",
 };
 /** R20-Q1: a PAPER row with no automation is a manual paper order from the chart ticket. */
 const sourceLabel = (row: JournalRow): string =>
-  row.source === "PAPER" && row.identifiers.paperOrderId ? "Manual paper order" : SOURCE_LABEL[row.source];
+  row.source === "PAPER" ? (row.identifiers.paperOrderId ? "Manual paper order" : "Paper automation") : SOURCE_LABEL[row.source];
 const KIND_LABEL: Record<JournalRow["kind"], string> = {
   ACTIVITY: "Activity", REALIZATION: "Realization", CLOSED_TRADE: "Closed trade",
 };
@@ -80,7 +81,7 @@ function EnvironmentBadge({ environment }: { environment: JournalEnvironment }) 
     // positioned ancestor it escaped the scroll container and lengthened the
     // document, so scrolling past the list moved the whole app (walkthrough D-5).
     <span data-environment={environment} title={ENVIRONMENT_MEANING[environment]}
-      className={`relative rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ENVIRONMENT_STYLE[environment]}`}>
+      className={`relative rounded-full border px-2 py-0.5 text-[12px] font-semibold ${ENVIRONMENT_STYLE[environment]}`}>
       <span className="sr-only">Environment: </span>{ENVIRONMENT_LABEL[environment]}
     </span>
   );
@@ -201,14 +202,14 @@ function JournalItem({ row }: { row: JournalRow }) {
               {displayTicker(row.symbol)} · {row.title}
             </h3>
             <div className="mt-0.5 flex flex-wrap items-center gap-1">
-              <span className={`rounded border px-1.5 text-[11px] font-medium leading-[18px] ${sourceStyle[row.source]}`}>
+              <span className={`rounded border px-1.5 text-[12px] font-medium leading-[18px] ${sourceStyle[row.source]}`}>
                 {sourceLabel(row)}
               </span>
               <EnvironmentBadge environment={row.environment} />
-              <span className="rounded border border-border px-1.5 text-[11px] leading-[18px] text-ink-muted">
+              <span className="rounded border border-border px-1.5 text-[12px] leading-[18px] text-ink-muted">
                 {KIND_LABEL[row.kind] ?? row.kind}
               </span>
-              {row.evidenceState === "INCOMPLETE" && <span className="rounded border border-border px-1.5 text-[11px] leading-[18px] text-ink-muted">
+              {row.evidenceState === "INCOMPLETE" && <span className="rounded border border-border px-1.5 text-[12px] leading-[18px] text-ink-muted">
                 Incomplete evidence
               </span>}
               {/* R23 D3: how the record was made is one click away on every row, not a paragraph under each.
@@ -367,11 +368,12 @@ function JournalView() {
               back; for one automation&apos;s exact order history, open its Timeline under Automations.
             </Empty>
             : <div><JournalHead />{data.rows.map((row) => <JournalItem key={row.id} row={row} />)}</div>}
-          <div className="flex items-center justify-between border-t border-border py-2">
+          {/* R25 review F11: no pager under an empty first page. */}
+          {(data.rows.length > 0 || page > 1 || data.page.hasNext) && <div className="flex items-center justify-between border-t border-border py-2">
             <Button variant="ghost" disabled={loading || page <= 1} onClick={() => void load(page - 1)} className="min-h-11 sm:min-h-0">Previous</Button>
             <span className="text-[12.5px] text-ink-faint">Page {page}</span>
             <Button variant="ghost" disabled={loading || !data.page.hasNext} onClick={() => void load(page + 1)} className="min-h-11 sm:min-h-0">Next</Button>
-          </div>
+          </div>}
         </Section>
 
 

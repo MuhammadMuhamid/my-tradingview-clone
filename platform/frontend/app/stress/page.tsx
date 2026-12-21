@@ -677,10 +677,10 @@ function StressWorkspace() {
                 {INTERVALS.map((i) => <option key={i} value={i}>{i}</option>)}
               </Select>
             </Field>
-            <Field label="Search from" help={UTC_DATE_NOTE}>
+            <Field label="Search from (UTC)" help={UTC_DATE_NOTE}>
               <TextInput type="date" value={start} onChange={(e) => setStart(e.target.value)} />
             </Field>
-            <Field label="Search to" help={UTC_DATE_NOTE}>
+            <Field label="Search to (UTC)">
               <TextInput type="date" value={end} onChange={(e) => setEnd(e.target.value)} />
             </Field>
             <Field label="Worst by" help={methodHint}>
@@ -916,7 +916,18 @@ function StressWorkspace() {
                       ? "defaults" : "explicit parameters"}
                 </span>
                 <StatusBadge status={r.status} />
-                <span className="ml-auto text-xs text-ink-faint">{day(Date.parse(r.createdAt))}</span>
+                {/* R25 (pages review F3): what the run came to — the strategy's worst window, from the window backtests. */}
+                {(() => {
+                  const nets = r.windows.map((w) => recent.find((b) => b.id === w.backtestId))
+                    .filter((b): b is Backtest => !!b && b.status === "done" && !!b.metrics).map((b) => b.metrics!.netProfitPct);
+                  if (nets.length === 0) return null;
+                  const worst = Math.min(...nets);
+                  return <span data-stress-outcome className="tabular text-ink-muted">
+                    Strategy worst window <span className={signClass(worst)}>{fmtPct(worst)}</span>
+                    {nets.length < r.windows.length ? ` (${nets.length} of ${r.windows.length} read)` : ""}
+                  </span>;
+                })()}
+                <span className="ml-auto text-[12.5px] text-ink-faint">{day(Date.parse(r.createdAt))}</span>
               </button>
               {/* R20-03: one's own ended analysis can be deleted, with its windows. */}
               <DeleteStressButton id={r.id} running={r.status === "running"} windows={r.windows.length}

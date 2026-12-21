@@ -165,8 +165,7 @@ export function ComputersPanel() {
         </Disclosure>
       </div>
       <div className="grid items-start gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_360px]">
-        <Section title="Your computers" flush count={list ? `${list.devices.length} of ${list.limit}` : undefined}
-          description="They run your backtests, searches and Stress analyses only — never orders, exchange keys or anyone else's work.">
+        <Section title="Your computers" flush count={list ? `${list.devices.length} of ${list.limit}` : undefined}>
 
         {loadErr ? (
           <p role="alert" className="py-3 text-[13px] text-down">Could not read your computers: {loadErr}</p>
@@ -175,7 +174,7 @@ export function ComputersPanel() {
         ) : list.devices.length === 0 ? (
           <div className="py-6">
             <p className="text-[15px] font-semibold text-ink">No computer is connected.</p>
-            <p className="mt-1 max-w-[60ch] text-[13.5px] text-ink-muted">Name one on the right and connect it: it takes your queued backtests, searches and Stress analyses while it is online.</p>
+            <p className="mt-1 max-w-[60ch] text-[13.5px] text-ink-muted">Connect one on the right. It runs only your research — never orders, exchange keys or anyone else&apos;s work.</p>
           </div>
         ) : (
           <ul className="divide-y divide-border border-b border-border">

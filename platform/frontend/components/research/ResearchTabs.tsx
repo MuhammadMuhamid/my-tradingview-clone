@@ -8,7 +8,7 @@
  * shared primitive; local to Research.
  */
 import { PAGE_TAB } from "@/components/ui";
-import { replaceSearch, useLocationSearch } from "@/lib/locationSearch";
+import { pushSearch, replaceSearch, useLocationSearch } from "@/lib/locationSearch";
 
 export const RESEARCH_TABS = ["backtest", "optimize", "stress", "results", "computers"] as const;
 export type ResearchTab = (typeof RESEARCH_TABS)[number];
@@ -41,14 +41,15 @@ export function isResearchTab(v: string | null | undefined): v is ResearchTab {
 export function useResearchTab(
   /** The tab with no `?tab=` (OWNER17:ACCT-A: every account has every tab). */
   fallback: ResearchTab = "backtest",
-): [ResearchTab, (t: ResearchTab) => void] {
+): [ResearchTab, (t: ResearchTab, opts?: { replace?: boolean }) => void] {
   const search = useLocationSearch();
   const asked = new URLSearchParams(search).get("tab");
   const tab: ResearchTab = isResearchTab(asked) ? asked : fallback;
-  const choose = (t: ResearchTab) => {
+  // A reader's switch is a history entry (Back returns to the previous task); a redirect the page makes itself replaces.
+  const choose = (t: ResearchTab, opts?: { replace?: boolean }) => {
     const next = new URLSearchParams(window.location.search);
     if (t === fallback) next.delete("tab"); else next.set("tab", t);
-    replaceSearch(next);
+    (opts?.replace ? replaceSearch : pushSearch)(next);
   };
   return [tab, choose];
 }

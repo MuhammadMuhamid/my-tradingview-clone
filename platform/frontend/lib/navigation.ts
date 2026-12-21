@@ -153,8 +153,10 @@ export function isTabCurrent(tab: NavLink, path: string, search?: string, siblin
   }
   if (!under(path, tab.href)) return false;
   // A bare tab on a page whose siblings are `?tab=` views of it: current unless one of them is.
-  if (search !== undefined && siblings) {
-    return !siblings.some((t) => t !== tab && t.href.includes("?") && isTabCurrent(t, path, search));
+  if (search !== undefined && siblings && siblings.some((t) => t !== tab && t.href.includes("?") && pathOf(t.href) === tab.href)) {
+    // Any other view named in the address (an older `?tab=stress` link too) means this bare view is not the one shown.
+    const named = new URLSearchParams(search).get("tab");
+    return !named || named === "backtest";
   }
   return true;
 }
