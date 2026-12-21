@@ -748,7 +748,7 @@ export function coversFxHoliday(fromMs: number, toMs: number): boolean {
  * Eve is not here: metals stop at the regular 17:00 then.
  */
 export function usMetalsHolidays(year: number): ReadonlyMap<string, { name: string; closedAllDay: boolean }> {
-  let days = METALS_HOLIDAYS.get(year);
+  const days = METALS_HOLIDAYS.get(year);
   if (days) return days;
   const ymd = (ms: number) => new Date(ms).toISOString().slice(0, 10);
   const nth = (month: number, weekday: number, n: number) =>
