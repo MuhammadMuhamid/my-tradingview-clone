@@ -158,7 +158,7 @@ export const williamsFractalsStudy: NativeStudyDef = {
 
 export const autoFibExtensionStudy: NativeStudyDef = {
   id: "auto_fib_ext",
-  name: "Auto fib extension",
+  name: "Auto Fib Extension",
   aliases: ["auto fib extension", "fib extension", "fibonacci extension", "trend-based fib extension", "fib targets"],
   category: "levels",
   overlay: true,

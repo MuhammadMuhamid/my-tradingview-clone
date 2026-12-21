@@ -318,7 +318,7 @@ export function LevelAlertModal({
           <select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} className={box}>
             <option value="sr_zone">Support / resistance zones</option>
             <option value="pivot_level">Pivot points</option>
-            <option value="fib_level">Auto fib retracement</option>
+            <option value="fib_level">Auto Fib Retracement</option>
             <option value="msb">Market structure break (MSB-OB)</option>
             <option value="order_block">Order block zone (MSB-OB)</option>
             <option value="liquidity_swing">Liquidity swing level (LuxAlgo)</option>
@@ -415,7 +415,7 @@ export function LevelAlertModal({
             </label>
             <p className="text-xs text-ink-faint">
               The level of the latest zig-zag swing on each alert timeframe — the same
-              swing the Auto fib retracement indicator draws with these settings. It
+              swing the Auto Fib Retracement indicator draws with these settings. It
               moves when a new swing confirms, as the indicator does.
             </p>
           </>

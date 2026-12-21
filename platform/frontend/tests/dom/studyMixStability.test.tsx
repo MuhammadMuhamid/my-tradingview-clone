@@ -11,7 +11,7 @@
  * reload exactly as it was left.
  *
  * The mix is deliberate:
- *   - Auto fib retracement — draws levels, not a series (CHART-01's subject);
+ *   - Auto Fib Retracement — draws levels, not a series (CHART-01's subject);
  *   - Linear Regression Curve — the built-in that replaces the candles with a
  *     line, i.e. the price-transform family `fibScaleConflict` drives;
  *   - Bollinger Bands and Median — a band overlay and a new TA-06 overlay;
@@ -33,11 +33,11 @@ import { candleHistory } from "@/lib/candleHistory";
 import { loadStoredNative } from "@/lib/native/storage";
 
 /** Dialog name → the title its legend row and pane announce. */
-const OVERLAYS = ["Auto fib retracement", "Linear Regression Curve", "Bollinger Bands", "Median"];
+const OVERLAYS = ["Auto Fib Retracement", "Linear Regression Curve", "Bollinger Bands", "Median"];
 const PANES = ["Relative Strength Index", "MACD", "Klinger Oscillator", "SMI Ergodic Indicator"];
 /** Interleaved, so overlays and panes are added in one mixed sequence. */
 const ADD_ORDER = [
-  "Relative Strength Index", "Auto fib retracement", "MACD", "Linear Regression Curve",
+  "Relative Strength Index", "Auto Fib Retracement", "MACD", "Linear Regression Curve",
   "Klinger Oscillator", "Bollinger Bands", "SMI Ergodic Indicator", "Median",
 ];
 
@@ -195,7 +195,7 @@ test("TA-06 — eight mixed studies: each in its place, removed out of order, a 
   assert.deepEqual(storedDefIds(chart), ["auto_fib", "bb", "klinger", "smi_ergodic"]);
 
   // And the rest come off in yet another order, after the reload.
-  for (const name of ["Auto fib retracement", "SMI Ergodic Indicator", "Bollinger Bands", "Klinger Oscillator"]) {
+  for (const name of ["Auto Fib Retracement", "SMI Ergodic Indicator", "Bollinger Bands", "Klinger Oscillator"]) {
     await remove(chart.container, name);
   }
   assert.deepEqual(paneTitles(chart.container), [], "no pane outlives its study");

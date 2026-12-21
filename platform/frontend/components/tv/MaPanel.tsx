@@ -95,7 +95,7 @@ const LEVEL_ROWS: { kind: LevelKind; label: string; hint: string; color: string 
   },
   {
     kind: "fib_level",
-    label: "Auto fib retracement",
+    label: "Auto Fib Retracement",
     hint: "Alert when price reaches a level of the latest swing, e.g. 0.618",
     color: "#26a69a",
   },

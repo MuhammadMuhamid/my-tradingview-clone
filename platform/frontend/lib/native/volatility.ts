@@ -243,7 +243,7 @@ export const cmfStudy: NativeStudyDef = {
 
 export const adStudy: NativeStudyDef = {
   id: "ad",
-  name: "Accumulation / Distribution",
+  name: "Accumulation/Distribution",
   aliases: ["A/D", "accumulation", "distribution", "accumulation distribution", "ADL", "accumulation/distribution line"],
   category: "volume",
   overlay: false,

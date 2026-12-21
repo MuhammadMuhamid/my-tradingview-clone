@@ -435,7 +435,7 @@ export const fibPlotId = (value: number): string =>
  */
 export const autoFibStudy: NativeStudyDef = {
   id: "auto_fib",
-  name: "Auto fib retracement",
+  name: "Auto Fib Retracement",
   aliases: ["fib", "fibonacci", "auto fib", "auto fib retracement", "retracement"],
   category: "levels",
   overlay: true,
