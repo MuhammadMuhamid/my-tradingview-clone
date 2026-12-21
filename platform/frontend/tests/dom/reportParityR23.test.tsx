@@ -104,10 +104,12 @@ function stubDownload(): void {
 }
 
 function read(): Omit<Reading, "rows" | "csv"> {
-  const head = document.querySelector<HTMLElement>("[data-run-report-head]");
-  assert.ok(head, "the shared report head is rendered");
-  const identity = (head.querySelector("[data-run-identity]")?.textContent ?? "").replace(/\s*·\s*/g, " · ").replace(/\s+/g, " ").trim();
-  const tiles = [...within(head).getByRole("region", { name: "Headline metrics" }).querySelectorAll("[data-metric-tile]")]
+  // R24: the shared report (`StrategyReportView`) — its settings list says what ran, its four cards the headline.
+  const report = document.querySelector<HTMLElement>("[data-strategy-report]");
+  assert.ok(report, "the shared report is rendered");
+  const identity = [...report.querySelectorAll("[data-run-settings-list] > div")]
+    .map((d) => `${d.querySelector("dt")?.textContent} ${d.querySelector("dd")?.textContent}`).join(" · ");
+  const tiles = [...within(report).getByRole("region", { name: "Headline metrics" }).querySelectorAll("[data-metric-tile]")]
     .flatMap((el) => [...el.children].map((c) => (c.textContent ?? "").trim()));
   const basis = document.querySelector("[data-curve-basis]")?.textContent ?? "";
   return { identity, tiles, basis };
@@ -120,7 +122,7 @@ async function readResearch(): Promise<Reading> {
   render(<Route><BacktestDetail /></Route>);
   await settle(8);
   const r = read();
-  fireEvent.click(screen.getByRole("button", { name: "trades" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
   await settle(2);
   const rows = tradeRows();
   const csv = await exportCsv(screen.getByRole("button", { name: "Export trades (CSV)" }));
@@ -135,7 +137,7 @@ async function readTester(): Promise<Reading> {
   );
   await settle(8);
   const r = read();
-  fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
   await settle(2);
   const rows = tradeRows();
   const csv = await exportCsv(screen.getByRole("button", { name: "Export trades (CSV)" }));
@@ -149,12 +151,12 @@ test("the same stored run reads the same in the chart's tester and on the Resear
   cleanup();
   const dock = await readTester();
 
-  assert.match(page.identity, /Strategy MA \+ R:R · Market SOLUSDT · Coinbase · Interval 1d · Window \(UTC\) 2026-03-02 → 2026-03-10/);
+  assert.match(page.identity, /Strategy MA \+ R:R · Symbol SOLUSDT · Coinbase · Timeframe 1d · Window requested \(UTC\) 2026-03-02 → 2026-03-10/);
   assert.equal(dock.identity, page.identity, "identity: strategy, market and venue, interval, window, validation");
-  assert.ok(page.tiles.length >= 12, `the strip was read (${page.tiles.length})`);
+  assert.ok(page.tiles.length >= 8, `the cards were read (${page.tiles.length})`);
   assert.deepEqual(dock.tiles, page.tiles, "the key-performance strip: same labels, values and bases");
   assert.ok(page.tiles.includes("Net P&L"), "one label in both views (it was Net profit / Total P&L)");
-  assert.ok(page.tiles.some((t) => /^50\.0%\s*2\/4$/.test(t)), "the win rate carries its denominator");
+  assert.ok(page.tiles.some((t) => /^50\.0%\s*2\/4$/.test(t)), "the profitable-trades share carries its denominator");
   assert.equal(dock.basis, page.basis, "the curve's basis note");
   assert.equal(dock.rows, TRADES.length);
   assert.equal(page.rows, TRADES.length);
@@ -174,7 +176,7 @@ test("the curve switches between money and % of capital, and the analysis has th
 
   fireEvent.click(screen.getByRole("tab", { name: "Excursions" }));
   assert.ok(document.querySelector("[data-excursion-chart]"), "per-entry run-up / adverse from the run's own trade rows");
-  fireEvent.click(screen.getByRole("tab", { name: "Growth & decline" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Growth and decline" }));
   const declines = document.querySelector("[data-decline-periods]");
   assert.ok(declines, "decline periods from the stored curve");
   assert.equal(declines.querySelectorAll("tbody tr").length, 2, "two closes below a previous high (days 3 and 5–8)");
@@ -192,7 +194,7 @@ test("a run with no trades: neutral zero, no excursion or exposure figures inven
   await settle(8);
   fireEvent.click(screen.getByRole("tab", { name: "Excursions" }));
   assert.match(document.body.textContent ?? "", /No closed trades — no excursions to show/);
-  fireEvent.click(screen.getByRole("tab", { name: "Growth & decline" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Growth and decline" }));
   assert.match(document.body.textContent ?? "", /never closed below a previous high/);
   fireEvent.click(screen.getByRole("tab", { name: "Exposure" }));
   assert.match(document.body.textContent ?? "", /No closed trades — nothing was held/);
@@ -209,7 +211,7 @@ test("review HIGH / recheck M: a leg with an impossible stored excursion is with
   assert.match(document.querySelector("[data-excursions-unreliable]")?.textContent ?? "", /^1 of 4 entries are left out/);
   assert.ok(document.querySelector("[data-excursion-chart]"), "the reliable entries are still drawn");
   assert.equal(document.querySelectorAll("[data-excursion-chart] > div").length, 3);
-  fireEvent.click(screen.getByRole("button", { name: "trades" }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
   await settle(2);
   const cells = [...document.querySelectorAll("[data-excursion-cell]")].map((c) => c.textContent?.trim());
   assert.deepEqual(cells.slice(0, 2), ["—", "—"], "the offending trade prints no excursion");

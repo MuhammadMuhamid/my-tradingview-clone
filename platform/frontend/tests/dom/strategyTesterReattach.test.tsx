@@ -77,11 +77,14 @@ function ui(symbol: string, s: ReturnType<typeof spies>, opts: {
   );
 }
 
-const dates = () => [
-  (screen.getByLabelText("Backtest start date") as HTMLInputElement).value,
-  (screen.getByLabelText("Backtest end date") as HTMLInputElement).value,
-];
-const runLink = () => screen.queryByRole("link", { name: /^Run / });
+/*
+ * R24 (owner round 2): the dates live in the "Testing period" chip's popover;
+ * the chip's own title carries the next run's dates (UTC).
+ */
+const dates = () => /(\d{4}-\d{2}-\d{2}) → (\d{4}-\d{2}-\d{2})/.exec(
+  screen.getByRole("button", { name: "Testing period" }).getAttribute("title") ?? "")?.slice(1, 3) ?? [];
+/** R24: the stored run's Research link ("Research ↗", the run id on hover). */
+const runLink = () => document.querySelector<HTMLAnchorElement>("[data-open-in-research]");
 
 test("leaving and coming back reattaches the running run, which then finishes and draws its trades", async () => {
   const rows: Backtest[] = [];
@@ -97,6 +100,7 @@ test("leaving and coming back reattaches the running run, which then finishes an
   const first = spies();
   const view = render(ui(SOL, first));
   await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Testing period" }));
   fireEvent.change(screen.getByLabelText("Backtest start date"), { target: { value: "2026-11-01" } });
   fireEvent.change(screen.getByLabelText("Backtest end date"), { target: { value: "2026-12-17" } });
   fireEvent.click(screen.getByRole("button", { name: "Run backtest" }));
@@ -112,7 +116,7 @@ test("leaving and coming back reattaches the running run, which then finishes an
   assert.deepEqual(dates(), ["2026-11-01", "2026-12-17"], "the run's own dates, not the defaults");
   const link = runLink();
   assert.equal(link?.getAttribute("href"), "/research/9f44fe34-aaaa-bbbb-cccc-000000000001");
-  assert.equal(link?.textContent, "Run 9f44fe34");
+  assert.match(link?.getAttribute("title") ?? "", /^Open run 9f44fe34-aaaa-bbbb-cccc-000000000001 in Research/);
 
   rows[0] = { ...rows[0]!, status: "done", metrics: metrics as never };
   await advance(2600);

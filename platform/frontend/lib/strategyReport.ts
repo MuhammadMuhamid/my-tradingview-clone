@@ -488,6 +488,27 @@ export function streaks(entries: readonly ReportEntry[]): Streaks | null {
   return { longestWin, longestLoss };
 }
 
+/** One run of consecutive winning or losing entries, in exit order. */
+export interface StreakRun extends Streak { kind: "win" | "loss" }
+
+/**
+ * R24 tester: EVERY run of consecutive winning / losing entries in exit
+ * order (the reference's streak chart), by the same rule as `streaks` — a
+ * breakeven ends a run of either kind and is not one itself — so the longest
+ * bar here is always `streaks()`'s longest.
+ */
+export function streakRuns(entries: readonly ReportEntry[]): StreakRun[] {
+  const runs: StreakRun[] = [];
+  let cur: StreakRun | null = null;
+  for (const e of entries) {
+    if (e.outcome === "breakeven") { cur = null; continue; }
+    if (cur && cur.kind === e.outcome) { cur.count += 1; cur.amount += e.netPnl; cur.to = e.exitTime; continue; }
+    cur = { kind: e.outcome, count: 1, amount: e.netPnl, from: e.exitTime, to: e.exitTime };
+    runs.push(cur);
+  }
+  return runs;
+}
+
 // ── Groupings ───────────────────────────────────────────────────────────────
 
 export interface GroupRow { key: string; label: string; count: number; win: number; loss: number; breakeven: number; net: number }

@@ -486,20 +486,27 @@ export function Button({
  * as the neutral selected chip (`aria-pressed`), instead of four separately
  * outlined buttons that read as four unrelated actions.
  */
-export function Segmented<T extends string>({ options, value, onChange, label, disabled }: {
-  options: ReadonlyArray<{ value: T; label: ReactNode; help?: string }>;
+export function Segmented<T extends string>({ options, value, onChange, label, disabled, filled = false }: {
+  options: ReadonlyArray<{ value: T; label: ReactNode; help?: string; title?: string }>;
   value: T;
   onChange: (value: T) => void;
   /** The group's accessible name. */
   label: string;
   disabled?: boolean;
+  /**
+   * R24 tester: the filled track (`data-seg="filled"`, globals.css) — a
+   * report's view switch, as the reference's strategy report draws it — in
+   * place of the outlined group. Same buttons, same selected chip grammar.
+   */
+  filled?: boolean;
 }) {
   return (
-    <span role="group" aria-label={label}
-      className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-control-border p-0.5">
+    <span role="group" aria-label={label} {...(filled ? { "data-seg": "filled" } : {})}
+      className={`inline-flex flex-wrap items-center gap-0.5 rounded-md p-0.5 ${filled ? "" : "border border-control-border"}`}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={value === o.value} disabled={disabled}
           {...(o.help === undefined ? {} : { "data-help": o.help })}
+          {...(o.title === undefined ? {} : { title: o.title })}
           onClick={() => { if (value !== o.value) onChange(o.value); }}
           className={`tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
             value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>

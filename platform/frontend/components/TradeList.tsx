@@ -39,7 +39,7 @@ export function TradeList({ trades, commissionPct = null, onJump, excursionAllow
         width is what actually engages the scroll container it sits in, so the
         columns stay readable and the page itself never scrolls sideways.
       */}
-      <table className="w-full min-w-[1080px] text-sm tabular">
+      <table className="w-full min-w-[1080px] whitespace-nowrap text-sm tabular">
         <thead>
           <tr className="border-b border-border text-left text-xs text-ink-muted">
             <th className="px-3 py-2 font-medium">#</th>
