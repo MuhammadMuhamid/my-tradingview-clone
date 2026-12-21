@@ -755,7 +755,10 @@ export function featureSupport(providers: readonly MarketProviderHealth[] | unde
   const binanceDown = binance !== undefined && providerProblem(binance) !== null;
   const alertsRow: FeatureSupportRow = {
     id: "alerts", feature: "Alerts",
-    supports: `${SPOT_STOCKS_FX} Binance Spot alerts are checked live; other markets when each bar closes.`,
+    // R25 (pages review F14): the static line follows the live state — never "checked live" beside "cannot be checked".
+    supports: binanceDown
+      ? `${SPOT_STOCKS_FX} Other markets are checked when each bar closes; Binance Spot cannot be read from this server.`
+      : `${SPOT_STOCKS_FX} Binance Spot alerts are checked live; other markets when each bar closes.`,
     now: `${markets.now}${binanceDown ? " Binance Spot alerts cannot be checked from here." : ""}`,
     tone: markets.tone, status: markets.status,
   };
