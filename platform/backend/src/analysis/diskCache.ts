@@ -11,7 +11,7 @@
  *  - with no copy at all, waits for the source once and reports the failure
  *    with the next retry time.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,6 +23,16 @@ export interface DiskCached<T> {
   staleReason: string | null;
   /** When a failed source will be asked again (epoch ms), or null. */
   nextRetryAt: number | null;
+}
+
+/** This process's user owns the path and nobody else may write to it (POSIX; always true where uids do not exist). */
+export function ownedPrivately(path: string): boolean {
+  try {
+    const s = statSync(path);
+    const uid = typeof process.getuid === "function" ? process.getuid() : null;
+    if (uid !== null && s.uid !== uid) return false;
+    return (s.mode & 0o022) === 0;
+  } catch { return false; }
 }
 
 const hhmm = (ms: number) => `${new Date(ms).toISOString().slice(11, 16)} UTC`;
@@ -46,6 +56,9 @@ export class DiskCache<T> {
     if (mem) return mem;
     const f = this.file(key);
     if (!f) return null;
+    // R26-C7: the default directory is under the shared tmpdir. A copy some other local user (or a sibling
+    // container sharing /tmp) planted or can rewrite is not read: it would be served to every account.
+    if (!ownedPrivately(f) || !ownedPrivately(this.dir!)) return null;
     try {
       const e = JSON.parse(readFileSync(f, "utf8")) as { value: T; fetchedAt: number };
       if (typeof e.fetchedAt !== "number") return null;
@@ -62,7 +75,10 @@ export class DiskCache<T> {
       this.memory.set(key, e);
       this.failures.delete(key);
       const f = this.file(key);
-      if (f) { try { mkdirSync(this.dir!, { recursive: true }); writeFileSync(f, JSON.stringify(e)); } catch { /* memory still holds it */ } }
+      if (f) {
+        try { mkdirSync(this.dir!, { recursive: true, mode: 0o700 }); writeFileSync(f, JSON.stringify(e), { mode: 0o600 }); }
+        catch { /* memory still holds it */ }
+      }
     }, (error: unknown) => {
       this.failures.set(key, { at: this.now(), message: error instanceof Error ? error.message : String(error) });
     }).finally(() => this.inFlight.delete(key));

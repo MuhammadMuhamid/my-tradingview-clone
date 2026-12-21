@@ -66,3 +66,15 @@ test("a short read is one request, as before; boundaries never duplicate or drop
   assert.deepEqual(y.map((r) => r.openTime), x.map((r) => r.openTime));
   assert.equal(new Set(y.map((r) => r.openTime)).size, y.length);
 });
+
+test("R26-C7: Alpaca requests carrying the key headers never follow a redirect", async () => {
+  const inits: RequestInit[] = [];
+  const fetchImpl = (async (_url: URL, init: RequestInit) => {
+    inits.push(init);
+    return new Response(JSON.stringify({ bars: [], next_page_token: null }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const http = createAlpacaHttpDependencies({ apiKey: "k", apiSecret: "s", classifications: [], fetchImpl, barSlices: 1 });
+  await http.bars("AAPL", "15m", Date.UTC(2024, 0, 2), Date.UTC(2024, 0, 3), "iex");
+  assert.ok(inits.length > 0);
+  for (const init of inits) assert.equal(init.redirect, "error");
+});

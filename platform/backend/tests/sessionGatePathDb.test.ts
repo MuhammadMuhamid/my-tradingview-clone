@@ -224,9 +224,11 @@ test("the session gate and the sign-in limit check the path the router dispatche
         dispatched.length = 0;
         const res = await verbatim("POST", url, cookie);
         const seen = dispatched.at(-1);
-        // The router really does pick the admin-only handler for this target…
-        assert.equal(seen?.route, "/api/layouts/sync-deployments", `router dispatch for ${JSON.stringify(url)}`);
-        // …and the gate refuses it before that handler, for every role.
+        // fastify ≤5.12.5's router picked the admin-only handler for this target; since 5.12.10 (R26
+        // dependency patch) Fastify itself answers 400 before routing. Either way it must be refused,
+        // and if a future router dispatches it again, it is to that handler (the gate's job then).
+        if (seen) assert.equal(seen.route, "/api/layouts/sync-deployments", `router dispatch for ${JSON.stringify(url)}`);
+        // The request is refused before any handler runs, for every role.
         if (res.statusCode !== 400) wrong.push(`${role} POST ${JSON.stringify(url)}: got ${res.statusCode} ${res.body.slice(0, 100)}`);
       }
     }

@@ -73,6 +73,21 @@ test("a value other than the exact string false does NOT disable auth", () => {
   }
 });
 
+test("R26 F-PLAT-3: production with sign-in on refuses COOKIE_SECURE=false; secure (unset) and dev HTTP still start", () => {
+  const prod = { ...baseEnv, NODE_ENV: "production" };
+  const insecure = bootConfig({ ...prod, COOKIE_SECURE: "false" });
+  assert.equal(insecure.ok, false);
+  assert.match(insecure.message, /COOKIE_SECURE=false is refused with NODE_ENV=production/);
+  for (const [label, env] of [
+    ["production, COOKIE_SECURE unset", prod],
+    ["production, COOKIE_SECURE=true", { ...prod, COOKIE_SECURE: "true" }],
+    ["development over plain HTTP", { ...baseEnv, NODE_ENV: "development", COOKIE_SECURE: "false" }],
+  ] as const) {
+    const r = bootConfig(env);
+    assert.doesNotMatch(r.message, /COOKIE_SECURE=false is refused/, label);
+  }
+});
+
 test("disabling auth deliberately is allowed and needs no hash", () => {
   const r = bootConfig({ ...baseEnv, AUTH_ENABLED: "false", ADMIN_PASSWORD_HASH: undefined });
   assert.equal(r.ok, true, r.message);

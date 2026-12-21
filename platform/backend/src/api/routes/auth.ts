@@ -179,12 +179,14 @@ export async function authenticate(
       Date.now(), claims.sessionId ?? undefined) };
   }
   // A cookie from before accounts: the admin's, signed for the admin's name.
-  // X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting it (default: accepted).
+  // R26 F-PLAT-3: refused unless LEGACY_ADMIN_SESSION=accept (explicit migration setting), and even then
+  // only while the administrator's session version is still the initial 1. The legacy token carries no
+  // version, so without this a sign-out everywhere, password, 2FA or role change could never end it.
   if (!config.acceptLegacyAdminSession) return null;
   const legacy = verifySession(token, config.sessionSecret, { expectedUsername: config.adminUsername });
   if (!legacy) return null;
   const admin = await loadRequestUser(users.ADMIN_USER_ID);
-  if (!admin) return null;
+  if (!admin || admin.sessionVersion !== 1) return null;
   return { user: admin, renewed: signUserSession(admin.id, admin.sessionVersion, config.sessionSecret) };
 }
 

@@ -364,3 +364,21 @@ test("R26 N2: GDELT number-spacing artefacts are rejoined; other text is untouch
   assert.equal(cleanGdeltTitle("Fed, SEC and ETFs: what next?"), "Fed, SEC and ETFs: what next?");
   assert.equal(parseGdeltArticles({ articles: [{ url: "https://x.test/a", title: "BTC at $45, 000", seendate: "20261221T120000Z" }] })[0]!.title, "BTC at $45,000");
 });
+
+test("R26-C7: the disk cache writes private files and ignores a copy others can write", async () => {
+  const { DiskCache } = await import("../src/analysis/diskCache");
+  const { mkdtempSync, statSync, chmodSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = join(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "dc-priv-")), "cache");
+  const a = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => D0, dir });
+  await a.get("k", async () => [1]);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(join(dir, "x-k.json")).mode & 0o777, 0o600);
+  // A world-writable (planted or tampered) copy is not trusted: the source is asked instead.
+  const planted = join(dir, "x-p.json");
+  writeFileSync(planted, JSON.stringify({ value: [666], fetchedAt: D0 }));
+  chmodSync(planted, 0o666);
+  const b = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => D0, dir });
+  assert.deepEqual((await b.get("p", async () => [2])).value, [2]);
+});

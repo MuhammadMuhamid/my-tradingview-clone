@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import {
   signUserSession, verifyUserSession, SESSION_COOKIE, signSession,
 } from "../src/security/session";
-import { userMayReach, useUserLoaderForTests } from "../src/security/requestUser";
+import { forgetUser, userMayReach, useUserLoaderForTests } from "../src/security/requestUser";
 import {
   openState, readIdToken, safeNext, sealState, newOAuthState, GoogleSignInError, authorizeUrl, exchangeCode,
 } from "../src/security/google";
@@ -139,15 +139,19 @@ test("the gate: no cookie is 401, an installation-wide control is 403 for an ord
   assert.notEqual(adminOps.statusCode, 403);
 });
 
-test("a cookie from before accounts signs in as the admin and is moved to the new shape", async (t) => {
+test("with LEGACY_ADMIN_SESSION=accept, a cookie from before accounts signs in as the admin and is moved to the new shape", async (t) => {
   const previous = {
     authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, adminUsername: config.adminUsername,
+    acceptLegacyAdminSession: config.acceptLegacyAdminSession,
   };
   config.authEnabled = true;
   config.sessionSecret = SECRET;
   config.adminUsername = "owner";
+  config.acceptLegacyAdminSession = true;
   t.after(() => Object.assign(config, previous));
-  useUserLoaderForTests(async (id) => id === ADMIN_USER_ID ? { id, role: "admin", sessionVersion: 4 } : null);
+  forgetUser(ADMIN_USER_ID);
+  t.after(() => forgetUser(ADMIN_USER_ID));
+  useUserLoaderForTests(async (id) => id === ADMIN_USER_ID ? { id, role: "admin", sessionVersion: 1 } : null);
   t.after(() => useUserLoaderForTests(null));
   const app = buildServer(() => ({} as LiveRunner));
   t.after(() => app.close());
@@ -159,7 +163,7 @@ test("a cookie from before accounts signs in as the admin and is moved to the ne
   assert.notEqual(res.statusCode, 401);
   const renewed = /srtrend_session=([^;]+)/.exec(String(res.headers["set-cookie"]))![1]!;
   assert.deepEqual(verifyUserSession(renewed, SECRET)?.userId, ADMIN_USER_ID);
-  assert.equal(verifyUserSession(renewed, SECRET)?.version, 4);
+  assert.equal(verifyUserSession(renewed, SECRET)?.version, 1);
   // A cookie signed for another name is not the admin's.
   const other = await app.inject({
     method: "GET", url: "/api/ops/status",
@@ -168,31 +172,52 @@ test("a cookie from before accounts signs in as the admin and is moved to the ne
   assert.equal(other.statusCode, 401);
 });
 
-test("X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting the pre-accounts admin cookie; accounts are unaffected", async (t) => {
+test("X-06(a) / R26 F-PLAT-3: the pre-accounts admin cookie is refused by default; accept is explicit and ends at the first version bump", async (t) => {
   const previous = {
     authEnabled: config.authEnabled, sessionSecret: config.sessionSecret, adminUsername: config.adminUsername,
     acceptLegacyAdminSession: config.acceptLegacyAdminSession,
   };
-  assert.equal(previous.acceptLegacyAdminSession, true, "default unchanged: the legacy cookie is accepted");
+  assert.equal(previous.acceptLegacyAdminSession, false, "secure default: the legacy cookie is refused");
   config.authEnabled = true;
   config.sessionSecret = SECRET;
   config.adminUsername = "owner";
   t.after(() => Object.assign(config, previous));
-  useUserLoaderForTests(async (id) => id === ADMIN_USER_ID ? { id, role: "admin", sessionVersion: 4 } : null);
+  let adminVersion = 1;
+  forgetUser(ADMIN_USER_ID);
+  t.after(() => forgetUser(ADMIN_USER_ID));
+  useUserLoaderForTests(async (id) => id === ADMIN_USER_ID ? { id, role: "admin", sessionVersion: adminVersion } : null);
   t.after(() => useUserLoaderForTests(null));
   const app = buildServer(() => ({} as LiveRunner));
   t.after(() => app.close());
   const legacy = { cookie: `${SESSION_COOKIE}=${signSession("owner", SECRET)}` };
-  const current = { cookie: `${SESSION_COOKIE}=${signUserSession(ADMIN_USER_ID, 4, SECRET)}` };
+  const current = () => ({ cookie: `${SESSION_COOKIE}=${signUserSession(ADMIN_USER_ID, adminVersion, SECRET)}` });
 
+  // Default (no setting): refused, and not renewed into an account session.
+  const byDefault = await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy });
+  assert.equal(byDefault.statusCode, 401, "the legacy cookie signs no one in by default");
+  assert.equal(/srtrend_session=[^;]+/.test(String(byDefault.headers["set-cookie"] ?? "")), false);
+
+  // Explicit migration setting: accepted while the admin has never bumped the session version,
+  // and moved onto a u3 account session.
   config.acceptLegacyAdminSession = true;
-  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy })).statusCode, 401);
+  const migrated = await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy });
+  assert.notEqual(migrated.statusCode, 401, migrated.body);
+  assert.match(String(migrated.headers["set-cookie"]), /srtrend_session=u3\./, "re-issued as an account session");
 
+  // Sign-out everywhere (or a password / 2FA / role change) bumps the version: the legacy copy dies too.
+  adminVersion = 2;
+  forgetUser(ADMIN_USER_ID); // what logout-all / a password change does
+  assert.equal((await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy })).statusCode, 401,
+    "a version bump ends every legacy cookie even with accept on");
+  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: current() })).statusCode, 401);
+
+  adminVersion = 1;
+  forgetUser(ADMIN_USER_ID);
   config.acceptLegacyAdminSession = false;
   const refused = await app.inject({ method: "GET", url: "/api/ops/status", headers: legacy });
   assert.equal(refused.statusCode, 401, "the legacy cookie no longer signs anyone in");
   assert.equal(/srtrend_session=[^;]+/.test(String(refused.headers["set-cookie"] ?? "")), false, "nor is it renewed");
-  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: current })).statusCode, 401,
+  assert.notEqual((await app.inject({ method: "GET", url: "/api/ops/status", headers: current() })).statusCode, 401,
     "an account session still works");
 });
 
@@ -213,8 +238,8 @@ test("X-22(b): with sign-in off, money and role changes that need a confirmed ac
 
 test("REVIEW L2: LEGACY_ADMIN_SESSION accepts only accept/reject; anything else stops the process", async () => {
   const { parseLegacyAdminSession } = await import("../src/config");
-  assert.equal(parseLegacyAdminSession(undefined), true);
-  assert.equal(parseLegacyAdminSession(""), true);
+  assert.equal(parseLegacyAdminSession(undefined), false, "R26 F-PLAT-3: unset refuses");
+  assert.equal(parseLegacyAdminSession(""), false);
   assert.equal(parseLegacyAdminSession("accept"), true);
   assert.equal(parseLegacyAdminSession("reject"), false);
   for (const bad of ["REJECT", "false", "true", "no", "rejected"]) {

@@ -91,3 +91,37 @@ test("password verification yields to the API event loop", async () => {
   assert.equal(await Promise.race([timer, Promise.all(checks).then(() => "checks")]), "timer");
   assert.deepEqual(await Promise.all(checks), [true, true, true, true]);
 });
+
+// ── R26 F-PLAT-3: account (u3) sessions and cookie attributes ──────────────
+test("R26 F-PLAT-3: a u3 account session expires, binds its user and session id, and refuses tampering", async () => {
+  const { signUserSession, verifyUserSession, SESSION_TTL_MS } = await import("../src/security/session");
+  const A = "11111111-1111-4111-8111-111111111111";
+  const B = "22222222-2222-4222-8222-222222222222";
+  const issued = Date.now();
+  const token = signUserSession(A, 3, SECRET, issued);
+  const claims = verifyUserSession(token, SECRET, issued + 1000)!;
+  assert.equal(claims.userId, A);
+  assert.equal(claims.version, 3);
+  assert.equal(claims.expiresAt, issued + SESSION_TTL_MS);
+  assert.match(claims.sessionId!, /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(verifyUserSession(token, SECRET, issued + SESSION_TTL_MS), null, "expired at its TTL");
+  const parts = token.split(".");
+  const swapUser = [parts[0], B, ...parts.slice(2)].join(".");
+  assert.equal(verifyUserSession(swapUser, SECRET, issued + 1000), null, "another user's id breaks the MAC");
+  const longer = [...parts.slice(0, 4), String(issued + 10 * SESSION_TTL_MS), parts[5]].join(".");
+  assert.equal(verifyUserSession(longer, SECRET, issued + 1000), null, "the expiry is signed");
+  const downgrade = ["u2", parts[1], parts[2], parts[4], parts[5]].join(".");
+  assert.equal(verifyUserSession(downgrade, SECRET, issued + 1000), null, "u3 cannot be replayed as u2");
+  assert.equal(verifyUserSession(token, "z".repeat(40), issued + 1000), null, "foreign secret");
+});
+
+test("R26 F-PLAT-3: session cookies are HttpOnly, SameSite=Lax, bounded and Secure when asked", async () => {
+  const { sessionCookie, clearCookie, SESSION_TTL_MS } = await import("../src/security/session");
+  const secure = sessionCookie("tok", true).split("; ");
+  for (const attr of ["Path=/", "HttpOnly", "SameSite=Lax", `Max-Age=${SESSION_TTL_MS / 1000}`, "Secure"]) {
+    assert.ok(secure.includes(attr), attr);
+  }
+  assert.equal(sessionCookie("tok", false).includes("Secure"), false, "plain-HTTP development only");
+  const cleared = clearCookie(true).split("; ");
+  for (const attr of ["HttpOnly", "SameSite=Lax", "Max-Age=0", "Secure"]) assert.ok(cleared.includes(attr), attr);
+});
