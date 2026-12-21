@@ -250,7 +250,7 @@ test("BGeometrics (Bitcoin): supply in profit = BTC in profit ÷ supply the same
     bg: { supplyProfit: days(3, () => 10e6), sopr: days(3, () => 1.01), nvt: days(3, () => 3) }, bgWhy: null });
   assert.deepEqual(panels.find((p) => p.key === "supply_in_profit")!.series[0]!.values, [50, 50, 50]);
   assert.match(panels.find((p) => p.key === "sopr")!.definition, /withholds the latest 7 days/);
-  assert.ok(panels.find((p) => p.key === "nvt"));
+  assert.equal(panels.find((p) => p.key === "nvt"), undefined, "BGeometrics' NVT has no documented definition: not drawn");
   const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null,
     marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
   assert.ok(eth.unavailable.some((u) => u.key === "sopr" && /Bitcoin only/.test(u.reason)));
@@ -318,4 +318,10 @@ test("non-spot refusal names what the listing is: contract → open the spot lis
   assert.doesNotMatch(!stock.ok ? stock.reason : "", /contract/);
   const fx = resolveCryptoAsset("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash");
   assert.match(!fx.ok ? fx.reason : "", /a currency pair/);
+});
+
+test("BGeometrics is off unless the owner enables it", async () => {
+  const { bgeometricsEnabled } = await import("../src/analysis/bgeometrics");
+  assert.equal(bgeometricsEnabled({}), false);
+  assert.equal(bgeometricsEnabled({ BGEOMETRICS: "on" }), true);
 });

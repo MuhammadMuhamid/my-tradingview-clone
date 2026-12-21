@@ -36,7 +36,7 @@ import { parseResolution, type CalendarConvention } from "../data/resolution";
 import { METHOD, MIN_BARS, lastCompletedIndex, technicalRatings, type GroupResult, type Vote } from "./technicalRatings";
 import { PIVOT_PERIOD_LABEL, autoPivotPeriod, previousCompletedPeriod, standardPivotTable, type PeriodBar } from "./technicalPivots";
 import { MONTHS, SEASONALITY_BARS, seasonality } from "./seasonality";
-import { panelSummary, registerAnalysisHistory, type WirePanel } from "./analysisHistory";
+import { MCP_EXCLUDED_SOURCE, panelSummary, registerAnalysisHistory, type WirePanel } from "./analysisHistory";
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
@@ -222,7 +222,8 @@ export function registerAnalysisTools(server: McpServer, api: PlatformApi, ctx: 
         ? { ...v, points: (v.points ?? []).slice(-400), total_points: (v.points ?? []).length } : null]));
       // R25 panels are full daily histories (thousands of values each): here only what each holds and its latest
       // value; the values themselves come from analysis_history (family financials), bounded and paged.
-      const panels = Array.isArray(body.panels) ? (body.panels as WirePanel[]).map(panelSummary) : undefined;
+      const panels = Array.isArray(body.panels) ? (body.panels as WirePanel[])
+        .filter((p) => !(p.sources ?? []).includes(MCP_EXCLUDED_SOURCE)).map(panelSummary) : undefined;
       return { section, ...body, series, ...(panels ? { panels, panels_history: "analysis_history family=financials panel=<panel>" } : {}),
         untrusted: ["identity.entryName", "facts[].note"] };
     }

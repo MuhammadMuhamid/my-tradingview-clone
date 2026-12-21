@@ -128,7 +128,8 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
     { key: "fdv_history", title: "Fully diluted valuation history", reason: "No free source publishes FDV history; today's FDV is in the summary." },
   );
   // BGeometrics free tier (Bitcoin): supply in profit, SOPR, NVT — history from 2022-12-21, latest 7 days withheld by the source.
-  const bgNote = "BGeometrics' free data starts 2022-12-21 and withholds the latest 7 days.";
+  // Delay per metric as observed 2026-12-21: SOPR ends 7 days back; supply in profit is current.
+  const bgNote = "BGeometrics' free data starts 2022-12-21.";
   const bgWhy = i.bgWhy ?? `No free source with suitable terms publishes it for ${i.entryName} (Coin Metrics: paid tier; BGeometrics: Bitcoin only)`;
   const sip = i.bg?.supplyProfit && i.cm?.SplyCur
     ? series({ key: "supply_in_profit", label: "Supply in profit", unit: "%", axis: "left", kind: "line", role: "metric" },
@@ -141,16 +142,13 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
   const sopr = i.bg?.sopr ? series({ key: "sopr", label: "SOPR", unit: "ratio", axis: "left", kind: "line", role: "metric" }, i.bg.sopr) : null;
   if (sopr) panels.push({ key: "sopr", title: "Spent output profit ratio (SOPR)", logAllowed: false, scale: "linear", defaultRange: "All",
     description: "Whether coins moved each day were, on average, sold at a profit (above 1) or a loss (below 1).",
-    definition: `SOPR as BGeometrics publishes it: value of spent outputs at spending ÷ their value when created, per UTC day. ${bgNote}`,
+    definition: `SOPR as BGeometrics publishes it: value of spent outputs at spending ÷ their value when created, per UTC day. ${bgNote} Its free tier withholds the latest 7 days of this series.`,
     refLines: [{ value: 1, label: "Break-even", axis: "left" }],
     series: [sopr, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
   else unavailable.push({ key: "sopr", title: "Spent output profit ratio (SOPR)", reason: bgWhy });
-  const nvt = i.bg?.nvt ? series({ key: "nvt", label: "NVT ratio", unit: "ratio", axis: "left", kind: "line", role: "metric" }, i.bg.nvt) : null;
-  if (nvt) panels.push({ key: "nvt", title: "NVT ratio", logAllowed: true, scale: "linear", defaultRange: "All",
-    description: "Network value against the value it moves on-chain — high when the market cap runs ahead of usage.",
-    definition: `NVT ratio as BGeometrics publishes it: market capitalization ÷ daily on-chain transaction volume (USD), per UTC day. Not computed here from exchange volumes. ${bgNote}`,
-    series: [nvt, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
-  else unavailable.push({ key: "nvt", title: "NVT", reason: i.bgWhy ? i.bgWhy : `Needs on-chain transfer value in USD: Coin Metrics paid tier; BGeometrics publishes NVT for Bitcoin only. NVT is never computed from unrelated volumes.` });
+  // NVT is not shown: BGeometrics' series (0.3–4.3, latest ≈ 0.78) is not market cap ÷ on-chain volume (that ratio is ≈ 30–90 for
+  // Bitcoin) and its API does not publish the formula — a number with an unknown definition is not drawn (R25 re-review).
+  unavailable.push({ key: "nvt", title: "NVT", reason: "Needs on-chain transfer value in USD (Coin Metrics paid tier). BGeometrics publishes an 'NVT ratio' whose definition is not documented and whose values do not match market cap ÷ on-chain volume, so it is not shown. NVT is never computed here from unrelated volumes." });
   unavailable.push(
     { key: "valuation_models", title: "Stock-to-flow / power-law models", reason: "Not shown: both are curves fitted to price history and read as forecasts; drawn beside the price they invite reading them as fair value, which this product does not present. Whether to show them as clearly-labelled models is an owner decision." },
   );
