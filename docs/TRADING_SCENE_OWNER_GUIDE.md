@@ -523,8 +523,9 @@ run; if re-verification fails the run stays *created* and says *Results blocked*
 run with every unit accepted is no longer offered to helpers or startable locally. The accepted
 scientific artifact is listed with its hash; above the 1 MiB preview cap it previews as bounded text.
 **Unverified:** a second physical Mac and the private-network address step (the completion path is
-proven on one Mac over the real mTLS transport with the 16-trade synthetic unit). Reference:
-[FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md](FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md).
+proven on one Mac over the real mTLS transport with the 16-trade synthetic unit). Reference (historical):
+[FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md](FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md). The current
+Computer Helper (Research → Computers, `npm run compute-device`) is [COMPUTE_HELPER.md](COMPUTE_HELPER.md).
 
 ---
 

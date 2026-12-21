@@ -108,8 +108,10 @@ Under critical memory pressure (as the OS reports it) the helper keeps reporting
   Ctrl-C exits at once.
 * **Keep it running without a Terminal:** `platform/scripts/compute-device-service.sh install --url URL
   [--token-file F] [--lanes N]`, then `status | stop | start | uninstall` (`--dry-run` shows what it would do).
-  macOS: user launch agent; Linux/WSL: `systemctl --user` unit. No sudo; the service file holds the key's
-  *path*, never the key.
+  macOS: user launch agent (log: `~/Library/Logs/TradingScene/compute-device.log`); Linux/WSL: `systemctl --user`
+  unit (`journalctl --user -u trading-scene-compute-device`; `loginctl enable-linger` keeps it running while logged
+  out). No sudo; the service file holds the key's *path*, never the key. A built server (`npm run build`) records
+  its engine identity in `dist/engine/engine-identity.json`, so it matches a helper running from source of the same commit.
 * **Disconnect:** Research → Computers → Disconnect. Its key stops working at once; runs it held go back
   to the queue; a running helper gets 401 and exits with code 2.
 

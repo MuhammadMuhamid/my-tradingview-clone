@@ -205,7 +205,7 @@ python3 -m backtester     # local Backtester controller, http://127.0.0.1:8765
 ```
 
 Heavy research (backtests, searches, Stress) runs on your own computer(s),
-never as hosted heavy execution.
+never as hosted heavy execution — see [`COMPUTE_HELPER.md`](COMPUTE_HELPER.md) for the Computer Helper.
 
 **Cross-repository variables** (only needed when the layout in section 2 is
 not used, or to switch on the checks that are off by default):
