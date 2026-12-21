@@ -20,9 +20,9 @@
  */
 import { ColorType, CrosshairMode, LineStyle, type DeepPartial, type ChartOptions, type IChartApi } from "lightweight-charts";
 
-export const CHART_SURFACE = "#151515";
-export const CHART_GRID = "#161616";
-export const CHART_BORDER = "#262626";
+export const CHART_SURFACE = "#000000";
+export const CHART_GRID = "#181818";
+export const CHART_BORDER = "#222222";
 export const CHART_TEXT = "#aaa6a0";
 export const CHART_TEXT_STRONG = "#ececea";
 
@@ -59,8 +59,8 @@ export const CHART_FONT =
  * so the product's meaning of green, red, blue and amber is decided once.
  */
 /** The default candle pair: `--ts-candle-up` / `--ts-candle-down`. */
-export const CHART_UP = "#1aa385";
-export const CHART_DOWN = "#eb4452";
+export const CHART_UP = "#089981";
+export const CHART_DOWN = "#f23645";
 export const CHART_ACCENT = "#4f8ef5";
 export const CHART_CAUTION = "#e6b23a";
 /** A series with no direction yet (an empty volume histogram, a muted line). */
@@ -302,7 +302,7 @@ export function chartGridColor(): string {
 
 /** R20-10: the near-black canvas's fallbacks; the tokens are `--ts-plot` / `--ts-chart-black-grid`. */
 export const CHART_BLACK_GROUND = "#000000";
-export const CHART_BLACK_GRID = "#151515";
+export const CHART_BLACK_GRID = "#141414";
 
 /**
  * R23 A1: how strongly a MEASUREMENT fills its area — the ruler and the

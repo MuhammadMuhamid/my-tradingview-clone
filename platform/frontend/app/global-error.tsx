@@ -24,7 +24,7 @@ export default function GlobalError({
   // ink-muted, surface, line-strong, accent) and change with them.
   return (
     <html lang="en">
-      <body style={{ margin: 0, background: "#0c0c0c", color: "#ececea",
+      <body style={{ margin: 0, background: "#000000", color: "#ececea",
         fontFamily: "ui-sans-serif, system-ui, -apple-system, sans-serif" }}>
         <div style={{ display: "flex", minHeight: "100vh", flexDirection: "column",
           alignItems: "center", justifyContent: "center", gap: "1rem", padding: "1rem",

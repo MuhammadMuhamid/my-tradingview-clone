@@ -41,8 +41,11 @@
  *
  * The owner rejected R23's faint cool cast: next to a black chart, menus,
  * dialogs and pages read as a separate blue-grey admin app. Dark is now
- * NEUTRAL: plot #000, app ground #0c0c0c, chrome/panels #151515, raised and
- * overlay steps #1c1c1c/#1a1a1a(+glass) above it, borders a quiet #262626.
+ * NEUTRAL, and (owner round 2) MEASURED ON TRADINGVIEW'S OWN CAPTURES:
+ * plot, app ground and chrome/panels are one pure black #000 (TradingView's
+ * toolbar and rails read 0,0,0), hairline seams #222 (≈33 measured), raised
+ * fills #121212/#1e1e1e, overlays one step above; candles and gain/loss are
+ * TradingView's default pair #089981 / #F23645.
  * Secondary text and icons are warm-neutral greys, primary text crisp; the
  * accent is the one restrained blue of the TS mark. Light keeps its own
  * measured set (off-white ground, white sheets, warm-neutral greys).
@@ -64,19 +67,19 @@
   --ts-viz-1: #338ced;
   --ts-viz-2: #e76624;
   --ts-viz-3: #00a888;
-  --ts-bg: #0c0c0c;
-  --ts-surface: #151515;
-  --ts-surface-2: #1c1c1c;
-  --ts-surface-3: #242424;
-  --ts-line: #262626;
-  --ts-line-strong: #333333;
+  --ts-bg: #000000;
+  --ts-surface: #000000;
+  --ts-surface-2: #121212;
+  --ts-surface-3: #1e1e1e;
+  --ts-line: #222222;
+  --ts-line-strong: #2e2e2e;
   /* The watchlist's row separator (R7b-13) and the selected row's ring. */
-  --ts-line-soft: #1f1f1f;
+  --ts-line-soft: #191919;
   --ts-ring: #8b8883;
   /* A neutral text field's border while it holds focus (R7b-15). */
   --ts-control-border-strong: #79756f;
   /* The hairline between the drawing rail's blocks: a line that must read on the rail. */
-  --ts-rail-separator: #2e2e2e;
+  --ts-rail-separator: #2a2a2a;
   /* The rail's tooltip pill (TVP8 R2c-07); its ink is white in both themes at the call site. */
   --ts-tooltip-bg: #2d2d2d;
   --ts-ink: #ececea;
@@ -86,8 +89,8 @@
   --ts-accent: #4f8ef5;
   --ts-focus: var(--ts-accent);
   /* Gain / loss — text and readouts, theme-tuned for contrast. */
-  --ts-positive: #22a58d;
-  --ts-negative: #f0525e;
+  --ts-positive: #089981;
+  --ts-negative: #f23645;
   /* R7-07: `Market open` is a stronger green than a change cell; News is a lavender tint. */
   --ts-positive-strong: #089981;
   --ts-news-tint: rgba(179, 136, 255, 0.20);
@@ -106,17 +109,17 @@
   --ts-code-builtin: #6ea2f7;
   --ts-code-func: #4fc8de;
   --ts-plot-rgb: 0 0 0;
-  --ts-bg-rgb: 12 12 12;
-  --ts-surface-rgb: 21 21 21;
-  --ts-surface-2-rgb: 28 28 28;
-  --ts-line-rgb: 38 38 38;
+  --ts-bg-rgb: 0 0 0;
+  --ts-surface-rgb: 0 0 0;
+  --ts-surface-2-rgb: 18 18 18;
+  --ts-line-rgb: 34 34 34;
   --ts-ink-rgb: 236 236 234;
   --ts-ink-muted-rgb: 170 166 160;
   --ts-ink-faint-rgb: 136 132 126;
   --ts-icon-rgb: 188 184 178;
   --ts-accent-rgb: 79 142 245;
-  --ts-positive-rgb: 34 165 141;
-  --ts-negative-rgb: 240 82 94;
+  --ts-positive-rgb: 8 153 129;
+  --ts-negative-rgb: 242 54 69;
   --ts-caution-rgb: 230 178 58;
   /*
    * The chart canvas. `--ts-chart-black-*` is the default dark canvas (R22-03:
@@ -124,19 +127,19 @@
    * `--ts-chart-grid`). Its ground IS the plot role; the grid is a fine,
    * low-salience dotted line. Light states its own canvas below.
    */
-  --ts-chart-grid: #161616;
+  --ts-chart-grid: #181818;
   --ts-chart-crosshair: #78746e;
   --ts-chart-label: #2d2d2d;
   --ts-chart-muted: #3a3a3a;
   --ts-chart-black-ground: var(--ts-plot);
-  --ts-chart-black-grid: #151515;
+  --ts-chart-black-grid: #141414;
   /*
    * How much of the direction colour survives in a volume bar, mixed toward
    * the ground it is painted on (`volumePalette`). Half strength in both
    * themes: the colour audit (D22/D23 against L05/L06) measured the
    * reference's volume as ~50% over black and over white alike.
    */
-  --ts-chart-volume-alpha: 0.45;
+  --ts-chart-volume-alpha: 0.5;
 
   /*
    * Dense chart-workstation contract — TVP7, re-measured from the live
@@ -157,8 +160,8 @@
    * step above hover, never an accent wash: accent means an action, a link,
    * focus or data that is "ours", not "this one is selected".
    */
-  --ts-state-hover: #1f1f1f;
-  --ts-state-active: #2b2b2b;
+  --ts-state-hover: #1c1c1c;
+  --ts-state-active: #2a2a2a;
 
   /* Overlays sit a step above the surface they open from, so a menu reads as raised. */
   /*
@@ -241,7 +244,7 @@
   --ts-chart-crosshair: #9b9893;
   --ts-chart-label: #514e4a;
   --ts-chart-muted: #d6d5d2;
-  --ts-chart-volume-alpha: 0.45;
+  --ts-chart-volume-alpha: 0.5;
 
   --ts-state-hover: #f2f2f1;
   --ts-state-active: #e7e7e5;
@@ -282,8 +285,8 @@
  * every surface and every control tone in either theme.
  */
 :root {
-  --ts-candle-up: #1aa385;
-  --ts-candle-down: #eb4452;
+  --ts-candle-up: #089981;
+  --ts-candle-down: #f23645;
   --ts-buy: #2b6be0;
   --ts-sell: #d42f3c;
   --ts-buy-rgb: 43 107 224;

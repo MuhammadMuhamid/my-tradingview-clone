@@ -49,3 +49,16 @@ test("R24: reset colours touches colours only; restore puts the backup back", ()
   assert.equal(restored.appearanceBackup, undefined);
   assert.equal(normalizeChartSettings(restored).upColor, "#2ebd85");
 });
+
+test("R24 round 2: TradingView's pair is the default; the interim pair migrates and the ORIGINAL backup survives", () => {
+  assert.equal(CANDLE_UP, "#089981");
+  assert.equal(CANDLE_DOWN, "#f23645");
+  const v2 = { appearanceVersion: 2, upColor: "#1aa385", downColor: "#eb4452", appearanceBackup: { upColor: "#15967e" } };
+  const out = normalizeChartSettings(v2);
+  assert.equal(out.upColor, "#089981");
+  assert.equal(out.downColor, "#f23645");
+  assert.equal(out.appearanceBackup?.upColor, "#15967e", "the user's original value is what Restore brings back");
+  assert.equal(out.appearanceBackup?.downColor, "#eb4452");
+  // TradingView's own values are never treated as stale defaults.
+  assert.equal(normalizeChartSettings({ upColor: "#089981", downColor: "#f23645" }).appearanceBackup, undefined);
+});

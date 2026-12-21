@@ -113,9 +113,12 @@ const luma = (hex: string): number => {
 
 test("A1: the plot is the deepest surface, icons rest quieter than text, the bull is restrained", () => {
   const { dark, light } = blocks();
-  // Dark: plot < base < surface < elevated < overlay — near-black, then restrained charcoal steps.
-  const ramp = ["--ts-plot", "--ts-bg", "--ts-surface", "--ts-surface-2"].map((t) => luma(dark[t]!));
-  for (let i = 1; i < ramp.length; i++) assert.ok(ramp[i]! > ramp[i - 1]!, `dark ramp step ${i}`);
+  // R24 (owner, round 2, measured on TradingView): dark chrome IS the plot — toolbar, rails and
+  // page are the same pure black; only raised fills and overlays step up from it.
+  assert.equal(dark["--ts-plot"], "#000000");
+  assert.equal(dark["--ts-bg"], "#000000");
+  assert.equal(dark["--ts-surface"], "#000000");
+  assert.ok(luma(dark["--ts-surface-2"]!) > luma(dark["--ts-surface"]!), "a raised fill steps up from the chrome");
   assert.ok(luma(dark["--ts-popover"]!) > luma(dark["--ts-surface"]!), "an overlay sits above the surface it opens from");
   assert.ok(luma(dark["--ts-plot"]!) < 0.04, "the dark plot is genuinely near-black");
   assert.ok(luma(dark["--ts-bg"]!) < 0.06, "no grey ground showing as seams between panels");
@@ -126,8 +129,9 @@ test("A1: the plot is the deepest surface, icons rest quieter than text, the bul
   assert.ok(icon >= 170 && icon <= 195, `a resting utility glyph is ~184, not ${icon}`);
   assert.ok(luma(dark["--ts-icon"]!) < luma(dark["--ts-ink"]!));
   assert.ok(luma(light["--ts-icon"]!) > luma(light["--ts-ink"]!), "on light a resting glyph is lighter than the text");
-  // The bull: less bright than the #22ab94 the audit measured as too bright; the bear stays a clear red.
-  assert.ok(luma(CANDLE_UP) < luma("#22ab94"), "the default bull is more restrained");
+  // R24 (owner, round 2): the default candles are TradingView's own pair, measured on its captures.
+  assert.equal(CANDLE_UP, "#089981");
+  assert.equal(CANDLE_DOWN, "#f23645");
   assert.ok(contrast(CANDLE_UP, dark["--ts-plot"]!) >= 3 && contrast(CANDLE_DOWN, dark["--ts-plot"]!) >= 3,
     "both candles still read against the plot");
   // Measurement fills composite at ~20% like the audit's ruler and Fibonacci regions.
