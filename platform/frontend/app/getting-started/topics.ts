@@ -49,7 +49,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     steps: [
       "Open Chart from the menu.",
       "To change market, press / (or click the symbol name) and type a name such as BTC, then pick it from the list.",
-      "Pick a timeframe from the strip at the top — for example 30m for one bar every 30 minutes.",
+      "Pick a timeframe from the buttons at the top — for example 30m for one bar every 30 minutes. The timeframe picker beside them has the rest; star one to keep it on the toolbar.",
       "Scroll on the chart to zoom in or out, and drag it sideways to look further back.",
       "Use the chart-type menu to switch between Candles, Bars, Line, Area and the other styles.",
     ],
@@ -401,6 +401,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     advanced: [
       "Enforcement happens on the server, and the Execution Bot keeps its own floor; the Bot floor states and the full rules are in the Shariah Mode reference section further down.",
       "A stale (relisted) asset needs a full fresh review; its old classification is never simply reconfirmed.",
+      "Your own decisions are made on Shariah screening → Research in five steps: choose market and assets, export research files, import and check the results, review (approve or reject), and decision history. The research itself happens outside Trading Scene; nothing is published until you approve it.",
     ],
     links: [{ href: "/shariah", label: "Shariah screening" }],
   },

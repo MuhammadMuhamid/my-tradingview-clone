@@ -399,7 +399,7 @@ export default function GettingStarted() {
                 implementation rather than two that can drift.
               </p>
               <p>
-                Its <C>Distributed Compute</C> page is optional. Ordinary runs, history,
+                Connecting computers, in <A href="/research?tab=computers">Research → Computers</A>, is optional. Ordinary runs, history,
                 results and settings need no second machine. When one is used, the
                 Compute Helper runs on that machine, advertises the capacity its owner
                 chose, pulls work, and returns validated results. It creates no runs of
@@ -476,7 +476,7 @@ export default function GettingStarted() {
                 ["Maximize", <>Each pane can fill the workspace on its own. The other panes keep their state and return unchanged.</>],
                 ["Synchronization", <>The <C>Sync</C> menu has five independent switches: <C>Symbol</C>, <C>Interval</C>, <C>Crosshair</C>, <C>Time</C> and <C>Date range</C>. <C>Symbol</C> and <C>Crosshair</C> are on by default — the useful combination for reading several timeframes of one instrument at the same instant. With one pane there is nothing to synchronise and the menu is unavailable.</>],
                 ["Symbols", <>Per pane. Press <C>/</C> anywhere on the chart to open symbol search, or use the symbol button in the toolbar. Whether a change reaches the other panes is the <C>Symbol</C> sync switch&rsquo;s business.</>],
-                ["Timeframes", <>Eleven: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d. Six sit in the strip; the rest are under <C>More timeframes</C>.</>],
+                ["Timeframes", <>Eleven: 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d. A few favourites sit on the toolbar as buttons; the timeframe picker beside them lists the rest by unit, takes a custom entry, and a star keeps one on the toolbar. A derived resolution says what it is made of, for example <C>3 × 15m</C>.</>],
                 ["Indicators", <><C>Indicators</C> browses the library and applies a study to the focused chart. Studies are per pane, and an oscillator gets its own sub-pane beneath the price.</>],
                 ["Drawings", <>25 tools — trend lines, rays, horizontals, channels, pitchfork, Fibonacci retracement and extension, shapes, brush, text and callouts, and the measuring tools. Drawings are stored <strong className="text-ink">per symbol</strong>, so every pane showing that instrument shows the same drawings.</>],
                 ["Ranges", <>Shortcuts <C>1D</C>, <C>5D</C>, <C>1M</C>, <C>3M</C>, <C>6M</C>, <C>YTD</C>, <C>1Y</C> and <C>All</C> set the visible span. <C>Price history</C>, opened from the last row of <C>More controls</C>, decides how many bars are loaded at all: <C>2K</C>, <C>10K</C>, <C>50K</C> or <C>All</C>.</>],
@@ -503,7 +503,7 @@ export default function GettingStarted() {
                 <p>
                   Manual trading, automation, paper actions and creating or editing a
                   live alert are unavailable until you leave Replay — the trading panel
-                  reads <C>Exit Replay to trade</C>, and the alert bells read{" "}
+                  button reads <C>Exit Replay to place a manual order</C>, and the alert bells read{" "}
                   <C>Exit Replay to create live alerts</C>. Saved drawings are hidden,
                   because the product does not record when a drawing was made and will
                   not imply you had it at that moment; drawings made inside a replay
@@ -523,7 +523,7 @@ export default function GettingStarted() {
             <Terms
               rows={[
                 ["Presentations", <><C>Candles</C>, <C>Bars</C>, <C>Line</C> and <C>Area</C> draw the exchange&rsquo;s own candles. Nothing is recomputed, and no price appears that did not trade.</>],
-                ["Transforms", <><C>Heikin Ashi</C> and <C>Renko · ATR(14)</C> derive their own bars. The prices they draw never traded. That is the point of them, and it is why they sit under their own heading, <C>Transforms · display only</C>, and are labelled wherever they are active.</>],
+                ["Transforms", <><C>Heikin Ashi</C> and <C>Renko</C> (its menu entry reads <C>Bricks of one ATR(14) — display only, no time axis</C>) derive their own bars. The prices they draw never traded. That is the point of them, and it is why each says display only on its menu entry and the chart shows an amber chip the whole time one is drawing.</>],
               ]}
             />
             <Callout tone="critical" title="A transformed chart is a lens, not a price">
@@ -764,8 +764,8 @@ export default function GettingStarted() {
             </p>
             <Terms
               rows={[
-                ["Delivery modes", <><C>Custom bot (FastAPI)</C> and <C>3Commas Signal bot</C> send real orders. <C>Paper (simulate fills — no orders)</C> simulates. <C>Off (log only — no orders, no simulation)</C> records the signal and does neither.</>],
-                ["Creating one", <>A new deployment is <C>Created paused. Activate it to start streaming and firing alerts.</C> Nothing begins as a side effect of creating it.</>],
+                ["Delivery modes", <><C>Live — custom bot webhook (real orders)</C> and <C>Live — 3Commas signal bot (real orders)</C> send real orders. <C>Paper (simulate fills — no orders)</C> simulates. <C>Off (log only — no orders, no simulation)</C> records the signal and does neither.</>],
+                ["Creating one", <>A new automation is <C>Created paused. Activate it to start acting on each closed bar</C>. Nothing begins as a side effect of creating it.</>],
                 ["Activating one", <>Always a deliberate second step, behind an <C>Activate deployment</C> dialog with a checkbox that is never remembered. The wording names the mode and the exact size — for a live deployment, that activating it starts trading immediately and sends real orders of that size to your bot.</>],
                 ["States", <><C>active</C>, <C>paused</C>, <C>stopped</C>. A row shows its buy size, whether it is in a position or flat, and how long ago its last bar was. The list refreshes every five seconds.</>],
                 ["Evidence", <>Each row opens a <C>Timeline</C> of recent intents and outcomes for that deployment, and a paper deployment additionally offers <C>Paper results</C>.</>],
@@ -784,7 +784,7 @@ export default function GettingStarted() {
             <p>
               Shariah Mode restricts <strong className="text-ink">new exposure</strong>{" "}
               to assets screened as eligible. It is a server-side setting with its console
-              at <A href="/shariah">Shariah</A> (tabs <C>Status</C> and <C>Screening &amp; publication</C>; each account screens, publishes and enforces its own decisions), and it is
+              at <A href="/shariah">Shariah</A> (tabs <C>Research</C>, <C>Screened assets</C> and <C>Status</C>; each account screens, publishes and enforces its own decisions), and it is
               off by default. What follows describes how the software behaves; the
               screening methodology itself is a separate document and is not re-argued
               here.
@@ -859,13 +859,15 @@ export default function GettingStarted() {
             </Panel>
             <Panel title="How review data enters the product">
               <p>
-                Deliberately, in three operator steps, with no automated classification
-                anywhere in the path:
+                Deliberately, in five steps on <A href="/shariah">Shariah screening</A> → <C>Research</C>, with no
+                automated classification anywhere in the path:
               </p>
               <Ol>
-                <li><C>Sync universe</C> discovers the Binance Spot USDT assets this install tracks (nothing is classified by it). Tick assets and <C>Download pack for selected</C>, or <C>Download next N</C> from the review queue, to export a JSON review pack.</li>
-                <li>The research happens outside Trading Scene — ChatGPT or a person fills the results file the pack describes; the product only validates its shape and never issues a ruling.</li>
-                <li>You load or paste that document, press <C>Check results</C>, read each decision, then <C>Review publication summary</C> and <C>Confirm publication of N decisions</C> — the console states that this one action is your approval for the whole batch. A single asset can also be published from its panel with <C>Publish a decision</C>.</li>
+                <li><C>① Choose market and assets</C> — pick the market and tick the assets to research. Nothing is classified by choosing them.</li>
+                <li><C>② Set up and export research files</C> — export the files the research needs.</li>
+                <li>The research happens outside Trading Scene — a person or an AI assistant fills the results file; the product only validates its shape and never issues a ruling. Then <C>③ Import and check results</C>: load the returned file, which is checked on the server and kept as a draft.</li>
+                <li><C>④ Review: approve or reject</C> — read each decision and approve or reject it. Nothing is published until the account whose research it is approves it here.</li>
+                <li><C>⑤ Decision history (research batches)</C> lists what was done. A single asset can also be decided from its own panel with <C>Publish a decision</C>.</li>
               </Ol>
               <p>
                 Published decisions are append-only: a later decision adds a row, it never
@@ -1051,8 +1053,8 @@ export default function GettingStarted() {
                 ["A pane says Not available from this location", <>Binance&rsquo;s stream host refused the connection from this network — <C>stream.binance.com</C> answers HTTP 451 in some locations. The browser does not switch hosts on its own: it uses only the host this server is configured for, and Binance&rsquo;s market-data mirror <C>data-stream.binance.vision</C> only when the operator selected it. Candles keep loading and refreshing through this app&rsquo;s own server, and the watchlist shows the exchange&rsquo;s last quotes, but nothing on screen is streaming: do not read a price as current. The browser keeps retrying.</>],
                 ["A pane says feed stalled — price is not current", <>The connection is up but nothing has arrived for too long. Do not read the last price as current. It is being reopened.</>],
                 ["A pane says not live, connecting…, or connected — waiting for data", <>Replay is on (no stream is attached), a stream is being established, or it is connected and no update has arrived yet. A quiet market can take a moment to send its first frame; the badge only claims <C>live</C> once one has.</>],
-                ["The watchlist says Prices not streaming", <>The same situation as the pane badge, for the list: its quotes were read through this app&rsquo;s server when the list was opened and are real, but not moving. <C>Prices live</C> means frames are arriving.</>],
-                ["A page shows an error instead of content", <>That is the page declining to guess. A screen that could not read something says so — for instance <C>Deployments could not be read, so this is not a statement that you have none.</C> — rather than rendering an empty state as though the question had been asked and answered.</>],
+                ["The watchlist says Prices not streaming", <>The same situation as the pane badge, for the list: its quotes were read through this app&rsquo;s server when the list was opened and are real, but not moving. <C>live</C> beside the list means frames are arriving.</>],
+                ["A page shows an error instead of content", <>That is the page declining to guess. A screen that could not read something says so — for instance <C>Automations could not be read, so this is not a statement that you have none.</C> — rather than rendering an empty state as though the question had been asked and answered.</>],
                 ["The trading panel is unavailable", <>Three different situations, and the panel names which. <C>Manual trading is not enabled on this install</C> — this Platform will not send orders, and the chart, alerts and Journal are unaffected. <C>The execution bot could not be reached</C> — nothing was sent and no order was placed. <C>Manual trading is switched off</C> — the Bot itself reports order entry as disabled.</>],
                 ["The Shariah console cannot read the Bot floor", <>It reports the floor as unknown, or says the enforcement state could not be read. Treat unknown as unknown, not as off.</>],
                 ["A control did not take effect", <>On Operations, a failed halt or resume is reported as <C>That control did not take effect: …</C>, separately from a failed read, and stays until you dismiss it — so a status refresh cannot erase it.</>],

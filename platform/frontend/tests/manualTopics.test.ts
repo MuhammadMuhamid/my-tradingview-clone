@@ -103,3 +103,35 @@ test("search is word-by-word and case-insensitive", () => {
   assert.deepEqual(filterTopics(TOPICS, "DAILY-LOSS rolling").map((t) => t.id), ["guide-risk"]);
   assert.equal(filterTopics(TOPICS, "no-such-word-anywhere").length, 0);
 });
+
+/**
+ * The long reference quotes about 230 control and status words as <C>…</C>.
+ * R25 found a dozen that no longer existed anywhere on screen (renamed
+ * buttons, a retired Distributed Compute page, the old Shariah tabs). Every
+ * quoted word must now be found, verbatim, in the product's own source.
+ * A word the product builds from a template is listed with the template.
+ */
+test("EVERY CONTROL NAME THE REFERENCE QUOTES STILL EXISTS IN THE PRODUCT", () => {
+  const files: string[] = [];
+  const walk = (dir: string): void => {
+    for (const entry of fs.readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
+      const rel = path.join(dir, entry.name);
+      if (entry.isDirectory()) { if (entry.name !== "getting-started") walk(rel); }
+      else if (/\.(ts|tsx)$/.test(entry.name)) files.push(rel);
+    }
+  };
+  for (const dir of ["app", "components", "lib"]) walk(dir);
+  const unescape = (t: string): string => t.replace(/&apos;|&rsquo;/g, "'").replace(/&amp;/g, "&")
+    .replace(/&times;/g, "×").replace(/&ldquo;|&rdquo;/g, "\"");
+  const blob = files.map((f) => { const t = read(f); return `${t}\n${unescape(t)}`; }).join("\n");
+  const TEMPLATED: Record<string, string> = {
+    "Review BUY": "Review {side}", "Review SELL": "Review {side}",
+    "Automate trading on …": "Automate trading on", "sent to n device(s)": "sent to ",
+    "That control did not take effect: …": "That control did not take effect:",
+    "Bricks of one ATR(14) — display only, no time axis": "Bricks of one ATR(${DEFAULT_RENKO_ATR_PERIOD}) — display only, no time axis",
+  };
+  const quoted = [...new Set([...read("app/getting-started/page.tsx").matchAll(/<C>([^<{]+)<\/C>/g)].map((m) => unescape(m[1]!)))];
+  assert.ok(quoted.length > 150, `parsed only ${quoted.length} quoted words`);
+  const missing = quoted.filter((word) => !blob.includes(TEMPLATED[word] ?? word));
+  assert.deepEqual(missing, [], "the reference quotes words no screen shows any more");
+});
