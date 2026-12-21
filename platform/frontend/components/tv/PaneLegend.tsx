@@ -264,14 +264,17 @@ export function PaneLegend(props: PaneLegendProps) {
               } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
-          <span className={dense ? "min-w-0 truncate" : undefined}>{titleLabel}</span>
+          {/* R25: a small pane says the TICKER (the full name stays in the tooltip). */}
+          <span className={dense ? "min-w-0 truncate" : undefined}>{dense ? tickerLabel : titleLabel}</span>
         </button>
 
-        <DerivativeIdentity symbol={symbol} dense={dense} />
-        <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
+        {/* R25: in a small pane the type / adjustment chips are the first thing to go — the mark,
+            ticker, interval and status dot keep the line (workstation review). */}
+        {!dense && <DerivativeIdentity symbol={symbol} dense={dense} />}
+        {!dense && <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
           drawingMismatch={props.drawingSeriesMismatch ?? null}
-          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />
-        <TraditionalIdentity symbol={symbol} dense={dense} />
+          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />}
+        {!dense && <TraditionalIdentity symbol={symbol} dense={dense} />}
 
         {/*
           The pane's own timeframe, as ONE control.
