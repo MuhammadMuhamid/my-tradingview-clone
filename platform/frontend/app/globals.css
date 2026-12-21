@@ -182,6 +182,24 @@
   --ts-phone-nav-height: 52px;
 
   /*
+   * R25 owner C1 — chart header density, ONE set of values for every pane.
+   * Measured against owner screenshots 03 (reference) / 04 (ours), same browser
+   * zoom, calibrated on the shared 38px toolbar (1 CSS px ≈ 1.05 capture px):
+   * reference title cap 12.0 vs ours 11.0 capture px at 15px → 16px; its quote
+   * box ≈85×32 CSS with ≈8px sides vs ours 71×30 with 4px → 32px tall, 8px
+   * sides; its price digits 8.3 CSS cap → 12px; its SELL/BUY ≈ the price's own
+   * height → 11px. The price-axis labels measured equal (12px scale font), so
+   * only their major/minor weights changed. Change these, not the components.
+   */
+  --ts-chart-title-size: 16px;
+  --ts-chart-mark-size: 19px;
+  --ts-quote-price-size: 12px;
+  --ts-quote-action-size: 11px;
+  --ts-quote-box-height: 32px;
+  --ts-quote-box-pad-x: 8px;
+  --ts-quote-box-min-width: 64px;
+
+  /*
    * Control state, as two neutrals (TVP7). Selection is a neutral chip one
    * step above hover, never an accent wash: accent means an action, a link,
    * focus or data that is "ours", not "this one is selected".

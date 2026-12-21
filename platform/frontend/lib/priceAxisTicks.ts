@@ -235,7 +235,8 @@ export class PriceTicksPrimitive implements ISeriesPrimitive<Time> {
         if (y === null || y < style.fontSize / 2 || y > mediaSize.height - style.fontSize / 2) continue;
         // The last-price plate owns its row; a tick under it would read through the plate's edges.
         if (lastY !== null && plateCovers(lastY, y, style.fontSize, style.plateRows?.() ?? 1)) continue;
-        context.font = `${tick.major ? 600 : 400} ${style.fontSize}px ${style.fontFamily}`;
+        // R25 owner C2: round values at 700 (the reference's 48,000 / 47,500 read clearly heavier than 600 did).
+        context.font = `${tick.major ? 700 : 400} ${style.fontSize}px ${style.fontFamily}`;
         context.fillStyle = style.text;
         context.fillText(style.format(tick.value), LABEL_X, y);
       }

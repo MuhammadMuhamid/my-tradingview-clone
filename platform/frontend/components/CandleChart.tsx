@@ -5603,12 +5603,12 @@ export function CandleChart({
                     never the qualified `BINANCE:BTC/USDT · SPOT` form, which
                     the reference does not offer and §5 keeps out of primary
                     copy. R3b-16: one ink for the whole line. */}
-                <span className="text-[15px] text-ink">{
+                <span className="text-[length:var(--ts-chart-title-size)] text-ink">{
                   settings.statusTitle === "symbol" ? displayTicker(symbol)
                     : settings.statusTitle === "description" ? displayDescription(symbol)
                       : displayName(symbol)
                 }</span>
-                <span className="text-[15px] text-ink">· {heldInterval} ·</span>
+                <span className="text-[length:var(--ts-chart-title-size)] text-ink">· {heldInterval} ·</span>
               </>
             )}
             {/*
@@ -6412,11 +6412,13 @@ export function tradeMarkerCount(
  * the row, and a screen reader reading "B" before "Bitcoin / TetherUS" would
  * be reading the decoration twice.
  */
+/** R25 owner C1: equals `--ts-chart-mark-size` in globals.css (AssetMark sizes in px, not CSS). */
+const CHART_MARK_PX = 19;
 function InstrumentLogo({ symbol }: { symbol: string }) {
-  /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
+  /* R25 owner C1: the shared disc at `--ts-chart-mark-size` (19px) beside the 16px title. */
   return (
     <span data-status-logo="" className="flex shrink-0 self-center">
-      <AssetMark asset={markAsset(symbol)} size={18} title={displayName(symbol)} identity={symbol} />
+      <AssetMark asset={markAsset(symbol)} size={CHART_MARK_PX} title={displayName(symbol)} identity={symbol} />
     </span>
   );
 }
