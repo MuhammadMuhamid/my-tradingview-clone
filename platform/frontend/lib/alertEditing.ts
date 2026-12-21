@@ -24,6 +24,8 @@ import {
   type PivotType, type PriceDirection, type RsiTarget, type SrSide,
 } from "@/lib/api";
 import type { Interval } from "@/lib/types";
+import { isPivotType } from "@/lib/ta/core";
+import { pivotPeriodFor } from "@/lib/native/levels";
 
 /**
  * The gates a persisted alert already carries.
@@ -85,8 +87,64 @@ export const PIVOT_ANCHORS: { id: string; label: string }[] = [
 ];
 
 export const PIVOT_TYPES: PivotType[] = [
-  "Fibonacci", "Traditional", "Classic", "Woodie", "Camarilla",
+  "Traditional", "Fibonacci", "Classic", "Woodie", "Camarilla",
 ];
+
+/**
+ * The pivot type a new pivot alert starts on when nothing else says: the
+ * Pivot Points Standard study's own default (TradingView's and the owner's
+ * reference script's), so a default alert watches the levels a default study
+ * draws. R25 COMPAT; was Fibonacci, which the study no longer defaults to.
+ */
+export const DEFAULT_PIVOT_ALERT_TYPE: PivotType = "Traditional";
+
+const PERIOD_LABELS: Record<string, string> = {
+  "1d": "Daily", "1w": "Weekly", "1M": "Monthly", "3M": "Quarterly", "12M": "Yearly",
+};
+
+/** What a new pivot alert starts on, and what to tell the user about it. */
+export interface PivotAlertSeed {
+  pivotType: PivotType;
+  /** One of PIVOT_ANCHORS' ids. */
+  anchor: string;
+  /**
+   * Set when the chart's Pivot Points Standard draws a period alerts cannot
+   * watch (Auto above 15 minutes is Weekly; daily charts and above Monthly):
+   * the alert's levels are then NOT the lines on the chart, and it says so.
+   */
+  notice: string | null;
+}
+
+/**
+ * Seed a pivot alert from the chart's Pivot Points Standard study, or from
+ * that study's defaults when none is applied.
+ *
+ * The type is copied. The anchor is the period the study actually DRAWS on
+ * this chart (`pivotPeriodFor`, "Auto" resolved): kept when alerts can read
+ * it, otherwise Daily plus a notice naming the difference — a pivot alert is
+ * never silently watching levels other than the ones it appears to.
+ */
+export function pivotAlertSeed(
+  study: { type?: unknown; anchor?: unknown } | null,
+  chartIntervalMs: number,
+): PivotAlertSeed {
+  const pivotType = typeof study?.type === "string" && isPivotType(study.type)
+    ? study.type : DEFAULT_PIVOT_ALERT_TYPE;
+  const choice = typeof study?.anchor === "string" ? study.anchor : "auto";
+  const drawn = pivotPeriodFor(choice, chartIntervalMs);
+  if (PIVOT_ANCHORS.some((a) => a.id === drawn)) return { pivotType, anchor: drawn, notice: null };
+  const period = PERIOD_LABELS[drawn] ?? drawn;
+  const which = study
+    ? `Pivot Points Standard on this chart draws ${period} pivots`
+    : `Pivot Points Standard, added with its defaults, draws ${period} pivots here`;
+  return {
+    pivotType,
+    anchor: "1d",
+    notice: `${which}${choice === "auto" ? " (Pivots timeframe Auto)" : ""}. `
+      + `Alerts can watch Daily, 12-hour, 6-hour or 4-hour pivots, so this alert watches Daily levels — `
+      + `not the lines drawn on the chart.`,
+  };
+}
 
 /** Fibonacci defines P and three levels either side — it has no R4/R5. */
 const FIB_LEVELS = ["any", "P", "R1", "S1", "R2", "S2", "R3", "S3"];
@@ -292,7 +350,7 @@ export function alertEditForm(alert: MaAlert): AlertEditForm {
     srSide: alert.srSide ?? "either",
     pivotLength: alert.srPivotLength ?? DEFAULT_SR_PIVOT_LENGTH,
     invalidation: alert.srInvalidation === "wick" ? "wick" : "close",
-    pivotType: alert.pivotType ?? "Fibonacci",
+    pivotType: alert.pivotType ?? DEFAULT_PIVOT_ALERT_TYPE,
     levelName: alert.pivotLevelName ?? "any",
     anchor: alert.pivotAnchor ?? "1d",
     fibLevel: alert.fibLevel ?? 0.618,

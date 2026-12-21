@@ -379,7 +379,7 @@ export function readCondition(
   }
 
   if (kind === "pivot_level") {
-    const pivotType = String(b.pivotType ?? "Fibonacci");
+    const pivotType = String(b.pivotType ?? "Traditional"); // the Pivot Points Standard study's default (R25 COMPAT)
     const levelName = String(b.levelName ?? PIVOT_LEVEL_ANY);
     const anchor = String(b.anchor ?? "1d");
     const pMode = String(b.mode ?? "near_above");

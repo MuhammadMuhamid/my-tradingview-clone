@@ -284,7 +284,7 @@ test("no primitive emits Infinity, on ordinary data or on degenerate data", () =
       ["coppock", core.coppock(s.close)],
       ["forceIndex", core.elderForceIndex(s.close, s.volume, 13)],
       ["vortex+", core.vortex(s.high, s.low, s.close, 14).plus],
-      ["psar", core.parabolicSar(s.high, s.low, 0.02, 0.02, 0.2)],
+      ["psar", core.parabolicSar(s.high, s.low, 0.02, 0.02, 0.2, s.close)],
       ["obv", core.obv(s.close, s.volume)],
       ["pvt", core.priceVolumeTrend(s.close, s.volume)],
       ["ad", core.accumulationDistribution(s.high, s.low, s.close, s.volume)],
@@ -494,7 +494,7 @@ test("Stochastic RSI draws nothing until a full window of RSI exists", () => {
 
 test("one missing bar does not end Parabolic SAR for the rest of the series", () => {
   const s = series(800, 12);
-  const clean = core.parabolicSar(s.high, s.low, 0.02, 0.02, 0.2);
+  const clean = core.parabolicSar(s.high, s.low, 0.02, 0.02, 0.2, s.close);
   assert.equal(clean.slice(2).filter((v) => Number.isNaN(v)).length, 0,
     "a clean series has no gaps");
 
@@ -502,7 +502,7 @@ test("one missing bar does not end Parabolic SAR for the rest of the series", ()
   const low = s.low.slice();
   high[500] = NaN;
   low[500] = NaN;
-  const gapped = core.parabolicSar(high, low, 0.02, 0.02, 0.2);
+  const gapped = core.parabolicSar(high, low, 0.02, 0.02, 0.2, s.close);
   assert.ok(Number.isNaN(gapped[500]!), "the missing bar itself has no value");
   const after = gapped.slice(510);
   assert.ok(after.every((v) => Number.isFinite(v)),

@@ -565,7 +565,8 @@
       "BBW",
       "band width",
       "squeeze",
-      "bollinger bandwidth"
+      "bollinger bandwidth",
+      "bollinger band width"
     ],
     "category": "volatility",
     "overlay": false,
@@ -659,6 +660,7 @@
       "accumulation",
       "distribution",
       "accumulation distribution",
+      "accumulation / distribution",
       "ADL",
       "accumulation/distribution line"
     ],

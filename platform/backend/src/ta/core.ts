@@ -1629,7 +1629,7 @@ export function aroon(high: number[], low: number[], len: number): Aroon {
  */
 export function parabolicSar(
   high: number[], low: number[], start: number, increment: number, maximum: number,
-  close: number[] = [],
+  close: number[],
 ): number[] {
   const n = high.length;
   const out = new Array<number>(n).fill(NaN);
@@ -1641,13 +1641,12 @@ export function parabolicSar(
   for (let i = 0; i < n; i++) {
     const h = high[i]!;
     const l = low[i]!;
-    const c = close[i] ?? (h + l) / 2;
+    const c = close[i]!;
     if (Number.isNaN(h) || Number.isNaN(l) || Number.isNaN(c)) { seg = -1; continue; }
     if (seg < 0) { seg = i; continue; }
     let firstTrendBar = false;
     if (i === seg + 1) {
-      const prevClose = close[i - 1] ?? (high[i - 1]! + low[i - 1]!) / 2;
-      long = c > prevClose;
+      long = c > close[i - 1]!;
       extreme = long ? h : l;
       result = long ? low[i - 1]! : high[i - 1]!;
       firstTrendBar = true;

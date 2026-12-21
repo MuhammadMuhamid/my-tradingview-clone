@@ -13,7 +13,7 @@ import type { LevelKind } from "@/components/tv/LevelAlertModal";
  * overlay here would silently miss all three.
  */
 import { AlertEditor } from "@/components/tv/AlertEditor";
-import { type Resolution } from "@/lib/resolution";
+import { resolutionMs, type Resolution } from "@/lib/resolution";
 import { AlertModal } from "@/components/tv/AlertModal";
 import { IndicatorAlertModal, type IndicatorKind } from "@/components/tv/IndicatorAlertModal";
 import type { IndicatorAlertSeed } from "@/lib/studyAlertSeed";
@@ -32,7 +32,7 @@ import type { ClassicalOverlayState } from "@/lib/useClassicalPatterns";
 import type { Interval, Strategy, StrategyParams } from "@/lib/types";
 import type { TesterPick } from "@/lib/scriptCatalogue";
 import { alertIntervalFor, nativeOnlyNotice, storedFallbackFor } from "@/lib/timeframes";
-import { editsInPriceDialog } from "@/lib/alertEditing";
+import { editsInPriceDialog, pivotAlertSeed } from "@/lib/alertEditing";
 import { canonicalDisplayParts, displayTicker } from "@/lib/instrument";
 
 export interface ChartDialogsProps {
@@ -190,6 +190,9 @@ export function ChartDialogs(props: ChartDialogsProps) {
       defaultTimeframe={alertTimeframe}
       resolutionNotice={alertNotice}
       initialKind={props.levelKind ?? "sr_zone"}
+      pivotSeed={pivotAlertSeed(
+        props.nativeStudies?.list.find((st) => st.defId === "pivots")?.params ?? null,
+        resolutionMs(props.interval))}
       existing={maAlerts}
       onSaved={onAlertSaved}
     />

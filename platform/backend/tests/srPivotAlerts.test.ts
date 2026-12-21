@@ -47,13 +47,15 @@ test("an sr_zone alert with no live zone does not fire and keeps its cross state
 
 // ── pivot_level ────────────────────────────────────────────────────────────
 
-test("a pivot alert defaults to Fibonacci and the nearest level", () => {
+test("a pivot alert defaults to Traditional (the Pivot Points Standard study's default) and the nearest level", () => {
   const parsed = readCondition("pivot_level", {});
   assert.ok("condition" in parsed, `parse failed: ${JSON.stringify(parsed)}`);
   const c = parsed.condition;
   assert.equal(c.kind, "pivot_level");
   if (c.kind !== "pivot_level") return;
-  assert.equal(c.pivotType, "Fibonacci");
+  // R25 COMPAT: the chart study now defaults to Traditional, so a default alert
+  // watches the levels a default study draws (was Fibonacci, the old study default).
+  assert.equal(c.pivotType, "Traditional");
   assert.equal(c.levelName, "any");
   assert.equal(c.anchor, "1d");
 });
