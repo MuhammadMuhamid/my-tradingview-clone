@@ -202,7 +202,8 @@ export interface ChildResult {
   params: StrategyParams;
   status: "queued" | "running" | "done" | "error";
   endReason: string | null;
-  metrics: BacktestMetrics | null;
+  /** Not read by the ranking (it scores the windows in `segments`); callers need not load it (R25 perf). */
+  metrics?: BacktestMetrics | null;
   segments: unknown;
   /** The stored ending sentence, read only to name an engine-change refusal (review F3). */
   error?: string | null;

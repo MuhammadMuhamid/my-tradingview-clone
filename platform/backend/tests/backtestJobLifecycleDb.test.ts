@@ -234,6 +234,38 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     assert.equal(body.metrics, null, "no result was written");
   });
 
+  /* R25 perf: the run is on this process's lane, so the cancel stops it now — not at the next heartbeat. */
+  await t.test("a cancel of a run on this process's lane terminates it at once, without waiting for a heartbeat", async () => {
+    await clearQueue();
+    const run = await queue();
+    const heavy = syntheticInput("msb_sr", "1h", 400_000, { qty_cash: 100 });
+    let cancelledAt = 0;
+    let finishedSimulation = false;
+    await worker.processNextBacktest(QUIET, async (_job, log, opts) => {
+      log("running msb_sr");
+      const canceller = (async () => {
+        await new Promise((r) => setTimeout(r, 150));
+        cancelledAt = Date.now();
+        assert.equal((await worker.requestCancel(run.id)).outcome, "cancelling");
+      })();
+      try {
+        const sim = await runNativeInWorker(heavy, opts?.signal);
+        finishedSimulation = true;
+        return { ...output, metrics: sim.metrics };
+      } finally {
+        await canceller;
+      }
+    }, 60_000); // a heartbeat a minute away: only the immediate path can stop this run in time
+    const endedAfter = Date.now() - cancelledAt;
+    assert.equal(finishedSimulation, false, "the cancel ended the simulation; it did not run to the end");
+    assert.ok(endedAfter < 2_000, `ended ${endedAfter} ms after the cancel`);
+    const body = await read(run.id);
+    assert.equal(body.status, "error");
+    assert.equal(body.endReason, "cancelled");
+    assert.equal(body.error, worker.CANCELLED_RUNNING_MESSAGE);
+    assert.equal(body.metrics, null, "no result was written");
+  });
+
   /*
    * Review M1: each simulation loads engine code afresh on its own thread. If
    * that code is not what the server's fingerprint (and a search's recorded
@@ -328,6 +360,31 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     assert.equal(most, 2, "two jobs ran at the same time, and never more than the lanes");
     assert.deepEqual([...seen].sort(), runs.map((r) => r.id).sort(), "each job was claimed exactly once");
     for (const r of runs) assert.equal((await read(r.id)).status, "done");
+  });
+
+  /* R25 perf: a run queued by this process starts at once, not at the worker's next poll. */
+  await t.test("a run queued and followed by wakeBacktestWorker() is claimed without waiting for the poll", async () => {
+    await clearQueue();
+    let claimedAt = 0;
+    // A poll a minute away: only the wake can start the run within the bound below.
+    const lanes = worker.startBacktestWorker(QUIET as never, {
+      lanes: 1, pollMs: 60_000, heartbeatMs: 20,
+      execute: async () => { claimedAt = Date.now(); return output; },
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 300)); // the start-up tick finds nothing queued
+      const run = await queue();
+      const queuedAt = Date.now();
+      worker.wakeBacktestWorker();
+      for (let i = 0; i < 100 && claimedAt === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(claimedAt > 0, "the woken worker claimed the run");
+      assert.ok(claimedAt - queuedAt < 1_500, `claimed ${claimedAt - queuedAt} ms after queueing`);
+      for (let i = 0; i < 50 && (await read(run.id)).status !== "done"; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.equal((await read(run.id)).status, "done");
+    } finally {
+      lanes.stop();
+    }
+    worker.wakeBacktestWorker(); // a stopped worker is not woken (no throw, nothing claimed)
   });
 
   await t.test("cancelling a stress analysis stops its windows and says Cancelled, not 'failed'", async () => {

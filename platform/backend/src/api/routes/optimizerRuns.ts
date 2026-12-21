@@ -41,13 +41,12 @@ import {
 import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
-import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
+import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns, wakeBacktestWorker } from "../../engine/worker";
 import { marketDataReach } from "../../data/marketDataReach";
 import { searchActivity } from "../../compute/searchActivity";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
-import type { BacktestMetrics } from "../../types/backtest";
 import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
 import * as pineScripts from "../../repositories/pineScripts";
 import { PineBusyError, compilePineInWorker } from "../../pine/runInWorker";
@@ -521,7 +520,7 @@ interface DbRun {
 }
 interface DbChild {
   id: string; params: StrategyParams; status: "queued" | "running" | "done" | "error";
-  end_reason: string | null; metrics: BacktestMetrics | null; segments: unknown;
+  end_reason: string | null; segments: unknown;
   /** Per feed, the candles inside the range only (review F4). */
   window_feeds: Record<string, string> | null;
   engine_fingerprint: string | null;
@@ -566,8 +565,11 @@ function pineView(p: PineSearch) {
   };
 }
 
-function progressOf(children: readonly DbChild[], total: number) {
-  const count = (f: (c: DbChild) => boolean) => children.filter(f).length;
+/** What progress and settling read of a combination: its state alone (see `childStates`). */
+type ChildState = Pick<DbChild, "id" | "status" | "end_reason" | "error">;
+
+function progressOf(children: readonly ChildState[], total: number) {
+  const count = (f: (c: ChildState) => boolean) => children.filter(f).length;
   const done = count((c) => c.status === "done");
   const cancelled = count((c) => c.status === "error" && c.end_reason === "cancelled");
   const interrupted = count((c) => c.status === "error" && c.end_reason === "interrupted");
@@ -581,10 +583,26 @@ function progressOf(children: readonly DbChild[], total: number) {
   };
 }
 
+/**
+ * R25 perf: each combination's state only — what `progressOf`, `settle` and the
+ * cancel route read. The search list (up to 20 searches) and the run history
+ * read every search's children on every poll; with the full rows (metrics,
+ * segments, provenance) that cost about 0.7 s per 5,000 combinations of JSON
+ * parsing on the API thread, for numbers they never used.
+ */
+async function childStates(id: string): Promise<ChildState[]> {
+  const { rows } = await query<ChildState>(
+    `SELECT id, status, end_reason, error FROM backtests
+      WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [id]);
+  return rows;
+}
+
 /** In plan order: the worker's order, and every ranking tie's order. */
 async function children(id: string): Promise<DbChild[]> {
   const { rows } = await query<DbChild>(
-    `SELECT id, params, status, end_reason, metrics, segments,
+    // R25 perf: not `metrics` — the ranking scores `segments`, and nothing else
+    // here reads the whole-run figures; parsing them cost a quarter of the poll.
+    `SELECT id, params, status, end_reason, segments,
             result_provenance->'dataset'->'windowFeeds' AS window_feeds,
             COALESCE(result_provenance->>'pineEngineFingerprint', result_provenance->>'nativeEngineFingerprint',
                      engine_fingerprint) AS engine_fingerprint,
@@ -597,7 +615,7 @@ async function children(id: string): Promise<DbChild[]> {
 }
 
 /** Settle a running parent once every child has ended. Read-time, like Stress. */
-async function settle(run: DbRun, kids: readonly DbChild[]): Promise<DbRun> {
+async function settle(run: DbRun, kids: readonly ChildState[]): Promise<DbRun> {
   if (run.status !== "running" || kids.length === 0) return run;
   if (kids.some((c) => c.status === "queued" || c.status === "running")) return run;
   const anyDone = kids.some((c) => c.status === "done");
@@ -612,7 +630,7 @@ async function settle(run: DbRun, kids: readonly DbChild[]): Promise<DbRun> {
 /** OWNER17:CMP-07: settle one search from its children, for the run history's read. */
 export async function settleSearch(id: string): Promise<void> {
   const { rows: [run] } = await query<DbRun>("SELECT * FROM optimization_runs WHERE id = $1", [id]);
-  if (run) await settle(run, await children(id));
+  if (run) await settle(run, await childStates(id));
 }
 
 /**
@@ -737,7 +755,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     // is still `running` until settled; settle this owner's before the check.
     const { rows: active } = await query<DbRun>(
       "SELECT * FROM optimization_runs WHERE owner_user_id = $1 AND status = 'running'", [owner]);
-    for (const r of active) await settle(r, await children(r.id));
+    for (const r of active) await settle(r, await childStates(r.id));
 
     const split = splitWindows({ startMs: v.startMs, endMs: v.endMs }, { holdoutFraction: v.holdoutFraction });
     const manifest = buildManifest({
@@ -811,8 +829,11 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       ? `The server is busy with other searches (${n(q.waiting)} settings waiting). Try again later.`
       : `The server is busy with other searches (${n(q.waiting)} settings waiting). `
         + `Test at most ${q.room} settings now, or try again later.` });
-    const created = (parent: DbRun) =>
-      reply.code(201).send({ run: runView(parent), progress: progressOf([], v.plan.total), inputs: manifest });
+    // Called only after the queueing transaction committed (both paths below).
+    const created = (parent: DbRun) => {
+      wakeBacktestWorker();
+      return reply.code(201).send({ run: runView(parent), progress: progressOf([], v.plan.total), inputs: manifest });
+    };
     // The one-running-search-per-account index (migration 063).
     const alreadyRunning = (error: unknown) => (error as { code?: string }).code === "23505";
 
@@ -854,7 +875,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       `SELECT * FROM optimization_runs WHERE ${own.sql} ORDER BY created_at DESC LIMIT 20`, own.params);
     return {
       runs: await Promise.all(rows.map(async (r) => {
-        const kids = await children(r.id);
+        const kids = await childStates(r.id);
         const run = await settle(r, kids);
         return { ...runView(run), progress: progressOf(kids, run.total) };
       })),
@@ -884,7 +905,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
     const seg = first?.segments as { available?: boolean; split?: WindowSplit } | null | undefined;
     const ranked = rankResults(kids.map((c) => ({
       backtestId: c.id, params: c.params, status: c.status, endReason: c.end_reason,
-      metrics: c.metrics, segments: c.segments, error: c.error,
+      segments: c.segments, error: c.error,
     })), run.varied, run.objective);
     const best = ranked[0];
     const holdout = run.status === "done" && progress.done === run.total
@@ -939,12 +960,12 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
         : reply.code(409).send({ error: "This search has already ended, so there is nothing to cancel." });
     }
     let stopping = 0;
-    for (const c of await children(id)) {
+    for (const c of await childStates(id)) {
       if (c.status !== "queued" && c.status !== "running") continue;
       const outcome = await requestCancel(c.id);
       if (outcome.outcome === "cancelled" || outcome.outcome === "cancelling") stopping += 1;
     }
-    const kids = await children(id);
+    const kids = await childStates(id);
     return { run: runView(found), progress: progressOf(kids, found.total), stopping };
   });
 }

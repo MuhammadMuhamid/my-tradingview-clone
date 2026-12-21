@@ -891,10 +891,120 @@ async function fetchWaitingForHistorySlot(path: string, init: RequestInit): Prom
   }
 }
 
+/**
+ * R25 perf: identical GETs in flight at the same moment share one request.
+ *
+ * Measured on the production preview (R25/EVIDENCE/perf/frontend): a 2×2
+ * chart grid on one instrument issued every pane's `tickers`, `stream`
+ * descriptor and `ma-alerts/events` read four times in the same millisecond —
+ * and repeated the four tickers reads on every 15 s poll — and every chart
+ * load read `/api/watchlists`, `/api/symbols` and its pane state twice,
+ * overlapping. Each caller still gets its OWN parsed body (the text is parsed
+ * per caller, so one caller mutating its result can never change another's),
+ * its own error, and its own abort: a caller whose signal aborts is rejected
+ * at once, and the shared request is cancelled only when every caller has
+ * aborted. Nothing is cached: an entry exists only while its request is in
+ * flight, so a read that STARTS after a response arrived always goes to the
+ * server.
+ *
+ * Read-your-writes: any write sent from this module (`noteWrite`) detaches
+ * every read in flight, so a read started after a write never joins one
+ * started before it. And only the measured chart/market reference reads are
+ * shared (`SHARED_READS`) — a list a page re-reads to learn what a run just
+ * did (backtests, stress, bot state) always gets its own request. History
+ * reads keep their own path (shared by `lib/candleHistory`, and they wait on
+ * the server's admission slots).
+ */
+const SHARED_READS = [
+  /^\/api\/market\/v1\/tickers\?/,
+  /^\/api\/market\/v1\/stream\/[^/?]+\?/,
+  /^\/api\/market\/v1\/instrument\/[^/?]+(\?refusal=body)?$/,
+  /^\/api\/market\/v1\/providers$/,
+  /^\/api\/ma-alerts\/events\?/,
+  /^\/api\/chart-state\/panes\/[^/?]+$/,
+  /^\/api\/watchlists$/,
+  /^\/api\/symbols$/,
+  /^\/api\/shariah\/mode$/,
+];
+interface SharedRead {
+  result: Promise<{ status: number; text: string }>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+const sharedReads = new Map<string, SharedRead>();
+
+function coalescible(path: string, init?: RequestInit): boolean {
+  if (typeof window === "undefined") return false;
+  if ((init?.method ?? "GET").toUpperCase() !== "GET") return false;
+  if (init && Object.keys(init).some((key) => key !== "signal")) return false;
+  return SHARED_READS.some((re) => re.test(path));
+}
+
+/** A write is on its way: no read started from now on may join one started before it. */
+function noteWrite(): void {
+  sharedReads.clear();
+}
+
+function abortReason(signal: AbortSignal): unknown {
+  return signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
+async function sharedGet<T>(path: string, signal?: AbortSignal | null): Promise<T> {
+  if (signal?.aborted) throw abortReason(signal);
+  let entry = sharedReads.get(path);
+  if (!entry) {
+    const controller = new AbortController();
+    const result = (async () => {
+      const res = await fetchWaitingForHistorySlot(path, { signal: controller.signal, cache: "no-store" });
+      if (!res.ok) {
+        if (res.status === 401) redirectToSignIn(path);
+        throw await failureError(res);
+      }
+      return { status: res.status, text: res.status === 204 ? "" : await res.text() };
+    })();
+    const created: SharedRead = { result, controller, waiters: 0, settled: false };
+    entry = created;
+    sharedReads.set(path, created);
+    const settle = () => {
+      created.settled = true;
+      if (sharedReads.get(path) === created) sharedReads.delete(path);
+    };
+    result.then(settle, settle);
+  }
+  const shared = entry;
+  shared.waiters += 1;
+  let left = false;
+  const leave = () => {
+    if (left) return;
+    left = true;
+    shared.waiters -= 1;
+    if (shared.waiters === 0 && !shared.settled) {
+      if (sharedReads.get(path) === shared) sharedReads.delete(path);
+      shared.controller.abort();
+    }
+  };
+  const answer = shared.result.then(({ status, text }) => {
+    leave();
+    return (status === 204 ? undefined : JSON.parse(text)) as T;
+  }, (error: unknown) => { leave(); throw error; });
+  if (!signal) return answer;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => { leave(); reject(abortReason(signal)); };
+    signal.addEventListener("abort", onAbort, { once: true });
+    answer.then(
+      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      (error: unknown) => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
   if (await refusedForThisAccount(path)) {
     throw new ApiError(403, INSTALLATION_CONTROL_SENTENCE);
   }
+  if (coalescible(path, init)) return sharedGet<T>(path, init?.signal);
+  if ((init?.method ?? "GET").toUpperCase() !== "GET") noteWrite();
   const hasBody = init?.body !== undefined && init.body !== null;
   const res = await fetchWaitingForHistorySlot(path, {
     ...init,
@@ -933,6 +1043,7 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 async function reqAcceptingConflict<T>(
   path: string, body: unknown
 ): Promise<T & { conflicted: boolean }> {
+  noteWrite();
   const res = await fetch(path, {
     method: "PUT",
     headers: { "content-type": "application/json" },
@@ -1718,6 +1829,7 @@ export async function botControlSend(method: "POST" | "PATCH", path: string,
       message: INSTALLATION_CONTROL_SENTENCE };
   }
   let res: Response;
+  noteWrite();
   try {
     res = await fetch(path, { method, headers: { "content-type": "application/json" },
       body: JSON.stringify(body), cache: "no-store" });
@@ -1765,6 +1877,7 @@ export interface AccountDeliveriesHalf { halted?: boolean; paused?: boolean; cha
 export async function botControlSendTwoHalves(path: string, body: Record<string, unknown> & { requestId: string }):
   Promise<{ platform: AccountDeliveriesHalf | null; answer: BotCommandAnswer }> {
   let res: Response;
+  noteWrite();
   try {
     res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify(body), cache: "no-store" });
@@ -2294,6 +2407,13 @@ export const api = {
   // backtests
   listBacktests: (symbol?: string) =>
     req<Backtest[]>(`/api/backtests${symbol ? `?symbol=${symbol}` : ""}`),
+  /**
+   * R25 perf: the same list with `equityCurve: null` on every row — for lists
+   * that never draw a curve (the Research and Stress run lists, which re-read it
+   * every 2.5 s while a run is pending). One run's curve: `getBacktest(id)`.
+   */
+  listBacktestSummaries: (symbol?: string) =>
+    req<Backtest[]>(`/api/backtests?view=summary${symbol ? `&symbol=${symbol}` : ""}`),
   getBacktest: (id: string) => req<Backtest>(`/api/backtests/${id}`),
   getBacktestTrades: (id: string) => req<Trade[]>(`/api/backtests/${id}/trades`),
   /** 204 when deleted; a 409 carries the sentence (running, or a stress window). */
