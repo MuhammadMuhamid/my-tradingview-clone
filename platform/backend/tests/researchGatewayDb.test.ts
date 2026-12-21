@@ -675,7 +675,7 @@ test("research gateway: every account, own runs only, honest when Research is do
     assert.equal(running.json().scope, "run");
     assert.equal(running.json().results.provisional, true);
     assert.deepEqual(running.json().results.search, [{ symbol: "SOLUSDT", score: 12.5, inputs: { "Fast length": 20 },
-      metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 } }]);
+      metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, outOfSample: null, full: null }]);
     assert.ok(!running.body.includes("/secret/home"), "no path from the Research computer");
     assert.equal((await query("SELECT 1 FROM research_recipe_results WHERE run_id = $1", [OWN_SEARCH])).rowCount, 0);
 
