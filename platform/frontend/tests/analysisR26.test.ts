@@ -72,3 +72,13 @@ test("Seasonals summary: the year in progress against the complete-year average 
   assert.deepEqual(s.partial, [2022]);
   assert.equal(s.up, 1);
 });
+
+test("an /analysis link opens the section it names, even when the listing lacks it (the view then states why) — never a different view", async () => {
+  const { initialAnalysisView } = await import("../components/analysis/AnalysisWorkspace");
+  const { instrumentView } = await import("../lib/analysis/workspace");
+  const SOL = "instrument:v1:COINBASE:spot:SOL:USD:USD:spot";
+  assert.equal(initialAnalysisView({ symbol: SOL, section: "ownership" } as never), "ownership");
+  const entry = instrumentView(SOL, "ownership");
+  if (!entry.available) assert.ok(entry.reason, "an unavailable view carries its reason for the notice");
+  assert.equal(initialAnalysisView({ symbol: SOL } as never), "technicals");
+});

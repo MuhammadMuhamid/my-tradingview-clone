@@ -186,6 +186,16 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
     onView(next);
     requestAnimationFrame(() => tabs.current?.querySelector<HTMLElement>(`[data-view-chip="${next}"]`)?.focus());
   };
+  /*
+   * R26 review A3: a keyboard user starts INSIDE the view — focus moves to the active tab when the workspace opens
+   * (one Tab stop; arrows rove the tabs) — and returns to whatever opened it (the view menu, a button) when it closes.
+   */
+  useEffect(() => {
+    const trigger = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    tabs.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus({ preventScroll: true });
+    return () => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
+    // Mount/unmount only: switching views inside the workspace keeps focus where the user put it.
+  }, []);
   const closeLabel = `Back to ${back.label}`;
   const closeClass = "tvc-control flex h-8 w-8 shrink-0 items-center justify-center text-ink-muted hover:text-ink";
   const closeTip = back.href ? `Back to ${back.label}` : `Back to ${back.label} (Esc)`;
