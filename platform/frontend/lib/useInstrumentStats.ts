@@ -44,40 +44,56 @@ export interface InstrumentStatsState {
   unavailable: string | null;
 }
 
+/*
+ * R26 E-15: the state is KEYED by the symbol it was read for. It used to be a
+ * bare `{ bars }`, and nothing reset it on a cache miss, so selecting BTC and
+ * then ETH showed BTC's 1Y/YTD/30D figures under ETH until ETH's reply came —
+ * and for good if that read failed, because the error path kept
+ * `current.bars`. A state for another symbol is never returned now, and a
+ * failed read with nothing cached for THIS symbol says so instead of keeping
+ * any numbers.
+ */
+interface KeyedStatsState extends InstrumentStatsState {
+  symbol: string | null;
+}
+
+const UNREADABLE = "Daily bars for this instrument could not be read.";
+
 export function useInstrumentStats(symbol: string | null): InstrumentStatsState {
-  const [state, setState] = useState<InstrumentStatsState>(
-    () => ({ bars: symbol ? cache.get(symbol)?.bars ?? null : null, unavailable: null }));
+  const [state, setState] = useState<KeyedStatsState>(
+    () => ({ symbol, bars: symbol ? cache.get(symbol)?.bars ?? null : null, unavailable: null }));
 
   useEffect(() => {
-    if (!symbol) { setState({ bars: null, unavailable: null }); return undefined; }
+    if (!symbol) { setState({ symbol: null, bars: null, unavailable: null }); return undefined; }
     const controller = new AbortController();
     let stopped = false;
 
     const read = (force: boolean): void => {
       const hit = cache.get(symbol);
       if (hit && !force && Date.now() - hit.at < REFRESH_MS) {
-        setState({ bars: hit.bars, unavailable: null });
+        setState({ symbol, bars: hit.bars, unavailable: null });
         return;
       }
-      // A cached-but-stale series is shown while the refresh is in flight;
-      // blanking it would make the block flicker every five minutes.
-      if (hit) setState({ bars: hit.bars, unavailable: null });
+      // This symbol's own cached-but-stale series is shown while the refresh
+      // is in flight (blanking it would flicker every five minutes); with no
+      // cache for it the block is cleared, never left on the previous symbol.
+      setState({ symbol, bars: hit?.bars ?? null, unavailable: null });
       void api.candles(symbol, "1d", DAILY_BARS, controller.signal).then((rows) => {
         if (stopped) return;
         const bars: StatBar[] = rows.map((bar) => ({
           openTime: bar.openTime, close: bar.close, volume: bar.volume,
         }));
         cache.set(symbol, { bars, at: Date.now() });
-        setState({ bars, unavailable: null });
+        setState({ symbol, bars, unavailable: null });
       }).catch((cause: unknown) => {
         if (stopped || isAbortError(cause) || controller.signal.aborted) return;
         /*
          * REV-UX-01 applies here too: the provider's own words are not the
-         * copy. What the block needs to know is only whether it may compute,
-         * and the reason it names is the product's own sentence.
+         * copy. A failed background refresh keeps THIS symbol's earlier
+         * series; a first read that fails shows the reason and no figures.
          */
-        setState((current) => ({ bars: current.bars,
-          unavailable: "Daily bars for this instrument could not be read." }));
+        const own = cache.get(symbol)?.bars ?? null;
+        setState({ symbol, bars: own, unavailable: own ? null : UNREADABLE });
       });
     };
 
@@ -86,5 +102,10 @@ export function useInstrumentStats(symbol: string | null): InstrumentStatsState 
     return () => { stopped = true; controller.abort(); window.clearInterval(timer); };
   }, [symbol]);
 
+  // Between a selection change and the effect above, the state still belongs
+  // to the previous symbol: never hand that out.
+  if (state.symbol !== symbol) {
+    return { bars: symbol ? cache.get(symbol)?.bars ?? null : null, unavailable: null };
+  }
   return state;
 }
