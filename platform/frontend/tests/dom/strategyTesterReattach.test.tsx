@@ -419,3 +419,21 @@ test("an attached run says when its result was computed", async () => {
   await settle();
   assert.equal(screen.getByText("computed 2026-11-30 08:15 UTC") !== null, true);
 });
+
+test("R25: a newest run that was cancelled is said, and the last completed run of the same market and strategy is one click away", async () => {
+  history([
+    row({ id: "cancel-0002", status: "error", error: "cancelled", endReason: "cancelled", startTime: "2026-12-14T00:00:00.000Z" } as never),
+    row({ id: "done-0001-y", metrics: metrics as never }),
+  ]);
+  const s = spies();
+  render(ui(SOL, s));
+  await settle();
+  assert.ok(document.querySelector('[data-tester-state="cancelled"]'), "the cancelled run is said, not hidden");
+  const offer = screen.getByRole("button", { name: /^Show the last completed run \(2026-11-01 → 2026-12-17\)/ });
+  fireEvent.click(offer);
+  await settle();
+  assert.equal(screen.getByText("Net P&L") !== null, true, "the completed run's report");
+  assert.equal(runLink()?.getAttribute("href"), "/research/done-0001-y");
+  assert.deepEqual(s.trades.at(-1), [trade]);
+  assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing re-run");
+});

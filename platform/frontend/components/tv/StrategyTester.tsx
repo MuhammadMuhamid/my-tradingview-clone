@@ -93,6 +93,8 @@ export function StrategyTester({
   /** R25: the inspected trade (its leg number), shared by the curve and the list. */
   const [selectedTrade, setSelectedTrade] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  /** R25: the newest COMPLETED run of this market and strategy, offered when the newest one was cancelled or failed. */
+  const [lastDone, setLastDone] = useState<Backtest | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(wrapRef);
   /*
@@ -239,6 +241,7 @@ export function StrategyTester({
     setRun(null);
     setTrades([]);
     setErr(null);
+    setLastDone(null);
     setPineBusy(false);
     // A change, not the mount: the chart's markers are the previous run's.
     if (attachedOnce.current) { onTrades([]); onOpenTrade?.(null); }
@@ -252,6 +255,11 @@ export function StrategyTester({
         if (attachSeq.current !== token) return;
         const found = newestFor(rows, strategyId);
         if (!found) return;
+        const done = found.status === "error"
+          ? rows.find((r) => r.symbol === backtestSymbol && r.timeframe === backtestTimeframe && r.strategyId === strategyId
+            && !r.stressRunId && r.status === "done") ?? null
+          : null;
+        setLastDone(done);
         // A range applied upstream (layout, optimizer) wins: its dates stay,
         // and a run over other dates is not passed off as its result.
         const asked = requestedRangeRef.current;
@@ -751,6 +759,8 @@ export function StrategyTester({
       {!(m && run && model) ? (
         <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
           <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled} strategyChosen={pineMode || strategy !== null}
+            lastDone={lastDone && run?.status === "error" ? { label: `${lastDone.startTime.slice(0, 10)} → ${lastDone.endTime.slice(0, 10)}`,
+              open: () => { const token = ++attachSeq.current; setErr(null); setLastDone(null); void show(lastDone, token).catch(() => {}); } } : null}
             market={market} planned={planned} pine={pineMode} />
         </div>
       ) : (
@@ -865,16 +875,25 @@ const CoinGlyph = () => (
  * keeps the engine's words one hover away; with no run yet, the planned run
  * is spelled out so Run is not a leap.
  */
-function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true }: {
+function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true, lastDone = null }: {
   running: boolean; run: Backtest | null; err: FailureCopy | null;
   name: string; market: string; planned: string; pine: boolean; cancelled?: boolean; strategyChosen?: boolean;
+  /** R25: the newest completed run of this market and strategy, when the newest one did not finish. */
+  lastDone?: { label: string; open: () => void } | null;
 }) {
+  const offer = lastDone && (
+    <button type="button" onClick={lastDone.open} data-open-last-done=""
+      className="tvc-control mt-1 inline-flex h-8 items-center rounded-md border border-border px-3 text-xs text-ink">
+      Show the last completed run ({lastDone.label})
+    </button>
+  );
   if (cancelled && !running) {
     return (
       <div role="status" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="cancelled">
         <p className="text-sm font-medium text-ink">This run was cancelled before it finished.</p>
         <p className="text-xs text-ink-muted">{name} · {market} · nothing from it is shown or counted.</p>
         <p className="text-xs text-ink-faint">Press Run backtest to start it again.</p>
+        {offer}
       </div>
     );
   }
@@ -897,6 +916,7 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
           {err?.headline ?? run?.error}
         </p>
         <p className="text-xs text-ink-faint">Change the dates, market or settings and press Run backtest again.</p>
+        {offer}
       </div>
     );
   }
