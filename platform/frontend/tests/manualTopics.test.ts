@@ -53,9 +53,13 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["app/operations/page.tsx", ["What works for which market", "Signal emission", "Signal controls", "Halt all trading",
     "Resume trading…", "Yes, resume trading", "Live runner"]],
   ["lib/operationsHealth.ts", ["No recent evidence"]],
+  ["components/research/RecipeLeaderboards.tsx", ["Held up?", "How these numbers were produced — read before trusting one"]],
+  ["components/DeploymentForm.tsx", ["Live — custom bot webhook (real orders)", "Live — 3Commas signal bot (real orders)"]],
+  ["components/DeploymentStatus.tsx", ["Confirm: start real orders"]],
+  ["lib/shariah.ts", ["\"Needs fresh research (relisted)\"", "\"Not researched\"", "\"Eligible\""]],
   ["lib/tradeEvents.ts", ["Shariah policy", "Operator halt"]],
   ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonality\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
-    "\"Ownership\"", "\"Social\"", "\"News\"", "\"Community\""]],
+    "\"Ownership\"", "\"Social\"", "\"News\""]],
   ["lib/navigation.ts", ["label: \"Execution Bot\"", "label: \"Automations\"", "label: \"Shariah screening\"",
     "label: \"Backtest\"", "label: \"Optimize\"", "label: \"Stress\"", "label: \"Results\"", "label: \"Computers\""]],
 ];
@@ -88,6 +92,16 @@ test("the Your trading card is on both the Execution Bot page and Operations, as
 test("Research's tabs are the five the guide lists", () => {
   assert.deepEqual([...RESEARCH_TABS], ["backtest", "optimize", "stress", "results", "computers"]);
   assert.ok(guide.includes("backtest, optimize, stress, results and computers"));
+});
+
+test("the guide does not repeat claims an R25 accuracy review found untrue", () => {
+  // No verdict called FAILED exists (Results says Held up?); Community is never offered; Look only cannot read research.
+  assert.doesNotMatch(guide, /failed verdict|or community\b|look only so it can read your charts and research/);
+  assert.ok(guide.includes("which is refused while the loss is still at the limit"));
+  assert.ok(guide.includes("a pine strategy run from the chart is not stored"));
+  // The daily-loss latch holds the Bot only (PersonalControlsCard PERSONAL_LIMITS_NOTE).
+  assert.match(read("components/bot/PersonalControlsCard.tsx"), /That latch holds your Bot trading only/);
+  assert.ok(guide.includes("holds your bot trading only"));
 });
 
 test("THE GUIDE NEVER CALLS AN ASSET PERMISSIBLE, AND KEEPS THE SAFETY STATEMENTS", () => {

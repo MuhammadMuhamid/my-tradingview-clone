@@ -84,7 +84,7 @@ const SECTIONS: readonly SectionSpec[] = [
   { id: "shariah", title: "Shariah Mode", layer: "reference" },
   { id: "journal", title: "Journal", layer: "reference" },
   { id: "operations", title: "Operations", layer: "safety" },
-  { id: "research", title: "Backtests and Optimizers", layer: "reference" },
+  { id: "research", title: "Research: backtests, optimization, stress and computers", layer: "reference" },
   { id: "safety", title: "Six things not to get wrong", layer: "safety" },
   { id: "workflows", title: "Common workflows", layer: "orientation" },
   { id: "troubleshooting", title: "Troubleshooting", layer: "troubleshooting" },
@@ -406,11 +406,9 @@ export default function GettingStarted() {
                 its own and can reach no exchange.
               </p>
               <p>
-                Inside Trading Scene, <A href="/optimizers">Optimizers</A> is a read-only
-                view of results the research trees produced. There is no link from here
-                into the Backtester and no way to start a research run from this
-                application; if no research checkout is configured, the page reports an
-                empty registry rather than pretending the research lives here.
+                Inside Trading Scene, <A href="/research?tab=results">Research → Results</A> (the old{" "}
+                <C>/optimizers</C> address opens it) shows the recipe leaderboards the research trees produced. If no
+                research recipe is registered on the server, it says so rather than pretending the research lives here.
               </p>
             </Detail>
           </Section>
@@ -944,11 +942,11 @@ export default function GettingStarted() {
             <Terms
               rows={[
                 ["Backtests", <><A href="/research">Backtests</A> runs a strategy over history and lets you inspect every trade it took. A run is queued and polled to <C>done</C>; the window is labelled <C>Window (UTC)</C>, and its detail page has a <C>chart</C> tab and a <C>trades</C> tab. Above roughly forty markers the arrows keep their position and colour and drop their price labels — the Trades tab has every fill price.</>],
-                ["Optimizers", <><A href="/optimizers">Optimizers</A> shows in-sample leaderboards beside the out-of-sample window each row was never fitted on. Read its own <C>How these numbers were produced — read before trusting one</C> card before acting on a row; it is opened for you the first time. A <C>FAILED</C> verdict means the edge did not survive on unseen data.</>],
+                ["Optimize and Results", <><A href="/research?tab=optimize">Research → Optimize</A> tries many settings and ranks them; your own searches rank on the in-sample part only and show the out-of-sample part beside each row, never used to rank. <A href="/research?tab=results">Research → Results</A> holds the recipe leaderboards. Read its own <C>How these numbers were produced — read before trusting one</C> card before acting on a row: those leaderboards also ranked candidates on their out-of-sample window, so for them it is not unseen data. Its <C>Held up?</C> column reads No when a setting did well only on the dates it was searched on; a Yes is necessary but not proof.</>],
                 ["Windows on a result", <>A finished backtest divides into three windows, all cut from the one simulation over the range you chose: two <C>Development</C> windows (in sample, then out of sample) and a <C>Validation</C> window — the last fifth by default, or the share you pick in the form. The validation window is not withheld: the headline figures and the equity curve include it, and a different range moves it, so it is a check on the development windows only if you did not tune the strategy against it. Every count and rate is per entry, so a partial take-profit does not count one trade twice. A run that sizes each entry as a percentage of equity compounds, so its windows cannot be scored separately; the panel says so rather than showing a number that would mean nothing. The same panel states what actually ran: the window covered as against the window requested, the position size, and whether an entry fills at the next bar&rsquo;s open or at the signal bar&rsquo;s close.</>],
                 ["Markets", <>Backtest, Optimize and Stress run on crypto Spot markets, U.S. stocks and ETFs, and OANDA FX and metals. Futures, perpetuals and indices cannot be backtested. Where Binance refuses this server, the forms start on another venue.</>],
                 ["Stress analysis", <><A href="/stress">Stress analysis</A> runs a strategy through the periods in which the market itself behaved worst. The benchmark need not be the instrument you trade — a SOL strategy meets the market&rsquo;s stress largely through BTC. Windows are found from benchmark price data alone, before any strategy is named, and you can ask for them on their own with <C>Find the windows</C>. Each window then runs as an ordinary backtest. These windows are chosen with hindsight, so the result measures robustness against conditions already known to be bad; it is not out-of-sample evidence and the page says so above every number.</>],
-                ["Where the research lives", <>The trees and the runs themselves belong to the Backtester, not to this application. If no research checkout is configured, Optimizers reports an empty registry rather than inventing one.</>],
+                ["Where the research lives", <>The trees and the runs themselves belong to the Backtester, not to this application. If no research recipe is registered on the server, Results says so rather than showing an empty leaderboard.</>],
                 ["Computers", <><A href="/research?tab=computers">Computers</A> lists the computers you connected to run your backtests and searches: which are online, what each is doing, and its last CPU and memory reading. Connect one there (the key is shown once, with the commands to run it and to keep it running as a service), or disconnect it. A site that runs no research itself waits for one of them; it never sends your runs anywhere else.</>],
               ]}
             />

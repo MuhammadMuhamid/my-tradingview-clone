@@ -73,7 +73,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "The analysis workspace gathers everything Trading Scene knows about one market on one page.",
     steps: [
       "On the Chart, look at the symbol name at the top-left. The small round chip at its right end is Instrument views.",
-      "Click the chip and choose a view: Chart, Technicals, Seasonality, Financials, Derivatives, Network, Ownership, News, Social or Community. Only the views this market actually has are listed.",
+      "Click the chip and choose a view: Chart, Technicals, Seasonality, Financials, Derivatives, Network, Ownership, News or Social. Only the views this market actually has are listed.",
       "The chart area shows that view. The chart keeps its state meanwhile; choose Chart in the same menu to go back.",
       "For everything on one page, use the round Analysis button beside the symbol in the watchlist's details panel, or Full analysis in the Technicals panel. Use the back link at the top to return.",
     ],
@@ -81,7 +81,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     more: [
       "Technicals summarises many standard indicators into one rating, with standard pivot levels. It is a summary, not a recommendation.",
       "Seasonality shows how the market moved in each calendar month and year in the past. It is history, not a forecast.",
-      "Financials, Derivatives, Network, Ownership and Social exist only where a data source covers that market. A view the market does not have is simply not offered; its Not covered note lists the missing views and why, instead of showing empty numbers.",
+      "Financials, Derivatives, Network, Ownership, Social and News exist only where a data source covers that market. A view the market does not have is simply not offered; its Not covered note lists the missing views and why, instead of showing empty numbers.",
     ],
     advanced: [
       "Every analysis view is read-only: nothing in the workspace places an order or changes a setting.",
@@ -215,8 +215,8 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     example: "Run a strategy on BTCUSDT 30m for the last year, then open List of trades to check its biggest losing trade on the chart.",
     more: [
       "Changing settings or dates afterwards does not re-run a result: the Tester tells you the shown result differs, and you press Run backtest again for a new run.",
-      "Each run is stored, so the same report also opens in Research.",
-      "Results include trading fees. Past results do not promise future results.",
+      "Each run of a built-in strategy is stored, so the same report also opens in Research. A Pine strategy run from the chart is not stored; Research → Optimize stores Pine runs.",
+      "Results include the venue's trading fee (U.S. stocks and ETFs run commission-free). Past results do not promise future results.",
     ],
     advanced: [
       "Properties states what actually ran: the window covered against the window requested, the position size, and whether an entry fills at the next bar's open or at the signal bar's close.",
@@ -260,11 +260,11 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     example: "Try moving-average lengths from 10 to 100 to see which lengths held up on data they were not fitted on.",
     more: [
       "The top row is partly luck, because many settings were compared. Prefer settings that also did well on the out-of-sample window.",
-      "A FAILED verdict means the edge did not survive on unseen data.",
+      "In Results, Held up? No means the settings did well only on the dates they were searched on. A Yes is necessary but not proof — only forward or paper results are.",
       "Results has a card \"How these numbers were produced — read before trusting one\". Read it before acting on a row.",
     ],
     advanced: [
-      "The leaderboards are in-sample rankings shown beside an out-of-sample window each row was never fitted on. If no research checkout is configured, Results shows an empty registry rather than inventing one.",
+      "Your own Optimize searches rank on the in-sample part only and show the out-of-sample part beside each row, never used to rank. The recipe leaderboards in Results also ranked candidates on their out-of-sample window, so for them it is not unseen data — the card says so. If no recipe is registered on the server, Results says so instead of showing an empty table.",
     ],
     links: [{ href: "/research?tab=optimize", label: "Research → Optimize" }, { href: "/research?tab=results", label: "Research → Results" }],
   },
@@ -307,7 +307,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "A site that runs no research itself waits for one of your computers. It never sends your runs anywhere else.",
     ],
     advanced: [
-      "The full set-up and troubleshooting guide for the helper program is docs/COMPUTE_HELPER.md in the project repository.",
+      "The exact set-up commands (npm run compute-device, and the script that keeps it running as a service) are shown on the Computers page when you connect. The fuller helper guide is docs/COMPUTE_HELPER.md in the project repository.",
     ],
     links: [{ href: "/research?tab=computers", label: "Research → Computers" }],
   },
@@ -321,7 +321,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Fill in Strategy, Saved settings, Symbol, Timeframe and Buy size (in the quote currency, usually USDT).",
       "Under Delivery, choose Paper (simulate fills — no orders) — the safe place to start. The Live choices send real orders.",
       "Press Create automation. It is created paused — nothing starts yet.",
-      "To start it, press Activate, read the dialog and tick the box. For a live automation, the dialog says that real orders of that size will be sent.",
+      "To start it, press Activate, read the dialog and tick the box. For a live automation the dialog says that real orders of that size will be sent, and it then asks for your authenticator code (Confirm: start real orders).",
       "Watch it with its Timeline; a paper automation also has Paper results.",
     ],
     example: "Run a strategy on Paper for a few weeks, compare its Paper results with the backtest, and only then consider going live.",
@@ -331,7 +331,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "States are active, paused and stopped.",
     ],
     advanced: [
-      "Custom bot (FastAPI) and 3Commas Signal bot deliveries send real orders. The platform asks the Execution Bot which symbols it holds rather than trusting its own record.",
+      "The Live — custom bot webhook (real orders) and Live — 3Commas signal bot (real orders) deliveries send real orders.",
     ],
     links: [{ href: "/trading", label: "Trading → Automations" }],
   },
@@ -372,10 +372,10 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Set Max total exposure (USDT), Max open trades and the Daily-loss limit (USDT). Leave a field empty to use the installation's value.",
       "Press Save my limits. Each limit then shows how much is used of it.",
     ],
-    example: "Set a Daily-loss limit of 200 USDT: if realised losses in the rolling window reach 200, your halt turns on by itself.",
+    example: "Set a Daily-loss limit of 200 USDT: if your net realised loss over the rolling window reaches 200, your Bot halt turns on by itself.",
     more: [
       "Each limit is marked yours or installation value, so you can see which one applies.",
-      "When the daily-loss limit is reached, the page says so and your halt is on until you resume.",
+      "When the daily-loss limit is reached, the page says so and your halt stays on until you resume it — which is refused while the loss is still at the limit. That automatic halt holds your Bot trading only; it does not stop 3Commas or custom-webhook deliveries.",
     ],
     advanced: [
       "The daily-loss limit is measured over a rolling window of hours shown beside it, not per calendar day. The limits dialog states the full rules again before any change.",
@@ -431,16 +431,16 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "Shariah screening records, for each asset, a screening decision and the evidence behind it — and, only if you turn Shariah Mode on, blocks new buys of assets that are not Eligible.",
     steps: [
       "Open Shariah screening from the menu.",
-      "Check an asset's status and read its evidence: Eligible, REVIEW, EXCLUDED or Not researched.",
+      "Check an asset's status and read its evidence: Eligible, Needs review (REVIEW), Excluded, or Not researched (UNSCREENED). A relisted asset shows Needs fresh research (relisted).",
       "Screening labels are information. They block nothing on their own.",
-      "Shariah Mode is off by default. When it is on and enforcing, a buy needs Eligible; everything else blocks the buy.",
+      "Shariah Mode is off unless you turn it on (or your installation already enforced it before each account had its own Mode). When it is on and enforcing, a buy needs Eligible; everything else blocks the buy.",
       "Selling is never blocked by Shariah Mode, in any status.",
     ],
     example: "With Shariah Mode on, a coin still marked REVIEW can be charted and researched, but a new buy of it is refused.",
     more: [
       "REVIEW means not resolved — mixed, unclear or missing evidence. It is never a soft yes. An asset with no decision is never treated as Eligible.",
       "Eligible is the outcome of this screening policy on the evidence recorded. It is not a religious ruling; the methodology is documented separately.",
-      "Futures, perpetuals, options and other leveraged derivatives are excluded from new exposure automatically.",
+      "With Shariah Mode on, futures, perpetuals and other conventional derivatives are excluded from new buys automatically, by instrument type.",
       "Each account screens, publishes and enforces its own decisions.",
     ],
     advanced: [
@@ -467,7 +467,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     more: [
       "With two-factor on, every sign-in asks for a fresh 6-digit code after your password.",
       "Some Execution Bot actions ask for your code again before they run.",
-      "To stop using it, choose Turn off, then Turn off two-factor with a current code. New recovery codes replaces the old ones.",
+      "To stop using it, choose Turn off, enter your password and a current code, and press Turn off two-factor. New recovery codes replaces the old ones.",
     ],
     advanced: [
       "Any RFC 6238 (TOTP) authenticator app works.",
@@ -483,10 +483,10 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Open Profile → Connected applications.",
       "Give the connection a name.",
       "Under What it may do, choose Look only (read-only) or Look and edit my charts, and tick any extra abilities you want.",
-      "Create it, then copy its key and the commands shown into the AI app — the key is shown only once.",
+      "Confirm with your password or two-factor code and create it. Copy the key (shown only once) into the private file using the command shown, then run the Claude Code or Codex command it gives you. Keys last 90 days.",
       "Your connections are listed below, where you can rename one or revoke its access.",
     ],
-    example: "Connect Claude Code with Look only so it can read your charts and research results while you ask it questions.",
+    example: "Connect Claude Code with Look only so it can read your charts while you ask it questions; tick See my research results if it should also read your backtests.",
     more: [
       "A connected app can never place orders, see exchange keys, or touch another person's account.",
       "Start with Look only. Add abilities that change things only when you need them.",
