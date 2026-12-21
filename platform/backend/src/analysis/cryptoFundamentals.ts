@@ -27,7 +27,7 @@
  * limited, no key read). Checked 2026-12-20. Cache: current facts 10 min,
  * series 6 h, a failed refresh serves the last value (≤ 24 h) marked stale.
  */
-import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
+import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_ENTRIES, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
 import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./sourceCache";
 import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
@@ -48,6 +48,23 @@ export const CRYPTO_FUNDAMENTAL_SOURCES: Readonly<Record<string, CoinSource>> = 
   SOL: { coingeckoId: "solana", evidence: "CoinGecko /coins/solana: name “Solana”, asset_platform_id null (native coin); DefiLlama chain “Solana” gecko_id solana. Read 2026-12-20." },
 });
 
+/**
+ * R25 (ledger P-43): reference-data venue coverage beyond the Shariah mapping.
+ *
+ * TS_UNDERLYING_IDENTITY_V1 (shariah/underlyingIdentity.ts) covers Binance,
+ * Coinbase and Kraken and is ALSO what the Shariah cross-venue adoption
+ * reads — so it is not widened here. This list admits further venues for the
+ * analysis workspace's REFERENCE data only (facts about the asset, never a
+ * Shariah decision), each by the venue's OWN public metadata naming the
+ * native asset — never by a ticker match. Read 2026-12-21.
+ */
+export const ANALYSIS_VENUE_EXTENSION: ReadonlyArray<{ venueId: string; baseAsset: string; entryId: string; evidence: string }> = Object.freeze([
+  ...(["BTC", "ETH", "SOL"] as const).map((code) => ({ venueId: "GATEIO", baseAsset: code, entryId: code,
+    evidence: `Gate API v4 GET /spot/currencies/${code}: name “${{ BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" }[code]}”, native chain “${{ BTC: "BTC", ETH: "ETH", SOL: "SOL" }[code]}” with no token contract (other chains listed are deposit networks, not what the spot pair trades). Read 2026-12-21.` })),
+  ...(["BTC", "ETH", "SOL"] as const).map((code) => ({ venueId: "OKX", baseAsset: code, entryId: code,
+    evidence: `OKX GET /api/v5/public/instruments (SPOT ${code}-USDT) baseCcy ${code}; OKX's own ${code}-USDT index (GET /api/v5/market/index-components) is computed from the ${code} spot pairs of Binance, Coinbase and others — OKX itself treats its ${code} as that same asset. Read 2026-12-21.` })),
+]);
+
 export type CryptoIdentity =
   | { ok: true; entryId: string; entryName: string; definition: string; mappingVersion: string;
     venueId: string; baseAsset: string; coingeckoId: string; evidence: string }
@@ -60,12 +77,19 @@ export function resolveCryptoAsset(canonicalId: string): CryptoIdentity {
     return { ok: false, code: "not_spot",
       reason: "Asset facts are shown for spot listings. A contract on the asset is not the asset itself." };
   }
-  const entry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
+  const shariahEntry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
+  const extension = shariahEntry ? null : ANALYSIS_VENUE_EXTENSION.find((x) => x.venueId === parts.venueId && x.baseAsset === parts.baseAsset) ?? null;
+  const entry = shariahEntry ?? (extension ? UNDERLYING_IDENTITY_ENTRIES.find((e) => e.id === extension.entryId) ?? null : null);
   const source = entry ? CRYPTO_FUNDAMENTAL_SOURCES[entry.id] : undefined;
+  if (entry && source && extension) {
+    return { ok: true, entryId: entry.id, entryName: entry.name, definition: entry.definition,
+      mappingVersion: `${UNDERLYING_IDENTITY_VERSION} + analysis venue extension R25`, venueId: parts.venueId, baseAsset: parts.baseAsset,
+      coingeckoId: source.coingeckoId, evidence: `${extension.evidence} ${source.evidence}` };
+  }
   if (!entry || !source) {
     return { ok: false, code: "no_verified_identity",
       reason: `No verified asset identity maps ${parts.venueId}'s ${parts.baseAsset} to a native asset with a reference source ` +
-        `(curated mapping ${UNDERLYING_IDENTITY_VERSION}: Bitcoin, Ether, Solana on Binance, Coinbase, Kraken). Facts are never matched by ticker.` };
+        `(curated mapping ${UNDERLYING_IDENTITY_VERSION}: Bitcoin, Ether, Solana on Binance, Coinbase, Kraken; for reference data also OKX and Gate). Facts are never matched by ticker.` };
   }
   return { ok: true, entryId: entry.id, entryName: entry.name, definition: entry.definition,
     mappingVersion: UNDERLYING_IDENTITY_VERSION, venueId: parts.venueId, baseAsset: parts.baseAsset,
