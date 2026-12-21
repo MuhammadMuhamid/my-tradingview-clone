@@ -407,9 +407,9 @@ function gateReading(gate: AlertFilter, own: FeedSample): number | undefined {
         feed.supertrend?.(gate.period, gate.multiplier, gate.atrMethod)?.trend
       );
     case "rsi_ma": {
-      // NOT `feed.rsi` with the "sma" target: that resolver hardcodes a simple
-      // average, so an EMA gate would be silently measured as an SMA and the
-      // rule would not be the one the user wrote.
+      // The named-average resolver directly. (Every feed's `rsi` now delegates
+      // its "sma"/"ema" targets here too; a gate feed's once hardcoded an SMA,
+      // which would have measured an EMA gate as an SMA.)
       const r = feed.rsiMa?.(gate.length, gate.maType, gate.maLength);
       return spread(r?.value, r?.reference);
     }

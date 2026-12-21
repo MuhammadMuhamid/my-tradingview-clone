@@ -1144,10 +1144,10 @@ export class MaAlertRunner {
       const value = series[series.length - 1];
       if (value === undefined || !Number.isFinite(value)) return undefined;
       if (target === "level") return { value, reference: level };
-      const line = sma(series, maLength);
-      const reference = line[line.length - 1];
-      if (reference === undefined || !Number.isFinite(reference)) return undefined;
-      return { value, reference };
+      // Delegated exactly like the main feed: the target names the average.
+      // This used to smooth with an SMA for every non-"level" target, so an
+      // "ema" target read on another timeframe was silently an SMA.
+      return rsiMaFor(length, target, maLength);
     };
 
     const rsiMaFor = (
