@@ -156,7 +156,7 @@ export function SeasonalityView({ symbol, nowMs }: { symbol: string; nowMs?: num
  */
 
 /** Categorical data-series colours (not chrome): distinct in dark and light. Year slot = recency. */
-const YEAR_COLOURS = ["#3b82f6", "#f97316", "#10b981", "#d946ef", "#eab308", "#06b6d4", "#ef4444", "#8b5cf6", "#84cc16", "#f59e0b"];
+const YEAR_COLOURS = ["#3b82f6", "#f97316", "#10b981", "#d946ef", "#eab308", "#06b6d4", "#ef4444", "#8b5cf6", "#84cc16", "#9ca3af"];
 const DEFAULT_YEARS = 6;
 
 function colourOf(year: number, newest: number): string {
@@ -453,7 +453,9 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
 const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 /* Plot insets; wide charts keep a right gutter for the year badges over the % scale (reference s110446). */
 const SP_NARROW = { left: 8, right: 58, top: 14, bottom: 26 };
-const SP_WIDE = { left: 8, right: 150, top: 16, bottom: 30 };
+/* Review seasonality-time: the % scale has its own column, the badges the next one — a badge never hides a label. */
+const SP_WIDE = { left: 8, right: 206, top: 16, bottom: 30 };
+const SCALE_COL = 62;
 /** Quarter boundaries (Mar, Jun, Sep, Dec) carry the vertical guides; months are labelled only. */
 const GUIDE_MONTHS = [2, 5, 8, 11];
 
@@ -472,7 +474,8 @@ const axisPct = (v: number, digits = 2) => `${v < 0 ? "−" : ""}${Math.abs(v).t
  * Log scale: plots ln(1 + change) — the growth factor — so a year that rose 900 % and one that fell 90 % are
  * drawn on comparable terms (equal distances = equal multiples). Labels stay in percent; values are unchanged.
  */
-const LOG_TICKS = [-99, -95, -90, -80, -75, -50, -25, 0, 25, 50, 100, 200, 300, 500, 900, 1900, 4900, 9900];
+const LOG_TICKS = [-99, -95, -90, -80, -75, -60, -50, -40, -30, -25, -20, -15, -10, -5, -2, 0, 2, 5, 10, 15, 20, 25, 30, 40, 50, 75,
+  100, 150, 200, 300, 400, 500, 700, 900, 1400, 1900, 2900, 4900, 9900];
 const toLog = (v: number) => Math.log(Math.max(1e-4, 1 + v / 100));
 
 function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" }: {
@@ -512,11 +515,15 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
       const kept: number[] = [];
       // 0 % first (the baseline always carries its label), then outward.
       for (const t of [...inside].sort((p, q) => Math.abs(toLog(p)) - Math.abs(toLog(q)))) {
-        if (kept.every((k) => Math.abs(y(k) - y(t)) >= 28)) kept.push(t);
+        if (kept.every((k) => Math.abs(y(k) - y(t)) >= 22)) kept.push(t);
       }
       return kept;
     })()
-    : niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 70)));
+    // Review seasonality-time: a readable scale — about one label per 40 px, 0 % always among them.
+    : (() => {
+      const t = niceTicks(yMin, yMax, Math.max(4, Math.round(plotH / 40))).map((v) => (Math.abs(v) < 1e-9 ? 0 : v));
+      return t.includes(0) ? t : [...t, 0].sort((a, b) => a - b);
+    })();
   // Review A2-1: `hover` is always a whole calendar day — rows, Average, label and crosshair share it.
   const byYear = new Map(years.map((v) => [v.year, v]));
   const tip = hover === null ? null : seasonalReadout(years, average, hover).rows.map((r) => r.year === "average"
@@ -563,11 +570,11 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
           setHover(Math.max(0, Math.min(365, next))); setPinned(true);
         }}
         onBlur={() => { setPinned(false); setHover(null); }}>
-        {ticks.filter((v) => !wide || placed.every((l) => Math.abs(l.ly - y(v)) > 13)).map((v) => (
+        {ticks.map((v) => (
           <g key={v}>
             {!wide && <line x1={SP.left} x2={w - SP.right} y1={y(v)} y2={y(v)} stroke="var(--ts-chart-grid)" />}
-            <text x={w - SP.right + (wide ? 62 : 6)} y={y(v) + 4} fontSize={wide ? 12 : 11} fill="var(--ts-ink-faint)"
-              textAnchor={wide ? "middle" : "start"} className="tabular-nums">
+            <text x={w - SP.right + 6} y={y(v) + 4} fontSize={wide ? 12 : 11} fill="var(--ts-ink-faint)"
+              textAnchor="start" className="tabular-nums" data-axis-tick={v}>
               {log ? pct(v, Math.abs(v) < 10 ? 1 : 0) : wide ? axisPct(v, Math.abs(yMax - yMin) > 2000 ? 0 : 2) : pct(v, Math.abs(v) < 10 ? 1 : 0)}
             </text>
           </g>
@@ -612,17 +619,17 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
             );
           }
           // Reference s110446: each line ends in a badge on the scale — year and its latest change, in its colour.
-          const bx = w - SP.right + 8, label = l.year === "average" ? "Avg" : String(l.year);
+          const bx = w - SP.right + SCALE_COL, label = l.year === "average" ? "Avg" : String(l.year);
           return (
             <g key={l.year} data-year-badge={l.year}>
               <line x1={x(l.last.x)} x2={bx} y1={y(l.last.pct)} y2={l.ly} stroke={colour} strokeOpacity={0.35} />
               <rect x={bx} y={l.ly - 9} width={40} height={18} rx={3} fill={colour} />
               <text x={bx + 20} y={l.ly + 4} textAnchor="middle" fontSize={11} fontWeight={600}
                 fill={l.year === "average" ? "var(--ts-surface)" : inkOn(colour)}>{label}</text>
-              <rect x={bx + 42} y={l.ly - 9} width={SP.right - 52} height={18} rx={3} fill="var(--ts-surface)" />
-              <rect x={bx + 42} y={l.ly - 9} width={SP.right - 52} height={18} rx={3} fill={colour} fillOpacity={0.18}
+              <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill="var(--ts-surface)" />
+              <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill={colour} fillOpacity={0.18}
                 stroke={colour} strokeOpacity={0.6} />
-              <text x={bx + 42 + (SP.right - 52) / 2} y={l.ly + 4} textAnchor="middle" fontSize={11} fontWeight={600}
+              <text x={bx + 42 + (SP.right - SCALE_COL - 44) / 2} y={l.ly + 4} textAnchor="middle" fontSize={11} fontWeight={600}
                 fill={colour} className="tabular-nums">{pct(l.last.pct, 2)}</text>
             </g>
           );
