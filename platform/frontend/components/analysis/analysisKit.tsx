@@ -192,6 +192,16 @@ function PanelCard({ panels, sources, wide = false }: { panels: Panel[]; sources
 }
 
 /**
+ * R26 visual parity: a view's panels in the reference page's order (`order` = panel keys; a group's tabs follow the
+ * same order). Panels the order does not name keep their server order AFTER the named ones — a new panel is never
+ * dropped.
+ */
+export function referenceOrder(panels: Panel[], order: readonly string[]): Panel[] {
+  const rank = (p: Panel) => { const i = order.indexOf(p.key); return i < 0 ? order.length : i; };
+  return panels.map((p, i) => ({ p, i })).sort((x, y) => rank(x.p) - rank(y.p) || x.i - y.i).map((x) => x.p);
+}
+
+/**
  * The reference's chart layout: two charts side by side, ~72px apart, ~88px between rows; a chart that tells
  * a long story (valuation vs cost basis, mining, distribution…) takes the full width with a section-size
  * heading. `full` names those panels; an odd last card spans the row instead of leaving an empty half.

@@ -21,7 +21,7 @@ import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad, type SectionLoad } from "@/components/analysis/useSectionLoad";
-import { KeyFigures, PanelGrid, ViewFooter, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** `symbol` null reads nothing (a contract listing has no asset record of its own). */
 export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAnalysis>, () => void] {
@@ -30,12 +30,22 @@ export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAna
 }
 
 const usd = (v: number) => `$${compact(v)}`;
+/** The reference's figure style: two decimals and a unit letter ("906.70 B"), the currency set small after it. */
+export function fixed2(v: number | null): string {
+  if (v === null || !Number.isFinite(v)) return "—";
+  const a = Math.abs(v);
+  const [d, u] = a >= 1e12 ? [1e12, "T"] : a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
+  return `${(v / d).toFixed(2)}${u ? ` ${u}` : ""}`;
+}
 const day = (iso: string) => {
   const d = new Date(iso);
   return `${d.getUTCDate()} ${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${d.getUTCFullYear()}`;
 };
 
-/** The headline and secondary groups (R26 §2), each figure with one qualifier. Exported for tests. */
+/**
+ * The reference's four figures (Market capitalization · Fully diluted market cap · Circulating supply · Max supply,
+ * "906.70 B" + "USD") and, on a second row, this product's extra figures — nothing dropped. Exported for tests.
+ */
 export function financialFigures(a: CryptoAnalysis): { primary: KeyFigure[]; secondary: KeyFigure[] } {
   const f = (key: string): Fact | undefined => a.facts.find((x) => x.key === key);
   const v = (key: string) => f(key)?.value ?? null;
@@ -46,27 +56,29 @@ export function financialFigures(a: CryptoAnalysis): { primary: KeyFigure[]; sec
   const ath = v("ath"), athDate = f("ath")?.note?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
   const dd = v("ath_drawdown"), mcapTvl = v("mcap_tvl"), rank = v("rank"), price = v("price_aggregate");
   const primary: KeyFigure[] = [
-    { key: "market_cap", label: "Market capitalization", value: cap === null ? "—" : usd(cap), missing: why("market_cap"),
+    { key: "market_cap", label: "Market capitalization", value: fixed2(cap), unit: "USD", missing: why("market_cap"),
       sub: rank !== null ? `#${rank} by market cap` : undefined, help: "Circulating supply × aggregate price (CoinGecko)." },
-    { key: "fdv", label: "Fully diluted valuation", value: fdv === null ? "—" : usd(fdv), missing: why("fdv"),
+    { key: "fdv", label: "Fully diluted market cap", value: fixed2(fdv), unit: "USD", missing: why("fdv"),
       sub: cap !== null && fdv && cap / fdv < 0.9995 ? `market cap is ${((cap / fdv) * 100).toFixed(1)}% of it`
         : price !== null && max !== null ? `at max supply ${usd(price * max)}` : "equal to market cap at the source",
       help: "Price × total supply, as CoinGecko reports it (CoinGecko's FDV uses total supply; the figure at maximum supply is in the qualifier)." },
-    { key: "circulating_supply", label: "Circulating supply", value: amount(circ), missing: why("circulating_supply"),
+    { key: "circulating_supply", label: "Circulating supply", value: fixed2(circ), unit: symbol, missing: why("circulating_supply"),
       sub: max !== null && circ !== null ? `${((circ / max) * 100).toFixed(1)}% of maximum issued` : total !== null && total !== circ ? `total ${amount(total)}` : undefined },
-    { key: "max_supply", label: "Maximum supply", value: max === null ? "No maximum" : amount(max),
+    { key: "max_supply", label: "Max supply", value: max === null ? "No maximum" : fixed2(max), unit: max === null ? undefined : symbol,
       sub: max === null ? "no cap reported by CoinGecko" : total !== null && total !== circ ? `total ${amount(total)}` : "fixed by the protocol" },
   ];
   const secondary: KeyFigure[] = [
-    { key: "volume_24h", label: "24h volume", value: v("volume_24h") === null ? "—" : usd(v("volume_24h")!), missing: why("volume_24h"),
+    { key: "volume_24h", label: "24h volume", value: fixed2(v("volume_24h")), unit: "USD", missing: why("volume_24h"),
       sub: "rolling 24 h, all venues CoinGecko tracks", help: f("volume_24h")?.note },
-    { key: "dominance", label: "Dominance (today)", value: v("dominance") === null ? "—" : `${v("dominance")!.toFixed(2)}%`, missing: why("dominance"),
+    { key: "dominance", label: "Market cap dominance today", value: v("dominance") === null ? "—" : `${v("dominance")!.toFixed(2)}%`, missing: why("dominance"),
       sub: "share of all crypto market cap — not a size", help: f("dominance")?.note },
-    { key: "ath_drawdown", label: "Below all-time high", value: dd === null ? "—" : `${dd < 0 ? "−" : ""}${Math.abs(dd).toFixed(1)}%`, missing: why("ath_drawdown"),
+    { key: "ath_drawdown", label: "Below all-time high", value: dd === null ? "—" : `${dd < 0 ? "−" : ""}${Math.abs(dd).toFixed(2)}%`, missing: why("ath_drawdown"),
       tone: dd !== null && dd < 0 ? "down" : undefined, sub: "vs the intraday high (CoinGecko)" },
-    { key: "ath", label: "All-time high", value: ath === null ? "—" : usd(ath), missing: why("ath"),
+    { key: "ath", label: "All-time high", value: fixed2(ath), unit: "USD", missing: why("ath"),
       sub: athDate ? `intraday, ${day(athDate)}` : "intraday" },
-    { key: "tvl", label: "DeFi TVL on the network", value: v("tvl") === null ? "—" : usd(v("tvl")!), missing: why("tvl"), help: f("tvl")?.note,
+    // Market cap ÷ TVL joins the row only when it has a value; when it is not meaningful its reason is in the TVL tooltip.
+    { key: "tvl", label: "DeFi TVL on the network", value: fixed2(v("tvl")), unit: "USD", missing: why("tvl"),
+      help: [f("tvl")?.note, mcapTvl === null && why("mcap_tvl") ? `Market cap ÷ TVL: ${why("mcap_tvl")}.` : null].filter(Boolean).join(" ") || undefined,
       sub: "deposits in DeFi on the chain, not the coin's value" },
     { key: "mcap_tvl", label: "Market cap ÷ TVL", value: mcapTvl === null ? "—" : `${mcapTvl.toFixed(1)}×`, missing: why("mcap_tvl"), help: f("mcap_tvl")?.note },
   ];
@@ -80,19 +92,19 @@ export function keyFigures(a: CryptoAnalysis): KeyFigure[] {
 }
 
 /**
- * Reading order (R26 §2): the charts that answer a question lead — market share against price (only when a real
- * history exists), drawdown against price, valuation against holders' cost basis; size, supply and usage follow.
+ * R26 visual parity — the reference's Financials, in its order: [Market cap dominance | Drawdown from all-time high],
+ * FULL "Valuation vs. holders' cost basis" (MVRV Z-Score | MVRV), [Supply in profit | SOPR], FULL "Total value
+ * locked (TVL)", FULL "Stock-to-Flow and Power law models"; then this product's extra charts (market cap | supply).
+ * A panel the server could not build is absent (its reason is under "Not shown"); a half-width chart left without
+ * its partner spans the row — nothing else is moved into the reference's slot.
  */
-const LEAD = ["dominance", "drawdown", "mvrv"];
-const REST = ["mvrv", "market_cap", "supply", "supply_in_profit", "sopr", "tvl"];
-export function orderFinancialPanels(panels: Panel[]): { lead: Panel[]; rest: Panel[] } {
+export const FINANCIAL_ORDER = ["dominance", "drawdown", "mvrv_z", "mvrv", "supply_in_profit", "sopr", "tvl", "models", "market_cap", "supply"] as const;
+export const FINANCIAL_FULL = ["mvrv_z", "mvrv", "tvl", "models"] as const;
+export function orderFinancialPanels(panels: Panel[]): Panel[] {
   // An older server's drawdown carries no loss tone: it is a loss measure all the same.
   const marked = panels.map((p) => p.key !== "drawdown" ? p
     : { ...p, series: p.series.map((s) => s.key === "drawdown" && !s.tone ? { ...s, tone: "loss" as const } : s) });
-  const lead = LEAD.map((k) => marked.find((p) => p.key === k)).filter((p): p is Panel => !!p).slice(0, 2);
-  const rank = (p: Panel) => { const i = REST.indexOf(p.key); return i < 0 ? REST.length : i; };
-  const rest = marked.filter((p) => !lead.includes(p)).sort((x, y) => rank(x) - rank(y));
-  return { lead, rest };
+  return referenceOrder(marked, FINANCIAL_ORDER);
 }
 
 /** The definitions that keep similar-sounding figures apart, from this answer's own data. */
@@ -136,17 +148,18 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
   if (load.status !== "ready") return <ViewState state={load} what="financials" retry={retry} />;
   const a = load.value;
   const panels = a.panels ?? fallbackPanels(a);
-  const { lead, rest } = orderFinancialPanels(panels);
+  const ordered = orderFinancialPanels(panels);
   const { primary, secondary } = financialFigures(a);
   const cgFailed = a.sources.find((s) => s.name === "CoinGecko")?.error;
   return (
     <div data-financials="crypto">
       {cgFailed && <div className="mb-6"><Notice tone="warn">CoinGecko could not be read ({cgFailed}); its figures are missing below, not zero.</Notice></div>}
-      <KeyFigures label={`${a.identity.entryName} key figures`} items={[...primary, ...secondary.filter((x) => x.value !== "—" || x.key !== "mcap_tvl" || !!x.missing)]} />
-      <div className="mt-[84px] space-y-[88px]">
-        {lead.length > 0 && <PanelGrid panels={lead} sources={a.sources} />}
-        {rest.length > 0 && <PanelGrid panels={rest} sources={a.sources} full={["mvrv", "tvl"]} />}
+      {/* The reference's four figures on the first row; this product's extra figures on a second row of the same grid. */}
+      <KeyFigures label={`${a.identity.entryName} key figures`} items={primary} />
+      <div className="mt-[26px]">
+        <KeyFigures label={`${a.identity.entryName} more figures`} items={secondary.filter((x) => x.key !== "mcap_tvl" || x.value !== "—")} />
       </div>
+      {ordered.length > 0 && <div className="mt-[84px]"><PanelGrid panels={ordered} sources={a.sources} full={FINANCIAL_FULL} /></div>}
       <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={a.unavailable ?? []} definitions={definitions(a, panels)}>
         <p>
           {a.identity.entryName}: asset-level figures across venues, not this listing&apos;s quote.{" "}
