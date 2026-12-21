@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { ScreenerRow } from "../lib/scanner/types";
-import {
+import { parseChartSymbolLink,
   parseScannerAlertTarget,
   parseScannerChartTarget,
   tradePanelSellHref,
@@ -138,4 +138,14 @@ test("R20-02: an own-list row opens the exact instrument it was scored from, cha
     assert.deepEqual(parseScannerChartTarget(`?source=scanner&symbol=${encodeURIComponent(id)}`), { symbol: id, panel: null });
     assert.equal(platformSpotSymbol({ ...row, state: "unresolved" }), null);
   }
+});
+
+test("R26: a plain /chart?symbol= link names the instrument; a sourced or malformed one does not", () => {
+  const id = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
+  assert.equal(parseChartSymbolLink(`?symbol=${encodeURIComponent(id)}&view=technicals`), id);
+  assert.equal(parseChartSymbolLink("?symbol=btcusdt"), "BTCUSDT");
+  assert.equal(parseChartSymbolLink("?view=technicals"), null, "no symbol: the restored layout stands");
+  assert.equal(parseChartSymbolLink("?symbol=BTC%2FUSDT%3Cscript%3E"), null);
+  assert.equal(parseChartSymbolLink("?source=scanner&symbol=BTCUSDT"), null, "scanner links have their own parser");
+  assert.equal(parseChartSymbolLink("?source=pine-search&symbol=BTCUSDT"), null);
 });

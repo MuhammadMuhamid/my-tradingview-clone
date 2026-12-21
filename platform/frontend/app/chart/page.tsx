@@ -137,7 +137,7 @@ import {
   togglePriceScaleAuto, togglePriceScaleInvert, togglePriceScaleMode,
   type PriceScaleState,
 } from "@/lib/priceScale";
-import { parseScannerChartTarget, type ScannerSellTarget } from "@/lib/spotScene";
+import { parseChartSymbolLink, parseScannerChartTarget, type ScannerSellTarget } from "@/lib/spotScene";
 import {
   OPEN_PATTERN_MANAGER_EVENT, findPattern, hasPatternOccurrence, parsePatternChartLink,
   patternBlockReason, patternEntries, setCandlePatternOn, setPatternOn,
@@ -1673,6 +1673,7 @@ export default function TvWorkspace() {
   const [deepLinkOwnsLoad] = useState(() => typeof window !== "undefined"
     && (parseApplyLink(window.location.search) !== null
       || parseScannerChartTarget(window.location.search) !== null
+      || parseChartSymbolLink(window.location.search) !== null
       || parsePineApplyLink(window.location.search) !== null));
 
   const savedLayouts = useSavedLayouts({
@@ -2156,7 +2157,22 @@ export default function TvWorkspace() {
     scannerPrefilled.current = true;
     const search = window.location.search;
     const target = parseScannerChartTarget(search);
-    if (!target) return;
+    if (!target) {
+      /*
+       * R26: a plain `/chart?symbol=X` (often with `&view=Y`) names the
+       * instrument for this load. It was read only with `source=scanner`, so
+       * the restored layout's instrument showed under a URL that said X — and
+       * the view effect then rewrote the URL to the layout's symbol. Without
+       * a `symbol` param nothing here runs and the restored layout stands.
+       */
+      const linked = parseChartSymbolLink(search);
+      if (linked && !sameSymbol(linked, focusedPane(workspace).symbol)) {
+        const paneId = workspace.activePaneId;
+        setWorkspace((ws) => applyPaneSymbol(ws, paneId, linked, { ...DEFAULT_SYNC, symbol: true }));
+        setTrades([]);
+      }
+      return;
+    }
     const paneId = workspace.activePaneId;
     // Preserve the existing symbol/panel prefill, including OD-7. No order or
     // alert is submitted. Only the originating pane gets the pattern interval.
