@@ -281,9 +281,9 @@ function JournalView() {
     <PageShell>
       <PageHeader
         title="Journal"
-        description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately."
+        description="Your account's own manual orders, automation signals and paper fills, newest first. Real money, paper, testnet and dry runs are totalled separately. Trades of a bot driven only by its own webhook are in the Execution Bot's trade history."
         about={<>
-          <p>{"In every total, a result the record cannot prove is shown as Unknown, never estimated. Trades of a bot driven only by its own webhook are in the Execution Bot's trade history."}</p>
+          <p>{"In every total, a result the record cannot prove is shown as Unknown, never estimated."}</p>
           {/*
             The one zone statement this page needs: row times are the reader's own, the From/Through
             filter is built from the UTC date (the chart's axis is UTC). Two unlabelled zones are not fine.
