@@ -29,10 +29,10 @@
  *
  * ── Honest omissions, stated rather than drawn greyed out ──────────────────
  *
- * Visibility has no `Ticks` or `Ranges` row, and no `Weeks` or `Months`: this
- * product's resolutions run `1s` to `1d` (`lib/resolution` refuses the calendar
- * objects on purpose), and there is no tick or range resolution to be visible
- * on. A row that could never be true is not drawn.
+ * Visibility has no `Ticks` or `Ranges` row: there is no tick or range
+ * resolution to be visible on, and a row that could never be true is not
+ * drawn. `Weeks` and `Months` rows exist since R25 finish-1 (the calendar
+ * resolutions `1W`…`4W`, `1M` `3M` `6M` `12M`).
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -97,10 +97,9 @@ function toolTitle(tool: string): string {
 /**
  * The units this product's resolutions are written in.
  *
- * `lib/resolution` publishes `1s … 1d` and refuses weeks, months and quarters
- * because they are calendar objects rather than multiples of anything. The
- * reference's `Weeks`, `Months`, `Ticks` and `Ranges` rows are therefore
- * omitted rather than drawn dead — see the header.
+ * `s`…`d` are fixed-length units; `W` and `M` are the calendar resolutions
+ * (below). The reference's `Ticks` and `Ranges` rows are omitted rather than
+ * drawn dead — see the header.
  */
 export type VisibilityUnit = "s" | "m" | "h" | "d" | "W" | "M";
 /*
@@ -561,9 +560,8 @@ export function DrawingSettingsModal({
             {/*
               R6b-28: the reference's per-unit rows — `[☑] unit from [70×28] to
               [70×28]` — against thirteen native checkboxes under a sentence.
-              `Ticks`, `Ranges`, `Weeks` and `Months` are absent because this
-              product has no such resolution (`lib/resolution` refuses the
-              calendar objects); a row that could never be true is not drawn.
+              `Ticks` and `Ranges` are absent because this product has no such
+              resolution; a row that could never be true is not drawn.
             */}
             {VISIBILITY_UNITS.map(({ unit, label, max }) => {
               const row = ranges[unit];

@@ -33,12 +33,13 @@ const TO = [520, 260] as const;
 const BAR = { width: 420, height: 38 };
 /*
  * W2D-03: the legend column, at the size of a series row plus a study row —
- * the column `CandleChart` pins at the pane's top-left (`top-1.5`) holding
+ * the column `CandleChart` pins at the pane's top-left (`[data-legend-column]`) holding
  * `[data-pane-legend]`. Without this it would be the harness's 1280×800 too.
  */
 const LEGEND = { width: 360, height: 60 };
 const isLegendColumn = (el: HTMLElement): boolean =>
-  el.classList?.contains("top-1.5") === true && el.querySelector?.("[data-pane-legend]") !== null;
+  // By its data hook, not its offset class (R25 C3 moved it from `top-1.5` to `top-1`).
+  el.hasAttribute?.("data-legend-column") === true && el.querySelector?.("[data-pane-legend]") !== null;
 const proto = window.HTMLElement.prototype;
 const original = {
   width: Object.getOwnPropertyDescriptor(proto, "offsetWidth")!,
