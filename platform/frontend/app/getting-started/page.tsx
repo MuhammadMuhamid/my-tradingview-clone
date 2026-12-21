@@ -438,7 +438,7 @@ export default function GettingStarted() {
                 ["Find something", <>The <A href="/screener">Screener</A> ranks Spot symbols against a fixed multi-timeframe checklist. Symbol search — <C>/</C> on the chart — goes straight to one you already have in mind.</>],
                 ["Look at it", <>The <A href="/chart">Chart</A> workspace: up to sixteen panes, indicators, drawings, Bar Replay.</>],
                 ["Decide what to watch for", <>An <A href="/alerts">alert</A> notifies you. It cannot trade.</>],
-                ["Decide to trade", <>Either by hand, in the chart&rsquo;s <C>Manual order</C> ticket, or by deploying a strategy on <A href="/trading">Live trading</A>.</>],
+                ["Decide to trade", <>Either by hand, in the chart&rsquo;s <C>Manual order</C> ticket, or by running a strategy as an automation on <A href="/trading">Trading → Automations</A>.</>],
                 ["Prove it first", <>A deployment can run in Paper, which simulates the fill instead of sending it.</>],
                 ["Watch it", <>Orders and positions appear in the ticket and as chart overlays. Any order row opens a <C>Timeline</C> of the evidence behind it.</>],
                 ["Account for it", <>The <A href="/journal">Journal</A> accumulates what happened; <A href="/operations">Operations</A> says whether the machinery is healthy.</>],
@@ -757,7 +757,7 @@ export default function GettingStarted() {
           {/* ── 10 ── */}
           <Section id="automation" title={SECTIONS[9]!.title}>
             <p>
-              <A href="/trading">Live trading</A> is where a strategy is deployed. A
+              <A href="/trading">Trading → Automations</A> is where a strategy is deployed (an automation). A
               deployment names a symbol, a timeframe, its strategy parameters, a buy size
               in quote USDT and a delivery mode. From then on the live runner evaluates
               it on every confirmed bar close and acts on the result.
@@ -1009,7 +1009,7 @@ export default function GettingStarted() {
 
               <Panel title="Paper-test a strategy">
                 <Ol>
-                  <li>Open <A href="/trading">Live trading</A> and create a deployment for the symbol, timeframe and parameters you want.</li>
+                  <li>Open <A href="/trading">Trading → Automations</A>, press <C>+ New automation</C>, and fill in the strategy, symbol, timeframe and settings you want.</li>
                   <li>Set <C>Delivery</C> to <C>Paper (simulate fills — no orders)</C>. It is created paused.</li>
                   <li>Activate it, acknowledging the dialog — which will state that fills are simulated and that no order is sent anywhere.</li>
                   <li>Let it run across the conditions you care about, then open <C>Paper results</C>.</li>
@@ -1058,7 +1058,7 @@ export default function GettingStarted() {
                 ["A pane says Not available from this location", <>Binance&rsquo;s stream host refused the connection from this network — <C>stream.binance.com</C> answers HTTP 451 in some locations. The browser does not switch hosts on its own: it uses only the host this server is configured for, and Binance&rsquo;s market-data mirror <C>data-stream.binance.vision</C> only when the operator selected it. Candles keep loading and refreshing through this app&rsquo;s own server, and the watchlist shows the exchange&rsquo;s last quotes, but nothing on screen is streaming: do not read a price as current. The browser keeps retrying.</>],
                 ["A pane says feed stalled — price is not current", <>The connection is up but nothing has arrived for too long. Do not read the last price as current. It is being reopened.</>],
                 ["A pane says not live, connecting…, or connected — waiting for data", <>Replay is on (no stream is attached), a stream is being established, or it is connected and no update has arrived yet. A quiet market can take a moment to send its first frame; the badge only claims <C>live</C> once one has.</>],
-                ["The watchlist says Prices not streaming", <>The same situation as the pane badge, for the list: its quotes were read through this app&rsquo;s server when the list was opened and are real, but not moving. <C>live</C> beside the list means frames are arriving.</>],
+                ["The watchlist says not streaming", <>The same situation as the pane badge, for the list: its quotes were read through this app&rsquo;s server when the list was opened and are real, but not moving. <C>live</C> beside the list means frames are arriving.</>],
                 ["A page shows an error instead of content", <>That is the page declining to guess. A screen that could not read something says so — for instance <C>Automations could not be read, so this is not a statement that you have none.</C> — rather than rendering an empty state as though the question had been asked and answered.</>],
                 ["The trading panel is unavailable", <>Three different situations, and the panel names which. <C>Manual trading is not enabled on this install</C> — this Platform will not send orders, and the chart, alerts and Journal are unaffected. <C>The execution bot could not be reached</C> — nothing was sent and no order was placed. <C>Manual trading is switched off</C> — the Bot itself reports order entry as disabled.</>],
                 ["The Shariah console cannot read the Bot floor", <>It reports the floor as unknown, or says the enforcement state could not be read. Treat unknown as unknown, not as off.</>],
