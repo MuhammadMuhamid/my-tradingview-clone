@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser, server, settle } from "./harness/env";
 import { SearchActivityPanel } from "@/components/research/SearchActivityPanel";
-import { ComputersPanel } from "@/components/research/ComputersPanel";
+import { ComputersPanel, computerState, computerStatus } from "@/components/research/ComputersPanel";
 import { jobEnding, waitingNote } from "@/components/research/jobState";
 import type { Computer, SearchActivity } from "@/lib/api";
 
@@ -155,11 +155,14 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   render(<ComputersPanel />);
   await settle();
   const mine = document.querySelector('[data-computer="Ada\'s Mac"]')!;
-  assert.match(mine.querySelector("[data-computer-status]")!.textContent ?? "", /^online$/);
+  assert.match(mine.querySelector("[data-computer-status]")!.textContent ?? "", /^busy · running 1$/);
+  assert.equal(mine.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "busy");
   assert.match(mine.textContent ?? "", /running 1 now · 12 finished · engine matches · node v22\.11\.0 · darwin arm64/);
   assert.match(mine.querySelector("[data-computer-sample]")!.textContent ?? "", /CPU 62 % of 10 cores/);
   const old = document.querySelector('[data-computer="Old iMac"]')!;
-  assert.match(old.querySelector("[data-computer-status]")!.textContent ?? "", /offline · last seen 3 h 0 min ago/);
+  // R25: a computer refused for its engine reads "incompatible", not merely offline.
+  assert.match(old.querySelector("[data-computer-status]")!.textContent ?? "", /^incompatible — different engine version/);
+  assert.equal(old.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "incompatible");
   assert.match(old.textContent ?? "", /refused: it runs a different engine version than this site/);
   assert.equal(old.querySelector("[data-computer-sample]"), null);
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /This site does not run research itself/);
@@ -167,6 +170,24 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /Research recipes also run on your own connected computers/);
   assert.doesNotMatch(document.querySelector("[data-computers-panel]")!.textContent ?? "", /installation computer|installed on/);
   cleanup();
+});
+
+test("R25 computer states: busy, idle, incompatible, offline, never, disconnected, expired, signed out", () => {
+  const now = Date.now();
+  const cases: Array<[Partial<Computer>, string, RegExp]> = [
+    [{}, "busy", /^busy · running 1$/],
+    [{ running: 0 }, "idle", /^idle · online, waiting for research$/],
+    [{ engineMatch: false, online: true, running: 0 }, "incompatible", /^incompatible/],
+    [{ online: false, running: 0, lastSeenAt: new Date(now - 120_000).toISOString() }, "offline", /^offline · last seen 2 min/],
+    [{ online: false, running: 0, lastSeenAt: null, engineMatch: null }, "never", /^never connected yet$/],
+    [{ status: "disconnected", authorized: false, online: false }, "disconnected", /^disconnected$/],
+    [{ status: "expired", authorized: false, online: false }, "expired", /^key expired/],
+    [{ status: "ended", authorized: false, online: false }, "ended", /signed out everywhere/],
+  ];
+  for (const [over, state, words] of cases) {
+    assert.equal(computerState(computer(over)), state, JSON.stringify(over));
+    assert.match(computerStatus(computer(over), now), words, state);
+  }
 });
 
 test("connect: the server asks for the confirmation; the key is shown once with the exact setup and service steps", async () => {

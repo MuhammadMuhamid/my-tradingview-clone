@@ -39,13 +39,40 @@ export function urlUsable(url: string): boolean {
   } catch { return false; }
 }
 
-export function computerStatus(c: Computer, nowMs: number): string {
-  if (c.status === "expired") return "key expired — connect it again";
-  if (c.status === "ended") return "disconnected: you signed out everywhere or changed your password";
+/**
+ * R25: one state per computer, in the words the Computer Helper guide uses
+ * (docs/COMPUTE_HELPER.md): busy, idle, incompatible, offline, disconnected,
+ * key expired. "Incompatible" wins over online/offline: the Platform refuses
+ * its claims until it is updated (its helper exits), whatever it last reported.
+ */
+export type ComputerState = "busy" | "idle" | "incompatible" | "offline" | "never" | "disconnected" | "expired" | "ended";
+
+export function computerState(c: Computer): ComputerState {
+  if (c.status === "expired") return "expired";
+  if (c.status === "ended") return "ended";
   if (c.status === "disconnected") return "disconnected";
-  if (c.online) return "online";
-  return c.lastSeenAt ? `offline · last seen ${ago(c.lastSeenAt, nowMs)}` : "never connected yet";
+  if (c.engineMatch === false) return "incompatible";
+  if (c.online) return c.running > 0 ? "busy" : "idle";
+  return c.lastSeenAt ? "offline" : "never";
 }
+
+export function computerStatus(c: Computer, nowMs: number): string {
+  switch (computerState(c)) {
+    case "expired": return "key expired — connect it again";
+    case "ended": return "disconnected: you signed out everywhere or changed your password";
+    case "disconnected": return "disconnected";
+    case "incompatible": return "incompatible — different engine version; update Trading Scene on it";
+    case "busy": return `busy · running ${c.running}`;
+    case "idle": return "idle · online, waiting for research";
+    case "offline": return `offline · last seen ${ago(c.lastSeenAt!, nowMs)}`;
+    case "never": return "never connected yet";
+  }
+}
+
+const STATE_TONE: Record<ComputerState, string> = {
+  busy: "text-up", idle: "text-up", incompatible: "text-down", offline: "text-ink-faint", never: "text-ink-faint",
+  disconnected: "text-ink-faint", expired: "text-down", ended: "text-ink-faint",
+};
 
 function Enrolled({ created, onDone }: { created: ComputerEnrolled; onDone: () => void }) {
   const url = siteUrl();
@@ -182,7 +209,7 @@ export function ComputersPanel() {
               <li key={c.id} className="px-1 py-3 text-[14px]" data-computer={c.name}>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <span className="font-medium">{c.name}</span>
-                  <span data-computer-status className={c.online ? "text-up" : "text-ink-faint"}>{computerStatus(c, nowMs)}</span>
+                  <span data-computer-status data-computer-state={computerState(c)} className={STATE_TONE[computerState(c)]}>{computerStatus(c, nowMs)}</span>
                   <span className="flex-1" />
                   {confirmRemove === c.id ? (
                     <>
