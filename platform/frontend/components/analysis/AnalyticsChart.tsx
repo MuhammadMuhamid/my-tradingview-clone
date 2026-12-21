@@ -73,6 +73,7 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
       const [div, p] = SI.find(([d]) => h >= d) ?? [1, ""];
       return `${sign}${(h / div).toLocaleString("en-US", { maximumFractionDigits: precise ? 2 : 1 })} ${p}H/s`;
     }
+    case "difficulty": return `${sign}${compact(a, precise ? 3 : 1)}`;
     case "USD/PH/s/day": return `${sign}$${a.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? 0 : 2 })}${precise ? " per PH/s/day" : ""}`;
     default: return `${sign}${compact(a, precise ? 2 : 1)} ${unit}`;
   }

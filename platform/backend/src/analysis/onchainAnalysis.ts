@@ -51,7 +51,7 @@ export interface FinancialInputs {
   maxSupply: number | null;
   tvl: { chain: string; points: Point[] } | null; tvlWhy: string | null;
   /** BGeometrics (Bitcoin only): SOPR, supply in profit (BTC), NVT ratio; null when not read (`bgWhy`). */
-  bg?: { sopr?: Point[]; supplyProfit?: Point[]; nvt?: Point[] } | null; bgWhy?: string | null;
+  bg?: { sopr?: Point[]; supplyProfit?: Point[]; nvt?: Point[]; dominance?: Point[] } | null; bgWhy?: string | null;
 }
 
 export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; unavailable: Unavailable[] } {
@@ -113,8 +113,14 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
       series: [tvl, ...(price ? [price] : [])], sources: price ? [DL, CM] : [DL] });
   } else unavailable.push({ key: "tvl", title: "Network TVL history", reason: i.tvlWhy ?? "DefiLlama reports no TVL history for this chain." });
 
+  const dom = i.bg?.dominance ? series({ key: "dominance", label: "Market-cap dominance", unit: "%", axis: "left", kind: "line", role: "metric" }, i.bg.dominance) : null;
+  if (dom) panels.push({ key: "dominance", title: "Market-cap dominance", logAllowed: false, scale: "linear", defaultRange: "All",
+    description: "Bitcoin's share of the whole crypto market's value, against its price.",
+    definition: "BGeometrics' Bitcoin dominance: Bitcoin's market capitalization ÷ total crypto market capitalization, daily, from 2022-12-22. Today's figure in the summary is CoinGecko's and can differ slightly (different coin universes).",
+    series: [dom, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
+  else unavailable.push({ key: "dominance_history", title: "Market-cap dominance history", reason: i.entryId === "BTC" && i.bgWhy ? i.bgWhy
+    : "Needs the total crypto market cap's history: CoinGecko serves it only on paid plans (global/market_cap_chart); BGeometrics publishes it for Bitcoin only. Today's dominance is in the summary." });
   unavailable.push(
-    { key: "dominance_history", title: "Market-cap dominance history", reason: "Needs the total crypto market cap's history: CoinGecko serves it only on paid plans (global/market_cap_chart). Today's dominance is in the summary." },
     { key: "fdv_history", title: "Fully diluted valuation history", reason: "No free source publishes FDV history; today's FDV is in the summary." },
   );
   // BGeometrics free tier (Bitcoin): supply in profit, SOPR, NVT — history from 2022-12-21, latest 7 days withheld by the source.
@@ -144,6 +150,9 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
   unavailable.push(
     { key: "valuation_models", title: "Stock-to-flow / power-law models", reason: "Not shown: both are curves fitted to price history and read as forecasts; drawn beside the price they invite reading them as fair value, which this product does not present. Whether to show them as clearly-labelled models is an owner decision." },
   );
+  // Reading order: valuation and its share first, then the cycle measures, then holder profit, then usage.
+  const ORDER = ["market_cap", "dominance", "drawdown", "supply", "mvrv", "supply_in_profit", "sopr", "tvl", "nvt"];
+  panels.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
   return { panels, unavailable };
 }
 
@@ -151,6 +160,8 @@ export interface NetworkInputs {
   entryName: string; symbol: string; cmEntry: CmAsset | null;
   cm: CmData | null; cmWhy: string | null;
   fees: { chain: string; points: Point[] } | null; feesWhy: string | null;
+  /** BGeometrics difficulty (Bitcoin), or why it is missing. */
+  difficulty?: Point[] | null; difficultyWhy?: string | null;
 }
 
 export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavailable: Unavailable[] } {
@@ -188,11 +199,12 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
     const feesUsd = joinDaily(i.cm.FeeTotNtv, i.cm.PriceUSD, (f, p) => f * p);
     const revenue = joinDaily(i.cm.IssTotUSD, feesUsd, (iss, f) => iss + f);
     const revS = s("miner_revenue", "Miner revenue", "USD", revenue, "area");
-    const issS = s("issuance", "Of which block subsidy", "USD", i.cm.IssTotUSD);
+    // The fee part is drawn on its own: the subsidy line would sit almost on top of the total.
+    const feeS = s("miner_fees", "Of which fees", "USD", feesUsd);
     if (revS) panels.push({ key: "miner_revenue", group: "miners", tab: "Daily revenue", title: "Miner revenue", logAllowed: true, scale: "log", defaultRange: "5Y",
       description: "What miners earned each day: newly issued coins plus the fees users paid.",
       definition: `Revenue = ${CM_METRICS.IssTotUSD} + fees (${CM_METRICS.FeeTotNtv} × the day's reference price). All Coin Metrics, same day.`,
-      series: [revS, ...(issS ? [issS] : [])], sources: [CM] });
+      series: [revS, ...(feeS ? [feeS] : [])], sources: [CM] });
     const puell = trailingMean(i.cm.IssTotUSD, 365);
     const puellS = s("puell", "Puell multiple", "ratio", joinDaily(i.cm.IssTotUSD, puell, (d, m) => m > 0 ? d / m : null));
     if (puellS) panels.push({ key: "puell", group: "miners", tab: "Puell multiple", title: "Miner revenue", logAllowed: false, scale: "linear", defaultRange: "5Y",
@@ -211,13 +223,15 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
   } else if (i.cmEntry?.proofOfWork) unavailable.push({ key: "miners", title: "Miner revenue", reason: cmWhy });
 
   const hash = i.cmEntry?.proofOfWork ? s("hashrate", "Hash rate", "TH/s", i.cm?.HashRate) : null;
-  if (hash) panels.push({ key: "hashrate", title: "Hash rate", logAllowed: true, scale: "log", defaultRange: "5Y",
-    description: "The computing power securing the network (estimated).",
-    definition: `${CM_METRICS.HashRate} (Coin Metrics). Estimated from the difficulty and the time between blocks, so day-to-day noise is expected.`,
-    series: [hash, ...(price ? [price] : [])], sources: [CM] });
+  const diff = i.cmEntry?.proofOfWork && i.difficulty ? s("difficulty", "Difficulty", "difficulty", i.difficulty, "line", "right") : null;
+  if (hash) panels.push({ key: "hashrate", title: diff ? "Hash rate and difficulty" : "Hash rate", logAllowed: true, scale: "log", defaultRange: "5Y",
+    description: diff ? "The computing power securing the network, and how hard the protocol makes finding a block." : "The computing power securing the network (estimated).",
+    definition: `${CM_METRICS.HashRate} (Coin Metrics). Estimated from the difficulty and the time between blocks, so day-to-day noise is expected.` +
+      (diff ? " Difficulty: BGeometrics' daily Bitcoin difficulty (it changes every 2,016 blocks, ≈ two weeks), from 2022-12-21." : ""),
+    series: diff ? [hash, diff] : [hash, ...(price ? [price] : [])], sources: diff ? [CM, "bgeometrics"] : [CM] });
 
-  if (i.cmEntry?.proofOfWork) {
-    unavailable.push({ key: "difficulty", title: "Mining difficulty", reason: "Coin Metrics' free tier does not include difficulty (DiffMean is paid-tier). mempool.space and blockchain.com publish it, but their API terms could not be confirmed to permit this use (blockchain.com's forbid caching). A self-hosted mempool instance would be a permitted alternative." });
+  if (i.cmEntry?.proofOfWork && !diff) {
+    unavailable.push({ key: "difficulty", title: "Mining difficulty", reason: i.difficultyWhy ?? "Coin Metrics' free tier does not include difficulty (DiffMean is paid-tier) and BGeometrics did not answer. mempool.space and blockchain.com publish it, but their terms could not be confirmed to permit this use (blockchain.com's forbid caching)." });
   }
   unavailable.push(
     { key: "transfer_volume", title: "Transfer volume (USD)", reason: "Adjusted transfer value is paid-tier only at Coin Metrics; no free source with suitable terms publishes it." },

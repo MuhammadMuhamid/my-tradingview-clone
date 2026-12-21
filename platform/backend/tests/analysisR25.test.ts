@@ -260,15 +260,45 @@ test("Deribit funding: hourly interest_1h rows, annualised on the measured 1 h i
 
 test("shared price line: sent once, every panel's copy restored exactly; differing copies are not folded", async () => {
   const { foldShared, hydrateShared } = await import("../src/analysis/panels");
-  const price = { key: "price", label: "Price", unit: "USD", axis: "right" as const, kind: "line" as const, role: "price" as const, t0: D0, values: [1, 2, null, 4] };
-  const other = { ...price, values: [9, 9] };
-  const metric = { ...price, key: "m", role: "metric" as const, axis: "left" as const, values: [5, 6] };
-  const panel = (key: string, s: typeof price[]) => ({ key, title: key, description: "", definition: "", logAllowed: false, scale: "linear" as const,
-    defaultRange: "All" as const, series: s, sources: [] });
+  type S = import("../src/analysis/panels").DailySeries;
+  const price: S = { key: "price", label: "Price", unit: "USD", axis: "right", kind: "line", role: "price", t0: D0, values: [1, 2, null, 4] };
+  const other: S = { ...price, values: [9, 9] };
+  const metric: S = { ...price, key: "m", role: "metric", axis: "left", values: [5, 6] };
+  const panel = (key: string, s: S[]) => ({ key, title: key, description: "", definition: "", logAllowed: false, scale: "linear" as const,
+    defaultRange: "All" as const, series: s, sources: [] as string[] });
   const answer = { panels: [panel("a", [metric, { ...price }]), panel("b", [{ ...price, values: [...price.values] }]), panel("c", [other])] };
   const folded = foldShared(answer);
   assert.deepEqual(Object.keys(folded.shared), ["price", "price2"]);
   assert.deepEqual(folded.panels[0]!.series[1]!.values, []);
   assert.deepEqual(folded.panels[0]!.series[0]!.values, [5, 6], "metrics are never folded");
   assert.deepEqual(hydrateShared(folded).panels.map((p) => p.series.map((s) => s.values)), answer.panels.map((p) => p.series.map((s) => s.values)));
+});
+
+test("BGeometrics budget: answers kept on disk across restarts; the source's own hourly/day limit stops further requests; stale copy served", async () => {
+  const { createBgeometrics } = await import("../src/analysis/bgeometrics");
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "bg-test-"));
+  let t = D0, calls = 0, remainingHour = 1;
+  const fetcher: Fetcher = async () => { calls++; remainingHour--; return new Response(JSON.stringify([{ d: "2026-01-01", unixTs: D0 / 1000, difficultyBtc: 5 }]),
+    { status: 200, headers: { "x-ratelimit-remaining-hour": String(remainingHour), "x-ratelimit-reset-hour": String((t + 3_600_000) / 1000),
+      "x-ratelimit-remaining-day": "9", "x-ratelimit-reset-day": String((t + 86_400_000) / 1000) } }); };
+  const a = createBgeometrics({ fetcher, now: () => t, cacheDir: dir });
+  assert.deepEqual((await a.read(["difficulty"])).data.difficulty, [[D0, 5]]);
+  const b = createBgeometrics({ fetcher, now: () => t, cacheDir: dir }); // "restart"
+  await b.read(["difficulty"]);
+  assert.equal(calls, 1, "the restarted client reads the disk copy, not the network");
+  t += 25 * 3_600_000; // past the 24 h freshness, but the hour budget said 0 left at the last answer… which has since reset
+  await b.read(["difficulty"]);
+  assert.equal(calls, 2);
+  t += 25 * 3_600_000;
+  const r = await b.read(["difficulty"]); // remaining-hour hit 0 at the previous answer, reset was 1 h after it: now past → allowed
+  assert.equal(calls, 3);
+  assert.equal((r.reads[0] as { stale: boolean }).stale, false);
+  // Within the blocked window: no request, last copy served stale.
+  t += 25 * 3_600_000 - 1; remainingHour = 0;
+  const c = createBgeometrics({ fetcher: async () => { calls++; return new Response("x", { status: 429 }); }, now: () => t, cacheDir: dir });
+  const s = await c.read(["difficulty"]);
+  assert.equal((s.reads[0] as { stale: boolean }).stale, true);
 });

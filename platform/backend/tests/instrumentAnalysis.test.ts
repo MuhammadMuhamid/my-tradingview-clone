@@ -332,13 +332,13 @@ test("routes: crypto facts with attribution; refusals are 422 with the reason; n
     assert.equal(body.identity.entryId, "BTC");
     assert.equal(body.series.tvl.points.length, 2);
     assert.equal(body.sources[0].attribution, "Powered by CoinGecko");
-    // R25: five reference reads + one Coin Metrics Community read + three BGeometrics metrics (Bitcoin only) for the history panels.
-    assert.equal(seen.length, 9);
+    // R25: five reference reads + one Coin Metrics Community read + four BGeometrics metrics (Bitcoin only) for the history panels.
+    assert.equal(seen.length, 10);
     assert.equal(seen.filter((u) => u.includes("community-api.coinmetrics.io")).length, 1);
-    assert.equal(seen.filter((u) => u.includes("bitcoin-data.com")).length, 3);
+    assert.equal(seen.filter((u) => u.includes("bitcoin-data.com")).length, 4);
     // Second read: served from cache, no upstream request.
     await app.inject({ method: "GET", url: `/api/market/v1/analysis/crypto/${encodeURIComponent(KRAKEN_XBT)}` });
-    assert.equal(seen.length, 9, "Kraken XBT and Coinbase BTC share one cached asset record");
+    assert.equal(seen.length, 10, "Kraken XBT and Coinbase BTC share one cached asset record");
     const refused = await app.inject({ method: "GET",
       url: `/api/market/v1/analysis/crypto/${encodeURIComponent("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot")}` });
     assert.equal(refused.statusCode, 422);
