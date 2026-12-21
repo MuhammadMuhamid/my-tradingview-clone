@@ -22,6 +22,7 @@
  * a tester left open on a large screen must not open itself on a phone, where
  * it would take over half the chart.
  */
+import { useHydrated } from "@/lib/useHydrated";
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { recall, remember } from "@/lib/browserStorage";
@@ -219,6 +220,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
   /** The height to restore to when maximize is turned off. */
   const [restoreHeight, setRestoreHeight] = useState<number | null>(null);
   const maximized = restoreHeight !== null;
+  const hydrated = useHydrated();
   /** Once the user has picked a tab, no default moves it. */
   const userChoseTab = useRef(false);
   /*
@@ -580,7 +582,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
       </div>}
       {/* The tester and Positions unmount when not shown; the editor is kept
           (hidden) once opened, so unsaved work survives a view switch (R23 V4). */}
-      {collapsed ? null : shown === "trading" ? (
+      {/* R24: the dock's body is built from browser state only — rendered once hydrated (lib/useHydrated). */}
+      {collapsed || !hydrated ? null : shown === "trading" ? (
         <TradingStateStrip
           state={props.manualState}
           readAt={props.manualReadAt}
