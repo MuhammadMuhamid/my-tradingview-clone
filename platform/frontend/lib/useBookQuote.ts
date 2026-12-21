@@ -18,6 +18,7 @@
  * silent — the quote is null, and the ticket says it has no quote rather than
  * showing a stale or made-up one.
  */
+import { looksLikeBinancePair } from "./chartQuote";
 import { useEffect, useState } from "react";
 import {
   bookTickerStreamName, marketStreams, singleStreamPath, type StreamState,
@@ -44,7 +45,8 @@ export function useBookQuoteState(symbol: string): { quote: BookQuote | null; st
     // last instrument's bid beside this instrument's ticket would be worse
     // than showing nothing.
     setHeld(null);
-    if (!symbol || typeof window === "undefined") return;
+    // R24: never open a Binance book stream for something that is not a Binance pair (e.g. a bare `AAPL`).
+    if (!symbol || typeof window === "undefined" || !looksLikeBinancePair(symbol)) return;
     const release = marketStreams.subscribe(
       bookQuoteStreamKey(symbol), singleStreamPath(bookTickerStreamName(symbol)), {
         onState: (state) => {

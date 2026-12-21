@@ -73,3 +73,13 @@ test("review MEDIUM-1: a side for a market other than a ticket held on a staged 
   assert.equal(sideRequestBlocked(request, { symbol: "ETHUSDT", pinned: true }), false, "the staged ticket IS this market");
   assert.equal(sideRequestBlocked(request, null), false);
 });
+
+test("R24: a bare display ticker that is not a Binance pair gets no Binance quote route", async () => {
+  const { quoteRoute, looksLikeBinancePair } = await import("../lib/chartQuote");
+  assert.equal(looksLikeBinancePair("AAPL"), false);
+  assert.equal(looksLikeBinancePair("BTCUSDT"), true);
+  assert.notEqual(quoteRoute("AAPL").kind, "binance", "a stock ticker never opens aapl@bookTicker");
+  assert.equal(quoteRoute("BTCUSDT").kind, "binance");
+  assert.equal(quoteRoute("instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot").kind, "binance");
+  assert.equal(quoteRoute("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash").kind, "none");
+});

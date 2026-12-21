@@ -44,9 +44,20 @@ export type QuoteRoute =
   | { kind: "none"; reason: string };
 
 /** Which authorised feed (if any) quotes this instrument. */
+/**
+ * R24: a BARE ticker is a legacy Binance pair only when it is shaped like one —
+ * a base followed by a quote asset Binance lists. A bare display ticker such as
+ * `AAPL` that reached a quote consumer opened `wss://stream.binance.com/ws/
+ * aapl@bookTicker` (refused 451) for a stock; it now has no quote route.
+ */
+const BINANCE_QUOTE_ASSETS = /^[A-Z0-9]{2,}(USDT|USDC|FDUSD|BUSD|TUSD|DAI|BTC|ETH|BNB|EUR|GBP|TRY|BRL|JPY|AUD)$/;
+export function looksLikeBinancePair(ticker: string): boolean {
+  return BINANCE_QUOTE_ASSETS.test(String(ticker).trim().toUpperCase());
+}
+
 export function quoteRoute(symbol: string): QuoteRoute {
   const binance = legacyBinanceSpotTicker(symbol);
-  if (binance) return { kind: "binance", ticker: binance };
+  if (binance && (isCanonicalInstrumentId(symbol) || looksLikeBinancePair(binance))) return { kind: "binance", ticker: binance };
   const parts = canonicalDisplayParts(symbol);
   if (!parts) return { kind: "none", reason: "This market has no quote feed." };
   if (parts.type === "stock" || parts.type === "etf") {
