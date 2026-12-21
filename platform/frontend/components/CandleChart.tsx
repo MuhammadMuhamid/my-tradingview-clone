@@ -1349,6 +1349,8 @@ export function CandleChart({
    * chart-creating effect, which owns the closures it needs.
    */
   const endHoverRef = useRef<() => void>(() => {});
+  /** R25 re-review #2: the legend follows a MIRRORED crosshair too (null = back to the latest bar). */
+  const mirrorLegendRef = useRef<(timeSec: number | null) => void>(() => {});
   /**
    * Callback refs. The chart is created once in an effect that must not
    * re-run when a parent re-renders with a new closure, so the subscriptions
@@ -2884,6 +2886,13 @@ export function CandleChart({
       const i = timeIndexRef.current.get(raw);
       setLegend(i === undefined ? latestLegend() : legendAtCanonical(i));
     });
+
+    mirrorLegendRef.current = (timeSec) => {
+      if (guard.disposed) return;
+      if (timeSec === null) { setLegend(latestLegend()); return; }
+      const i = timeIndexRef.current.get(timeSec);
+      setLegend(i === undefined ? latestLegend() : legendAtCanonical(i));
+    };
 
     endHoverRef.current = () => {
       if (guard.disposed) return;
@@ -4484,6 +4493,7 @@ export function CandleChart({
        */
       hoverTimeRef.current = null;
       setIndicatorHoverTime((current) => current === null ? current : null);
+      mirrorLegendRef.current(null);
       return;
     }
     // Same rule, same reason as the publish above: the TYPE's time base.
@@ -4506,7 +4516,7 @@ export function CandleChart({
     if (list.length === 0) return;
 
     const found = snapToBarIndexBy(list, crosshairTime, (c) => Math.floor(c.openTime / 1000));
-    if (found < 0) { chart.clearCrosshairPosition(); return; }
+    if (found < 0) { chart.clearCrosshairPosition(); mirrorLegendRef.current(null); return; }
 
     const bar = list[found]!;
     // Heikin Ashi keeps one bar per canonical timestamp, so the time is the
@@ -4519,6 +4529,8 @@ export function CandleChart({
       Math.floor(bar.openTime / 1000) as UTCTimestamp,
       series
     );
+    // R25 re-review #2: the readout names the bar the mirrored crosshair is on.
+    mirrorLegendRef.current(Math.floor(bar.openTime / 1000));
   }, []);
   useEffect(() => {
     if (crosshairSource === undefined) applyMirror(crosshairTime ?? null);
