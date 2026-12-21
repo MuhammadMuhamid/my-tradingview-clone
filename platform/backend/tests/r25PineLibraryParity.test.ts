@@ -18,7 +18,7 @@ import path from "node:path";
 import { INDICATOR_LIBRARY } from "../src/pine/library";
 import { PineInterpreter } from "../src/pine/interpreter";
 import type { Bars } from "../src/engine/mtf";
-import { bollinger, macd, rsi, supertrend } from "../src/ta/core";
+import { bollinger, macd, parabolicSar, rsi, supertrend } from "../src/ta/core";
 
 const FIXTURE = path.join(__dirname, "..", "..", "frontend", "tests", "fixtures", "binance-btcusdt-4h.json");
 const rows = (JSON.parse(fs.readFileSync(FIXTURE, "utf8")) as { rows: number[][] }).rows;
@@ -82,4 +82,10 @@ test("Pine library 'Supertrend' (owner's v4 script) = built-in Supertrend(10, 3)
   const st = supertrend(high, low, close, 10, 3, true);
   same("Up Trend", p.get("Up Trend"), st.line.map((v, i) => (st.trend[i] === 1 ? v : NaN)));
   same("Down Trend", p.get("Down Trend"), st.line.map((v, i) => (st.trend[i] === -1 ? v : NaN)));
+});
+
+test("Pine ta.sar (the interpreter) = built-in Parabolic SAR (the chart study), every bar", () => {
+  const src = '//@version=5\nindicator("sar")\nplot(ta.sar(0.02, 0.02, 0.2), "SAR")\n';
+  const out = new PineInterpreter(src).run({ bars, startIdx: 0, endIdx: rows.length - 1, timezone: "Etc/UTC" } as never);
+  same("SAR", out.plots.find((p) => p.title === "SAR")?.data, parabolicSar(high, low, 0.02, 0.02, 0.2, close));
 });
