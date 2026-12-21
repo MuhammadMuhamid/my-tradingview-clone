@@ -364,9 +364,15 @@ async function main(): Promise<void> {
     const hold = Number(process.env.E2E_HOLD_MS ?? 0);
     if (hold > 0) {
       await enroll("never-started");
-      const long = await search(Array.from({ length: 60 }, (_, i) => Math.round((0.5 + i * 0.02) * 1000) / 1000));
-      process.stdout.write(`holding ${hold} ms (search ${long} running on helper-two)\n`);
-      await sleep(hold);
+      const twenty = Array.from({ length: 20 }, (_, i) => Math.round((0.5 + i * 0.03) * 1000) / 1000);
+      let long = await search(twenty);
+      process.stdout.write(`holding ${hold} ms (searches keep helper-two busy)\n`);
+      const until = Date.now() + hold;
+      while (Date.now() < until) {
+        await sleep(2_000);
+        const v = await http("GET", `/api/optimizer/runs/${long}`);
+        if (v.json?.run?.status !== "running") long = await search(twenty);
+      }
       await http("POST", `/api/optimizer/runs/${long}/cancel`);
     }
 
