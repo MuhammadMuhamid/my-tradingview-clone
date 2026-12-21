@@ -20,7 +20,7 @@ import {
 } from "@/lib/analysis/seasonality";
 import { niceTicks, useWidth } from "@/components/analysis/charts";
 import { Notice } from "@/components/ui";
-import { KeyFigures, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, ViewFooter, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const MEMO_MS = 60_000;
 /** true: proven first bar · false: bounded, more exists · "unknown": the older read failed · null: checking. */
@@ -211,14 +211,17 @@ function SeasonalityBody({ model, equity, session, inception }: {
   const excluded = model.cells.filter((c) => c.status === "excluded").length;
 
   return (
-    <div className="space-y-4" data-seasonality-mode={mode}>
-      {/* Reference s110446: one toolbar — view icons left; Average and the scale on the right. */}
+    <div data-seasonality-mode={mode}>
+      {/*
+       * Reference s110446: one toolbar — the chart | table switch on a chip ground at the left; "Average", the
+       * scale menu ("Percent ⌄") on the right. Then the year range, the chart with its year tags, the months.
+       */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="group" aria-label="Seasonals view" className="flex rounded-lg bg-surface-2 p-0.5">
+        <div role="group" aria-label="Seasonals view" className="flex rounded-md p-[3px]" style={{ backgroundColor: "var(--ts-analysis-chip)" }}>
           {(["chart", "table"] as const).map((m) => (
             <button key={m} type="button" aria-pressed={mode === m} onClick={() => setMode(m)}
               title={m === "chart" ? "Seasonal chart" : "Monthly returns table"}
-              className={`tvc-control flex h-9 w-10 items-center justify-center rounded-md ${
+              className={`tvc-control flex h-[34px] w-[38px] items-center justify-center rounded ${
                 mode === m ? "bg-state-active text-ink" : "text-ink-muted hover:text-ink"}`}>
               <ViewIcon kind={m} />
               <span className="sr-only">{m}</span>
@@ -230,52 +233,59 @@ function SeasonalityBody({ model, equity, session, inception }: {
             <button type="button" aria-pressed={showAverage && !!average} disabled={!average} onClick={() => setShowAverage((v) => !v)}
               data-legend-average=""
               title={average ? `Mean of the complete years ${eligible.map((y) => y.year).join(", ")}` : "Needs at least two complete years in the range"}
-              className={`tvc-control flex h-9 items-center gap-2 rounded-md border px-3 text-[13px] disabled:opacity-50 ${
-                showAverage && average ? "border-border-strong bg-state-active text-ink" : "border-border text-ink-muted hover:text-ink"}`}>
-              <svg aria-hidden="true" width="18" height="10" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.6"
+              className={`tvc-control flex h-10 items-center gap-2 rounded-md border px-3 text-[16px] disabled:opacity-50 ${
+                showAverage && average ? "border-border-strong bg-state-active text-ink" : "border-border-strong text-ink-muted hover:text-ink"}`}>
+              <svg aria-hidden="true" width="20" height="12" viewBox="0 0 18 10" fill="none" stroke="currentColor" strokeWidth="1.5"
                 strokeLinecap="round" strokeLinejoin="round"><path d="M1 8l4-4 3 3 4-5 5 4" strokeDasharray="3 2" /></svg>
               Average
             </button>
-            <div role="group" aria-label="Scale" className="flex rounded-md border border-border p-0.5"
+            <label className="relative flex h-10 items-center rounded-md border border-border-strong text-[16px] text-ink-muted hover:text-ink"
               title="Percent change from the previous year's close. Log: equal distances are equal multiples, so a +900 % year and a −90 % year read on comparable terms">
-              {(["linear", "log"] as const).map((m) => (
-                <button key={m} type="button" aria-pressed={scale === m} onClick={() => setScale(m)}
-                  className={`tvc-control flex h-8 items-center justify-center rounded px-2.5 text-[13px] ${
-                    scale === m ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
-                  <span aria-hidden="true">{m === "linear" ? "Percent" : "Log %"}</span>
-                  <span className="sr-only">{m}</span>
-                </button>
-              ))}
-            </div>
+              <select aria-label="Scale" value={scale} onChange={(e) => setScale(e.target.value === "log" ? "log" : "linear")}
+                data-seasonal-scale=""
+                style={{ paddingLeft: 12, paddingRight: 34, width: 120, backgroundImage: "none" }} className="h-full cursor-pointer appearance-none rounded-md bg-transparent text-[16px] text-inherit outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
+                <option value="linear">Percent</option>
+                <option value="log">Log %</option>
+              </select>
+              <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" className="pointer-events-none absolute right-3"
+                fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M3 4.5l3 3 3-3" /></svg>
+            </label>
           </div>
         )}
       </div>
 
-      <SummaryFigures inRange={inRange} eligible={eligible} average={average} />
       {mode === "chart" ? (
         <>
-          <YearRange first={first} last={last} value={range} onChange={setRange} />
-          <section aria-label="Seasonal performance" className="-mx-1">
+          <div className="mt-4"><YearRange first={first} last={last} value={range} onChange={setRange} /></div>
+          <section aria-label="Seasonal performance" className="mt-6">
             <SeasonalChart years={visible} newest={last} average={showAverage ? average : null} scale={scale}
               averageLabel={`Average ${eligible.length} yrs`} />
           </section>
-          <Legend years={inRange} newest={last} hidden={hidden} onToggle={toggle}
-            onAll={() => setHidden(new Set())} onNone={() => setHidden(new Set(inRange.map((y) => y.year)))}
-            average={average} eligible={eligible} />
+          <div className="mt-6">
+            <Legend years={inRange} newest={last} hidden={hidden} onToggle={toggle}
+              onAll={() => setHidden(new Set())} onNone={() => setHidden(new Set(inRange.map((y) => y.year)))}
+              average={average} eligible={eligible} />
+          </div>
         </>
       ) : (
-        <MonthTable model={model} />
+        <div className="mt-6"><MonthTable model={model} /></div>
       )}
 
-      <p className="text-[12px] text-ink-faint" data-seasonality-source="">
+      {/* Our summary of the chosen range — the reference has none; it follows the chart, as KeyFigures. */}
+      <div className="mt-[72px]">
+        <SummaryFigures inRange={inRange} eligible={eligible} average={average} />
+      </div>
+
+      <ViewFooter sources={[]} what="this listing">
+      <p data-seasonality-source="">
         Daily closes {model.start} → {model.end}{session ? " (market dates)" : " (UTC)"} · {equity ? "split-adjusted, dividends excluded" : "this listing's own prices"} · history, not a forecast
       </p>
-      <details className="group text-[13px] text-ink-muted" data-seasonality-method="">
-        <summary className="flex w-max cursor-pointer list-none items-center gap-1.5 rounded-md px-1 py-1 text-ink-faint hover:text-ink">
+      <details className="group text-[14px] text-ink-muted" data-seasonality-method="">
+        <summary className="flex w-max cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-ink-faint hover:text-ink">
           <span aria-hidden="true" className="inline-block transition-transform group-open:rotate-90">›</span>
           How seasonality is calculated
         </summary>
-        <ul className="mt-2 list-disc space-y-1 rounded-lg border border-border bg-surface-2 p-4 pl-8 leading-5">
+        <ul className="mt-2 max-w-[1100px] list-disc space-y-1 pl-5 leading-[22px] text-ink-faint">
           <li>Completed daily closes of this listing only{equity ? " (split-adjusted; dividends not included)" : ""}; today&apos;s forming bar is left out{model.formingExcluded ? " (it exists and was excluded)" : ""}.</li>
           <li>Each year is the cumulative change from the previous year&apos;s last close. A year without that close (the listing&apos;s first year, or a gap across the year end) starts from its own first close and is drawn dashed. The year in progress is drawn solid and thicker, with a dot at its latest close. Past ten years the colours repeat, so the older years are dotted.</li>
           <li>Years share one Jan–Dec axis by calendar date. 29 February is its own day; in other years the value there is 28 February&apos;s close — nothing is interpolated or filled{session ? "; closed market days simply have no bar" : ""}.</li>
@@ -296,6 +306,7 @@ function SeasonalityBody({ model, equity, session, inception }: {
             {" "}Past patterns describe the past; they are not a forecast.</li>
         </ul>
       </details>
+      </ViewFooter>
     </div>
   );
 }
@@ -385,8 +396,8 @@ function YearRange({ first, last, value, onChange }: {
     ...Array.from({ length: span + 1 }, (_, i) => first + i).filter((yr) => (yr - first) % step === 0 && !near(yr))]))
     .filter((yr, _i, all) => yr === value[0] || yr === value[1] || !all.some((k) => (k === value[0] || k === value[1]) && k !== yr && Math.abs(pos(k) - pos(yr)) < minGap));
   return (
-    <div ref={box} className="px-3 pt-1" data-year-range="">
-      <div className="relative h-5 text-[11px] tabular-nums text-ink-faint" aria-hidden="true">
+    <div ref={box} className="px-3" data-year-range="">
+      <div className="relative h-6 text-[14px] tabular-nums text-ink-muted" aria-hidden="true">
         {labels.map((y) => (
           <span key={y} className={`absolute -translate-x-1/2 ${y === value[0] || y === value[1] ? "font-semibold text-ink" : ""}`}
             style={{ left: `${pos(y)}%` }}>{y}</span>
@@ -398,7 +409,7 @@ function YearRange({ first, last, value, onChange }: {
           const y = yearAt(e.clientX);
           set(Math.abs(y - value[0]) <= Math.abs(y - value[1]) ? 0 : 1, y);
         }}>
-        <div className="absolute inset-x-0 top-1/2 h-1 -translate-y-1/2 rounded-full bg-surface-3" />
+        <div className="absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 rounded-full" style={{ backgroundColor: "var(--ts-analysis-chip)" }} />
         <div className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-ink"
           style={{ left: `${pos(value[0])}%`, width: `${pos(value[1]) - pos(value[0])}%` }} />
         {value[1] - value[0] >= 1 && value[1] - value[0] < span && (
@@ -422,7 +433,7 @@ function YearRange({ first, last, value, onChange }: {
             onPointerDown={drag(which)} onKeyDown={key(which)}
             className="absolute top-1/2 flex h-8 w-8 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full"
             style={{ left: `${pos(value[which])}%` }}>
-            <span className="block h-4 w-4 rounded-full border-2 border-ink bg-surface shadow" />
+            <span className="block h-[22px] w-[22px] rounded-full border-2 border-ink bg-surface shadow" />
           </button>
         ))}
       </div>
@@ -438,7 +449,7 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
   return (
     <div className="space-y-2">
       <div role="group" aria-label="Years shown" className="flex flex-wrap items-center gap-1">
-        <span className="mr-1 text-[12px] text-ink-faint">Years</span>
+        <span className="mr-2 text-[14px] text-ink-faint">Years</span>
         {[...years].reverse().map((y) => {
           const on = !hidden.has(y.year);
           const note = yearNote(y);
@@ -446,8 +457,7 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
           return (
             <button key={y.year} type="button" aria-pressed={on} onClick={() => onToggle(y.year)} data-legend-year={y.year}
               title={note ? `${y.year}: ${note}` : `${y.year}: full year ${pct(y.returnPct, 2)}`}
-              className={`tvc-control flex h-8 items-center gap-1.5 rounded-md border px-2 text-[12px] ${
-                on ? "border-border-strong text-ink" : "border-border text-ink-faint line-through decoration-ink-faint/60"}`}>
+              className={`ts-analysis-range gap-2 !px-2.5 !text-[14px] ${on ? "" : "!text-ink-faint line-through decoration-ink-faint/60"}`}>
               <Swatch colour={on ? colourOf(y.year, newest) : "currentColor"} dash={dashOf(y, newest)} faded={!on} />
               <span className="tabular-nums font-medium">{y.year}</span>
               <span className={`tabular-nums ${on ? (end.pct >= 0 ? "text-up" : "text-down") : ""}`}>{pct(end.pct)}</span>
@@ -455,12 +465,12 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
             </button>
           );
         })}
-        <span className="ml-1 flex items-center gap-1 text-[12px]">
-          <button type="button" onClick={onAll} className="tvc-control h-9 rounded-md px-2 text-ink-muted hover:text-ink">Show all</button>
-          <button type="button" onClick={onNone} className="tvc-control h-9 rounded-md px-2 text-ink-muted hover:text-ink">Hide all</button>
+        <span className="ml-2 flex items-center gap-1 text-[14px]">
+          <button type="button" onClick={onAll} className="tvc-control h-9 rounded-md px-2 text-ink-faint hover:text-ink">Show all</button>
+          <button type="button" onClick={onNone} className="tvc-control h-9 rounded-md px-2 text-ink-faint hover:text-ink">Hide all</button>
         </span>
       </div>
-      <p className="text-[12px] text-ink-faint" data-average-basis="">
+      <p className="text-[14px] text-ink-faint" data-average-basis="">
         {average
           ? `Average: mean of the ${eligible.length} complete calendar years in the range (${eligible[0]!.year}–${eligible[eligible.length - 1]!.year}${
             eligible.length < eligible[eligible.length - 1]!.year - eligible[0]!.year + 1 ? `, gaps: ${eligible.map((y) => y.year).join(", ")}` : ""}); part-years and the year in progress are not averaged.`
@@ -475,8 +485,8 @@ const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 /* Plot insets; wide charts keep a right gutter for the year badges over the % scale (reference s110446). */
 const SP_NARROW = { left: 8, right: 58, top: 14, bottom: 26 };
 /* Review seasonality-time: the % scale has its own column, the badges the next one — a badge never hides a label. */
-const SP_WIDE = { left: 8, right: 206, top: 16, bottom: 30 };
-const SCALE_COL = 62;
+const SP_WIDE = { left: 2, right: 190, top: 16, bottom: 30 };
+const SCALE_COL = 76;
 /** Quarter boundaries (Mar, Jun, Sep, Dec) carry the vertical guides; months are labelled only. */
 const GUIDE_MONTHS = [2, 5, 8, 11];
 
@@ -517,7 +527,7 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
   const wide = w >= 560;
   const SP = wide ? SP_WIDE : SP_NARROW;
   // The chart is the page: tall, as in the reference (≈ half its width, 300–640 px).
-  const height = Math.round(Math.max(300, Math.min(640, w * 0.5)));
+  const height = Math.round(Math.max(320, Math.min(600, w * 0.38)));
   const log = scale === "log";
   const f = (v: number) => (log ? toLog(v) : v);
   const values = [...years.flatMap((y) => y.points.map((p) => f(p.pct))), ...(average ?? []).map((p) => f(p.pct))];
@@ -594,7 +604,7 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
         {ticks.map((v) => (
           <g key={v}>
             {!wide && <line x1={SP.left} x2={w - SP.right} y1={y(v)} y2={y(v)} stroke="var(--ts-chart-grid)" />}
-            <text x={w - SP.right + 6} y={y(v) + 4} fontSize={wide ? 12 : 11} fill="var(--ts-ink-faint)"
+            <text x={w - SP.right + 6} y={y(v) + 4} fontSize={wide ? 14 : 11} fill={wide ? "var(--ts-ink-muted)" : "var(--ts-ink-faint)"}
               textAnchor="start" className="tabular-nums" data-axis-tick={v}>
               {log ? pct(v, Math.abs(v) < 10 ? 1 : 0) : wide ? axisPct(v, Math.abs(yMax - yMin) > 2000 ? 0 : 2) : pct(v, Math.abs(v) < 10 ? 1 : 0)}
             </text>
@@ -603,7 +613,7 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
         {MONTH_STARTS.map((d, m) => (
           <g key={m}>
             {GUIDE_MONTHS.includes(m) && <line x1={x(d)} x2={x(d)} y1={SP.top} y2={SP.top + plotH} stroke="var(--ts-chart-grid)" strokeDasharray="4 4" />}
-            <text x={x(d)} y={height - 8} textAnchor={m === 0 ? "start" : "middle"} fontSize={wide ? 12 : 11} fill="var(--ts-ink-faint)">
+            <text x={x(d)} y={height - 8} textAnchor={m === 0 ? "start" : "middle"} fontSize={wide ? 14 : 11} fill={wide ? "var(--ts-ink)" : "var(--ts-ink-faint)"}>
               {w < 520 ? MONTHS[m]!.slice(0, 1) : MONTHS[m]}
             </text>
           </g>
@@ -664,15 +674,14 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
           return (
             <g key={l.year} data-year-badge={l.year}>
               <line x1={x(l.last.x)} x2={bx} y1={y(l.last.pct)} y2={l.ly} stroke={colour} strokeOpacity={0.35} />
-              <rect x={bx} y={l.ly - 9} width={40} height={18} rx={3} fill={colour} />
-              <text x={bx + 20} y={l.ly + 4} textAnchor="middle" fontSize={l.year === "average" ? 10 : 11} fontWeight={600}
+              <rect x={bx} y={l.ly - 9} width={42} height={18} rx={2} fill={colour} />
+              <text x={bx + 21} y={l.ly + 4} textAnchor="middle" fontSize={l.year === "average" ? 11 : 12} fontWeight={500}
                 fill={l.year === "average" ? "var(--ts-surface)" : inkOn(colour)}>
                 {l.year === "average" && <title>Full-year average of the complete years</title>}{label}</text>
-              <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill="var(--ts-surface)" />
-              <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill={colour} fillOpacity={0.18}
-                stroke={colour} strokeOpacity={0.6} />
-              <text x={bx + 42 + (SP.right - SCALE_COL - 44) / 2} y={l.ly + 4} textAnchor="middle" fontSize={11} fontWeight={600}
-                fill={colour} className="tabular-nums">{pct(l.last.pct, 2)}</text>
+              {/* Reference s110446: the value tag is filled in the year's colour too, a hairline apart from the year. */}
+              <rect x={bx + 43} y={l.ly - 9} width={SP.right - SCALE_COL - 45} height={18} rx={2} fill={colour} />
+              <text x={bx + 43 + (SP.right - SCALE_COL - 45) / 2} y={l.ly + 4} textAnchor="middle" fontSize={12} fontWeight={500}
+                fill={l.year === "average" ? "var(--ts-surface)" : inkOn(colour)} className="tabular-nums">{pct(l.last.pct, 2)}</text>
             </g>
           );
         })}
