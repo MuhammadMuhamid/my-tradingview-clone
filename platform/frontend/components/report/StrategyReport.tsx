@@ -412,7 +412,7 @@ function KeyCard({ label, children, sub, title }: {
   return (
     <div className={`min-w-0 px-3.5 ${dense ? "py-1.5" : "py-2"}`} data-metric-tile="" title={dense && sub ? sub : undefined}>
       <div className="truncate text-xs text-ink-muted" title={title}>{label}</div>
-      <div className="mt-0.5 flex items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-[17px] font-semibold leading-6 tabular">{children}</div>
+      <div className="mt-0.5 flex items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-base font-semibold leading-6 tabular [&>span+span]:text-[13px]">{children}</div>
       {sub && !dense && <div className="truncate text-[11px] leading-4 text-ink-faint" title={sub}>{sub}</div>}
     </div>
   );
