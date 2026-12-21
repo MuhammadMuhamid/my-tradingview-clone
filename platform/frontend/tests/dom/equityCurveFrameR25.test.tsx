@@ -56,7 +56,9 @@ test("All frames the whole run, also after Buy & hold is drawn", async () => {
   const full = t1 - t0;
   assert.ok(span(chart) >= full * 0.95, `before: ${span(chart)} of ${full}`);
   fireEvent.click(screen.getByRole("button", { name: /Buy & hold/ }));
-  await settle(6);
+  // The candles resolve, buy & hold is derived, then the curve repaints — wait for it, a loaded machine is slow.
+  for (let i = 0; i < 20 && document.querySelector("[data-view]")!.getAttribute("data-benchmark") !== "shown"; i++) await settle(2);
+  await settle(2);
   assert.equal(document.querySelector("[data-view]")!.getAttribute("data-benchmark"), "shown");
   assert.equal(within(screen.getByRole("group", { name: "Date range" })).getByRole("button", { name: "All" }).getAttribute("aria-pressed"), "true");
   assert.ok(span(chart) >= full * 0.95, `after buy & hold: ${(span(chart) / 86_400_000).toFixed(0)} d of ${(full / 86_400_000).toFixed(0)} d`);

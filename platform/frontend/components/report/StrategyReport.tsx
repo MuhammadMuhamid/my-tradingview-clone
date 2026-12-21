@@ -478,7 +478,8 @@ export function KeyMetricCards({ bt, model, trades, columns, dense = false }: {
       </KeyCard>
       <KeyCard label="Profit factor" title="Gross profit ÷ gross loss of the closed trades."
         sub={h.profitFactorWhyNot ?? (f.basis === "entries" ? "per entry" : "per leg")}>
-        <span className={pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : "text-ink"}>{profitFactorText(f)}</span>
+        {/* R25 re-review: an undefined ratio is one honest dash with its reason, not "∞" beside "undefined". */}
+        <span className={h.profitFactor === null ? "text-ink-muted" : pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : "text-ink"}>{h.profitFactor === null ? "—" : profitFactorText(f)}</span>
       </KeyCard>
       {columns !== 5 && <KeyCard label="Avg trade" title="Mean net P&L per closed entry, and its mean net return on what the entry cost."
         sub={h.avgTrade === null ? (model && model.recordedTrades > 0 ? "rows loading" : "no trades") : `per entry, net${cur ? ` · ${cur}` : ""}`}>

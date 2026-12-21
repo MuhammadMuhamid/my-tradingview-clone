@@ -1040,7 +1040,7 @@ export function headlineSummary(
     winRateWhyNot: f.count > 0 ? null : "no closed trades",
     profitFactor: f.count > 0 && f.profitFactor !== null && Number.isFinite(f.profitFactor) ? f.profitFactor : null,
     profitFactorWhyNot: f.count === 0 ? "no closed trades" : f.profitFactor === null || !Number.isFinite(f.profitFactor)
-      ? (f.wins > 0 ? "no losing trades — undefined" : "no gross profit or loss") : null,
+      ? (f.wins > 0 ? "no losing trades" : "no gross profit or loss") : null,
     avgTrade: stats?.expectancy ?? null,
     avgTradePct: stats && stats.entries > 0
       ? (() => { const xs = entriesOf(trades, commissionPct).map((e) => e.returnPct).filter(finite); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; })()
