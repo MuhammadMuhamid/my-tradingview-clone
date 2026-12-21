@@ -512,11 +512,20 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * "no trades") is a bar and is not counted. Session markets' closures are
    * not holes and are not asked about.
    */
-  const continuousMarket = ((parts) => !parts || parts.type === "spot" || parts.type === "perpetual")(
-    canonicalDisplayParts(pane.symbol));
-  const gapSlots = useMemo(() => (holdingRequested && continuousMarket && !isCalendarResolution(pane.interval)
+  const symbolParts = canonicalDisplayParts(pane.symbol);
+  const continuousMarket = ((parts) => !parts || parts.type === "spot" || parts.type === "perpetual")(symbolParts);
+  /*
+   * R25 (coinbase-empty-intervals): Coinbase intervals with no trades are now
+   * left out by the server (its ranged answer marks them with a flat filler
+   * bar, which is not a trade). A slot with no bar on a Coinbase listing is
+   * therefore "no trades", not a hole, and is not counted here; the server's
+   * own completeness still tells a true provider gap apart (it counts the
+   * no-trade intervals as present).
+   */
+  const noTradeSlotsDropped = symbolParts?.venue === "COINBASE";
+  const gapSlots = useMemo(() => (holdingRequested && continuousMarket && !noTradeSlotsDropped && !isCalendarResolution(pane.interval)
     ? missingSlots(visibleCandles, pane.interval) : 0),
-  [holdingRequested, continuousMarket, pane.interval, visibleCandles]);
+  [holdingRequested, continuousMarket, noTradeSlotsDropped, pane.interval, visibleCandles]);
 
   /*
    * R22-03: the browser tab names the ACTIVE pane — its instrument, the last

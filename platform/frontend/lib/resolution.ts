@@ -439,9 +439,32 @@ export interface FoldableBar {
  * Source bars must be ascending by `openTime`, which every caller's source is:
  * the repository orders them and the live gate refuses out-of-order frames.
  */
+/**
+ * R25 (P0 data integrity): an EMPTY-INTERVAL FILLER bar — zero volume and one
+ * price (open = high = low = close). Coinbase Exchange's candles endpoint,
+ * asked with `start`/`end`, synthesises one for every interval in which
+ * nothing traded, at the previous close of that granularity's own series
+ * (asked without a range it omits them). It is not a trade and must never be
+ * read as one: folded into a 30m bar it became that bar's open (and sometimes
+ * high/low/close), up to 1.48% off the traded open (BTC/USDT 12-19 18:00).
+ */
+export function isEmptyIntervalFiller(bar: { open: number; high: number; low: number; close: number; volume: number }): boolean {
+  return bar.volume === 0 && bar.open === bar.high && bar.high === bar.low && bar.low === bar.close;
+}
+
 export function foldBars<T extends FoldableBar>(
   source: readonly T[], plan: ResolutionPlan,
-  options: { calendar?: CalendarConvention; asOfMs?: number; tradingDays?: TradingDays } = {}
+  options: {
+    calendar?: CalendarConvention; asOfMs?: number; tradingDays?: TradingDays;
+    /**
+     * The source marks no-trade intervals with filler bars (`isEmptyIntervalFiller`).
+     * A filler still COUNTS as a source bar — the interval is known, it simply
+     * had no trades, so it is not a hole — but its price is never part of the
+     * bucket's open/high/low/close. A bucket of fillers only is itself a filler
+     * (the caller drops those: no trades, no bar).
+     */
+    emptyFiller?: boolean;
+  } = {}
 ): FoldableBar[] {
   if (plan.calendar) {
     // No default convention: folding a New York market's days on the UTC
@@ -457,6 +480,8 @@ export function foldBars<T extends FoldableBar>(
   const out: FoldableBar[] = [];
   const spans = new Map<number, { first: number; last: number }>();
   let current: FoldableBar | null = null;
+  /** The current bucket has had a traded (non-filler) source bar. */
+  let traded = false;
   const sourceStep = NATIVE_RESOLUTION_MS[plan.source]!;
   let previousOpen: number | null = null;
   for (const bar of source) {
@@ -487,6 +512,29 @@ export function foldBars<T extends FoldableBar>(
       if (bar.tradeCount !== undefined) current.tradeCount = bar.tradeCount;
       out.push(current);
       spans.set(openTime, { first: bar.openTime, last: bar.openTime });
+      traded = !(options.emptyFiller && isEmptyIntervalFiller(bar));
+      continue;
+    }
+    if (options.emptyFiller) {
+      const filler = isEmptyIntervalFiller(bar);
+      current.sourceBarCount = (current.sourceBarCount ?? 0) + 1;
+      spans.get(openTime)!.last = bar.openTime;
+      if (filler) continue; // known interval, no trades: no price, no volume
+      if (!traded) {
+        // The first TRADED bar of the bucket opens it; the fillers before it said nothing.
+        current.open = bar.open; current.high = bar.high; current.low = bar.low;
+        current.close = bar.close; current.volume = bar.volume;
+        if (bar.quoteVolume !== undefined) current.quoteVolume = bar.quoteVolume;
+        if (bar.tradeCount !== undefined) current.tradeCount = bar.tradeCount;
+        traded = true;
+        continue;
+      }
+      if (bar.high > current.high) current.high = bar.high;
+      if (bar.low < current.low) current.low = bar.low;
+      current.close = bar.close;
+      current.volume += bar.volume;
+      if (bar.quoteVolume !== undefined) current.quoteVolume = (current.quoteVolume ?? 0) + bar.quoteVolume;
+      if (bar.tradeCount !== undefined) current.tradeCount = (current.tradeCount ?? 0) + bar.tradeCount;
       continue;
     }
     if (bar.high > current.high) current.high = bar.high;
