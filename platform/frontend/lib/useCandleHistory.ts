@@ -233,6 +233,23 @@ const STREAM_INTERVALS: Readonly<Record<string, readonly Resolution[]>> = {
   HYPERLIQUID: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"],
 };
 
+/**
+ * R25 review finish-2 m2: one tail read per dataset at a time. The page and
+ * the pane each hold the focused chart's history (two hook instances), so
+ * every poll went out twice, a millisecond apart — double the venue's load and
+ * a likely cause of Coinbase's 429s. A read started under a second ago is
+ * joined instead.
+ */
+const tailReads = new Map<string, { at: number; read: Promise<Candle[]> }>();
+export function sharedTailRead(key: string, read: () => Promise<Candle[]>, now = Date.now()): Promise<Candle[]> {
+  const held = tailReads.get(key);
+  if (held && now - held.at < 1_000) return held.read;
+  const entry = { at: now, read: read() };
+  tailReads.set(key, entry);
+  entry.read.catch(() => { if (tailReads.get(key) === entry) tailReads.delete(key); });
+  return entry.read;
+}
+
 /** The REST tail poll: a slow fallback beside a stream, the only source without one (R25 P0). */
 export const STREAM_FALLBACK_POLL_MS = 15_000;
 /** R25: the window drawn first on a cold switch, before the pane's full depth arrives. */
@@ -621,8 +638,8 @@ export function useCandleHistory(
       if (relayPollSuppressed(relayStatusRef.current)) return;
       const now = Date.now();
       try {
-        const tail = await api.candlesRange(symbol, interval,
-          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment);
+        const tail = await sharedTailRead(`${symbol}|${interval}|${adjustment ?? ""}`, () => api.candlesRange(symbol, interval,
+          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment));
         if (stopped || tail.length === 0) return;
         const current = tail[tail.length - 1]!;
         mergeLiveBars(tail.length > 1 ? tail[tail.length - 2]! : null, current);
@@ -722,8 +739,8 @@ export function useCandleHistory(
     const refresh = async () => {
       const now = Date.now();
       try {
-        const tail = await api.candlesRange(symbol, interval,
-          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment);
+        const tail = await sharedTailRead(`${symbol}|${interval}|${adjustment ?? ""}`, () => api.candlesRange(symbol, interval,
+          now - resolutionMs(interval) * 2, now, 3, controller.signal, "chart", adjustment));
         if (controller.signal.aborted || tail.length === 0) return;
         mergeLiveBars(tail.length > 1 ? tail[tail.length - 2]! : null, tail[tail.length - 1]!);
       } catch (cause) {
