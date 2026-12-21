@@ -497,6 +497,8 @@ export default function TvWorkspace() {
   const [openTrade, setOpenTrade] = useState<OpenTrade | null>(null);
   /** R25: the trade inspected in the Strategy Tester — its entry and exit levels are drawn while it is. */
   const [inspectedTrade, setInspectedTrade] = useState<Trade | null>(null);
+  /** R25 review: the chart names the strategy whose trades it draws from the tester. */
+  const [testerLabel, setTesterLabel] = useState<string | null>(null);
 
   /** Live SL / TP / entry levels for a still-running position, and the inspected trade's entry / exit. */
   const priceLines = useMemo<ChartPriceLine[]>(() => {
@@ -3244,6 +3246,7 @@ export default function TvWorkspace() {
         markers={decorations?.markers ?? NO_MARKERS}
         priceLines={decorations?.priceLines ?? NO_PRICE_LINES}
         strategyTrades={decorations?.trades ?? NO_TRADES}
+        strategyLabel={(decorations?.trades?.length ?? 0) > 0 ? testerLabel : null}
         onAnnotationSelect={overlays.select}
         onPriceSelect={pickingLevel && isActive ? pickLevel : undefined}
         onViewportChange={isActive ? overlays.setViewport : undefined}
@@ -3622,6 +3625,7 @@ export default function TvWorkspace() {
           onOpenTrade={setOpenTrade}
           onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
           onInspectTrade={setInspectedTrade}
+          onTesterLabel={setTesterLabel}
           strategiesFailed={strategiesFailed}
           onRetryStrategies={() => setStrategiesNonce((n) => n + 1)}
           startTime={pineStartTime}

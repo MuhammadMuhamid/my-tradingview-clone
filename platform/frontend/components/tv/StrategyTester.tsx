@@ -65,8 +65,10 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
   properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest, onInspectTrade,
-  strategiesFailed = false, onRetryStrategies,
+  strategiesFailed = false, onRetryStrategies, onTesterLabel,
 }: {
+  /** R25 review: what the chart says about the trades it draws from this tester ("MSB + VWAP + pivots · 39 trades"), null when none. */
+  onTesterLabel?: (label: string | null) => void;
   /** R25: the engine strategy list could not be read (after retries). */
   strategiesFailed?: boolean;
   onRetryStrategies?: () => void;
@@ -486,6 +488,16 @@ export function StrategyTester({
   useEffect(() => { setSelectedTrade(null); onInspectTrade?.(null); }, [runId, onInspectTrade]);
   // Leaving the tester (another dock view, Replay) takes the inspected trade's lines off the chart.
   useEffect(() => () => { onInspectTrade?.(null); }, [onInspectTrade]);
+
+  const testerLabel = run && run.status === "done" && trades.length > 0
+    ? `${pineMode ? pineScript.name : strategy?.name ?? "Strategy"} · ${(() => {
+      // The headline's own count and unit (entries; exit legs on a run that recorded only legs).
+      const n = run.metrics?.entries ?? run.metrics?.totalTrades ?? trades.length;
+      const unit = run.metrics?.entries !== undefined ? (n === 1 ? "entry" : "entries") : (n === 1 ? "trade" : "trades");
+      return `${n} ${unit}`;
+    })()}` : null;
+  useEffect(() => { onTesterLabel?.(testerLabel); }, [testerLabel, onTesterLabel]);
+  useEffect(() => () => { onTesterLabel?.(null); }, [onTesterLabel]);
 
   /** R25: stop a stored run the server is still running (it ends as cancelled, said in the body). */
   const cancel = async (): Promise<void> => {
