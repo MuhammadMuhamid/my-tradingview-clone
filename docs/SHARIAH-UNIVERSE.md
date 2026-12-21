@@ -410,8 +410,10 @@ with the closed schema, there is no reconfirm path at all — only a fresh revie
 
 ## Shariah Mode (SH-3)
 
-Persistent server-side setting in `app_settings` under `shariah.mode`
-(`src/shariah/mode.ts`), read and written through `GET`/`PUT
+Persistent server-side setting, owned by each account since OWNER17 SH-01 B1
+(`shariah_account_modes`, migration 074; `src/shariah/mode.ts`). The old
+installation-wide `app_settings` key `shariah.mode` is frozen and only seeds an
+account that has never chosen. It is read and written through `GET`/`PUT
 /api/shariah/mode` and toggled on the `/shariah` console. **Default `off`.** It
 lives on the server because the gate that enforces it lives on the server; the
 browser toggle renders what the server reports and never holds the authoritative
@@ -461,6 +463,15 @@ Platform path that can create Spot exposure:
   recorded as a `blocked` alert and never advances runtime state.
 - **live test-signal** — `POST /api/deployments/:id/test-signal`, which places a
   real order through the same dispatcher.
+
+**Third-party receivers (R25 audit, open owner decision).** On a `3commas`
+deployment the gate answers for the Binance Spot listing the deployment names
+(`dep.symbol`). The Platform cannot see what the 3Commas bot behind `bot_uuid`
+trades. It may be a futures, margin or short bot, or use another exchange or
+pair. An `ELIGIBLE` answer therefore says nothing about that bot's leverage or
+short exposure. Under Shariah Mode, connect only a Spot, unleveraged, long-only
+3Commas bot for the same pair. The same applies to a `custom` webhook URL that
+is not this installation's Execution Bot.
 
 Order cancellation and stop-loss/take-profit protection edits are not gated:
 neither can create exposure, and an `EXCLUDED` position must stay exitable.
