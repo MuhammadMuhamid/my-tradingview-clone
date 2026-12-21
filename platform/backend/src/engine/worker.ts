@@ -563,9 +563,27 @@ export function startBacktestWorker(
     })
     .catch((err) => log.error({ err: (err as Error).message }, "start-up sweep failed"))
     .finally(() => void tick());
+  /*
+   * R25 reliability (verified on a real restart): a process killed and restarted within a few seconds left
+   * its runs' heartbeats fresh, so the start-up sweep (missed >= 3 beats) skipped them and they — and their
+   * search — read "running" until the ordinary 10-minute sweep. The same start-up rule is applied once more
+   * when those beats are certainly missed; a run another live process still owns keeps beating and is not
+   * touched, exactly as at start-up.
+   */
+  const afterStartup = setTimeout(() => {
+    if (stopped) return;
+    void sweepAtStartup()
+      .then((swept) => {
+        if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (server restarted)");
+      })
+      .catch((err) => log.error({ err: (err as Error).message }, "start-up sweep failed"))
+      .finally(() => void tick());
+  }, STARTUP_STALE_AFTER_MS + 1_000);
+  afterStartup.unref?.();
   return {
     stop: () => {
       stopped = true;
+      clearTimeout(afterStartup);
       clearInterval(interval);
       if (wake === nudge) wake = null;
     },
