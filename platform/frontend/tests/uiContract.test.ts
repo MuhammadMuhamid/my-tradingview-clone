@@ -136,6 +136,8 @@ test("CONTRACT — the state chip is driven by the ANNOUNCED state", () => {
   }
   assert.match(css, /\.tvc-control::before[\s\S]{0,200}inset:\s*2px/,
     "the chip is inset, so adjacent lit controls keep a hairline between them");
+  // R26: a LINK announces `aria-current="page"` (not aria-pressed), and that lights the same chip.
+  assert.match(css, /\.tvc-control\[aria-current="page"\]::before/, ".tvc-control must read aria-current=page");
 });
 
 test("CONTRACT — a checked toggle row is not painted as the selected row", () => {

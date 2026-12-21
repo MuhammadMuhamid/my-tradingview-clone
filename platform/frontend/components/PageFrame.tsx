@@ -100,7 +100,6 @@ export function PageFrame({ children }: { children: ReactNode }) {
                 data-tooltip={l.label}
                 data-help={l.help}
                 aria-current={active ? "page" : undefined}
-                aria-pressed={active}
                 className="tvc-control flex h-[38px] w-[52px] shrink-0 items-center justify-center text-ink"
               >
                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"

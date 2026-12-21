@@ -481,11 +481,13 @@
   background-color: var(--ts-state-hover);
 }
 :is(.tv-workstation, .ts-app) .tvc-control[aria-pressed="true"]::before,
+:is(.tv-workstation, .ts-app) .tvc-control[aria-current="page"]::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-checked="true"]::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-selected="true"]::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-expanded="true"]::before,
 :is(.tv-workstation, .ts-app) .tvc-control[data-active="true"]::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-pressed="true"]:hover::before,
+:is(.tv-workstation, .ts-app) .tvc-control[aria-current="page"]:hover::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-checked="true"]:hover::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-selected="true"]:hover::before,
 :is(.tv-workstation, .ts-app) .tvc-control[aria-expanded="true"]:hover::before,
@@ -586,7 +588,7 @@
  * dimmed. A glyph that states its own colour (`text-accent`, `text-down` …)
  * keeps it. One rule here, so no toolbar has to restate it.
  */
-:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-current="page"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon);
 }
 /*
@@ -598,7 +600,7 @@
  * active ink exactly as its glyphs do; a child that states its own colour
  * (`text-accent`, `text-down` …) keeps it.
  */
-:is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) {
+:is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-current="page"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) {
   color: var(--ts-icon);
 }
 :is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible) {
@@ -612,7 +614,7 @@
 :is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible):where(:not([data-switch][aria-pressed="true"], [data-layout-cell][aria-checked="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon-hover);
 }
-:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"]):where(:not([data-switch], [data-layout-cell])) > svg:not([class*="text-"]) {
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where([aria-pressed="true"], [aria-current="page"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"]):where(:not([data-switch], [data-layout-cell])) > svg:not([class*="text-"]) {
   color: var(--ts-icon-active);
 }
 

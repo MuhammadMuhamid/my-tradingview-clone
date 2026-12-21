@@ -46,6 +46,11 @@ test("headlines: time + publisher + link; Load more appends the next page once; 
   fireEvent.click(screen.getByRole("button", { name: "Load more (2 of 3)" }));
   await settle(6);
   assert.deepEqual([...document.querySelectorAll("[data-news-list] a")].map((a) => a.textContent), ["Bitcoin headline 0", "Bitcoin headline 1", "Bitcoin headline 2"]);
+  // R26: on a phone each headline link is a 44px target (jsdom cannot measure it; the classes carry it).
+  for (const a of document.querySelectorAll("[data-news-list] a")) {
+    assert.match(a.className, /max-sm:min-h-\[44px\]/, "a headline link is a 44px touch target on a phone");
+    assert.match(a.className, /max-sm:inline-flex/, "an inline link ignores min-height, so it is a flex box on a phone");
+  }
   assert.equal(screen.queryByRole("button", { name: /Load more/ }), null);
   assert.equal(server.callsTo("offset=2").length, 1);
 });

@@ -1407,7 +1407,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                     <legend className="mb-1 text-xs text-ink-muted">Folds (training on earlier data, checked on the data after it)</legend>
                     <div className="flex flex-wrap gap-3">
                       {(recipe.folds ?? []).map((f) => (
-                        <label key={f} className="flex items-center gap-1 text-xs">
+                        <label key={f} className="flex items-center gap-1 text-xs max-sm:min-h-[44px] max-sm:gap-2">
                           <input type="checkbox" checked={folds.includes(f)}
                             onChange={(e) => setFolds((p) => e.target.checked ? [...p, f] : p.filter((x) => x !== f))} />
                           {f}
@@ -1420,7 +1420,7 @@ export function RecipeSection({ strategyKey, onUse, otherMarket = null }: {
                   <legend className="mb-1 text-xs text-ink-muted">{own ? "Symbols (the ones your search ran on)" : <>Symbols (this recipe&rsquo;s list)</>}</legend>
                   <div className="flex flex-wrap gap-3">
                     {[...offered, ...(extra ? [extra] : [])].map((s) => (
-                      <label key={s} className={`flex items-center gap-1 text-xs${unsaved(s) ? " text-ink-faint" : ""}`}>
+                      <label key={s} className={`flex items-center gap-1 text-xs max-sm:min-h-[44px] max-sm:gap-2${unsaved(s) ? " text-ink-faint" : ""}`}>
                         <input type="checkbox" checked={picked.includes(s) && !unsaved(s)} disabled={unsaved(s)}
                           onChange={(e) => setPicked((p) => e.target.checked ? [...p, s] : p.filter((x) => x !== s))} />
                         {s === otherMarket ? `${marketLabel(s)} (the market chosen above)` : displayTicker(s)}

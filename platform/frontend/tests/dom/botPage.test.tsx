@@ -281,9 +281,11 @@ test("BOTUNIFY-01: Execution Bot tabs Overview · Bots · Exchange accounts; no 
   render(<AppRoute path="/bot"><BotPage /></AppRoute>);
   await settle(6);
   const nav = screen.getByRole("navigation", { name: "Execution Bot" });
-  const tabs = Array.from(nav.querySelectorAll("a[aria-pressed]")).map((a) =>
-    [a.textContent, a.getAttribute("href"), a.getAttribute("aria-pressed")]);
-  assert.deepEqual(tabs, [["Overview", "/bot", "true"], ["Bots", "/bot/bots", "false"], ["Exchange accounts", "/bot/accounts", "false"]]);
+  const tabs = Array.from(nav.querySelectorAll("a[href]")).map((a) =>
+    [a.textContent, a.getAttribute("href"), a.getAttribute("aria-current")]);
+  assert.deepEqual(tabs, [["Overview", "/bot", "page"], ["Bots", "/bot/bots", null], ["Exchange accounts", "/bot/accounts", null]]);
+  // R26: these are links — `aria-pressed` is for buttons; the current one is `aria-current="page"` only.
+  assert.equal(nav.querySelectorAll("a[aria-pressed]").length, 0);
   assert.equal(nav.querySelector('a[aria-current="page"]')?.textContent, "Overview");
   assert.ok(!/classic dashboard|own dashboard|5180/i.test(body()), "no way into a second dashboard");
 });
@@ -295,7 +297,7 @@ test("R20-06: Bots is its own selected view with the bot list, and the overview'
   await settle(6);
   const nav = screen.getByRole("navigation", { name: "Execution Bot" });
   assert.equal(nav.querySelector('a[aria-current="page"]')?.textContent, "Bots");
-  assert.equal(nav.querySelector('a[href="/bot"]')?.getAttribute("aria-pressed"), "false");
+  assert.equal(nav.querySelector('a[href="/bot"]')?.getAttribute("aria-current"), null);
   assert.ok(document.getElementById("bots")?.textContent?.includes("Trend bot"), "the selected view IS the bot list");
   assert.equal(screen.queryByRole("button", { name: "Halt Bot…" }), null);
   assert.ok(screen.getByRole("button", { name: "Open trades" }), "the bots' trades are below them");

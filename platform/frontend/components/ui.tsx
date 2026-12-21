@@ -1111,13 +1111,13 @@ export function Checkbox({ checked, onChange, label, disabled = false, id }: {
         <path d="M2 6.2l2.8 2.8L10 3.6" />
       </svg>
       {/*
-        R25 mobile (review F6): on a phone the 18px box answers a 40px touch. A transparent hit area over
+        R25 mobile (review F6) / R26: on a phone the 18px box answers a 44px touch (18 + 2×13). A transparent hit area over
         and around it toggles the same state; `preventDefault` stops a wrapping <label> toggling it twice.
         Keyboard and screen readers still use the input itself.
       */}
       <span aria-hidden="true" data-checkbox-hit=""
         onClick={(e) => { e.preventDefault(); if (!disabled) onChange(!checked); }}
-        className="absolute -inset-[11px] cursor-pointer sm:hidden" />
+        className="absolute -inset-[13px] cursor-pointer sm:hidden" />
     </span>
   );
 }

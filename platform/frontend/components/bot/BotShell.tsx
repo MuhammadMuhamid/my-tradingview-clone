@@ -51,7 +51,7 @@ export function BotShell({ section, title, description, actions, leading, childr
             {BOT_TABS.map((tab) => {
               const current = tab.sections.includes(section);
               return (
-                <Link key={tab.href} href={tab.href} aria-current={current ? "page" : undefined} aria-pressed={current}
+                <Link key={tab.href} href={tab.href} aria-current={current ? "page" : undefined}
                   className={PAGE_TAB}>
                   {tab.label}
                 </Link>

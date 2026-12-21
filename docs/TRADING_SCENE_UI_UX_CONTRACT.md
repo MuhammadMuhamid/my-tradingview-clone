@@ -294,7 +294,8 @@ draws the chevron, the OS draws the popup, and the well is the wrong size.
 Five more primitives live in `components/ui.tsx` for that reason, and a second
 definition of any of them is a bug:
 
-- `Checkbox` — 18px box, 34px hit area, label supplied for the accessible name.
+- `Checkbox` — 18px box, 34px hit area (44px on a phone: `-inset-[13px]` overlay), label supplied for the accessible name.
+- **Phone touch targets (R26).** ≤640px every button/link is 44px (global rule in `globals.css`), but an INLINE link ignores `min-height`: make it `max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center` (News headlines, Research run symbols). Raw `<label><input type=checkbox>` rows take `max-sm:min-h-[44px]`. Desktop density is untouched. A link announces the current page with `aria-current="page"` ONLY — `aria-pressed` is for buttons; `.tvc-control` and `PAGE_TAB` both draw the chip from `aria-current`.
 - `Dropdown` — a `.tvc-control` button plus a `.tvc-menu` listbox at 100 / 150
   / 180 wide. **No native `<select>` inside a dialog.**
 - `Swatch` — 34 × 34, opening a palette whose first cell is `Theme` (writes

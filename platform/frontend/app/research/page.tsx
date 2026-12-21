@@ -270,7 +270,7 @@ function BacktestsView() {
                         {clickable ? (
                           <Link href={`/research/${r.id}`}
                             onClick={(e) => e.stopPropagation()}
-                            className="rounded text-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                            className="rounded text-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center">
                             {runSymbolLabel(r.symbol)}
                           </Link>
                         ) : runSymbolLabel(r.symbol)}

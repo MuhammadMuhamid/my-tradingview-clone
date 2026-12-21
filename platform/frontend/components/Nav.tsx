@@ -129,7 +129,6 @@ export function Nav() {
                     pushSearch(next);
                   } : undefined}
                   aria-current={active ? "page" : undefined}
-                  aria-pressed={active}
                   data-help={t.help}
                   className="tvc-control my-1 flex shrink-0 items-center whitespace-nowrap px-2.5 text-[14px] text-ink sm:px-3"
                 >

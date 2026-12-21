@@ -68,6 +68,8 @@ test("/stress lights Stress only, and every tab explains itself on hover", async
   await settle(6);
   const current = tabs().filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
   assert.deepEqual(current, ["Stress"]);
+  // R26: header tabs are LINKS — `aria-current="page"` announces the current one; `aria-pressed` is for buttons.
+  assert.equal(tabs().filter((a) => a.hasAttribute("aria-pressed")).length, 0);
   for (const a of tabs()) assert.ok(a.getAttribute("data-help"), `${a.textContent} has no hover help`);
   // The Optimize tab opens the page on that tab.
   assert.equal(strip().querySelector("a[href='/research?tab=optimize']")?.textContent, "Optimize");

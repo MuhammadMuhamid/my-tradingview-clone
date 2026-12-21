@@ -346,9 +346,10 @@ test("the current destination is the rail's selected chip", async () => {
   viewport(true);
   account("admin");
   const rail = await mountFrame("/journal");
-  const pressed = railLinks(rail).filter((a) => a.getAttribute("aria-pressed") === "true");
+  const pressed = railLinks(rail).filter((a) => a.getAttribute("aria-current") === "page");
   assert.deepEqual(pressed.map((a) => a.getAttribute("href")), ["/trading"], "Journal belongs to Trading");
-  assert.equal(pressed[0]!.getAttribute("aria-current"), "page");
+  // R26: links announce the current page, never a pressed state.
+  assert.equal(railLinks(rail).filter((a) => a.hasAttribute("aria-pressed")).length, 0);
 });
 
 test("every control in the rail and the header has an accessible name", async () => {
