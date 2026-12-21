@@ -57,14 +57,14 @@ export function HeadlineRow({ n, now }: { n: NewsArticle; now: number }): ReactN
         : <span className="w-[64px] shrink-0 text-[12px] text-ink-faint">—</span>}
       <span className="min-w-0 flex-1">
         <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
-        <span className="mt-0.5 block text-[12px] text-ink-faint">{[n.domain, rel, n.country].filter(Boolean).join(" · ")}</span>
+        <span className="mt-0.5 block text-[12px] text-ink-faint">{[n.domain, rel].filter(Boolean).join(" · ")}</span>
       </span>
     </li>
   );
 }
 
 /** A paged headline list for one listing: first page from the section load, later pages appended on "Load more". */
-function Headlines({ id, first, view }: { id: string; first: NewsArticles; view?: "headlines" }): ReactNode {
+function Headlines({ id, first, view, onAll }: { id: string; first: NewsArticles; view?: "headlines"; onAll?: () => void }): ReactNode {
   const [more, setMore] = useState<NewsArticles[]>([]);
   const [busy, setBusy] = useState(false);
   const [moreError, setMoreError] = useState<string | null>(null);
@@ -82,7 +82,7 @@ function Headlines({ id, first, view }: { id: string; first: NewsArticles; view?
     abort.current?.abort();
     const c = new AbortController(); abort.current = c;
     setBusy(true); setMoreError(null);
-    api.analysisNews(id, c.signal, { view, offset: next, limit: last.page?.limit })
+    api.analysisNews(id, c.signal, { view, offset: next, limit: last.page?.limit, scope: first.scope === "all" ? "all" : undefined })
       .then((r) => { if (r.kind === "articles") setMore((m) => [...m, r]); })
       .catch((e: unknown) => { if (!c.signal.aborted) setMoreError(failureReason(e)); })
       .finally(() => { if (!c.signal.aborted) setBusy(false); });
@@ -113,6 +113,10 @@ function Headlines({ id, first, view }: { id: string; first: NewsArticles; view?
       {last.page?.nextOffset != null && (
         <div data-news-more=""><Button onClick={loadMore} disabled={busy}>{busy ? "Loading…" : `Load more (${rows.length} of ${total})`}</Button></div>
       )}
+      {onAll && first.scope !== "all" && (first.mentions ?? 0) > 0 && (
+        <p className="text-[12.5px] text-ink-muted">{first.mentions} more article{first.mentions === 1 ? "" : "s"} from crypto specialist outlets name {first.subject.entryName} in the text but not the headline.{" "}
+          <button type="button" onClick={onAll} className="underline" data-news-all="">Include them</button></p>
+      )}
       <p className="text-[11.5px] text-ink-faint">
         {coverage.length > 0 && <>Coverage: {coverage.map((c) => `${c.name} ${c.ok ? c.rows : "unavailable"}`).join(" · ")}. </>}
         Kept when the headline names the asset, the publisher tagged it, or a specialist outlet names it in the article; duplicates across sources are merged.
@@ -123,12 +127,17 @@ function Headlines({ id, first, view }: { id: string; first: NewsArticles; view?
   );
 }
 
-function StockHeadlines({ id }: { id: string }): ReactNode {
-  const [load, retry] = useSectionLoad(`news|${id}|headlines`, (signal) => api.analysisNews(id, signal, { view: "headlines" }));
+/** Headlines for a listing: `initial` (the section's own first read) serves the default scope; "Include them" reads scope=all. */
+function HeadlinesLoader({ id, view, initial }: { id: string; view?: "headlines"; initial?: NewsArticles }): ReactNode {
+  const [all, setAll] = useState(false);
+  const key = initial && !all ? null : `news|${id}|${view ?? ""}|${all ? "all" : "headline"}`;
+  const [load, retry] = useSectionLoad(key, (signal) => api.analysisNews(id, signal, { view, scope: all ? "all" : undefined }));
+  const onAll = () => setAll(true);
+  if (initial && !all) return <Headlines key="headline" id={id} first={initial} view={view} onAll={onAll} />;
   if (load.status === "loading") return <p role="status" className="py-6 text-sm text-ink-muted">Loading headlines…</p>;
   if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
   if (load.status === "error") return <Notice tone="error">Headlines could not be loaded: {load.reason}{" "}<button type="button" onClick={retry} className="underline">Try again</button></Notice>;
-  return load.value.kind === "articles" ? <Headlines id={id} first={load.value} view="headlines" /> : null;
+  return load.value.kind === "articles" ? <Headlines key={all ? "all" : "headline"} id={id} first={load.value} view={view} onAll={onAll} /> : null;
 }
 
 type StockPart = "headlines" | "filings";
@@ -183,9 +192,9 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
       <div className="space-y-4 pb-6">
         <Segmented label="News source" value={part} onChange={setPart}
           options={[{ value: "headlines", label: "Headlines" }, { value: "filings", label: "SEC filings" }]} />
-        {part === "headlines" ? <StockHeadlines id={id} /> : filingsView}
+        {part === "headlines" ? <HeadlinesLoader id={id} view="headlines" /> : filingsView}
       </div>
     );
   }
-  return <div className="pb-6"><Headlines id={id} first={a} /></div>;
+  return <div className="pb-6"><HeadlinesLoader id={id} initial={a} /></div>;
 }

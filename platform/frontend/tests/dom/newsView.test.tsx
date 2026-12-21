@@ -38,6 +38,7 @@ test("headlines: time + publisher + link; Load more appends the next page once; 
   assert.match(link.getAttribute("rel") ?? "", /noopener/);
   assert.ok(screen.getByText(/3 headlines/));
   assert.ok(screen.getByText(/pub1\.example · named in the article/));
+  assert.ok(!document.body.textContent!.includes("China"), "GDELT's source country is not shown");
   const t = document.querySelector("time")!;
   assert.match(t.getAttribute("title") ?? "", /^First seen by GDELT \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
   fireEvent.click(screen.getByRole("button", { name: "Load more (2 of 3)" }));
@@ -45,6 +46,21 @@ test("headlines: time + publisher + link; Load more appends the next page once; 
   assert.deepEqual([...document.querySelectorAll("[data-news-list] a")].map((a) => a.textContent), ["Bitcoin headline 0", "Bitcoin headline 1", "Bitcoin headline 2"]);
   assert.equal(screen.queryByRole("button", { name: /Load more/ }), null);
   assert.equal(server.callsTo("offset=2").length, 1);
+});
+
+test("text mentions are opt-in: the count is stated and Include them reads scope=all", async () => {
+  server.routes.set(path(BTC), (_b, url) => url.searchParams.get("scope") === "all"
+    ? answer([art(0), art(1, { relevance: "mentions" })], { offset: 0, limit: 25, total: 2, nextOffset: null }, { scope: "all", mentions: 1 })
+    : answer([art(0)], { offset: 0, limit: 25, total: 1, nextOffset: null }, { scope: "headline", mentions: 1 }));
+  render(<NewsView symbol={BTC} />);
+  await settle(6);
+  assert.equal(document.querySelectorAll("[data-news-list] li").length, 1);
+  assert.ok(screen.getByText(/1 more article from crypto specialist outlets name Bitcoin in the text/));
+  fireEvent.click(screen.getByRole("button", { name: "Include them" }));
+  await settle(6);
+  assert.equal(document.querySelectorAll("[data-news-list] li").length, 2);
+  assert.equal(server.callsTo("scope=all").length, 1);
+  assert.equal(screen.queryByRole("button", { name: "Include them" }), null);
 });
 
 test("stale list and a failed provider are stated; titles render as text, never HTML", async () => {

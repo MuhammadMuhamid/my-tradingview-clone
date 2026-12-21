@@ -98,16 +98,18 @@ test("service: GDELT + an enabled feed merge; a failing feed leaves GDELT rows a
     return xml(`<rss><item><title>Bitcoin miners capitulate</title><link>https://www.coindesk.com/b</link><pubDate>Mon, 21 Dec 2026 07:00:00 +0000</pubDate></item></rss>`);
   };
   const ns = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, env: { NEWS_RSS_FEEDS: "coindesk" } });
-  const a = await ns.news("BTC", "Bitcoin", { limit: 2 });
+  const a = await ns.news("BTC", "Bitcoin", { limit: 2, scope: "all" });
   assert.deepEqual(a.articles.map((x) => x.title), ["Bitcoin miners capitulate", "Bitcoin price holds 45K"]);
   assert.deepEqual(a.page, { offset: 0, limit: 2, total: 3, nextOffset: 2 });
-  assert.equal((await ns.news("BTC", "Bitcoin", { offset: 2 })).articles[0]!.relevance, "mentions");
+  assert.equal((await ns.news("BTC", "Bitcoin", { offset: 2, scope: "all" })).articles[0]!.relevance, "mentions");
+  const narrow = await ns.news("BTC", "Bitcoin");
+  assert.deepEqual([narrow.page.total, narrow.mentions, narrow.scope], [2, 1, "headline"], "text mentions are opt-in, counted");
   assert.deepEqual(a.coverage, [{ id: "gdelt", name: "GDELT Project", rows: 2, ok: true }, { id: "rss:coindesk", name: "CoinDesk", rows: 1, ok: true }]);
 
   feedDown = true;
   const ns2 = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, env: { NEWS_RSS_FEEDS: "coindesk" } });
   const b = await ns2.news("BTC", "Bitcoin");
-  assert.equal(b.page.total, 2);
+  assert.equal(b.page.total, 1);
   assert.match(b.sources.find((s) => s.id === "rss:coindesk")!.error ?? "", /HTTP 503/);
   assert.equal(b.notice, undefined);
 

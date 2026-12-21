@@ -86,6 +86,9 @@ export interface NewsAnswer {
   /** This page, newest first (relevance filtered, deduplicated). */
   articles: NewsItem[];
   page: NewsPage;
+  /** headline = headline/tagged rows only (default); all = plus specialist-outlet text mentions (`mentions` of them). */
+  scope: "headline" | "all";
+  mentions: number;
   /** Per provider: rows it contributed after relevance and dedupe (all pages). */
   coverage: Array<{ id: string; name: string; rows: number; ok: boolean }>;
   /** Set when there is nothing to show because every provider is refusing (with when it will be asked again). */
@@ -133,7 +136,7 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
     /** Headlines exist for this crypto entry id or stock ticker. */
     supportsNews(key: string): boolean { return key in NEWS_SUBJECTS; },
 
-    async news(key: string, entryName: string, opts: { offset?: number; limit?: number } = {}): Promise<NewsAnswer> {
+    async news(key: string, entryName: string, opts: { offset?: number; limit?: number; scope?: "headline" | "all" } = {}): Promise<NewsAnswer> {
       const subject = NEWS_SUBJECTS[key]!;
       const q = encodeURIComponent(subject.gdeltQuery);
       const gdeltRead = articles.get(key, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
@@ -155,7 +158,10 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
       const rows: RawItem[] = [];
       if (!(g instanceof Error)) for (const a of g.value) rows.push({ provider: "gdelt", title: a.title, url: a.url, domain: a.domain, publishedAt: null, seenAt: a.seen, country: a.country, bodyMatched: true });
       for (const f of feedReads) if (!(f.read instanceof Error)) rows.push(...f.read.value);
-      const merged = mergeNews(subject, rows);
+      const all = mergeNews(subject, rows);
+      // Default: rows whose headline names the asset or that the publisher tagged; "all" adds specialist-outlet text mentions.
+      const merged = opts.scope === "all" ? all : all.filter((m) => m.relevance !== "mentions");
+      const mentions = all.length - all.filter((m) => m.relevance !== "mentions").length;
       const { items, page } = pageOf(merged, opts.offset ?? 0, opts.limit ?? 25);
       const count = (p: string) => merged.filter((m) => m.providers.includes(p)).length;
 
@@ -175,7 +181,7 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
         coverage.push({ id: `rss:${id}`, name: meta.name, rows: count(id), ok: !bad });
       }
       const answer: NewsAnswer = { contractVersion: "analysis.v1", subject: { entryId: key, entryName: subject.market === "equity" ? subject.name : entryName, query: subject.gdeltQuery, market: subject.market },
-        articles: items, page, coverage, sources };
+        articles: items, page, scope: opts.scope === "all" ? "all" : "headline", mentions, coverage, sources };
       // Nothing to show and the providers refusing: an honest empty answer with the next try, not an error page.
       if (merged.length === 0 && coverage.every((c) => !c.ok)) {
         answer.notice = `${g instanceof Error ? `GDELT is not answering this server right now (${g.message}). ` : ""}No headlines are shown rather than old or invented ones.`;

@@ -105,8 +105,8 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
 
     app.get("/api/market/v1/analysis/news/:canonicalId", async (req, reply) => {
       const { canonicalId } = req.params as { canonicalId: string };
-      const qs = req.query as { view?: string; offset?: string; limit?: string };
-      const paging = { offset: Number(qs.offset ?? 0), limit: Number(qs.limit ?? 25) };
+      const qs = req.query as { view?: string; offset?: string; limit?: string; scope?: string };
+      const paging = { offset: Number(qs.offset ?? 0), limit: Number(qs.limit ?? 25), scope: qs.scope === "all" ? "all" as const : "headline" as const };
       try {
         const stock = parseStockListing(canonicalId);
         if (stock.ok) {

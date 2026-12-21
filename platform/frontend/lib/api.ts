@@ -2219,9 +2219,10 @@ export const api = {
     req<import("./analysis/types").OnchainAnalysis>(
       `/api/market/v1/analysis/${kind}/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined).then(hydratePanels),
   /** R25: news — GDELT article index (crypto) or the company's own SEC filings (U.S. stock). */
-  analysisNews: (instrument: string, signal?: AbortSignal, opts: { view?: "headlines"; offset?: number; limit?: number } = {}) => {
+  analysisNews: (instrument: string, signal?: AbortSignal, opts: { view?: "headlines"; offset?: number; limit?: number; scope?: "all" } = {}) => {
     const qs = new URLSearchParams();
     if (opts.view) qs.set("view", opts.view);
+    if (opts.scope) qs.set("scope", opts.scope);
     if (opts.offset) qs.set("offset", String(opts.offset));
     if (opts.limit) qs.set("limit", String(opts.limit));
     const q = qs.toString();

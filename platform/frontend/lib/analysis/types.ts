@@ -115,6 +115,8 @@ export type NewsArticles = { kind: "articles"; contractVersion: "analysis.v1"; s
     articles: NewsArticle[];
     /** Absent from an older server (one unpaged list). */
     page?: NewsPage;
+    /** headline (default) = headline/tagged rows; all = plus specialist-outlet text mentions (`mentions` counts them). */
+    scope?: "headline" | "all"; mentions?: number;
     coverage?: Array<{ id: string; name: string; rows: number; ok: boolean }>;
     notice?: string;
     sources: AnalysisSource[] };
