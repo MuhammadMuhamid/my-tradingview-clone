@@ -24,7 +24,13 @@ import { config as appConfig } from "../../config";
 import * as liveSafety from "../../repositories/liveSafety";
 import * as paperRepo from "../../repositories/paperFills";
 import { PAPER_COMMISSION_PCT, summarisePaper } from "../../engine/paperBroker";
-import { evaluateShariahGate, signableContext, type ShariahGateDeps, type ShariahGateDecision } from "../../shariah/gate";
+import {
+  evaluateShariahGate, ShariahExposureBlockedError, signableContext, type ShariahGateDeps, type ShariahGateDecision,
+} from "../../shariah/gate";
+import {
+  assertReceiverMayTakeExposure, ATTESTATION_STATEMENT, ATTESTATION_STATEMENT_VERSION, readAttestation,
+  receiverKind, recordAttestation, revokeAttestation, type AttestationReader,
+} from "../../shariah/automationAttestation";
 
 const DELIVERY_MODES: DeliveryMode[] = ["3commas", "custom", "off", "paper"];
 
@@ -95,6 +101,8 @@ export function deploymentRoutes(
     /** R21 item 8: the automation's own account's switches (injected for the same reason). */
     accountControls?: (account: string) => Promise<{ halted: boolean; haltedReason: string | null;
       entriesPaused: boolean; entriesPausedReason: string | null }>;
+    /** R26 M-1: the receiver attestation read (injected for the same reason). */
+    attestation?: AttestationReader;
   } = {}
 ) {
   return async function (app: FastifyInstance): Promise<void> {
@@ -346,6 +354,55 @@ export function deploymentRoutes(
       return reply.code(204).send();
     });
 
+    /*
+     * R26 M-1: the owning account's attestation that a third-party/custom
+     * receiver trades Spot only, this pair only, no leverage, no short. Read,
+     * make (step-up, like starting a live automation) and revoke. Scoped to
+     * the deployment's current delivery, pair and receiver: editing any of
+     * them makes it stale.
+     */
+    app.get("/api/deployments/:id/shariah-attestation", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
+      const read = await readAttestation(dep, users.ADMIN_USER_ID);
+      return { receiver: receiverKind(dep), required: receiverKind(dep) === "third_party",
+        statementVersion: ATTESTATION_STATEMENT_VERSION, statement: ATTESTATION_STATEMENT,
+        current: read.current, staleBecause: read.current ? null : read.staleBecause, attestation: read.latest };
+    });
+
+    app.post("/api/deployments/:id/shariah-attestation", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
+      if (receiverKind(dep) !== "third_party") {
+        return reply.code(409).send({ code: "attestation_not_applicable",
+          error: "This automation's receiver is not a third party; no attestation is needed." });
+      }
+      const body = (req.body ?? {}) as { statementVersion?: unknown; confirm?: unknown };
+      if (body.confirm !== true || body.statementVersion !== ATTESTATION_STATEMENT_VERSION) {
+        return reply.code(400).send({ code: "attestation_confirmation_required",
+          error: `Confirm the current statement (${ATTESTATION_STATEMENT_VERSION}) explicitly.` });
+      }
+      try {
+        await stepUp(req, reply);
+      } catch (error) {
+        if (error instanceof Refusal) {
+          return reply.code(error.status).send({ code: error.code, error: error.message, ...error.extra });
+        }
+        throw error;
+      }
+      const row = await recordAttestation(dep, users.ADMIN_USER_ID);
+      return reply.code(201).send({ current: true, attestation: row });
+    });
+
+    app.delete("/api/deployments/:id/shariah-attestation", async (req, reply) => {
+      const { id } = req.params as { id: string };
+      const dep = await deploymentRepo.getDeployment(id);
+      if (!dep || !(await mayActFor(req, dep))) return reply.code(404).send({ error: "deployment not found" });
+      return { revoked: await revokeAttestation(dep.id) };
+    });
+
     app.get("/api/deployments/:id/alerts", async (req, reply) => {
       const { id } = req.params as { id: string };
       const dep = await deploymentRepo.getDeployment(id);
@@ -457,6 +514,18 @@ export function deploymentRoutes(
       }
       if (shariah && !shariah.allowed) {
         return reply.code(403).send({ error: shariah.reason, shariah: shariah.context });
+      }
+      // R26 M-1: a test BUY to an unverified receiver under Shariah Mode needs a current attestation.
+      if (shariah && body.action === "buy") {
+        try {
+          await assertReceiverMayTakeExposure({ dep, side: "BUY", gateContext: shariah.context,
+            ownerFallback: users.ADMIN_USER_ID }, deps.attestation);
+        } catch (error) {
+          if (error instanceof ShariahExposureBlockedError) {
+            return reply.code(403).send({ code: "shariah_unattested_receiver", error: error.message, shariah: error.context });
+          }
+          throw error;
+        }
       }
 
       const tickerRes = await fetch(

@@ -464,14 +464,28 @@ Platform path that can create Spot exposure:
 - **live test-signal** — `POST /api/deployments/:id/test-signal`, which places a
   real order through the same dispatcher.
 
-**Third-party receivers (R25 audit, open owner decision).** On a `3commas`
+**Third-party receivers (R26 M-1, owner decision 2026-12-21).** On a `3commas`
 deployment the gate answers for the Binance Spot listing the deployment names
 (`dep.symbol`). The Platform cannot see what the 3Commas bot behind `bot_uuid`
 trades. It may be a futures, margin or short bot, or use another exchange or
 pair. An `ELIGIBLE` answer therefore says nothing about that bot's leverage or
-short exposure. Under Shariah Mode, connect only a Spot, unleveraged, long-only
-3Commas bot for the same pair. The same applies to a `custom` webhook URL that
-is not this installation's Execution Bot.
+short exposure. The same applies to a `custom` webhook URL that is not this
+installation's Execution Bot. Such receivers are **not trusted by default**
+(`shariah/automationAttestation.ts`): with the owning account's Shariah Mode
+ON, a BUY delivered to one is refused (`[blocked: shariah_unattested_receiver]`
+on the runner, 403 on the live test-signal) unless the account has a CURRENT
+attestation — statement `TS_AUTOMATION_SPOT_LONG_V1` ("Spot only, this pair
+only, no leverage, never short or reverse"), made with step-up through
+`POST /api/deployments/:id/shariah-attestation`, scoped to the deployment's
+delivery mode, symbol and a hash of its receiver URL / bot UUID. Editing any of
+those, a newer statement version, another account, or `DELETE` (revoke) makes
+it stale; an unreadable attestation refuses (fail closed). A `custom` receiver
+at this installation's own Bot origin (`BOT_PUBLIC_ORIGIN` /
+`MANUAL_TRADING_BOT_URL`, with the shared HMAC secret) is first party: it
+verifies the signed decision itself. Paper/off send nothing. SELLs are never
+refused. The attestation is the owner's recorded word, not verification of the
+receiver and not a religious ruling (migration 101,
+`automation_shariah_attestations`).
 
 Order cancellation and stop-loss/take-profit protection edits are not gated:
 neither can create exposure, and an `EXCLUDED` position must stay exitable.
@@ -604,6 +618,24 @@ status and blocked-BUY reason, and the signed Platform → Bot Shariah context.
   `gate.ts` or `policy.ts`: age must never refuse a BUY. Age is measured from
   `reviewedAt` — when the research was done — because measuring from publication
   would let a backlog launder its own staleness.
+- **Strict compliance (R26 M-4, owner decision 2026-12-21; opt-in, default OFF).**
+  `shariah/strictCompliance.ts` + `shariah_account_compliance_policies`
+  (migration 101), set per account with `PUT /api/shariah/compliance-policy`
+  `{strict, hardExpiryDays (1..3650), confirm}`. With it ON, a settled decision
+  counts as REVIEW **for new exposure** (BUY) when (a) its age (reviewedAt, else
+  publishedAt) has reached the hard expiry — exactly N days is expired, (b) its
+  age is unknown, or (c) it conflicts: the same account has a settled EXCLUDED
+  decision for another listing of the same positively verified underlying asset
+  (`underlyingIdentity.ts`), or its own frozen installation-wide decision for the
+  asset says EXCLUDED. It is applied in `repositories/shariah.ts` (the one read
+  boundary), so the gate on every order path, `GET /api/shariah/status`
+  (Screener, chart, portfolio, the MCP status tool) and the console universe
+  (`strictHold`, `counts.strictHeld`) agree. Turning it on when ELIGIBLE
+  decisions would lapse returns 409 `confirm_lapse` with the count first. Nothing
+  is demoted or rewritten: classification, methodology, evidence and citations
+  stay as published; re-screen and re-publish to clear it. SELLs never read it.
+  This is the account's freshness rule for its own research, not a ruling. The
+  advisory interval above is unchanged and still never reaches `gate.ts`.
 
 **No longer deferred** (these were listed as deferred and have since shipped):
 Bot-side handling of the signed `shariah` block, and Backtester consumption.

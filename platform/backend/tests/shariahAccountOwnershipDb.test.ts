@@ -361,6 +361,9 @@ test("OWNER17 SH-01 B1: per-account Shariah decisions, Mode and audit on real Po
     await deployments.register(deploymentRoutes((() => ({})) as unknown as () => LiveRunner, {
       riskLimits: async () => ({ tradingHalted: false, haltedReason: null }),
       getDeployment: async (id) => rows[id] ?? null,
+      // R26 M-1: these fixtures deliver to a third-party URL; this test is about whose DECISION
+      // applies, so the receiver attestation is taken as given (automationAttestationDb covers it).
+      attestation: async () => ({ current: true, staleBecause: null }),
     }));
     tt.after(() => deployments.close());
     const signal = (id: string, who: keyof typeof USERS) => deployments.inject({ method: "POST",

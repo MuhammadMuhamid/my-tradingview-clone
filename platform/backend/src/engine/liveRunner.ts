@@ -45,7 +45,10 @@ import { evaluateMtfLeanBar, type MtfLeanDecision, type MtfLeanStep } from "./mt
 import { INTERVAL_MS } from "../types/market";
 import { deliversLiveOrders } from "../types/deployments";
 import { applyPaperSignal } from "./paperBroker";
-import { evaluateShariahGate, signableContext, type ShariahGateDeps, type ShariahGateDecision } from "../shariah/gate";
+import {
+  evaluateShariahGate, ShariahExposureBlockedError, signableContext, type ShariahGateDeps, type ShariahGateDecision,
+} from "../shariah/gate";
+import { assertReceiverMayTakeExposure, type AttestationReader } from "../shariah/automationAttestation";
 import * as paperRepo from "../repositories/paperFills";
 
 /**
@@ -171,10 +174,13 @@ export class LiveRunner {
   private log: FastifyBaseLogger;
   /** Injectable only so the gate's behaviour is testable without a database. */
   private shariahDeps: ShariahGateDeps;
+  private attestationReader: AttestationReader | undefined;
 
-  constructor(log: FastifyBaseLogger, dependencies: { shariah?: ShariahGateDeps } = {}) {
+  constructor(log: FastifyBaseLogger,
+    dependencies: { shariah?: ShariahGateDeps; attestation?: AttestationReader } = {}) {
     this.log = log;
     this.shariahDeps = dependencies.shariah ?? {};
+    this.attestationReader = dependencies.attestation;
     this.ws.on("barClose", (e) => void this.onBarClose(e));
     this.ws.on("open", () => this.log.info({ streams: this.ws.subscriptionCount }, "binance ws open"));
     this.ws.on("close", () => this.log.warn("binance ws closed"));
@@ -766,6 +772,38 @@ export class LiveRunner {
       });
       // Same rule as the risk gate: nothing was sent, so nothing advances.
       return false;
+    }
+
+    /*
+     * R26 M-1 (owner decision): under Shariah Mode a BUY to a receiver this
+     * Platform cannot verify (3Commas, a custom URL that is not this
+     * installation's Execution Bot) needs the owning account's current, scoped
+     * attestation. Every delivery mode passes here; paper/off and the own Bot
+     * are not third parties. A SELL is never refused here.
+     */
+    if (shariah && decision.action === "buy") {
+      try {
+        await assertReceiverMayTakeExposure({ dep, side: "BUY", gateContext: shariah.context,
+          ownerFallback: ADMIN_USER_ID }, this.attestationReader);
+      } catch (error) {
+        if (!(error instanceof ShariahExposureBlockedError)) throw error;
+        this.log.error({ deploymentId: dep.id, symbol: dep.symbol }, `signal BLOCKED by Shariah Mode: ${error.message}`);
+        await alertRepo.createAlert({
+          deploymentId: dep.id,
+          barTime: decision.barTime,
+          decisionTime: decision.barTime + INTERVAL_MS[dep.timeframe],
+          action: decision.action,
+          marketPosition: ctx.marketPosition,
+          positionSize: ctx.positionSize,
+          triggerPrice: decision.price,
+          intendedTriggerPrice: decision.intendedTriggerPrice ?? null,
+          reason: `${decision.reason} [blocked: shariah_unattested_receiver]`,
+          payload: built.payload,
+          dedupeKey: built.dedupeKey,
+          deliveryStatus: "blocked",
+        });
+        return false;
+      }
     }
 
     /*
