@@ -913,6 +913,7 @@ export function CandleChart({
   onRangeInterval,
   identity,
   onLiveBarBoundary,
+  onLiveTick,
   onCrosshairMove, crosshairTime, crosshairSource,
   onVisibleRangeChange, visibleRange, followEdgeTime,
   onIndicatorPaneAction,
@@ -1234,6 +1235,11 @@ export function CandleChart({
   /** Completed + newly-forming bars, emitted once per live bar boundary. */
   onLiveBarBoundary?: (closed: Candle | null, current: Candle) => void;
   /**
+   * R25 C5: every forming-bar tick the live path applies, so the tab title can
+   * print the price the chart shows without re-rendering the pane per tick.
+   */
+  onLiveTick?: (tick: { symbol: string; interval: string; openTime: number; close: number }) => void;
+  /**
    * How the main price series is drawn. Presentation only — the candles, the
    * indicators, the drawings and the alerts are untouched by it.
    */
@@ -1364,6 +1370,8 @@ export function CandleChart({
   onRangeRef.current = onVisibleRangeChange;
   const onLiveBoundaryRef = useRef(onLiveBarBoundary);
   onLiveBoundaryRef.current = onLiveBarBoundary;
+  const onLiveTickRef = useRef(onLiveTick);
+  onLiveTickRef.current = onLiveTick;
   /** Set while applying a range from the other pane, to break the feedback loop. */
   const applyingRangeRef = useRef(false);
   /** Timers that clear `applyingRangeRef`, cancelled if the pane goes first. */
@@ -4399,6 +4407,7 @@ export function CandleChart({
         onLiveBoundaryRef.current?.(previousStreamBar, liveBar);
       }
       previousStreamBar = liveBar;
+      onLiveTickRef.current?.({ symbol: tick.symbol, interval: tick.interval, openTime: tick.openTime, close: tick.close });
 
       const kind = mainKindRef.current;
       const transform = chartTransform(kind);

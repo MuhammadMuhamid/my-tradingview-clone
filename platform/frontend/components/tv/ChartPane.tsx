@@ -126,7 +126,8 @@ import {
   canonicalDisplayParts, displaySymbol, displayTicker, isCanonicalInstrumentId, marketOpen,
 } from "@/lib/instrument";
 import { isTailStale, missingSlots } from "@/lib/historyFreshness";
-import { chartTabTitle, previousDayClose, useDocumentTitle } from "@/lib/documentTitle";
+import { createLivePriceChannel, previousDayClose } from "@/lib/documentTitle";
+import { PaneTabTitle } from "@/components/tv/PaneTabTitle";
 import { usePriceTick } from "@/lib/instrumentTick";
 import { autoPriceDigits, fmtPriceAt } from "@/lib/format";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
@@ -556,19 +557,22 @@ function ChartPaneImpl(props: ChartPaneProps) {
     : feedState === "delayed" ? "delayed" as const
       : feedState === "live" && (marketOpen(pane.symbol) === true || marketSession?.open === true
         || history.liveStatus?.state === "live") ? "open" as const : null;
-  const tabTitle = useMemo(() => {
-    if (!props.active) return null;
-    const ticker = displayTicker(pane.symbol);
-    if (replayActive) return chartTabTitle({ ticker, last: null, previousClose: null, state: "replay" });
-    if (!feedState || !last) return chartTabTitle({ ticker, last: null, previousClose: null, state: "live" });
-    return chartTabTitle({
-      ticker, last: last.close, previousClose: previousDayClose(visibleCandles, pane.interval),
-      state: feedState,
-      // R23 A4: the instrument's own tick decides the title's decimals (SOL 59.76).
-      ...(priceTick !== null ? { format: (price: number) => fmtPriceAt(price, autoPriceDigits(priceTick)) } : {}),
-    });
-  }, [props.active, pane.symbol, pane.interval, replayActive, feedState, last, visibleCandles, priceTick]);
-  useDocumentTitle(tabTitle);
+  /*
+   * R25 C5: one live-price channel per (symbol, interval) dataset. The chart
+   * publishes every forming-bar tick it applies; only `PaneTabTitle` listens,
+   * so the title follows the price scale without re-rendering this pane.
+   */
+  const livePrice = useMemo(() => createLivePriceChannel(), [pane.symbol, pane.interval]);
+  const tabTitleProps = useMemo(() => ({
+    active: Boolean(props.active),
+    ticker: displayTicker(pane.symbol),
+    symbol: pane.symbol,
+    replayActive,
+    feedState,
+    last: last ? { openTime: last.openTime, close: last.close } : null,
+    previousClose: last ? previousDayClose(visibleCandles, pane.interval) : null,
+    priceDigits: priceTick !== null ? autoPriceDigits(priceTick) : null,
+  }), [props.active, pane.symbol, pane.interval, replayActive, feedState, last, visibleCandles, priceTick]);
 
   /*
    * ── this pane's own BUILT-IN studies ──
@@ -1513,6 +1517,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
           : ""
       }`}
     >
+      <PaneTabTitle {...tabTitleProps} channel={livePrice} />
       {/*
         The focused pane is named as well as tinted. A border colour alone is
         exactly the kind of state that disappears for a user who cannot see it,
@@ -1877,6 +1882,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
             paneSize={multiPane ? density : "large"}
             rangeRowTarget={props.rangeRowTarget}
             onLiveBarBoundary={replayActive ? undefined : liveBarBoundary}
+            onLiveTick={replayActive ? undefined : livePrice.publish}
             /* R24b: range buttons switch this pane's interval (and any panes
                interval-synced to it), as the reference's do. Not under Replay,
                whose interval is the session's. */

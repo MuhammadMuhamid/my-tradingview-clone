@@ -7,7 +7,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { act } from "@testing-library/react";
-import { advance, closeBrowser, compactSeries, render, resetBrowser, server, settle } from "./harness/env";
+import { advance, closeBrowser, compactSeries, FakeSocket, lastClose, render, resetBrowser, server, settle } from "./harness/env";
 import { mountChart } from "./harness/chart";
 import { TITLE_THROTTLE_MS, useDocumentTitle } from "@/lib/documentTitle";
 
@@ -64,4 +64,58 @@ test("a pane that goes inactive drops its pending write; the newly active pane's
   await act(async () => { await advance(TITLE_THROTTLE_MS + 50); });
   assert.equal(document.title, "B", "A's stale pending title did not land over B's");
   view.unmount();
+});
+
+function setHidden(hidden: boolean): void {
+  Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (hidden ? "hidden" : "visible") });
+}
+
+test("R25 C5: a hidden tab writes a changed title at once; returning to the front writes the newest", async () => {
+  try {
+    const view = render(<Titled title="A" />);
+    await settle();
+    assert.equal(document.title, "A");
+    view.rerender(<Titled title="B" />);
+    await settle();
+    assert.equal(document.title, "A", "visible: inside the throttle window the write waits");
+    // The tab goes to the background. Browsers throttle timers there, so the trailing write is not relied on.
+    setHidden(true);
+    await act(async () => { document.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("visibilitychange")); });
+    assert.equal(document.title, "B", "hiding the tab flushes the pending title");
+    view.rerender(<Titled title="C" />);
+    await settle();
+    assert.equal(document.title, "C", "hidden: a new price is written without waiting for a timer");
+    setHidden(false);
+    view.rerender(<Titled title="D" />);
+    await settle();
+    await act(async () => { document.dispatchEvent(new (window as unknown as { Event: typeof Event }).Event("visibilitychange")); });
+    assert.equal(document.title, "D", "coming back to the front writes the newest title immediately");
+    view.unmount();
+  } finally {
+    setHidden(false);
+  }
+});
+
+test("R25 C5: a forming-bar tick moves the tab title to the chart's own price, not the bar's first price", async () => {
+  const series = compactSeries(400, { intervalMs: 15 * 60_000 });
+  server.setDefaultCandles(series);
+  await mountChart();
+  await settle(4);
+  await act(async () => { await advance(TITLE_THROTTLE_MS + 50); });
+  const before = document.title;
+  const lastBar = series[series.length - 1]!;
+  const socket = [...FakeSocket.opened].reverse().find((s) => /solusdt@kline_15m/i.test(s.url));
+  assert.ok(socket, `no 15m kline socket: ${FakeSocket.opened.map((s) => s.url).join(", ")}`);
+  const tickClose = Math.round((lastClose(series) * 1.0123) * 100) / 100;
+  await act(async () => {
+    socket.deliver({ e: "kline", E: lastBar[0] + 5, s: "SOLUSDT", k: { t: lastBar[0], T: lastBar[0] + 899_999,
+      s: "SOLUSDT", i: "15m", o: String(lastBar[1]), h: String(Math.max(lastBar[2], tickClose)),
+      l: String(lastBar[3]), c: String(tickClose), v: "1234", x: false } });
+  });
+  await settle(2);
+  await act(async () => { await advance(TITLE_THROTTLE_MS + 50); });
+  assert.notEqual(document.title, before, `the title did not follow the tick (still "${before}")`);
+  const shown = Number(/^SOLUSDT ([\d.,]+)/.exec(document.title)?.[1]?.replace(/,/g, ""));
+  assert.ok(Math.abs(shown - tickClose) < 0.011, `title price ${shown} is not the tick's ${tickClose}: "${document.title}"`);
 });

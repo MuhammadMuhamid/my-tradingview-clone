@@ -166,6 +166,16 @@ interface TextEdit {
   gesture: string;
 }
 
+/**
+ * R25 D: an emoji/icon drawing's size in px — `style.fontSize`, 22 when never
+ * set (the size every icon placed before had). Resized from the floating bar.
+ */
+export const ICON_SIZES = [16, 22, 28, 36, 48, 64] as const;
+export function iconSizeOf(style: DrawingStyle): number {
+  const size = style.fontSize;
+  return typeof size === "number" && Number.isFinite(size) ? Math.min(128, Math.max(8, size)) : 22;
+}
+
 /** The size a text drawing paints at when it never set one (see `textFont`). */
 function textSizeOf(style: DrawingStyle, tool: DrawingTool): number {
   return style.fontSize ?? (tool === "callout" ? 12 : 13);
@@ -1734,6 +1744,19 @@ export function DrawingCanvas({
               </ColourGlyph>
             </PopoverButton>
           )}
+          {sel.tool === "icon" && (
+            /* R25 D: an emoji is resized like a caption — one size list, applied (and undone) as a style change. */
+            <PopoverButton
+              label="Icon size"
+              className={BAR_TEXT_BUTTON}
+              popover={(close) => (
+                <FontSizePicker sizes={ICON_SIZES} value={iconSizeOf(sel.style)}
+                  onChange={(fontSize) => { applyStyle({ fontSize }); close(); }} />
+              )}
+            >
+              <span className="tabular">{iconSizeOf(sel.style)}</span>
+            </PopoverButton>
+          )}
           {TEXT_TOOLS.has(sel.tool) && (
             <PopoverButton
               label="Font size"
@@ -1746,7 +1769,8 @@ export function DrawingCanvas({
               <span className="tabular">{textSizeOf(sel.style, sel.tool)}</span>
             </PopoverButton>
           )}
-          {!TEXT_TOOLS.has(sel.tool) && (
+          {/* R25 D: an emoji/icon has no line — its bar offers size and colour, not width/style. */}
+          {!TEXT_TOOLS.has(sel.tool) && sel.tool !== "icon" && (
           <>
           <PopoverButton
             label="Line width"
@@ -2242,7 +2266,8 @@ function distToDrawing(p: Pt, d: Drawing, toPx: ToPx, candles: Candle[] = []): n
     // what can be grabbed — not the 40px reach the text tools need for a
     // caption that trails off to the right of theirs.
     case "icon":
-      return Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y)) <= 14 ? 0 : Infinity;
+      // R25 D: the box grows with the icon's own size (22px → the 14px reach it always had).
+      return Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y)) <= Math.max(14, iconSizeOf(d.style) * 0.64) ? 0 : Infinity;
     default:
       return Infinity;
   }
@@ -2785,7 +2810,7 @@ export function drawOne(
        * with its own emoji face, so it needs no asset, scales with the canvas
        * and carries no third-party image.
        */
-      ctx.font = "22px " + EMOJI_FONT;
+      ctx.font = `${iconSizeOf(d.style)}px ${EMOJI_FONT}`;
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillStyle = color;

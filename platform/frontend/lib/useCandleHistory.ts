@@ -722,7 +722,18 @@ export function useCandleHistory(
     void refresh();
     const timer = window.setInterval(() => { void refresh(); },
       streaming || !continuousVenue(symbol) ? STREAM_FALLBACK_POLL_MS : POLL_ONLY_MS);
-    return () => { stopped = true; controller.abort(); release?.(); window.clearInterval(timer); };
+    /*
+     * R25 C5: a hidden tab's interval is throttled (Chrome: one wake-up a
+     * minute after five minutes hidden), so a poll-only venue's chart and tab
+     * title fell up to a minute behind and stayed there until the next tick of
+     * the throttled timer. Coming back to the front reads the tail at once.
+     */
+    const onVisible = (): void => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true; controller.abort(); release?.(); window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [live, symbol, interval, adjustment, canonicalStreamReady, mergeLiveBars]);
 
   /*
@@ -753,7 +764,13 @@ export function useCandleHistory(
       }
     };
     const timer = window.setInterval(() => { void refresh(); }, 15_000);
-    return () => { controller.abort(); window.clearInterval(timer); };
+    // R25 C5: as above — a tab returning to the front does not wait for the throttled timer.
+    const onVisible = (): void => { if (document.visibilityState === "visible") void refresh(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      controller.abort(); window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [live, calendarChart, symbol, interval, adjustment, canonicalStreamReady, mergeLiveBars]);
 
   return useMemo(

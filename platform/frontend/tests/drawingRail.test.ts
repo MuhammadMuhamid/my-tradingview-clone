@@ -688,15 +688,23 @@ test("RAIL — the Icons picker is the reference's picker, minus the tab it cann
    * text path and takes the drawing's own colour.
    */
   const picker = source.slice(source.indexOf("function IconPicker("), source.indexOf("/**\n * The left icon rail."));
-  assert.match(picker, /h-\[679px\] w-\[354px\]/);
-  assert.match(picker, /h-\[38px\] w-\[38px\]/, "no 38×38 category cells");
+  /*
+   * R25 D (owner 07:13): the popover fits the viewport — never taller than the
+   * window, never wider than the window minus the rail (390px phones) — and the
+   * category row shares its width (≥28px cells) because the full Unicode set has
+   * eleven groups plus `Recently used`.
+   */
+  assert.match(picker, /h-\[min\(600px,calc\(100dvh-16px\)\)\] w-\[min\(354px,calc\(100vw-60px\)\)\]/);
+  assert.match(picker, /h-\[36px\] min-w-\[28px\] flex-1/, "no shared-width category cells");
+  assert.match(picker, /aria-label=\{tab === "emojis" \? "Search emoji" : "Search icons"\}/, "no search field");
+  assert.match(picker, /Recently used/, "no recents section");
   /*
    * R2c-11: eight FIXED 37px columns, not `grid-cols-8`. Eighths of whatever
    * width is available put 37px cells inside 42.75px columns, so the glyph
    * centres drifted up to 40px across the row from the reference's and nothing
    * lined up with the category cells above.
    */
-  assert.match(picker, /gridTemplateColumns: "repeat\(8, 37px\)"/);
+  assert.match(picker, /gridTemplateColumns: "repeat\(auto-fill, 37px\)"/);
   assert.doesNotMatch(picker.replace(/\/\*[\s\S]*?\*\//g, ""), /grid-cols-8/);
   assert.match(picker, /h-\[38px\] w-\[37px\][\s\S]{0,60}text-\[24px\]/, "no 37×38 cells with 24px glyphs");
   assert.match(picker, /overflow-y-auto/, "the grid does not scroll inside the popover");
@@ -725,15 +733,16 @@ test("RAIL — the Icons picker is the reference's picker, minus the tab it cann
   assert.match(picker, /"Emojis" : "Icons"/);
   assert.doesNotMatch(picker, /Stickers/);
 
-  // Eight categories on the Emojis tab, as the reference shows, and every
-  // glyph reachable from exactly one of them.
-  assert.equal(EMOJI_CATEGORIES.length, 8);
+  // R25 D: the Unicode emoji groups behind a trading-first Markets set, and
+  // every glyph reachable from exactly one of them.
+  assert.ok(EMOJI_CATEGORIES.length >= 10);
+  assert.equal(EMOJI_CATEGORIES[0]!.id, "markets");
   assert.ok(OUTLINE_CATEGORIES.length >= 4);
   const all = [...EMOJI_CATEGORIES, ...OUTLINE_CATEGORIES].flatMap((c) => c.glyphs);
   assert.equal(new Set(all).size, all.length, "a glyph is filed in two categories");
   assert.deepEqual([...ICON_GLYPHS], all);
   // Enough to scroll: the grid is ~14 rows of 8 before the tab bar.
-  assert.ok(all.length > 150, `only ${all.length} glyphs — the picker still fits in one screen`);
+  assert.ok(all.length > 1000, `only ${all.length} glyphs — not the standard Unicode set`);
 });
 
 test("RAIL — the column is bounded by the shell's gutter, not by a hairline", () => {
