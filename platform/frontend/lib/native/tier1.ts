@@ -65,17 +65,22 @@ export const movingAverageStudy: NativeStudyDef = {
   description: "Simple, exponential, weighted, Hull, volume-weighted, double or triple.",
   inputs: [
     { kind: "select", key: "maType", title: "Type", defval: "EMA", options: MA_TYPE_OPTIONS },
-    lengthInput(50),
+    // R26-D1: TradingView's "Moving Average Exponential" and "Moving Average
+    // Simple" built-ins both default to length 9 (the owner's indicators2.rtf
+    // copies); this one study covers both, so it takes 9 (was 50). A saved
+    // study stores every input, so its own length is kept; only a missing
+    // length (never written by this app) falls to the new default.
+    lengthInput(9),
     sourceInput,
   ],
   plots: [{ id: "ma", title: "MA", style: "line", color: ACCENT, width: 2 }],
   precision: null,
-  warmup: (p) => num(p, "length", 50) * 20,
+  warmup: (p) => num(p, "length", 9) * 20,
   compute: ({ candles, params, sources }: NativeComputeInput): NativeComputeOutput => {
     const src = resolveSource(candles, str(params, "source", "close"), sources);
     const { volume } = ohlcv(candles);
     const type = str(params, "maType", "EMA") as GenericMaType;
-    return { plots: { ma: genericMa(type, src, num(params, "length", 50), volume) } };
+    return { plots: { ma: genericMa(type, src, num(params, "length", 9), volume) } };
   },
 };
 

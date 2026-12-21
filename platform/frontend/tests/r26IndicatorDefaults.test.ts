@@ -11,6 +11,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { adx } from "@/lib/ta/core";
+import { studyById } from "@/lib/native/catalog";
+import { defaultParams, normalizeParams } from "@/lib/native/registry";
+import type { Candle } from "@/lib/types";
+
+const bars = (closes: number[]): Candle[] => closes.map((c, i) => ({
+  openTime: Date.UTC(2026, 0, 1) + i * 4 * 3_600_000, closeTime: Date.UTC(2026, 0, 1) + (i + 1) * 4 * 3_600_000 - 1,
+  open: c, high: c, low: c, close: c, volume: 1,
+}) as Candle);
 
 const close6 = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
@@ -69,4 +77,26 @@ test("R26-D1 — no range leaves DI na (fixnan has nothing to repeat) and a zero
   assert.deepEqual(still.plusDi.slice(2), [0, 0, 0, 0]);
   assert.deepEqual(still.minusDi.slice(2), [0, 0, 0, 0]);
   assert.deepEqual(still.adx.slice(3), [0, 0, 0], "sum == 0 ? 1 : sum → DX 0, not na");
+});
+
+// ── Moving Average default ─────────────────────────────────────────────────
+
+test("R26-D1 — Moving Average defaults to EMA 9 (TradingView's MA Exponential / MA Simple default length)", () => {
+  const def = studyById("ma")!;
+  assert.deepEqual(defaultParams(def), { maType: "EMA", length: 9, source: "close" });
+  // Hand check, closes 1…10: the EMA(9) seed at bar 8 is the SMA of 1…9 = 5,
+  // then α = 2/(9+1) = 0.2: bar 9 = 0.2·10 + 0.8·5 = 6.
+  const out = def.compute({ candles: bars([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]), params: defaultParams(def), interval: "4h" })
+    .plots.ma as number[];
+  assert.ok(out.slice(0, 8).every((x) => Number.isNaN(x)));
+  assert.ok(close6(out[8]!, 5) && close6(out[9]!, 6), `got ${out[8]}, ${out[9]}`);
+});
+
+test("R26-D1 — a saved Moving Average keeps its own length; only a missing length takes the new default", () => {
+  const def = studyById("ma")!;
+  // Every study this app saves stores all of its inputs (defaultParams), so a
+  // study saved as "EMA 50" — by choice or as the old default — stays EMA 50.
+  assert.equal(normalizeParams(def, { maType: "EMA", length: 50, source: "close" }).length, 50);
+  assert.equal(normalizeParams(def, { maType: "SMA", length: 200, source: "hl2" }).length, 200);
+  assert.equal(normalizeParams(def, { maType: "SMA" }).length, 9);
 });

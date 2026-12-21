@@ -347,7 +347,7 @@ test("R25 COMPAT — SMA and EMA (Moving Average study) equal the reference at 9
     check(`EMA(${len}, close)`, run("ma", { maType: "EMA", length: len, source: "close" }).ma, refEma(C, len));
   }
   // The study's own default (EMA 50) is one of the above.
-  check("MA default (EMA 50)", run("ma").ma, refEma(C, 50));
+  check("MA default (EMA 9, R26-D1)", run("ma").ma, refEma(C, 9));
 });
 
 test("R25 COMPAT — RSI(14) uses Wilder's smoothing", () => {
