@@ -195,6 +195,22 @@ test("R26-D6 on the real Platform routes: a Pine run over MCP is Ada's stored Re
     assert.equal(names.includes("script_list"), true, "it can still find its scripts");
   });
 
+  await t.test("review F1: a key without scripts:read cannot start or preview a Pine run through the REST route", async () => {
+    const key = await createToken(ada, ["research:run"]);
+    const { hashAiToken } = await import("../src/security/aiTokens");
+    const { rowCount } = await query("UPDATE ai_tokens SET scopes = array_remove(scopes, 'scripts:read') WHERE token_hash = $1", [hashAiToken(key)]);
+    assert.equal(rowCount, 1, "a research:run key with scripts:read removed (no preset offers that, the API must still hold)");
+    const body = { pineScriptId: script.id, symbol: COINBASE, timeframe: "1h", startTime: args().start, endTime: args().end,
+      varied: [{ key: "len", values: [12] }], budget: 1 };
+    for (const url of ["/api/optimizer/runs", "/api/optimizer/runs/preview"]) {
+      const res = await app.inject({ method: "POST", url, headers: { authorization: `Bearer ${key}` }, payload: body });
+      assert.equal(res.statusCode, 403, `${url}: ${res.body}`);
+      assert.deepEqual([(res.json() as { code: string }).code, (res.json() as { scope: string }).scope], ["scope_missing", "scripts:read"]);
+      assert.ok(!res.body.includes("R26 SMA cross"), "the script's name is not revealed");
+    }
+    assert.equal((await query("SELECT 1 FROM optimization_runs")).rowCount, 0, "nothing queued");
+  });
+
   await t.test("Bob cannot start a run with Ada's script; an indicator is refused in words", async () => {
     assert.equal(errorOf(await tool(bobRun, "research_start", args({ pine_script_id: script.id })))?.code, "NOT_FOUND");
     const ind = await tool(adaRun, "research_start", args({ pine_script_id: indicator.id }));

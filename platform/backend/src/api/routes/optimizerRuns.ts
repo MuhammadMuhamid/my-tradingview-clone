@@ -686,6 +686,17 @@ const NOT_FOUND = { error: "optimization run not found" };
 const ALREADY_RUNNING = "You already have a search running. Wait for it to finish or cancel it, then start the next one.";
 
 /** The routes over an injected provider registry (tests read recorded fixtures). */
+/**
+ * R26 review F1: a connection key may start (or preview) a Pine search only if it may read scripts —
+ * enforced here at the API, as for POST /api/pine/run, not only in the MCP tool list. Null when allowed.
+ */
+function pineScopeRefusal(req: FastifyRequest): { code: string; scope: string; error: string } | null {
+  const token = req.aiToken;
+  const body = req.body as Body | null | undefined;
+  if (!token || body?.pineScriptId === undefined || token.scopes.includes("scripts:read")) return null;
+  return { code: "scope_missing", scope: "scripts:read", error: "This connection may not read scripts, so it cannot run one." };
+}
+
 export function optimizerRunRoutesFor(registry: ProviderRegistry): (app: FastifyInstance) => Promise<void> {
   return (app) => registerOptimizerRunRoutes(app, registry);
 }
@@ -733,6 +744,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
   };
 
   app.post("/api/optimizer/runs/preview", async (req, reply) => {
+    const pineRefused = pineScopeRefusal(req);
+    if (pineRefused) return reply.code(403).send(pineRefused);
     const account = accountOf(req);
     const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, userIdOf(req), account);
     if (!checked.ok) return reply.code(checked.code).send({ error: checked.error });
@@ -756,6 +769,8 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
   });
 
   app.post("/api/optimizer/runs", async (req, reply) => {
+    const pineRefused = pineScopeRefusal(req);
+    if (pineRefused) return reply.code(403).send(pineRefused);
     const owner = userIdOf(req);
     const account = accountOf(req);
     const checked = await validate((req.body ?? {}) as Body, Date.now(), registry, owner, account);
