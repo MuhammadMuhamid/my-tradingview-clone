@@ -11,6 +11,7 @@
  *   - `worker`: `runNativeInWorker` (the queue's path: thread, transfer, simulate);
  *   - `grid`:   --grid trials over the same feeds, one tunable stepped (a search),
  *               through the same worker path, as one search (its feeds shared, one reuse scope);
+ * (and the process's peak RSS, worker threads included, cumulative over the cases run),
  * and a sha256 over the complete `NativeSimulationResult` JSON (metrics, trades,
  * equity, windows, logs) of each run, so two builds can be compared exactly.
  *
@@ -126,6 +127,10 @@ function variants(c: Case, base: NativeSimulationInput): NativeSimulationInput[]
   return out;
 }
 
+/** Peak resident memory of the whole process (every worker thread included), sampled every 20 ms. */
+let peakRss = 0;
+setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage.rss()); }, 20).unref();
+
 async function main(): Promise<void> {
   console.log(JSON.stringify({ node: process.version, execArgv: process.execArgv, lib: LIB, repeat: REPEAT, grid: GRID }));
   for (const c of CASES) {
@@ -162,11 +167,11 @@ async function main(): Promise<void> {
       }
       if (new Set(gridDigests.map((d) => d.join())).size !== 1) throw new Error(`${c.name}: grid not deterministic`);
       const ms = reps.map((r) => r.wall);
-      row.grid = { trials: GRID, ms: Math.round(median(ms)), spread: spread(ms),
+      row.grid = { trials: GRID, ms: Math.round(median(ms)), spread: spread(ms), peakRssMb: Math.round(peakRss / 2 ** 20),
         trialsPerS: +(GRID / (median(ms) / 1000)).toFixed(2), digest: sha(gridDigests[0]) };
     }
-    if (digests.size !== 1) throw new Error(`${c.name}: in-process / worker results differ (${[...digests].join(", ")})`);
-    row.digest = [...digests][0];
+    if (digests.size > 1) throw new Error(`${c.name}: in-process / worker results differ (${[...digests].join(", ")})`);
+    if (digests.size === 1) row.digest = [...digests][0];
     console.log(JSON.stringify(row));
   }
 }
