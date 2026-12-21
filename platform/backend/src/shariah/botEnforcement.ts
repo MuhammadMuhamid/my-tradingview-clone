@@ -21,10 +21,11 @@
  *
  * ── Ordering, which is the whole safety argument ────────────────────────────
  *
- * Turning ON  : arm the Bot FIRST, persist locally only if that succeeded. A
- *               failure leaves the Platform showing `off`, which is honest —
- *               better than an operator being told they are protected while the
- *               executing side still admits webhook BUYs.
+ * Turning ON  : arm the Bot FIRST, then persist locally. R25 audit M-2 (lead
+ *               decision): if the Bot cannot be armed, the Mode is STILL stored
+ *               — every Platform path enforces at once — the answer says the
+ *               Bot is not armed yet, and the route retries the arming until
+ *               the Bot confirms (`api/routes/shariah.ts` armMissingFloors).
  * Turning OFF : persist locally first, disarm the Bot after. Every intermediate
  *               state is the stricter one.
  *
@@ -130,8 +131,9 @@ export async function readBotShariahMode(
  *
  * When a channel IS configured, the only successful outcome is a Bot that
  * answers with the floor that was asked for. Anything else raises
- * `ShariahBotSyncError`, which the route turns into a 502 with the mode
- * unchanged.
+ * `ShariahBotSyncError`. Turning ON the route still stores the Mode and
+ * retries the arming; turning OFF it answers 502 with the Mode already off and
+ * the Bot still enforcing (R25 audit M-2).
  */
 export async function pushShariahModeToBot(
   mode: ShariahMode, deps: BotEnforcementDeps = {},
@@ -158,8 +160,8 @@ export async function pushShariahModeToBot(
      * is kept, after a statement of state and before a next step.
      */
     throw new ShariahBotSyncError(
-      "the execution bot could not be told about this Shariah mode change, so the change " +
-      "was not applied and Platform Shariah Mode is unchanged. Cause: " +
+      "the execution bot could not be told about this Shariah mode change, so its floor did " +
+      "not move. Cause: " +
       (error instanceof Error ? error.message : String(error)) +
       ". Check that the execution bot is running and reachable from this Platform, then try again."
     );

@@ -44,7 +44,7 @@ import {
   MAX_EVIDENCE_PER_ACCOUNT,
 } from "../../shariah/reviewImport";
 import {
-  getShariahMode, isShariahMode, ownsInstallationFloor, setShariahMode, type ShariahMode,
+  getShariahMode, INSTALLATION_FLOOR_OWNER_ID, isShariahMode, ownsInstallationFloor, setShariahMode, type ShariahMode,
 } from "../../shariah/mode";
 import { evaluateShariahGate, type ShariahGateDeps } from "../../shariah/gate";
 import {
@@ -181,6 +181,8 @@ export async function shariahRoutes(
      * the test and surfaced as an uncaught "terminating connection".
      */
     recordModeChange?: typeof shariah.recordShariahModeChange;
+    /** R25 audit M-2: how often a failed Bot floor arming is retried (tests shorten it). */
+    floorRetryMs?: number;
     /** The signed-in account's audit identity, injectable so it is provable without PostgreSQL. */
     operatorAccount?: OperatorLookup;
     /** Binance SPOT metadata, injectable so the sync is provable without a network call. */
@@ -239,6 +241,103 @@ export async function shariahRoutes(
       }
     };
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
+
+  /*
+   * R25 Shariah audit M-2 (lead decision): turning Shariah Mode ON is never
+   * refused because the execution Bot cannot be reached.
+   *
+   * It used to be: the Bot was armed first and the Mode stored only if that
+   * worked, so during a Bot outage an account could not turn ON the Platform
+   * gate either. That gate guards every order this Platform originates,
+   * including 3Commas and custom deliveries, which never touch the Bot. Now
+   * the Mode is stored (the stricter state on every Platform path), the answer
+   * says plainly that the Bot is not armed yet, and the arming is retried here
+   * until the Bot confirms it.
+   *
+   * The retry only ever ARMS. It re-reads this account's Mode inside the same
+   * serialized section as a Mode change, so an account that turned Mode OFF
+   * meanwhile is dropped and nothing is pushed. A floor the Bot already
+   * enforces is left alone, so a retry is not a fresh enforcement start.
+   * Turning OFF is never retried automatically: the Bot keeps enforcing (the
+   * stricter side) until the operator turns it off again with the Bot reachable.
+   */
+  const floorsOf = (userId: string): (string | undefined)[] =>
+    ownsInstallationFloor(userId) ? [undefined, userId] : [userId];
+  const pendingFloorArming = new Set<string>();
+  const floorRetryMs = dependencies.floorRetryMs ?? 30_000;
+  /** Review F5c: consecutive passes that armed nothing double the wait, up to 5 minutes (or 64× a test interval). */
+  const floorRetryCapMs = Math.max(floorRetryMs, Math.min(5 * 60_000, floorRetryMs * 64));
+  let floorRetryFailures = 0;
+  /** Review F5c: a reachable Bot that refuses the arming is logged once per account, not every pass. */
+  const refusalLogged = new Set<string>();
+  let floorRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm. */
+  const armMissingFloors = (userId: string): Promise<boolean> => serializeFloorChange(async () => {
+    if (!(botEnforcementDeps.controlChannelConfigured ?? isManualControlChannelConfigured())) return true;
+    if (await readMode(userId) !== "enforce") return true;
+    for (const account of floorsOf(userId)) {
+      const bot = await readBotShariahMode(botEnforcementDeps, account);
+      if (bot === null) return false;
+      if (bot.mode === "enforce" && (account === undefined || bot.source === "account")) continue;
+      try {
+        await pushShariahModeToBot("enforce", botEnforcementDeps, account);
+      } catch (error) {
+        // The Bot answered the read but refused (or mis-answered) the arming: say so once.
+        if (!refusalLogged.has(userId)) {
+          refusalLogged.add(userId);
+          app.log.warn({ userId, account: account ?? "installation", err: error },
+            "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
+        }
+        return false;
+      }
+    }
+    refusalLogged.delete(userId);
+    return true;
+  });
+  const scheduleFloorRetry = (): void => {
+    if (floorRetryTimer !== null || pendingFloorArming.size === 0) return;
+    const delay = Math.min(floorRetryCapMs, floorRetryMs * 2 ** floorRetryFailures);
+    floorRetryTimer = setTimeout(() => {
+      floorRetryTimer = null;
+      void (async () => {
+        let armed = false;
+        for (const userId of [...pendingFloorArming]) {
+          try {
+            if (await armMissingFloors(userId)) { pendingFloorArming.delete(userId); armed = true; }
+          } catch (error) {
+            app.log.warn({ err: error }, "Shariah Bot floor arming retry failed; will retry");
+          }
+        }
+        floorRetryFailures = armed || pendingFloorArming.size === 0 ? 0 : Math.min(floorRetryFailures + 1, 16);
+        scheduleFloorRetry();
+      })();
+    }, delay);
+    floorRetryTimer.unref?.();
+  };
+  app.addHook("onClose", async () => {
+    if (floorRetryTimer !== null) clearTimeout(floorRetryTimer);
+    floorRetryTimer = null;
+    pendingFloorArming.clear();
+  });
+  /*
+   * After a restart the in-memory retry list is empty, so the installation
+   * floor (the one that guards direct webhooks for the owner's bots) is
+   * re-checked once on its own: armed if the owner's Mode is ON and the Bot
+   * says it is not. Production wiring only; a test that injects the Bot or
+   * the Mode store proves the retry explicitly instead.
+   */
+  if (!dependencies.mode && !dependencies.botEnforcement && isManualControlChannelConfigured()) {
+    /*
+     * Review F3: every account whose stored Mode is ON, not only the owner's.
+     * Safe to over-include: each is re-read under the lock and only a floor
+     * the Bot does not already enforce is armed.
+     */
+    pendingFloorArming.add(INSTALLATION_FLOOR_OWNER_ID);
+    void query<{ user_id: string }>("SELECT user_id::text AS user_id FROM shariah_account_modes WHERE mode = 'enforce'")
+      .then(({ rows }) => { for (const r of rows) pendingFloorArming.add(r.user_id); })
+      .catch((error: unknown) => app.log.warn({ err: error }, "could not list accounts to re-check their Bot floor"))
+      .finally(() => scheduleFloorRetry());
+  }
   const lookupOperator: OperatorLookup = dependencies.operatorAccount ?? users.getUser;
   const installationOperatorOf = (req: FastifyRequest) => resolveInstallationOperator(req, lookupOperator);
   const accountActorOf = (req: FastifyRequest) => resolveAccountActor(req, lookupOperator);
@@ -1127,10 +1226,12 @@ export async function shariahRoutes(
        * So the push is part of the change, not a side effect of it, and the order
        * is chosen so every intermediate state is the stricter one:
        *
-       *   enforce — arm the Bot first; persist only if it agreed. A failure
-       *             reports 502 and leaves the stored mode alone, so the operator
-       *             is never shown "enforcing" over an executing side that isn't.
-       *   off     — persist first, disarm after.
+       *   enforce — arm the Bot first, then persist. R25 audit M-2: if the
+       *             Bot cannot be armed the Mode is STILL stored (every Platform
+       *             path enforces at once), the answer says the Bot is not armed
+       *             (`botSync: "pending"`), and the arming is retried.
+       *   off     — persist first, disarm after; a Bot that cannot be told keeps
+       *             the floor it had and is never loosened by a retry.
        */
       try {
         if (mode === "enforce") {
@@ -1139,15 +1240,44 @@ export async function shariahRoutes(
            * answered with the floor it was actually asked for; it is false only
            * when this installation has no Bot control channel configured at all,
            * which is a real deployment and not a success to be claimed. Anything
-           * in between raises, below. Callers therefore never have to guess
-           * whether "200" meant the executing side is armed.
+           * in between raises, below. R25 audit M-2: a raise no longer stops
+           * the store; the 200 then carries `botSync: "pending"`, `inSync:
+           * false` and a `warning`, so a 200 alone still never means armed.
            */
-          const { pushed } = await pushFloors("enforce");
+          let pushed = false;
+          let botSyncFailure: string | null = null;
+          try {
+            ({ pushed } = await pushFloors("enforce"));
+          } catch (error) {
+            // R25 audit M-2: a Bot that cannot be armed no longer stops the Platform from enforcing.
+            if (!(error instanceof ShariahBotSyncError)) throw error;
+            botSyncFailure = error.message;
+          }
           try {
             const stored = await writeMode(mode, userId);
             await audit(pushed);
-            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
+            if (botSyncFailure === null) {
+              pendingFloorArming.delete(userId);
+              return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
+            }
+            pendingFloorArming.add(userId);
+            refusalLogged.delete(userId);
+            scheduleFloorRetry();
+            req.log.warn({ userId }, "Shariah Mode ON stored; Bot floor not armed yet, retrying");
+            return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true,
+              botSync: "pending" as const, inSync: false,
+              warning: "Your Shariah Mode is ON, and every order this Platform places for your account is " +
+                "checked from now on. The execution Bot could not be armed yet, so a signal sent straight to " +
+                "a Bot webhook is not yet refused by the Bot's own floor. This Platform keeps retrying until " +
+                `the Bot confirms. ${botSyncFailure}` };
           } catch (storeError) {
+            if (botSyncFailure !== null) {
+              // Neither side moved (or the Bot only partly did, which is stricter): nothing is claimed.
+              throw new ShariahBotSyncError(
+                "Shariah Mode was not turned on: this Platform could not record it (" +
+                (storeError instanceof Error ? storeError.message : String(storeError)) +
+                "), and " + botSyncFailure + " Try again.");
+            }
             /*
              * The bot is now armed and this Platform is not. That is the SAFE
              * direction — the webhook path the push exists to protect is closed,
@@ -1161,9 +1291,26 @@ export async function shariahRoutes(
           }
         }
         const stored = await writeMode(mode, userId);
+        pendingFloorArming.delete(userId);
         // OWNER17:ACCT-B review H1: the installation floor is the owner's alone, so only the
         // owner's OFF lowers it; any other account's OFF lowers its own floor only.
-        const { pushed } = await pushFloors("off");
+        let pushed: boolean;
+        try {
+          ({ pushed } = await pushFloors("off"));
+        } catch (error) {
+          if (!(error instanceof ShariahBotSyncError)) throw error;
+          /*
+           * R25 audit M-2: the Mode IS off on this Platform (stored first); the
+           * Bot keeps enforcing its floor, the stricter side, and is not
+           * lowered behind the operator's back by a retry. The change is
+           * audited (it happened) and the answer says what is true.
+           */
+          await audit(false);
+          throw new ShariahBotSyncError(
+            "Your Shariah Mode is now OFF on this Platform, but " + error.message +
+            " The execution Bot keeps the floor it had (enforcing, if it was armed) until it confirms OFF: " +
+            "use Re-send to Bot on the Shariah page once the Bot is reachable.");
+        }
         await audit(pushed);
         return { mode: stored, policyVersion: TS_SHARIAH_V1, botFloorApplies: true, botFloorPushed: pushed };
       } catch (error) {

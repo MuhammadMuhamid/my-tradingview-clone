@@ -203,7 +203,8 @@ test("normalising nothing is total and safe", () => {
 
 test("the console renders the Bot floor, and the mode badge no longer claims to be the whole answer", () => {
   const source = read(PAGE);
-  assert.match(source, /<BotFloorPanel state=\{modeState\} unreadable=\{loaded\} \/>/);
+  // R25 review F2: the panel also carries the Re-send to Bot action (busy + onResend).
+  assert.match(source, /<BotFloorPanel state=\{modeState\} unreadable=\{loaded\} busy=\{busy\}\s+onResend=/);
   assert.match(source, /describeShariahSync\(state\)/);
   // OWNER17 SH-01 B1: the stored setting is now this ACCOUNT's, and the badge says so
   // (still not the whole answer: the Bot floor panel carries the other half).
@@ -258,4 +259,25 @@ test("the browser still decides no Shariah policy", () => {
   // not evaluate eligibility, exposure or anything a gate decides.
   assert.doesNotMatch(lib, /ELIGIBLE\s*[?:=]==|buyAllowed\s*=/);
   assert.doesNotMatch(lib, /prohibitedCategories\.(includes|some)/);
+});
+
+// ── R25 shariah-fixes review F2: OFF here while the Bot still enforces ─────
+
+test("Platform OFF while the Bot still enforces is drift, never 'not required — unchanged'", () => {
+  const view = describeShariahSync(state({ mode: "off", botMode: "enforce", inSync: false }));
+  assert.equal(view.level, "drift");
+  assert.equal(view.label, "Bot floor: still enforcing");
+  assert.match(view.detail, /still refused unless it carries a Platform decision/);
+  assert.match(view.detail, /Re-send to Bot/);
+  assert.doesNotMatch(view.detail, /Trading behaviour is unchanged/);
+  // An account whose floor the Bot does not follow is still told so, not drift.
+  assert.equal(describeShariahSync(state({ mode: "off", botMode: "enforce", inSync: false, botFloorApplies: false })).level, "off");
+});
+
+test("every not-in-sync remedy names an action the page offers (Re-send to Bot), not 're-apply the mode change'", () => {
+  for (const over of [{ botMode: null, inSync: null }, { botMode: "off" as const, inSync: false }]) {
+    const view = describeShariahSync(state(over));
+    assert.match(view.detail, /Re-send to Bot/);
+    assert.doesNotMatch(view.detail, /re-apply/i);
+  }
 });

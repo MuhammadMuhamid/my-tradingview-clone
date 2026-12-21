@@ -6,6 +6,10 @@ import { derivativeExecutionRoutes } from "../src/api/routes/derivativeExecution
 import { config } from "../src/config";
 import { canonicalJson } from "../src/manualTrading/client";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 const command = { deploymentId: "00000000-0000-4000-8000-000000000020",
   dedupeKey: "x3b:binance:BTCUSDT:1788678000000", barTime: 1_788_678_000_000,
   accountId: "00000000-0000-4000-8000-000000000021", venue: "binance", environment: "paper",
@@ -28,7 +32,7 @@ const pending = { id: 51, deploymentId: command.deploymentId, alertId: null, ded
 test("X3B Platform durably claims before HMAC Bot delivery and binds every exposure term", async () => {
   const old = config.derivativeExecutionEnabled; config.derivativeExecutionEnabled = true;
   const events: string[] = []; let sent: Record<string, unknown> | null = null;
-  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, {
+  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     claimIntent: async () => { events.push("claim"); return { claimed: true, intent: pending }; },
     botRequest: async (input) => { events.push("bot"); sent = input.body as Record<string, unknown>; return { status: "filled" }; },
     resolveIntent: async () => { events.push("resolve"); },
@@ -57,7 +61,7 @@ test("X3B Platform durably claims before HMAC Bot delivery and binds every expos
 
 test("X3B unresolved replay and production environment never contact Bot", async () => {
   const old = config.derivativeExecutionEnabled; config.derivativeExecutionEnabled = true; let calls = 0;
-  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, {
+  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     claimIntent: async () => ({ claimed: false as const, existing: pending }),
     botRequest: async () => { calls++; return {}; }, resolveIntent: async () => {},
     shariah: shariahOff,
@@ -81,7 +85,7 @@ test("X3B protective/reduce intent and fresh position are preserved without tran
     protective: { kind: "STOP_LOSS", triggerPrice: "48000", triggerPriceRole: "MARK",
       paperTriggerModel: "COMPLETED_CANDLE_MARKET_AFTER_CLOSE" }, position: { direction: "LONG", contracts: "10",
       entryPrice: "50000", markPrice: "49000", observedAt: "2026-09-10T20:00:00.000Z", version: "position:v1:1" } };
-  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, {
+  const app = Fastify(); await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     claimIntent: async () => ({ claimed: true, intent: { ...pending, dedupeKey: reduce.dedupeKey, action: "sell" } }),
     botRequest: async (input) => { sent = input.body as Record<string, unknown>; return { status: "open" }; },
     resolveIntent: async () => {},
@@ -111,7 +115,7 @@ test("X3B refuses a new derivative position while enforcing, rather than clearin
   const old = config.derivativeExecutionEnabled; config.derivativeExecutionEnabled = true;
   const short = { ...command, dedupeKey: `${command.dedupeKey}:short`, positionDirection: "SHORT", actionSide: "SELL" };
   let claimed = false; const app = Fastify();
-  await app.register(async (child) => derivativeExecutionRoutes(child, {
+  await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     shariah: { readMode: async () => "enforce" as const },
     claimIntent: async () => { claimed = true; return { claimed: true, intent: { ...pending, dedupeKey: short.dedupeKey, action: "sell" } }; },
     botRequest: async () => { throw new Error("the Bot must never be contacted for a refused order"); },
@@ -142,7 +146,7 @@ test("X3B still routes a REDUCING derivative order while enforcing", async () =>
   const old = config.derivativeExecutionEnabled; config.derivativeExecutionEnabled = true;
   const reduce = { ...command, dedupeKey: `${command.dedupeKey}:reduce`, reduceOnly: true, actionSide: "SELL" };
   let reached = false; const app = Fastify();
-  await app.register(async (child) => derivativeExecutionRoutes(child, {
+  await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     shariah: { readMode: async () => "enforce" as const },
     claimIntent: async () => ({ claimed: true, intent: { ...pending, dedupeKey: reduce.dedupeKey, action: "sell" } }),
     botRequest: async () => { reached = true; return { status: "filled" }; },
@@ -157,7 +161,7 @@ test("X3B still routes a REDUCING derivative order while enforcing", async () =>
 
 test("X3B disabled state is explicit and cancellation stays on the correlated Bot boundary", async () => {
   const old = config.derivativeExecutionEnabled; const app = Fastify(); let sent: unknown;
-  config.derivativeExecutionEnabled = false; await app.register(async (child) => derivativeExecutionRoutes(child, {
+  config.derivativeExecutionEnabled = false; await app.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     botRequest: async (input) => { sent = input; return { status: "canceled" }; },
   }));
   try {
@@ -166,7 +170,7 @@ test("X3B disabled state is explicit and cancellation stays on the correlated Bo
   } finally { config.derivativeExecutionEnabled = old; await app.close(); }
 
   config.derivativeExecutionEnabled = true; const cancelApp = Fastify();
-  await cancelApp.register(async (child) => derivativeExecutionRoutes(child, {
+  await cancelApp.register(async (child) => derivativeExecutionRoutes(child, { executionControls: noHalt,
     botRequest: async (input) => { sent = input; return { status: "canceled" }; },
   }));
   try {

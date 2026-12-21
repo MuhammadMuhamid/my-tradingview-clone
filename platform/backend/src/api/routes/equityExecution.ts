@@ -10,6 +10,7 @@ import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
 import { equityCalendarDate, equitySessionPhase } from "../../market/usEquities";
 import * as liveSafety from "../../repositories/liveSafety";
+import { assertOpeningNotHalted, type ExecutionControls } from "../../operations/newExposureHalt";
 import { assertShariahScopeAllowed, evaluateShariahGate, ShariahExposureBlockedError,
   type ShariahGateDeps } from "../../shariah/gate";
 
@@ -101,6 +102,8 @@ export async function equityExecutionRoutes(app: FastifyInstance, dependencies: 
   resolveIntent?: typeof liveSafety.resolveIntent;
   /** Mode reader, so the scope refusal is provable without a database. */
   shariah?: ShariahGateDeps;
+  /** R25 audit L-1: the halt/pause read (installation + this account), injectable for tests. */
+  executionControls?: (account: string) => Promise<ExecutionControls>;
 } = {}): Promise<void> {
   const botRequest = dependencies.botRequest ?? equityBotRequest;
   const providers = dependencies.registry ?? providerRegistry;
@@ -161,6 +164,8 @@ export async function equityExecutionRoutes(app: FastifyInstance, dependencies: 
     });
 
     const opening = positionEffect === "OPEN_LONG" || positionEffect === "OPEN_SHORT";
+    // R25 audit L-1: a halt or pause refuses an opening (long or short); a close or cover still goes.
+    await assertOpeningNotHalted({ opening, account: userIdOf(req), read: dependencies.executionControls });
     /*
      * An equity ticker has no Binance-Spot-USDT identity, so the asset gate
      * resolved every one of them to REVIEW and refused it — fail-closed and

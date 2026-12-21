@@ -8,6 +8,7 @@ import { providerRegistry } from "../../market/providers";
 import type { ProviderRegistry } from "../../market/registry";
 import { cmeGlobexSessionOpen, oandaFxSessionOpen } from "../../market/traditionalMarkets";
 import * as liveSafety from "../../repositories/liveSafety";
+import { assertOpeningNotHalted, type ExecutionControls } from "../../operations/newExposureHalt";
 import {
   assertShariahScopeAllowed, ShariahExposureBlockedError, type ShariahGateDeps,
 } from "../../shariah/gate";
@@ -71,6 +72,8 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
   claimIntent?: typeof liveSafety.claimIntent; resolveIntent?: typeof liveSafety.resolveIntent;
   /** Mode reader, so the scope refusal is provable without a database. */
   shariah?: ShariahGateDeps;
+  /** R25 audit L-1: the halt/pause read (installation + this account), injectable for tests. */
+  executionControls?: (account: string) => Promise<ExecutionControls>;
 } = {}): Promise<void> {
   const registry = dependencies.registry ?? providerRegistry; const now = dependencies.now ?? Date.now;
   const botRequest = dependencies.botRequest ?? traditionalBotRequest;
@@ -140,6 +143,8 @@ export async function traditionalExecutionRoutes(app: FastifyInstance, dependenc
      * (see `shariahScopeContract.test.ts`).
      */
     const opening = positionEffect === "OPEN_LONG" || positionEffect === "OPEN_SHORT";
+    // R25 audit L-1: a halt or pause refuses an opening (long or short); a close or cover still goes.
+    await assertOpeningNotHalted({ opening, account: userIdOf(req), read: dependencies.executionControls });
     // R20-09: a futures contract is a conventional derivative (excluded by type);
     // an FX pair or metal is a contract whose policy is unresolved.
     await assertShariahScopeAllowed({ scope: instrument.futures ? "derivative" : "traditional",

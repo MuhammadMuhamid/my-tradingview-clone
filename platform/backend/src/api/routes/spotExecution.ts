@@ -5,6 +5,7 @@ import { config } from "../../config";
 import { ManualBotError, spotBotRequest, canonicalJson,
   type ManualBotRequestInput } from "../../manualTrading/client";
 import * as liveSafety from "../../repositories/liveSafety";
+import { assertOpeningNotHalted, type ExecutionControls } from "../../operations/newExposureHalt";
 import {
   assertShariahExposureAllowed, ShariahExposureBlockedError, type ShariahGateDeps, type ShariahRequestContext,
 } from "../../shariah/gate";
@@ -51,6 +52,8 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
   resolveIntent?: typeof liveSafety.resolveIntent;
   /** Registry and mode readers, so the gate is provable without a database. */
   shariah?: ShariahGateDeps;
+  /** R25 audit L-1: the halt/pause read (installation + this account), injectable for tests. */
+  executionControls?: (account: string) => Promise<ExecutionControls>;
 } = {}): Promise<void> {
   const botRequest = dependencies.botRequest ?? spotBotRequest;
   const shariahDeps: ShariahGateDeps = dependencies.shariah ?? {};
@@ -84,6 +87,9 @@ export async function spotExecutionRoutes(app: FastifyInstance, dependencies: {
           || !(TIME_IN_FORCE as readonly string[]).includes(command.timeInForce))) {
       throw new ManualBotError("unsupported time in force", 422);
     }
+    // R25 audit L-1: a halt or pause refuses a BUY here as on every other order path; a SELL still goes.
+    await assertOpeningNotHalted({ opening: command.side === "BUY", account: userIdOf(req),
+      read: dependencies.executionControls });
     // Keep venue and pair identity intact; screening happens before claiming
     // an intent or reaching the Bot boundary.
     let shariah: ShariahRequestContext | undefined;

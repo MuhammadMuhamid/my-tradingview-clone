@@ -12,6 +12,10 @@ import { pool } from "../src/db/pool";
 import type { MtfLeanDecision } from "../src/engine/mtfLeanLiveEvaluator";
 import { DEFAULT_RISK_LIMITS } from "../src/engine/riskControls";
 
+/** R25 shariah-fixes review F1: these tests are not about the halt; never read the shared risk_controls row. */
+const noHalt = async () => ({ limits: { tradingHalted: false, haltedReason: null },
+  account: { halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null } });
+
 const ORDER = {
   requestId: "shariah-outage-request-000001",
   accountId: "11111111-1111-4111-8111-111111111111",
@@ -146,7 +150,7 @@ for (const side of ["BUY", "SELL"] as const) {
     t.after(() => app.close());
     const sent: Record<string, unknown>[] = [];
     let claimed = false;
-    await app.register(spotExecutionRoutes, {
+    await app.register(spotExecutionRoutes, { executionControls: noHalt,
       shariah: { readMode: async () => { throw new Error("screening unavailable"); } },
       claimIntent: async () => {
         claimed = true;
