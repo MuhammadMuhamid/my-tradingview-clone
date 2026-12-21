@@ -255,7 +255,7 @@ export function LayoutMenu({
   );
 
   return (
-    <div className="group relative flex min-w-0 items-center">
+    <div data-layout-menu="" className="group relative flex min-w-0 items-center">
       {/*
         The name, then the save state as a cloud, then a caret of its own.
         TradingView's shape, and the reason for it is not decoration: three
@@ -337,7 +337,7 @@ export function LayoutMenu({
         name's width is the user's own — the menu would move whenever they
         renamed their workspace.
       */}
-      <div className="relative flex shrink-0 items-center">
+      <div data-layout-caret="" className="relative flex shrink-0 items-center">
         <button
           ref={buttonRef}
           onClick={() => setOpen(!open)}
