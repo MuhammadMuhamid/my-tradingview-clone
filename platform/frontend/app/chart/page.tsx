@@ -3687,7 +3687,8 @@ export default function TvWorkspace() {
         />
       </div>
       {instrumentView !== "chart" && (
-        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
+        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView}
+          adjustment={activeAdjustment} />
       )}
       </div>
 
