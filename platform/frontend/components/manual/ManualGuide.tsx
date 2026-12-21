@@ -86,6 +86,7 @@ export function ManualGuide({ topics }: { topics: readonly ManualTopicSpec[] }) 
       <p className="mt-1 text-sm leading-6 text-ink-muted">
         Each topic says what a feature does, then how to use it step by step, with an example. Open
         More detail for the reasons and rules; switch to Advanced for the precise technical behaviour.
+        The <ManualLink href="#reference">full reference</ManualLink> below has every rule and status word.
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <label htmlFor={searchId} className="sr-only">Search the manual</label>
@@ -107,7 +108,7 @@ export function ManualGuide({ topics }: { topics: readonly ManualTopicSpec[] }) 
       <p role="status" className="sr-only">{query ? `${shown.length} of ${topics.length} topics match` : ""}</p>
       {shown.length === 0 ? (
         <p className="mt-4 text-sm text-ink-muted" data-manual-empty>
-          No topic matches &ldquo;{query}&rdquo;. Try a shorter word, or read the full reference below.
+          No topic matches &ldquo;{query}&rdquo;. Try a shorter word, or read the <ManualLink href="#reference">full reference</ManualLink> below.
         </p>
       ) : (
         <div className="mt-4 space-y-6">

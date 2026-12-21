@@ -285,7 +285,7 @@ export default function GettingStarted() {
       </div>
 
       {/* ── The full reference: every rule and status word, unchanged in substance ── */}
-      <section aria-labelledby="reference-heading" className="mt-8 border-t border-border pt-5">
+      <section id="reference" aria-labelledby="reference-heading" className="mt-8 scroll-mt-14 border-t border-border pt-5">
         <h2 id="reference-heading" className="text-base font-semibold text-ink">Full reference</h2>
         <p className="mt-1 text-sm leading-6 text-ink-muted">
           The complete description of each part, with the exact words the screens use. Use the contents
@@ -1096,6 +1096,9 @@ export default function GettingStarted() {
           <div className="mt-2 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto">
             <a href="#start" className="flex gap-2 rounded-md px-2 py-1 text-[13px] font-medium leading-5 text-accent hover:bg-state-hover">
               Start here
+            </a>
+            <a href="#guide" className="flex gap-2 rounded-md px-2 py-1 text-[13px] font-medium leading-5 text-accent hover:bg-state-hover">
+              Quick guide
             </a>
             {(Object.keys(LAYER_TITLES) as SectionLayer[]).map((layer) => (
               <div key={layer} className="mt-2">
