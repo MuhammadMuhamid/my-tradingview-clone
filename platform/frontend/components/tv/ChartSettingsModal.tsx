@@ -832,6 +832,7 @@ export function ChartSettingsModal(props: {
                 onChange={(v) => set("noOverlappingLabels", v)} />
               <CheckRow label="Plus button" checked={settings.plusButton}
                 onChange={(v) => set("plusButton", v)} />
+              {/* R25 C3: off by default (the price badge is one line); turning it on adds the countdown row. */}
               <CheckRow label="Countdown to bar close" checked={settings.countdownToBarClose}
                 onChange={(v) => set("countdownToBarClose", v)} />
               {/*
@@ -937,7 +938,9 @@ export function ChartSettingsModal(props: {
                 reads as Near-black. Choosing Graphite turns a dotted grid solid
                 (and back), visibly in the rows below, so it stays the user's.
               */}
-              <FieldRow label="Canvas" note="Graphite is a charcoal canvas in dark and a soft grey one in light, with a solid grid.">
+              <FieldRow label="Canvas" note={settings.canvasTone === "graphite"
+                ? "Graphite: a charcoal canvas in dark and a soft grey one in light, with a solid grid."
+                : "Near-black: the plot is the darkest surface, under a fine dotted grid."}>
                 <Dropdown value={settings.canvasTone === "graphite" ? "graphite" : "theme"} label="Canvas" width={150}
                   onChange={(v) => {
                     const graphite = v === "graphite";
@@ -1213,7 +1216,8 @@ function CheckRow({ label, checked, onChange, children, disabled = false, indent
   return (
     <>
       <label
-        style={{ paddingLeft: indent ? 26 : 0 }}
+        /* R25: a check row with no control of its own spans both columns, so its label never wraps early. */
+        style={{ paddingLeft: indent ? 26 : 0, ...(children !== undefined && children !== null && children !== false ? {} : { gridColumn: "1 / -1" }) }}
         className={`flex min-h-[50px] cursor-pointer items-center gap-2.5 text-sm max-sm:min-h-[44px] ${
           disabled ? "cursor-not-allowed text-ink-faint" : "text-ink"
         }`}
@@ -1222,7 +1226,9 @@ function CheckRow({ label, checked, onChange, children, disabled = false, indent
         <span className="whitespace-nowrap max-sm:whitespace-normal">{label}</span>
       </label>
       {/* R25 phone: the same label | control row as the dialog (review theme-B-J #5), 44px touch rows. */}
-      <div className="flex min-h-[50px] min-w-0 items-center justify-end gap-2 max-sm:min-h-[44px] max-sm:flex-wrap max-sm:py-1 sm:justify-start">{children}</div>
+      {children !== undefined && children !== null && children !== false && (
+        <div className="flex min-h-[50px] min-w-0 items-center justify-end gap-2 max-sm:min-h-[44px] max-sm:flex-wrap max-sm:py-1 sm:justify-start">{children}</div>
+      )}
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );

@@ -536,13 +536,17 @@ export function IndicatorLegend({
             (rgb 46), which is the hairline the legend uses for nothing else
             and reads as absent over the plot.
           */
-          className="pointer-events-auto mt-0.5 flex h-5 w-7 shrink-0 items-center
-            justify-center rounded-sm border border-state-active text-ink-faint transition-colors
-            hover:bg-state-hover hover:text-ink"
+          /* R25: the BOX is drawn by the inner span, so a phone's 44px touch minimum grows the
+             hit area, not the bordered chip (it read as an empty 44×44 box). */
+          className="group/legend-toggle pointer-events-auto mt-0.5 flex shrink-0 items-center justify-start
+            text-ink-faint transition-colors hover:text-ink max-sm:-ml-2 max-sm:justify-center"
         >
-          <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
-            {collapsed ? <path d="M6 9l6 6 6-6" /> : <path d="M6 15l6-6 6 6" />}
-          </svg>
+          <span className="flex h-5 w-7 items-center justify-center rounded-sm border border-state-active
+            group-hover/legend-toggle:bg-state-hover">
+            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
+              {collapsed ? <path d="M6 9l6 6 6-6" /> : <path d="M6 15l6-6 6 6" />}
+            </svg>
+          </span>
         </button>
       )}
       {/*

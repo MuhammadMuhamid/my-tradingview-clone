@@ -251,12 +251,12 @@ export function PaneLegend(props: PaneLegendProps) {
       <div
         data-pane-legend={paneId}
         className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
-          dense ? "min-w-0 flex-1 basis-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
+          dense ? "flex-none flex-nowrap" : "flex-wrap"}`}
       >
         {titleVisible && (<>
         <button
           {...{ className: `${HIT} tvc-control -mx-1 flex h-6 items-center rounded-md px-1 !text-[15px] leading-6 text-ink ${
-            dense ? "min-w-0 shrink" : "shrink-0"}` }}
+            "shrink-0"}` }}
           onClick={() => props.onOpenSymbolSearch(paneId)}
           title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
             props.historyFrom != null && Number.isFinite(props.historyFrom)
@@ -264,8 +264,8 @@ export function PaneLegend(props: PaneLegendProps) {
               } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
-          {/* R25: a small pane says the TICKER (the full name stays in the tooltip). */}
-          <span className={dense ? "min-w-0 truncate" : undefined}>{dense ? tickerLabel : titleLabel}</span>
+          {/* R25: a small pane says the TICKER, whole — it is never the thing that truncates. */}
+          <span className={dense ? "whitespace-nowrap" : undefined}>{dense ? tickerLabel : titleLabel}</span>
         </button>
 
         {/* R25: in a small pane the type / adjustment chips are the first thing to go — the mark,

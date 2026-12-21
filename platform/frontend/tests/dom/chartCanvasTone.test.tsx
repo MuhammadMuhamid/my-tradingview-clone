@@ -135,7 +135,8 @@ test("the Canvas row chooses Graphite or Near-black and turns the grid's style w
   );
   const view = render(dialog());
   await settle();
-  assert.ok(screen.getByText(/Graphite is a charcoal canvas in dark/));
+  // R25: the note describes the CHOSEN canvas.
+  assert.ok(screen.getByText(/Near-black: the plot is the darkest surface/));
   await chooseInDropdown("Canvas", "Graphite");
   assert.deepEqual([changes.at(-1)?.canvasTone, changes.at(-1)?.gridVertStyle, changes.at(-1)?.gridHorzStyle],
     ["graphite", "solid", "solid"]);

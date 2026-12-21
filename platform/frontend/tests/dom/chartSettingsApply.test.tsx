@@ -200,6 +200,9 @@ test("C-03/C-04 — timezone, countdown, and the required scales rows operate on
   }
   assert.ok(screen.getByRole("button", { name: "Previous day close" }));
   assert.ok(screen.getByRole("button", { name: "High and low" }));
+  // R25 C3: OFF by default — no countdown until the row is switched on, then mm:ss, then off again.
+  assert.equal(chart.container.querySelector("[data-bar-close-countdown]") === null, true);
+  await toggle("Countdown to bar close");
   assert.match(chart.container.querySelector<HTMLElement>("[data-bar-close-countdown]")?.textContent ?? "",
     /^(\d{2}:)?\d{2}:\d{2}$/, "mm:ss under an hour, hh:mm:ss from one (F-07)");
   await toggle("Countdown to bar close");
