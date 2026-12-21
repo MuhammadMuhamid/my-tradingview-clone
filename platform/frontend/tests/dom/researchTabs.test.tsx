@@ -1039,7 +1039,7 @@ test("market data: a server Binance refuses (HTTP 451) says so on Backtest and O
 
   fireEvent.click(taskTab("Optimize"));
   await settle(4);
-  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]')?.getAttribute("data-market-data-notice"), "refused_here");
 });
 
 test("market data: a server that reaches Binance shows no notice", async () => {
@@ -1073,7 +1073,8 @@ test("UX-02 market data: a search priced from another provider does not carry th
   await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
   await settle(4);
   assert.match(text(), new RegExp(`Prices from ${providerId}`), "the preview names the provider");
-  assert.equal(document.querySelector("[data-market-data-notice]"), null, "no Binance warning above a Coinbase-priced search");
+  // R25 (pages review F4): the Backtest panel stays mounted (hidden) once opened, so the check reads the Optimize panel.
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]'), null, "no Binance warning above a Coinbase-priced search");
 
   cleanup();
   providerId = "binance-spot";
@@ -1082,7 +1083,7 @@ test("UX-02 market data: a search priced from another provider does not carry th
   await settle(6);
   await new Promise((r) => setTimeout(r, 350)); // the preview is debounced
   await settle(4);
-  assert.equal(document.querySelector("[data-market-data-notice]")?.getAttribute("data-market-data-notice"), "refused_here");
+  assert.equal(document.querySelector('[data-research-panel="optimize"] [data-market-data-notice]')?.getAttribute("data-market-data-notice"), "refused_here");
 });
 
 test("RESBT-02 market data: on a 451 host whose forms start on Coinbase, the notice names Coinbase's source, not Binance's refusal", async () => {

@@ -397,7 +397,7 @@ function BacktestsView() {
         </Notice>
       )}
 
-      {shows("backtest") && (<div hidden={tab !== "backtest"} className="space-y-5">
+      {shows("backtest") && (<div hidden={tab !== "backtest"} data-research-panel="backtest" className="space-y-5">
       {/*
         Keyed on the preset AND, for a preset, on whether the strategy list has
         arrived: the form reads both into its initial state, and a strategy key
@@ -425,7 +425,7 @@ function BacktestsView() {
       {compare}
       </div>)}
 
-      {shows("optimize") && (<div hidden={tab !== "optimize"} className="space-y-5">
+      {shows("optimize") && (<div hidden={tab !== "optimize"} data-research-panel="optimize" className="space-y-5">
         <OptimizeTab key={`${openSearch ?? "new"}:${recipeOpen}`} strategies={strategies} symbols={symbols} initialRunId={openSearch}
           onStarted={() => setListVersion((v) => v + 1)} />
         <SearchesList key={listVersion} strategies={strategies} onOpen={(id) => { setOpenSearch(id); window.scrollTo?.({ top: 0 }); }} />
@@ -440,7 +440,7 @@ function BacktestsView() {
         installation owner account's; for any other account the server says so
         and the component draws nothing.
       */}
-      {shows("results") && (<div hidden={tab !== "results"} className="space-y-5">
+      {shows("results") && (<div hidden={tab !== "results"} data-research-panel="results" className="space-y-5">
         <RunHistory onOpenSearch={(id) => { setOpenSearch(id); chooseTab("optimize"); window.scrollTo?.({ top: 0 }); }}
           onOpenRecipe={(id) => {
             // RES-02 / CMP-08 L6: Optimize's recipe section opens on this run (`?recipeRun=`).
@@ -458,7 +458,7 @@ function BacktestsView() {
         <ResearchFileExchange />
       </div>)}
 
-      {shows("computers") && <div hidden={tab !== "computers"}><ComputersPanel /></div>}
+      {shows("computers") && <div hidden={tab !== "computers"} data-research-panel="computers"><ComputersPanel /></div>}
     </PageShell>
   );
 }

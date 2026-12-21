@@ -98,7 +98,8 @@ export function Nav() {
           // active tab already says, and on a phone it is what pushed that
           // tab off the edge — so below `sm` the tabs have the row to
           // themselves.
-          <span className={`${showTabs ? "hidden sm:flex" : "flex"} shrink-0 items-center px-2 text-[15px] font-semibold text-ink`}>{title}</span>
+          /* R25 (review F7): on a phone the section stays named — small and muted, so the tabs keep the room; the strip fades and scrolls. */
+          <span className={`flex shrink-0 items-center px-2 font-semibold ${showTabs ? "text-[13px] text-ink-muted sm:text-[15px] sm:text-ink" : "text-[15px] text-ink"}`}>{title}</span>
         )}
         {showTabs && (
           <>
