@@ -2434,14 +2434,14 @@ export const api = {
 
   // backtests
   listBacktests: (symbol?: string) =>
-    req<Backtest[]>(`/api/backtests${symbol ? `?symbol=${symbol}` : ""}`),
+    req<Backtest[]>(`/api/backtests${symbol ? `?symbol=${encodeURIComponent(symbol)}` : ""}`),
   /**
    * R25 perf: the same list with `equityCurve: null` on every row — for lists
    * that never draw a curve (the Research and Stress run lists, which re-read it
    * every 2.5 s while a run is pending). One run's curve: `getBacktest(id)`.
    */
   listBacktestSummaries: (symbol?: string) =>
-    req<Backtest[]>(`/api/backtests?view=summary${symbol ? `&symbol=${symbol}` : ""}`),
+    req<Backtest[]>(`/api/backtests?view=summary${symbol ? `&symbol=${encodeURIComponent(symbol)}` : ""}`),
   getBacktest: (id: string) => req<Backtest>(`/api/backtests/${id}`),
   getBacktestTrades: (id: string) => req<Trade[]>(`/api/backtests/${id}/trades`),
   /** 204 when deleted; a 409 carries the sentence (running, or a stress window). */
