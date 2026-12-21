@@ -209,7 +209,12 @@ export async function requestCancel(id: string): Promise<CancelOutcome> {
       RETURNING id`,
     [id],
   );
-  if (running.rows.length > 0) return { outcome: "cancelling" };
+  if (running.rows.length > 0) {
+    // R25 perf: a run on THIS process's lane stops now, not at its next heartbeat (up to HEARTBEAT_MS later).
+    // The flag is already stored; this only does at once what that heartbeat would do on reading it.
+    runningHere.get(id)?.();
+    return { outcome: "cancelling" };
+  }
   const { rows } = await query<{ id: string }>("SELECT id FROM backtests WHERE id = $1", [id]);
   return rows.length > 0 ? { outcome: "finished" } : { outcome: "not_found" };
 }
@@ -288,6 +293,9 @@ export function withJobState<T extends { id: string }>(row: T, states: Map<strin
  * alive after all, and its result is written (and the interrupted reason
  * cleared) when it finishes.
  */
+/** In-process lanes' running jobs: what their heartbeat does on reading a cancel flag (see `requestCancel`). */
+const runningHere = new Map<string, () => void>();
+
 async function beat(id: string): Promise<boolean> {
   const { rows } = await query<{ cancel_requested_at: Date | null }>(
     // OWNER17:CMP-07: never a row one of the account's computers holds (its lease is its own beat).
@@ -450,6 +458,7 @@ export async function processNextBacktest(
   const timer = setInterval(() => {
     beat(job.id).then((s) => { if (s) { stop = true; downloads.abort(); } }).catch(() => { /* next beat retries */ });
   }, heartbeatMs);
+  runningHere.set(job.id, () => { stop = true; downloads.abort(); });
   try {
     const output = await execute(job, (msg) => {
       if (stop) throw new RunCancelled();
@@ -496,6 +505,7 @@ export async function processNextBacktest(
     }
   } finally {
     clearInterval(timer);
+    runningHere.delete(job.id);
   }
   return true;
 }
