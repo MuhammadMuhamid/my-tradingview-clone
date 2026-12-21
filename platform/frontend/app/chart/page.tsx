@@ -114,7 +114,7 @@ import {
   type SymbolInfo, type Trade,
 } from "@/lib/types";
 import { fmtPrice } from "@/lib/format";
-import { chartInkMuted, chartNegative, chartPositive } from "@/lib/chartTheme";
+import { chartInkMuted } from "@/lib/chartTheme";
 import { formatInstrumentPrice } from "@/lib/instrumentTick";
 import type { ChartOverlay } from "@/lib/chartSeries";
 import { dataWindowSeriesRows, dataWindowStudies } from "@/lib/dataWindow";
