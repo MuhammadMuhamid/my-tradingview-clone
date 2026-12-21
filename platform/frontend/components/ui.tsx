@@ -432,6 +432,13 @@ export const TABLE = {
   th: "px-3 whitespace-nowrap",
   row: "border-b border-border/70 last:border-b-0 hover:bg-state-hover",
   td: "px-3 align-middle",
+  /*
+   * R25 mobile: a wide table on a phone scrolls sideways with its identity
+   * column held (sticky, on the page's ground), so a row is never a price with
+   * no name. Put on the `<table>`.
+   */
+  stickyFirst: "[&_:is(th,td):first-child]:sticky [&_:is(th,td):first-child]:left-0 [&_:is(th,td):first-child]:z-[1] "
+    + "[&_:is(th,td):first-child]:bg-surface sm:[&_:is(th,td):first-child]:static sm:[&_:is(th,td):first-child]:bg-transparent",
 } as const;
 
 /**
@@ -444,7 +451,7 @@ export const TABLE = {
  * `aria-selected` / `aria-pressed` / `aria-current="page"`, so the look and the
  * announced state are one fact.
  */
-export const PAGE_TAB = "-mb-px inline-flex h-[38px] shrink-0 items-center whitespace-nowrap border-b-2 border-transparent "
+export const PAGE_TAB = "-mb-px inline-flex h-10 shrink-0 items-center whitespace-nowrap border-b-2 border-transparent "
   + "px-0.5 text-[14px] text-ink-muted hover:text-ink "
   + "aria-selected:border-ink aria-selected:font-medium aria-selected:text-ink "
   + "aria-pressed:border-ink aria-pressed:font-medium aria-pressed:text-ink "
@@ -651,7 +658,7 @@ export function Button({
       {...(title === undefined ? {} : { title })}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[34px] items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium disabled:opacity-[var(--ts-disabled-opacity)] disabled:cursor-not-allowed ${styles} ${className}`}
+      className={`inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 text-sm font-medium sm:h-[34px] sm:min-h-0 disabled:opacity-[var(--ts-disabled-opacity)] disabled:cursor-not-allowed ${styles} ${className}`}
     >
       {children}
     </button>
@@ -721,7 +728,7 @@ export function LinkButton({ href, children, variant = "default", className = ""
   }[variant];
   return (
     <Link href={href} {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[34px] items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium ${styles} ${className}`}>
+      className={`inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium sm:h-[34px] sm:min-h-0 ${styles} ${className}`}>
       {children}
     </Link>
   );
@@ -830,8 +837,13 @@ export function Field({ label, children, help }: { label: string; children: Reac
  * hairline over a lighter fill — and a primitive nobody can import is a
  * primitive that gets retyped slightly differently thirteen times.
  */
-export const FIELD = "min-h-[34px] rounded-md border border-control-border bg-transparent px-2.5 "
-  + "text-sm text-ink outline-none focus:border-accent";
+/*
+ * R25 mobile (owner addendum 2 §4): 40px on a phone — a touch target, and 16px
+ * type so iOS does not zoom the page when the field takes focus; the desktop
+ * 34px / 14px from `sm` up.
+ */
+export const FIELD = "min-h-10 rounded-md border border-control-border bg-transparent px-2.5 "
+  + "text-base text-ink outline-none focus:border-accent sm:min-h-[34px] sm:text-sm";
 
 export function TextInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={`${FIELD} ${props.className ?? ""}`} />;

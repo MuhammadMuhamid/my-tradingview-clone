@@ -540,7 +540,8 @@ test("JOURNEYS-A: an ordinary account's list of searches shows a search as soon 
   fireEvent.click(screen.getByRole("button", { name: /^Test \d+ settings?$/ }));
   await settle(6);
   assert.doesNotMatch(text(), /No search yet/, "the list still says there is no search while one runs above it");
-  assert.match(text(), /tested 1 of 2/);
+  // R25: the list is a table; its Tested column reads "1 of 2".
+  assert.match(text(), /Tested.*1 of 2/);
 });
 
 

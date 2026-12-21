@@ -367,8 +367,8 @@ function AutomationsView() {
                 first; what it is currently DOING is the quieter line beneath.
               */
               <div key={d.id}>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 pl-1 pr-0.5">
-                  <div className="min-w-0 flex-1">
+                <div className="flex flex-col gap-x-3 gap-y-2 py-3 pl-1 pr-0.5 sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="min-w-0 sm:flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <DeploymentStatusBadge status={d.status} runner={runner} />
                     <span className="text-[15px] font-semibold text-ink">{d.symbol}</span>
@@ -414,7 +414,8 @@ function AutomationsView() {
                     )}
                   </div>
                   </div>
-                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  {/* R25 mobile: on a phone the row's actions take their own line, left-aligned, 40px tall. */}
+                  <div className="flex flex-wrap items-center gap-2 sm:ml-auto sm:shrink-0 sm:justify-end">
                   <Button variant="ghost" onClick={() => setTimelineDeploymentId((current) => current === d.id ? null : d.id)}
                     aria-expanded={timelineDeploymentId === d.id}>
                     {timelineDeploymentId === d.id ? "Hide timeline" : "Timeline"}

@@ -164,7 +164,7 @@ function BacktestsView() {
 
   const runsCard = (
       /* R25: the runs are the Backtest task's subject — a full-width Section with its filter at the heading, not a boxed card. */
-      <Section title="Recent runs" flush
+      <Section title={tab === "results" ? "Backtests · compare or delete" : "Recent runs"} flush
         count={shown.length === rows.length ? `${rows.length} runs` : `${shown.length} of ${rows.length} runs`}
         actions={rows.length > 0 && <>
             <TextInput type="search" aria-label="Filter runs" placeholder="Filter by symbol, strategy or status"

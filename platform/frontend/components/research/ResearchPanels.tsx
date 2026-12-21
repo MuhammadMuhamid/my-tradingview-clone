@@ -9,7 +9,7 @@
  */
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Card, CardHeader, Empty, StatusBadge } from "@/components/ui";
+import { Card, CardHeader, Empty, Section, StatusBadge } from "@/components/ui";
 import { api, researchApi, type OptimizationProgress, type OptimizationRun, type ResearchMarkets } from "@/lib/api";
 import { useResearchMarketsRead } from "@/components/research/MarketPicker";
 import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
@@ -82,26 +82,41 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
   const name = (r: OptimizationRun) => r.strategyId === null
     ? `Pine: ${r.pine?.name ?? "script"}`
     : strategies.find((s) => s.id === r.strategyId)?.name ?? `#${r.strategyId}`;
+  /* R25: the searches are a dense table under Optimize's form — name, market, dates, progress — not a wall of blue links. */
   return (
-    <Card>
-      <CardHeader title="Your searches" />
+    <Section title="Your searches" flush count={runs ? runs.length : undefined}>
       {failed ? <Empty>The searches could not be loaded, so this is not a statement that you have none.</Empty>
-        : !runs ? <div role="status" className="px-4 py-6 text-sm text-ink-faint">Loading…</div>
+        : !runs ? <div role="status" className="py-6 text-sm text-ink-faint">Loading…</div>
         : runs.length === 0 ? <Empty>No search yet. Start one above.</Empty> : (
-          <ul className="divide-y divide-border/50 text-sm">
-            {runs.map((r) => (
-              <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-2">
-                <StatusBadge status={r.status} />
-                <button type="button" className={linkCls} onClick={() => onOpen(r.id)} title={runSymbolTitle(r.symbol)}>
-                  {name(r)} · {runSymbolLabel(r.symbol)} {r.timeframe}
-                </button>
-                <span className="text-xs text-ink-faint">
-                  {fmtDate(r.startTime)} → {fmtDate(r.endTime)} · tested {r.progress.done} of {r.progress.total} · {fmtAgo(r.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div className="relative overflow-x-auto">
+            <table className="ts-page-table w-full min-w-[760px] tabular" aria-label="Your searches">
+              <thead><tr className="border-b border-border text-left">
+                <th className="py-2 pl-1 pr-2">Status</th><th className="px-2 py-2">Strategy or script</th><th className="px-2 py-2">Market</th>
+                <th className="px-2 py-2">TF</th><th className="whitespace-nowrap px-2 py-2">Dates (UTC)</th>
+                <th className="px-2 py-2 text-right">Tested</th><th className="px-2 py-2">Started</th>
+              </tr></thead>
+              <tbody>
+                {runs.map((r) => (
+                  <tr key={r.id} className="cursor-pointer border-b border-border/50 hover:bg-state-hover" onClick={() => onOpen(r.id)}>
+                    <td className="py-2 pl-1 pr-2"><StatusBadge status={r.status} /></td>
+                    <td className="max-w-[360px] px-2 py-2">
+                      <button type="button" className="line-clamp-1 text-left text-ink underline-offset-2 hover:underline"
+                        onClick={(e) => { e.stopPropagation(); onOpen(r.id); }} title={`${name(r)} · ${runSymbolTitle(r.symbol)}`}>
+                        {name(r)}
+                      </button>
+                    </td>
+                    <td className="whitespace-nowrap px-2 py-2 text-ink" title={runSymbolTitle(r.symbol)}>{runSymbolLabel(r.symbol)}</td>
+                    <td className="px-2 py-2">{r.timeframe}</td>
+                    <td className="whitespace-nowrap px-2 py-2">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right">{r.progress.done} of {r.progress.total}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-    </Card>
+    </Section>
   );
 }
+
