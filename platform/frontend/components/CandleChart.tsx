@@ -2826,6 +2826,15 @@ export function CandleChart({
       const publish = (canonical: number | null): void => {
         hoverTimeRef.current = canonical;
         setIndicatorHoverTime((current) => current === canonical ? current : canonical);
+        /*
+         * R25 review M2: not an ECHO. A mirrored crosshair (set by
+         * `applyMirror` from another pane) raises this same event with no
+         * pointer behind it; broadcasting it sent the time back to the pane
+         * the user is hovering, which re-mirrored and snapped that pane's own
+         * horizontal line to the bar's close. Only a pointer-driven move, or
+         * a programmatic one while this pane is not mirroring another, is published.
+         */
+        if (param.sourceEvent === undefined && canonical !== null && mirroredRef.current !== null) return;
         // Guarded by a ref so the subscription does not have to be torn down
         // when the callback changes.
         onCrosshairRef.current?.(canonical);
