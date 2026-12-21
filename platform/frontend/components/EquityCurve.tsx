@@ -167,7 +167,8 @@ export function EquityCurve({
     if (!ref.current) return;
     const chart = createChart(ref.current, {
       ...baseChartOptions(),
-      timeScale: { ...baseChartOptions().timeScale, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
+      // R25 review: a little room right of the last point, so the right-most time label is not cut at the price scale.
+      timeScale: { ...baseChartOptions().timeScale, rightOffset: 3, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
       localization: { timeFormatter: (t: Time) => (typeof t === "number" ? readoutTime(t * 1000, true) : String(t)) },
     });
     const unsubscribeTheme = subscribeChartTheme(chart);
