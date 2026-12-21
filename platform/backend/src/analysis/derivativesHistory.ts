@@ -24,6 +24,7 @@
  *        and /api/v4/futures/usdt/funding_rate (≤1000 rows).
  *  Kraken /derivatives/api/v4/historicalfundingrates (hourly, ~1 year).
  *  Hyperliquid POST /info {type:"fundingHistory"} (hourly, 500 per call).
+ *  Deribit /api/v2/public/get_funding_rate_history (hourly interest_1h, ≤744 rows per call).
  * Binance and Bybit refuse this server's location (HTTP 451 / 403) and are
  * listed as unavailable. Cache: 1 h; a failed refresh serves the last copy
  * marked stale.
@@ -34,11 +35,11 @@ import type { AnalysisSource } from "./cryptoFundamentals";
 
 /** Curated contract per venue for each verified underlying (venue codes as each venue lists them). */
 export const DERIVATIVE_HISTORY_CONTRACTS: Readonly<Record<string, {
-  okx: { ccy: string; swap: string }; gate: string; kraken: string; hyperliquid: string;
+  okx: { ccy: string; swap: string }; gate: string; kraken: string; hyperliquid: string; deribit: string;
 }>> = Object.freeze({
-  BTC: { okx: { ccy: "BTC", swap: "BTC-USDT-SWAP" }, gate: "BTC_USDT", kraken: "PF_XBTUSD", hyperliquid: "BTC" },
-  ETH: { okx: { ccy: "ETH", swap: "ETH-USDT-SWAP" }, gate: "ETH_USDT", kraken: "PF_ETHUSD", hyperliquid: "ETH" },
-  SOL: { okx: { ccy: "SOL", swap: "SOL-USDT-SWAP" }, gate: "SOL_USDT", kraken: "PF_SOLUSD", hyperliquid: "SOL" },
+  BTC: { okx: { ccy: "BTC", swap: "BTC-USDT-SWAP" }, gate: "BTC_USDT", kraken: "PF_XBTUSD", hyperliquid: "BTC", deribit: "BTC-PERPETUAL" },
+  ETH: { okx: { ccy: "ETH", swap: "ETH-USDT-SWAP" }, gate: "ETH_USDT", kraken: "PF_ETHUSD", hyperliquid: "ETH", deribit: "ETH-PERPETUAL" },
+  SOL: { okx: { ccy: "SOL", swap: "SOL-USDT-SWAP" }, gate: "SOL_USDT", kraken: "PF_SOLUSD", hyperliquid: "SOL", deribit: "SOL_USDC-PERPETUAL" },
 });
 
 const YEAR_MS = 365 * DAY_MS;
@@ -76,6 +77,14 @@ export function parseOkxOiVolume(raw: unknown): { oi: Point[]; volume: Point[] }
   return { oi, volume };
 }
 
+/**
+ * Gate's contract_stats `open_interest(_usd)` counts BOTH sides of every position: it equals the ticker's
+ * `total_size`, which is twice the contract's one-sided `position_size` (checked 2026-12-21: stats 728.7 M ≈
+ * ticker total_size 729.2 M contracts; contract position_size ≈ 367 M). Open interest everywhere else in
+ * this view (OKX, the venue table) is one-sided, so Gate's figure is halved here — never drawn at 2×.
+ */
+export const GATE_TWO_SIDED_FACTOR = 2;
+
 export function parseGateStats(raw: unknown): { oi: Point[]; longLiq: Point[]; shortLiq: Point[]; mark: Point[] } {
   if (!Array.isArray(raw)) throw new Error("Gate sent no contract statistics");
   const out = { oi: [] as Point[], longLiq: [] as Point[], shortLiq: [] as Point[], mark: [] as Point[] };
@@ -85,7 +94,7 @@ export function parseGateStats(raw: unknown): { oi: Point[]; longLiq: Point[]; s
     const t = num(r.time) * 1000;
     if (!Number.isFinite(t)) continue;
     const push = (list: Point[], v: number) => { if (Number.isFinite(v) && v >= 0) list.push([t, v]); };
-    push(out.oi, num(r.open_interest_usd));
+    push(out.oi, num(r.open_interest_usd) / GATE_TWO_SIDED_FACTOR);
     push(out.longLiq, num(r.long_liq_usd));
     push(out.shortLiq, num(r.short_liq_usd));
     push(out.mark, num(r.mark_price));
@@ -110,6 +119,13 @@ export const parseKrakenFunding = (raw: unknown): FundingEvent[] => {
   return rates.map((x) => ({ at: Date.parse(String((x as Record<string, unknown>).timestamp)), rate: num((x as Record<string, unknown>).relativeFundingRate) }))
     .filter((e) => Number.isFinite(e.at) && Number.isFinite(e.rate));
 };
+/** Deribit `get_funding_rate_history`: hourly rows; `interest_1h` is that hour's funding as a fraction. */
+export const parseDeribitFunding = (raw: unknown): FundingEvent[] => {
+  const list = (raw as { result?: unknown } | null)?.result;
+  if (!Array.isArray(list)) throw new Error("Deribit sent no funding rows");
+  return list.map((x) => ({ at: num((x as Record<string, unknown>).timestamp), rate: num((x as Record<string, unknown>).interest_1h) }))
+    .filter((e) => Number.isFinite(e.at) && Number.isFinite(e.rate));
+};
 export const parseHyperliquidFunding = (raw: unknown): FundingEvent[] => {
   if (!Array.isArray(raw)) throw new Error("Hyperliquid sent no funding rows");
   return raw.map((x) => ({ at: num((x as Record<string, unknown>).time), rate: num((x as Record<string, unknown>).fundingRate) }))
@@ -125,7 +141,7 @@ export interface DerivativesHistoryInputs {
   now: number;
   okxOi: Read<{ oi: Point[]; volume: Point[] }>;
   gate: Read<{ oi: Point[]; longLiq: Point[]; shortLiq: Point[]; mark: Point[] }>;
-  funding: Record<"okx" | "gate" | "kraken" | "hyperliquid", Read<FundingEvent[]>>;
+  funding: Record<"okx" | "gate" | "kraken" | "hyperliquid", Read<FundingEvent[]>> & { deribit?: Read<FundingEvent[]> };
 }
 
 export interface DerivativesHistory {
@@ -138,7 +154,7 @@ export interface DerivativesHistory {
   sources: AnalysisSource[];
 }
 
-const VENUE_NAME = { okx: "OKX", gate: "Gate", kraken: "Kraken", hyperliquid: "Hyperliquid" } as const;
+const VENUE_NAME = { okx: "OKX", gate: "Gate", kraken: "Kraken", hyperliquid: "Hyperliquid", deribit: "Deribit" } as const;
 
 export function buildDerivativesHistory(i: DerivativesHistoryInputs): DerivativesHistory {
   const c = DERIVATIVE_HISTORY_CONTRACTS[i.entryId]!;
@@ -157,7 +173,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   ].filter((s): s is DailySeries => s !== null);
   if (oiLines.length) panels.push({ key: "open_interest", title: "Open interest by venue", logAllowed: false, scale: "linear", defaultRange: "All",
     description: "The USD value of open contracts at each venue, end of each UTC day.",
-    definition: "Each venue's own USD figure: OKX's open interest across its futures and perpetuals on the coin (rubik statistics), Gate's for its USDT-margined perpetual (contract_stats). Different scopes, so the lines are shown side by side and never added into a market total. Gate's statistics figure has run at about twice the open interest its live ticker reports (716 M vs 367 M contracts on 2026-12-21) — it appears to count both sides of each position; it is shown as Gate publishes it, for its trend rather than its level.",
+    definition: "Each venue's own USD figure: OKX's open interest across its futures and perpetuals on the coin (rubik statistics), Gate's for its USDT-margined perpetual (contract_stats). Different scopes, so the lines are shown side by side and never added into a market total. Gate's statistics count both sides of each position (they equal its ticker's total_size, twice the one-sided position_size), so Gate's figure is halved to the one-sided open interest every other number here uses.",
     series: [...oiLines, ...(price ? [price] : [])], sources: [...(okxOi ? ["okx"] : []), ...(gate ? ["gate"] : [])] });
   else unavailable.push({ key: "open_interest", title: "Open-interest history", reason: "Neither OKX nor Gate answered." });
 
@@ -174,8 +190,9 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
 
   const fundingIntervals: Record<string, number | null> = {};
   const fundingLines: DailySeries[] = [];
-  for (const venue of ["okx", "gate", "kraken", "hyperliquid"] as const) {
-    const events = ok(i.funding[venue]);
+  for (const venue of ["okx", "gate", "kraken", "hyperliquid", "deribit"] as const) {
+    const r = i.funding[venue];
+    const events = r ? ok(r) : null;
     const interval = events ? fundingIntervalMs(events) : null;
     fundingIntervals[venue] = interval;
     if (!events || !interval) continue;
@@ -186,13 +203,14 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   }
   if (fundingLines.length) panels.push({ key: "funding", title: "Funding rate, annualised", logAllowed: false, scale: "linear", defaultRange: "3M",
     description: "What longs paid shorts (positive) or shorts paid longs (negative), per year, at each venue.",
-    definition: "Each venue's funding events, annualised: rate × (365 days ÷ the venue's funding interval) × 100, then averaged per UTC day. The interval is measured from the venue's own timestamps (OKX and Gate usually 8h; Kraken and Hyperliquid 1h), so venues with different intervals are comparable. Not compounded.",
+    definition: "Each venue's funding events, annualised: rate × (365 days ÷ the venue's funding interval) × 100, then averaged per UTC day. The interval is measured from the venue's own timestamps (OKX and Gate usually 8h; Kraken, Hyperliquid and Deribit 1h — Deribit's hourly figure is its interest_1h), so venues with different intervals are comparable. Not compounded.",
     refLines: [{ value: 0, label: "", axis: "left" }],
     series: fundingLines, sources: fundingLines.map((s) => s.key.replace("funding_", "")) });
   else unavailable.push({ key: "funding", title: "Funding history", reason: "No venue's funding history could be read." });
 
   if (gate) {
     const long = series({ key: "liq_long", label: "Long liquidations", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "up" }, gate.longLiq, "sum");
+    // Drawn below zero for direction; the tooltip and tags show the magnitude (tone "down").
     const short = series({ key: "liq_short", label: "Short liquidations", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "down" },
       gate.shortLiq.map(([t, v]) => [t, -v] as Point), "sum");
     if (long || short) panels.push({ key: "liquidations", title: "Liquidations (Gate)", logAllowed: false, scale: "linear", defaultRange: "All",
@@ -223,6 +241,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
       src("gate", "https://www.gate.com/futures/USDT", [i.gate, i.funding.gate]),
       src("kraken", "https://futures.kraken.com/", [i.funding.kraken]),
       src("hyperliquid", "https://app.hyperliquid.xyz/", [i.funding.hyperliquid]),
+      ...(i.funding.deribit ? [src("deribit", "https://www.deribit.com/", [i.funding.deribit])] : []),
     ],
   };
 }
@@ -245,7 +264,7 @@ export function createDerivativesHistory(deps: { fetcher?: Fetcher; now?: () => 
     async read(entryId: string, entryName: string): Promise<DerivativesHistory> {
       const c = DERIVATIVE_HISTORY_CONTRACTS[entryId]!;
       const t = now();
-      const [okxOi, gate, okxF, gateF, krakenF, hlF] = await Promise.all([
+      const [okxOi, gate, okxF, gateF, krakenF, hlF, deribitF] = await Promise.all([
         settle(oiCache.get(c.okx.ccy, async () => parseOkxOiVolume(await getJson(fetcher, "OKX",
           `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${c.okx.ccy}&period=1D`, HEADERS)))),
         settle(gateCache.get(c.gate, async () => parseGateStats(await getJson(fetcher, "Gate",
@@ -269,21 +288,31 @@ export function createDerivativesHistory(deps: { fetcher?: Fetcher; now?: () => 
           `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${c.kraken}`, HEADERS, 20_000))
           .filter((e) => e.at >= t - 180 * DAY_MS))),
         settle(fundingCache.get(`hyperliquid:${c.hyperliquid}`, async () => {
-          // 500 hourly rows per query: four queries walk ≈ 83 days forward from 90 days ago.
+          // ≤ 500 hourly rows per query: four windows of 480 h walk BACKWARD from now (≈ 80 days), so the newest hours are always read
+          // (R25 review: paging forward from 90 days ago stopped a week short of today).
           let rows: FundingEvent[] = [];
-          let start = t - 90 * DAY_MS;
+          const WINDOW = 480 * 3_600_000;
           for (let page = 0; page < 4; page++) {
-            const batch = parseHyperliquidFunding(await getJson(fetcher, "Hyperliquid", "https://api.hyperliquid.xyz/info", HEADERS, 12_000,
-              { body: { type: "fundingHistory", coin: c.hyperliquid, startTime: start } }));
-            rows = rows.concat(batch);
-            if (batch.length < 500) break;
-            start = Math.max(...batch.map((e) => e.at)) + 1;
+            const end = t - page * WINDOW;
+            rows = rows.concat(parseHyperliquidFunding(await getJson(fetcher, "Hyperliquid", "https://api.hyperliquid.xyz/info", HEADERS, 12_000,
+              { body: { type: "fundingHistory", coin: c.hyperliquid, startTime: end - WINDOW, endTime: end } })));
+          }
+          const unique = new Map(rows.map((e) => [e.at, e]));
+          return [...unique.values()].sort((a, b) => a.at - b.at);
+        })),
+        settle(fundingCache.get(`deribit:${c.deribit}`, async () => {
+          // ≤ 744 hourly rows per query: three 30-day windows ≈ 90 days.
+          let rows: FundingEvent[] = [];
+          for (let k = 2; k >= 0; k--) {
+            const end = t - k * 30 * DAY_MS, start = end - 30 * DAY_MS;
+            rows = rows.concat(parseDeribitFunding(await getJson(fetcher, "Deribit",
+              `https://www.deribit.com/api/v2/public/get_funding_rate_history?instrument_name=${c.deribit}&start_timestamp=${start}&end_timestamp=${end}`, HEADERS)));
           }
           return rows;
         })),
       ]);
       return buildDerivativesHistory({ entryId, entryName, now: now(), okxOi, gate,
-        funding: { okx: okxF, gate: gateF, kraken: krakenF, hyperliquid: hlF } });
+        funding: { okx: okxF, gate: gateF, kraken: krakenF, hyperliquid: hlF, deribit: deribitF } });
     },
     clear(): void { oiCache.clear(); gateCache.clear(); fundingCache.clear(); },
   };

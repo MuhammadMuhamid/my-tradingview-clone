@@ -66,6 +66,9 @@ export const ANALYSIS_VENUE_EXTENSION: ReadonlyArray<{ venueId: string; baseAsse
     evidence: `OKX GET /api/v5/public/instruments (SPOT ${code}-USDT) baseCcy ${code}; OKX's own ${code}-USDT index (GET /api/v5/market/index-components) is computed from the ${code} spot pairs of Binance, Coinbase and others — OKX itself treats its ${code} as that same asset. Read 2026-12-21.` })),
 ]);
 
+/** Assets whose network is a smart-contract platform (market cap ÷ DeFi TVL is meaningful). */
+export const SMART_CONTRACT_PLATFORMS: ReadonlySet<string> = new Set(["ETH", "SOL"]);
+
 export type CryptoIdentity =
   | { ok: true; entryId: string; entryName: string; definition: string; mappingVersion: string;
     venueId: string; baseAsset: string; coingeckoId: string; evidence: string }
@@ -75,8 +78,13 @@ export function resolveCryptoAsset(canonicalId: string): CryptoIdentity {
   const parts = parseInstrumentId(canonicalId);
   if (!parts) return { ok: false, code: "not_canonical", reason: "Asset facts need one exact listing (venue and pair)." };
   if (parts.instrumentType !== "spot") {
+    // The copy names what the listing actually is: a contract is not the asset; a stock, fund or currency pair has no crypto asset record.
+    const contract = parts.instrumentType === "perpetual" || parts.instrumentType === "future";
     return { ok: false, code: "not_spot",
-      reason: "Asset facts are shown for spot listings. A contract on the asset is not the asset itself." };
+      reason: contract
+        ? "Crypto asset data is shown for spot listings. A contract on the asset is not the asset itself — open the spot listing."
+        : `Crypto asset data applies to crypto spot listings; this listing is ${{ stock: "a stock", etf: "a fund (ETF)", fx_pair: "a currency pair",
+          commodity: "a commodity", index: "an index", continuous_future: "a futures series" }[parts.instrumentType] ?? `a ${parts.instrumentType.replace(/_/g, " ")} listing`}.` };
   }
   const shariahEntry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
   const extension = shariahEntry ? null : ANALYSIS_VENUE_EXTENSION.find((x) => x.venueId === parts.venueId && x.baseAsset === parts.baseAsset) ?? null;
@@ -237,7 +245,8 @@ export function buildCryptoAnalysis(input: {
     value: chain?.tvlUsd ?? null, unit: "USD", source: DL, asOf: chainsAt,
     note: "Value locked in DeFi protocols on the network (DefiLlama's chain TVL), not the asset's market value.",
     ...(chain?.tvlUsd == null ? { reason: chainWhy ?? "DefiLlama does not report it" } : {}) };
-  const mcapTvl = coin?.marketCapUsd != null && chain?.tvlUsd ? coin.marketCapUsd / chain.tvlUsd : null;
+  // Market cap ÷ TVL describes smart-contract platforms whose value rests on the DeFi they host; for Bitcoin it is noise.
+  const mcapTvl = SMART_CONTRACT_PLATFORMS.has(identity.entryId) && coin?.marketCapUsd != null && chain?.tvlUsd ? coin.marketCapUsd / chain.tvlUsd : null;
 
   const facts: Fact[] = [
     fact("market_cap", "Market capitalization", coin?.marketCapUsd, "USD"),
@@ -257,7 +266,8 @@ export function buildCryptoAnalysis(input: {
     fact("ath_drawdown", "Below all-time high", coin?.athChangePct, "%", CG, asOf),
     tvlFact,
     { key: "mcap_tvl", label: "Market cap ÷ network TVL", value: mcapTvl, unit: "ratio", source: `${CG} + ${DL}`,
-      asOf: asOf ?? chainsAt, ...(mcapTvl === null ? { reason: "needs both market cap and network TVL" } : {}) },
+      asOf: asOf ?? chainsAt, ...(mcapTvl === null ? { reason: SMART_CONTRACT_PLATFORMS.has(identity.entryId)
+        ? "needs both market cap and network TVL" : `not meaningful for ${identity.entryName}: DeFi on its network is a side market, not what the asset's value rests on` } : {}) },
   ];
 
   const tvlHist = chain ? input.tvlHistory(chain.name) : null;
@@ -298,7 +308,9 @@ const HOUR = 3_600_000;
 const ONE_YEAR_MS = 366 * 86_400_000;
 const HEADERS = { "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)" };
 
-export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => number; env?: Record<string, string | undefined> } = {}) {
+export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => number; env?: Record<string, string | undefined>;
+  /** BGeometrics' disk cache; null = memory only. Default: ANALYSIS_CACHE_DIR / OS temp — but none when a fetcher is injected (tests). */
+  cacheDir?: string | null } = {}) {
   const fetcher: Fetcher = deps.fetcher ?? ((url, init) => fetch(url, init));
   const now = deps.now ?? Date.now;
   const current = { ttlMs: 10 * 60_000, maxStaleMs: 24 * HOUR, maxEntries: 32, now };
@@ -310,7 +322,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
   const coinMetrics = createCoinMetrics({ fetcher, now });
   const bgEnabled = bgeometricsEnabled(deps.env ?? process.env);
-  const bgeometrics = createBgeometrics({ fetcher, now });
+  const bgeometrics = createBgeometrics({ fetcher, now,
+    cacheDir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : (deps.env?.ANALYSIS_CACHE_DIR ?? undefined) });
   const settle = async <T>(p: Promise<T>): Promise<T | Error> => p.catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
   const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -328,6 +341,15 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
     fetchedAt: r.cm ? iso(r.cm.fetchedAt) : null, stale: r.cm?.stale ?? false,
     note: r.cm?.stale ? `showing the copy from ${iso(r.cm.fetchedAt).slice(0, 16).replace("T", " ")} UTC (refresh failed: ${r.cm.staleReason})` : null,
     error: r.error };
+  const bgSource = (bg: { reads: Array<Cached<unknown> | Error> } | null): AnalysisSource | null => {
+    if (!bg) return null;
+    const errors = bg.reads.filter((r): r is Error => r instanceof Error).map((e) => e.message);
+    const good = bg.reads.filter((r): r is Cached<unknown> => !(r instanceof Error));
+    const stale = good.filter((r) => r.stale);
+    return { id: BG_SOURCE.id, name: BG_SOURCE.name, url: BG_SOURCE.url, attribution: BG_SOURCE.attribution, licence: BG_SOURCE.licence,
+      fetchedAt: good.length ? new Date(Math.min(...good.map((r) => r.fetchedAt))).toISOString() : null, stale: stale.length > 0,
+      note: stale.length ? `older copy (refresh failed: ${stale[0]!.staleReason})` : null, error: errors.length ? [...new Set(errors)].join("; ") : null };
+  };
   const chainOf = (list: Cached<unknown> | Error, id: string) => {
     if (list instanceof Error) return null;
     try { return chainForCoin(list.value, id); } catch { return null; }
@@ -355,7 +377,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         readCm(identity.entryId),
       ]);
       // BGeometrics covers Bitcoin only (three cached requests a day at most).
-      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read() : null;
+      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read(["sopr", "supplyProfit", "nvt", "dominance"]) : null;
       const chain = chainOf(chainsAnswer, id);
       const tvlFull: Cached<Point[]> | Error | null = chain ? await tvlHistory(chain.name) : null;
       // The headline series keeps its one-year window (MCP and older readers); the panel gets the full history.
@@ -373,11 +395,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         bg: bg?.data ?? null,
         bgWhy: identity.entryId === "BTC" && !bgEnabled ? "BGeometrics is switched off on this server (BGEOMETRICS=off); Coin Metrics publishes it only in its paid tier" : null,
       });
-      const bgErrors = bg?.reads.filter((r): r is Error => r instanceof Error).map((e) => e.message) ?? [];
-      const bgGood = bg?.reads.filter((r) => !(r instanceof Error)) as Array<{ fetchedAt: number; stale: boolean }> | undefined;
-      const bgSrc: AnalysisSource | null = bg ? { id: BG_SOURCE.id, name: BG_SOURCE.name, url: BG_SOURCE.url, attribution: BG_SOURCE.attribution,
-        licence: BG_SOURCE.licence, fetchedAt: bgGood?.length ? new Date(Math.min(...bgGood.map((r) => r.fetchedAt))).toISOString() : null,
-        stale: !!bgGood?.some((r) => r.stale), note: null, error: bgErrors.length ? [...new Set(bgErrors)].join("; ") : null } : null;
+      const bgSrc = bgSource(bg);
       const cmSrc = cmSource(cmRead);
       return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : []), ...(bgSrc ? [bgSrc] : [])], panels, unavailable };
     },
@@ -385,20 +403,24 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
     /** R25 Network: activity, transactions, fees and — for proof-of-work chains — mining. */
     async network(instrumentId: string, identity: Extract<CryptoIdentity, { ok: true }>): Promise<OnchainAnalysis> {
       const id = identity.coingeckoId;
-      const [cmRead, feeRead] = await Promise.all([readCm(identity.entryId),
+      const [cmRead, feeRead, bg] = await Promise.all([readCm(identity.entryId),
         settle(fees.get(id, async () => normalizeChainFees(await getJson(fetcher, DL,
-          `${DL_BASE}/summary/fees/${encodeURIComponent(id)}?dataType=dailyFees`, HEADERS, 20_000), id)))]);
+          `${DL_BASE}/summary/fees/${encodeURIComponent(id)}?dataType=dailyFees`, HEADERS, 20_000), id))),
+        identity.entryId === "BTC" && bgEnabled ? bgeometrics.read(["difficulty"]) : Promise.resolve(null)]);
       const { panels, unavailable } = buildNetworkPanels({ entryName: identity.entryName, symbol: identity.entryId,
         cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
-        fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null });
+        fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null,
+        difficulty: bg?.data.difficulty ?? null,
+        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? "BGeometrics is switched off on this server (BGEOMETRICS=off)" : null });
       if (panels.length === 0) throw new SourceError(`No network data could be read for ${identity.entryName}: ${unavailable.map((u) => u.reason).slice(0, 2).join("; ")}`, "unavailable");
       const cmSrc = cmSource(cmRead);
       const dlSrc: AnalysisSource = { id: "defillama", name: DL, url: `https://defillama.com/chain/${encodeURIComponent(identity.entryName)}?fees=true`,
         attribution: "Fee data: DefiLlama", licence: "DefiLlama free API",
         fetchedAt: feeRead instanceof Error ? null : iso(feeRead.fetchedAt), stale: !(feeRead instanceof Error) && feeRead.stale,
         note: null, error: feeRead instanceof Error ? feeRead.message : null };
+      const bgSrc = bgSource(bg);
       return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
-        sources: [...(cmSrc ? [cmSrc] : []), dlSrc] };
+        sources: [...(cmSrc ? [cmSrc] : []), dlSrc, ...(bgSrc ? [bgSrc] : [])] };
     },
 
     /** R25 Ownership: addresses with balance and exchange holdings (Coin Metrics only). */

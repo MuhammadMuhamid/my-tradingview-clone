@@ -9,6 +9,10 @@ test("sections per market type", () => {
   assert.deepEqual(analysisSections("instrument:v1:KRAKEN:spot:XBT:USD:USD:spot"), ["technicals", "seasonality", "asset", "network", "ownership", "news", "social", "derivatives"]);
   assert.deepEqual(analysisSections("SOLUSDT"), ["technicals", "seasonality", "asset", "network", "news", "social", "derivatives"], "a bare ticker is a Binance spot pair");
   assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
+  // Only where the server answers: OKX/Gate are verified venues; KuCoin is not; Kraken's Bitcoin is XBT.
+  assert.ok(analysisSections("instrument:v1:OKX:spot:BTC:USDT:USDT:spot").includes("network"));
+  assert.ok(!analysisSections("instrument:v1:KUCOIN:spot:BTC:USDT:USDT:spot").includes("network"));
+  assert.ok(!analysisSections("instrument:v1:KRAKEN:spot:BTC:USD:USD:spot").includes("network"));
   assert.deepEqual(analysisSections("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual"), ["technicals", "seasonality", "derivatives"]);
   assert.deepEqual(analysisSections("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), ["technicals", "seasonality", "filings", "news"]);
   for (const id of ["instrument:v1:ARCA:etf:SPY:USD:USD:cash", "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",

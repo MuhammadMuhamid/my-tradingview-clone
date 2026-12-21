@@ -28,6 +28,7 @@
  * or decided; derivatives figures are market context, not a way to trade
  * them, and the Shariah screen still excludes derivatives.
  */
+import { hydrateShared } from "../analysis/panels";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ToolError, type PlatformApi } from "./platformApi";
@@ -158,7 +159,8 @@ export function registerAnalysisHistory(server: McpServer, api: PlatformApi): vo
         type === "stock" || type === "etf" ? "For a U.S. stock's filed financials use analysis_reference section financials."
           : "Technicals and seasonality apply to any listing: analysis_technicals, analysis_seasonality.");
     }
-    const body = (await api<WireAnswer>("GET", `${ROUTE[family]}${encodeURIComponent(instrument_id)}`)).body;
+    // The HTTP answer sends a repeated price line once (`shared`, analysis/panels.ts foldShared): restore whole series first.
+    const body = hydrateShared((await api<WireAnswer>("GET", `${ROUTE[family]}${encodeURIComponent(instrument_id)}`)).body as never) as WireAnswer;
     const panels = Array.isArray(body.panels) ? body.panels : [];
     const who = body.identity ?? body.underlying ?? {};
     const head = {

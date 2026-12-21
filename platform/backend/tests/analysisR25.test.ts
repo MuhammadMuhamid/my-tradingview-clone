@@ -43,7 +43,7 @@ test("Coin Metrics: one request per asset, cached; only catalogued community met
   await cm.read(CM_ASSETS.SOL!);
   await cm.read(CM_ASSETS.SOL!);
   assert.equal(urls.length, 1, "second read is served from the cache");
-  assert.match(urls[0]!, /assets=sol&metrics=PriceUSD&frequency=1d&page_size=10000/);
+  assert.match(urls[0]!, /assets=sol&metrics=PriceUSD,CapMrktEstUSD&frequency=1d&page_size=10000/);
   assert.equal(CM_ASSETS.BTC!.proofOfWork, true);
   assert.equal(CM_ASSETS.ETH!.proofOfWork, false, "Ethereum is proof of stake: no mining metrics");
   assert.ok(!CM_ASSETS.ETH!.metrics.includes("HashRate"));
@@ -75,11 +75,15 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   assert.deepEqual(mvrv.series.find((s) => s.key === "realized_price")!.values, [50, 100, 200]);
   assert.deepEqual(panels.find((p) => p.key === "supply")!.refLines, [{ value: 21e6, label: "Maximum supply", axis: "left" }]);
   assert.ok(unavailable.some((u) => u.key === "nvt" && /paid tier/.test(u.reason)));
-  assert.ok(unavailable.some((u) => u.key === "valuation_models" && /not presented as fair value/.test(u.reason)));
+  assert.ok(unavailable.some((u) => u.key === "valuation_models" && /fair value/.test(u.reason) && /owner decision/.test(u.reason)));
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
   const sol = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!, cm: { PriceUSD: days(3, () => 60) }, cmWhy: null,
     marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: "DefiLlama did not answer" });
-  assert.match(sol.panels.find((p) => p.key === "market_cap")!.definition, /365 days/);
+  assert.match(sol.panels.find((p) => p.key === "market_cap")!.definition, /365 days/, "without Coin Metrics' estimate, CoinGecko's year");
+  const solEst = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!,
+    cm: { PriceUSD: days(3, () => 60), CapMrktEstUSD: days(3, () => 3e10) }, cmWhy: null, marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: null });
+  assert.match(solEst.panels.find((p) => p.key === "market_cap")!.definition, /ESTIMATE/);
+  assert.equal(solEst.panels.find((p) => p.key === "market_cap")!.series[0]!.label, "Market cap (estimated supply)");
   assert.deepEqual(sol.panels.find((p) => p.key === "market_cap")!.sources, ["coingecko"]);
   assert.ok(sol.unavailable.some((u) => u.key === "mvrv"));
   assert.equal(sol.unavailable.find((u) => u.key === "tvl")!.reason, "DefiLlama did not answer");
@@ -139,12 +143,14 @@ test("derivatives history: venues side by side (never summed), partial days of f
       kraken: at([]) as never, hyperliquid: at([0, 1].map((k) => ({ at: D0 + k * 3_600_000, rate: 0.00001 }))) as never } });
   const oi = h.panels.find((p) => p.key === "open_interest")!;
   assert.deepEqual(oi.series.filter((s) => s.role === "metric").map((s) => s.key), ["oi_okx", "oi_gate"], "one line per venue, no total");
+  assert.deepEqual(oi.series.find((s) => s.key === "oi_gate")!.values, [5, 5, 5, 5], "Gate's two-sided statistics halved to one-sided open interest");
+  assert.deepEqual(h.panels.find((p) => p.key === "liquidations")!.series.find((s) => s.key === "liq_short")!.tone, "down");
   const liq = h.panels.find((p) => p.key === "liquidations")!;
   assert.equal(liq.series.find((s) => s.key === "liq_long")!.values.length, 3, "the day in progress is left out");
   assert.deepEqual(liq.series.find((s) => s.key === "liq_short")!.values, [-4, -4, -4]);
   const ratio = h.panels.find((p) => p.key === "oi_volume")!.series[0]!;
   assert.deepEqual(ratio.values, [0.5, 1], "OI ÷ volume on complete days only");
-  assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000 });
+  assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000, deribit: null });
   assert.match(h.sources.find((s) => s.id === "gate")!.error ?? "", /HTTP 500/);
   assert.ok(h.unavailable.some((u) => u.key === "binance_bybit"));
 });
@@ -248,4 +254,68 @@ test("BGeometrics (Bitcoin): supply in profit = BTC in profit ÷ supply the same
   const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null,
     marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
   assert.ok(eth.unavailable.some((u) => u.key === "sopr" && /Bitcoin only/.test(u.reason)));
+});
+
+test("Deribit funding: hourly interest_1h rows, annualised on the measured 1 h interval", async () => {
+  const { parseDeribitFunding } = await import("../src/analysis/derivativesHistory");
+  const ev = parseDeribitFunding({ result: [{ timestamp: D0, interest_1h: 0.00001, interest_8h: 0.00008 }, { timestamp: D0 + 3_600_000, interest_1h: 0.00002 }] });
+  assert.equal(fundingIntervalMs(ev), 3_600_000);
+  assert.ok(Math.abs(annualise(ev, 3_600_000)[0]![1] - 0.00001 * 8760 * 100) < 1e-9);
+  assert.throws(() => parseDeribitFunding({ error: { message: "x" } }), /no funding rows/);
+});
+
+test("shared price line: sent once, every panel's copy restored exactly; differing copies are not folded", async () => {
+  const { foldShared, hydrateShared } = await import("../src/analysis/panels");
+  type S = import("../src/analysis/panels").DailySeries;
+  const price: S = { key: "price", label: "Price", unit: "USD", axis: "right", kind: "line", role: "price", t0: D0, values: [1, 2, null, 4] };
+  const other: S = { ...price, values: [9, 9] };
+  const metric: S = { ...price, key: "m", role: "metric", axis: "left", values: [5, 6] };
+  const panel = (key: string, s: S[]) => ({ key, title: key, description: "", definition: "", logAllowed: false, scale: "linear" as const,
+    defaultRange: "All" as const, series: s, sources: [] as string[] });
+  const answer = { panels: [panel("a", [metric, { ...price }]), panel("b", [{ ...price, values: [...price.values] }]), panel("c", [other])] };
+  const folded = foldShared(answer);
+  assert.deepEqual(Object.keys(folded.shared), ["price", "price2"]);
+  assert.deepEqual(folded.panels[0]!.series[1]!.values, []);
+  assert.deepEqual(folded.panels[0]!.series[0]!.values, [5, 6], "metrics are never folded");
+  assert.deepEqual(hydrateShared(folded).panels.map((p) => p.series.map((s) => s.values)), answer.panels.map((p) => p.series.map((s) => s.values)));
+});
+
+test("BGeometrics budget: answers kept on disk across restarts; the source's own hourly/day limit stops further requests; stale copy served", async () => {
+  const { createBgeometrics } = await import("../src/analysis/bgeometrics");
+  const { mkdtempSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = mkdtempSync(join(tmpdir(), "bg-test-"));
+  let t = D0, calls = 0, remainingHour = 1;
+  const fetcher: Fetcher = async () => { calls++; remainingHour--; return new Response(JSON.stringify([{ d: "2026-01-01", unixTs: D0 / 1000, difficultyBtc: 5 }]),
+    { status: 200, headers: { "x-ratelimit-remaining-hour": String(remainingHour), "x-ratelimit-reset-hour": String((t + 3_600_000) / 1000),
+      "x-ratelimit-remaining-day": "9", "x-ratelimit-reset-day": String((t + 86_400_000) / 1000) } }); };
+  const a = createBgeometrics({ fetcher, now: () => t, cacheDir: dir });
+  assert.deepEqual((await a.read(["difficulty"])).data.difficulty, [[D0, 5]]);
+  const b = createBgeometrics({ fetcher, now: () => t, cacheDir: dir }); // "restart"
+  await b.read(["difficulty"]);
+  assert.equal(calls, 1, "the restarted client reads the disk copy, not the network");
+  t += 25 * 3_600_000; // past the 24 h freshness, but the hour budget said 0 left at the last answer… which has since reset
+  await b.read(["difficulty"]);
+  assert.equal(calls, 2);
+  t += 25 * 3_600_000;
+  const r = await b.read(["difficulty"]); // remaining-hour hit 0 at the previous answer, reset was 1 h after it: now past → allowed
+  assert.equal(calls, 3);
+  assert.equal((r.reads[0] as { stale: boolean }).stale, false);
+  // Within the blocked window: no request, last copy served stale.
+  t += 25 * 3_600_000 - 1; remainingHour = 0;
+  const c = createBgeometrics({ fetcher: async () => { calls++; return new Response("x", { status: 429 }); }, now: () => t, cacheDir: dir });
+  const s = await c.read(["difficulty"]);
+  assert.equal((s.reads[0] as { stale: boolean }).stale, true);
+});
+
+test("non-spot refusal names what the listing is: contract → open the spot listing; stock/FX → not a crypto asset (never contract wording)", async () => {
+  const { resolveCryptoAsset } = await import("../src/analysis/cryptoFundamentals");
+  const perp = resolveCryptoAsset("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual");
+  assert.match(!perp.ok ? perp.reason : "", /contract on the asset is not the asset itself/);
+  const stock = resolveCryptoAsset("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash");
+  assert.match(!stock.ok ? stock.reason : "", /this listing is a stock/);
+  assert.doesNotMatch(!stock.ok ? stock.reason : "", /contract/);
+  const fx = resolveCryptoAsset("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash");
+  assert.match(!fx.ok ? fx.reason : "", /a currency pair/);
 });

@@ -27,6 +27,10 @@ const FORM_WORDS: Record<string, string> = {
   "8-K": "Current report (material event)", "10-Q": "Quarterly report", "10-K": "Annual report", "DEF 14A": "Proxy statement",
   "4": "Insider transaction (Form 4)", "3": "Initial insider holdings (Form 3)", "SC 13G": "Large-holder report (13G)", "SC 13G/A": "Large-holder report amendment",
   "S-8": "Employee share plan registration", "144": "Proposed sale of restricted shares", "11-K": "Employee plan annual report",
+  "8-K/A": "Current report amendment", "10-Q/A": "Quarterly report amendment", "10-K/A": "Annual report amendment",
+  "424B2": "Prospectus supplement (securities offering)", "FWP": "Free-writing prospectus (offering terms)",
+  "25-NSE": "Exchange notice: securities removed from listing", "S-3ASR": "Shelf registration", "SD": "Specialized disclosure (conflict minerals)",
+  "DEFA14A": "Additional proxy material", "PX14A6G": "Shareholder proposal notice", "ARS": "Annual report to shareholders",
 };
 
 type Group = "key" | "insiders" | "all";
@@ -66,7 +70,7 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
                   <a href={f.url} target="_blank" rel="noopener noreferrer" className="text-[14px] font-medium text-ink hover:underline">
                     {FORM_WORDS[f.form] ?? f.description ?? f.form}
                   </a>
-                  <span className="ml-2 rounded border border-border px-1 text-[11px] text-ink-muted">{f.form}</span>
+                  <span className="ml-2 whitespace-nowrap rounded border border-border px-1 text-[11px] text-ink-muted">{f.form}</span>
                   {f.items && <span className="ml-2 text-[12px] text-ink-faint">items {f.items}</span>}
                   {f.reportDate && <span className="ml-2 text-[12px] text-ink-faint">period {f.reportDate}</span>}
                 </span>

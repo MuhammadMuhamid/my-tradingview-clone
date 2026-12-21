@@ -42,6 +42,8 @@ const FIXED_SLOT: Record<string, number> = {
 };
 
 export function seriesColour(s: DailySeries, index: number): string {
+  // A funding panel never carries a price line, so its fifth venue may wear slot 2.
+  if (s.key === "funding_deribit") return PRICE;
   if (s.tone === "up") return "var(--ts-positive)";
   if (s.tone === "down") return "var(--ts-negative)";
   if (s.role === "price") return PRICE;
@@ -60,7 +62,9 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
   switch (unit) {
     case "USD":
       if (a >= 1e5 || (!precise && a >= 1e4)) return `${sign}$${compact(a, precise ? 2 : 1)}`;
-      return `${sign}$${a.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? (precise ? 2 : 0) : a >= 1 ? 2 : 4 })}`;
+      return `${sign}$${a.toLocaleString("en-US", precise && a >= 1
+        ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        : { maximumFractionDigits: a >= 100 ? 0 : a >= 1 ? 2 : 4 })}`;
     case "%": return `${sign}${a.toFixed(precise || a < 10 ? 2 : 1)}%`;
     case "ratio": return `${sign}${a.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : 2)}`;
     case "count": return `${sign}${precise && a < 1e7 ? Math.round(a).toLocaleString("en-US") : compact(a, precise ? 2 : 1)}`;
@@ -69,6 +73,7 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
       const [div, p] = SI.find(([d]) => h >= d) ?? [1, ""];
       return `${sign}${(h / div).toLocaleString("en-US", { maximumFractionDigits: precise ? 2 : 1 })} ${p}H/s`;
     }
+    case "difficulty": return `${sign}${compact(a, precise ? 3 : 1)}`;
     case "USD/PH/s/day": return `${sign}$${a.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? 0 : 2 })}${precise ? " per PH/s/day" : ""}`;
     default: return `${sign}${compact(a, precise ? 2 : 1)} ${unit}`;
   }
@@ -295,15 +300,45 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
     for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined) return { t: v.s.t0 + i * DAY, value: val }; }
     return null;
   };
+  /*
+   * Latest-value tags: only for a series that is current with the panel (its last value no more than 2 days
+   * before the panel's last day — a lagging series is named "to <date>" in the legend instead of being tagged
+   * as latest); pushed apart vertically so they never overlap; a tick label under a tag is not drawn.
+   */
+  const tagsFor = (list: Visible[], sc: typeof yL) => {
+    if (!sc) return [];
+    const tags = list.flatMap((v) => {
+      const l = lastOf(v);
+      if (!l || (sc.log && l.value <= 0) || tEnd - l.t > 2 * DAY) return [];
+      return [{ v, value: l.value, y: Math.min(PAD.top + plotH, Math.max(PAD.top, yOf(sc)(l.value))) }];
+    }).sort((a, b) => a.y - b.y);
+    for (let i = 1; i < tags.length; i++) tags[i]!.y = Math.max(tags[i]!.y, tags[i - 1]!.y + 17);
+    const over = tags.length ? tags[tags.length - 1]!.y - (PAD.top + plotH + 6) : 0;
+    if (over > 0) for (const t of tags) t.y -= over;
+    return tags;
+  };
+  const tagsL = tagsFor(left, yL), tagsR = tagsFor(right, yR);
+  const clear = (y: number, tags: Array<{ y: number }>) => tags.every((t) => Math.abs(t.y - y) > 11);
+  /** A series' end when it stops > 2 days before the panel's last day (legend says "to <date>"). */
+  const lagging = (s: DailySeries): string | null => {
+    for (let i = s.values.length - 1; i >= 0; i--) {
+      if (s.values[i] !== null) { const t = s.t0 + i * DAY; return ranges.t1 - t > 2 * DAY ? new Date(t).toISOString().slice(0, 10) : null; }
+    }
+    return null;
+  };
+  /** Shown value: a "down" series (short liquidations) is drawn below zero but its amount is a magnitude. */
+  const shown = (s: DailySeries, v: number) => s.tone === "down" ? Math.abs(v) : v;
   const hoverRows = hover === null ? [] : visible.map((v) => ({ v, value: valueAt(v.s, hover) }));
-  const tipLeft = hover === null ? 0 : x(hover) > w / 2 ? Math.max(4, x(hover) - 236) : Math.min(w - 236, x(hover) + 12);
+  const tipW = Math.min(280, w - 8);
+  const tipLeft = hover === null ? 0 : x(hover) > w / 2 ? Math.max(4, x(hover) - tipW - 12) : Math.min(w - tipW - 4, x(hover) + 12);
   const barW = (n: number) => Math.max(1, plotW / n - (plotW / n > 4 ? 1.5 : 0));
   const firstLastLabel = `${dayLabel(tStart)} to ${dayLabel(tEnd)}`;
 
   return (
     <figure className="min-w-0" data-analytics-chart={panel.key}>
       <figcaption className="mb-2 flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
+        {/* At least 240px for the title block: on a phone a panel switch wraps BELOW it instead of squeezing it to one word per line. */}
+        <div className="min-w-[240px] flex-1">
           <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
             {panel.title}
             <InfoTip label={panel.title}><span className="block">{panel.definition}</span></InfoTip>
@@ -331,9 +366,9 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
           {yL && yL.ticks.map((v) => { const y = yOf(yL)(v); return (
             <g key={`l${v}`}>
               <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-chart-grid)" strokeWidth={1} />
-              <text x={padL - 8} y={y + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, leftUnit)}</text>
+              {clear(y, tagsL) && <text x={padL - 8} y={y + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, leftUnit)}</text>}
             </g>); })}
-          {yR && yR.ticks.map((v) => (
+          {yR && yR.ticks.filter((v) => clear(yOf(yR)(v), tagsR)).map((v) => (
             <text key={`r${v}`} x={padL + plotW + 8} y={yOf(yR)(v) + 3.5} fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, rightUnit)}</text>
           ))}
           {ticksX.map((tk) => (
@@ -389,12 +424,8 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
               </g>);
           })}
           {/* latest-value tags */}
-          {visible.map((v) => {
-            const sc = v.s.axis === "left" ? yL : yR;
-            const l = lastOf(v);
-            if (!sc || !l || (sc.log && l.value <= 0)) return null;
-            const y = Math.min(PAD.top + plotH, Math.max(PAD.top, yOf(sc)(l.value)));
-            const text = formatValue(l.value, v.s.unit);
+          {[...tagsL, ...tagsR].map(({ v, value, y }) => {
+            const text = formatValue(shown(v.s, value), v.s.unit);
             const tw = text.length * 6.2 + 10;
             const tx = v.s.axis === "left" ? padL - tw - 2 : padL + plotW + 2;
             return (
@@ -416,16 +447,16 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
         </svg>
         {hover !== null && (
           <div role="status" aria-live="polite" data-chart-tooltip=""
-            className="tvc-popover pointer-events-none absolute top-2 z-10 w-[224px] px-2.5 py-1.5 text-[12px] text-ink"
+            className="tvc-popover pointer-events-none absolute top-2 z-10 w-[min(280px,92vw)] px-2.5 py-1.5 text-[12px] text-ink"
             style={{ left: tipLeft }}>
             <div className="mb-1 font-medium text-ink-muted">{dayLabel(hover)}</div>
             {hoverRows.map(({ v, value }) => (
               <div key={v.s.key} className="flex items-baseline justify-between gap-2">
                 <span className="flex min-w-0 items-center gap-1.5 text-ink-muted">
                   <span aria-hidden="true" className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: v.colour }} />
-                  <span className="truncate">{v.s.label}</span>
+                  <span className="min-w-0 break-words">{v.s.label}</span>
                 </span>
-                <b className="tabular shrink-0 font-medium">{value === null ? "no value" : formatValue(value, v.s.unit, true)}</b>
+                <b className="tabular shrink-0 font-medium">{value === null ? "no value" : formatValue(shown(v.s, value), v.s.unit, true)}</b>
               </div>
             ))}
           </div>
@@ -443,6 +474,7 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
               className={`inline-flex h-6 items-center gap-1.5 rounded px-1 text-[12px] hover:text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring ${off ? "text-ink-faint line-through" : "text-ink-muted"}`}>
               <span aria-hidden="true" className="inline-block h-[3px] w-3 rounded-full" style={{ background: off ? "var(--ts-ink-faint)" : colour }} />
               {s.label}{s.axis === "right" && panel.series.some((x) => x.axis === "left") ? <span className="text-ink-faint"> (right axis)</span> : null}
+              {lagging(s) && <span className="text-warn"> · to {lagging(s)}</span>}
             </button>
           );
         })}

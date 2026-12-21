@@ -42,6 +42,11 @@ function unitLabel(unit: QuantityUnit, base: string, quote: string): string {
 export const intervalLabel = (ms: number) => { const h = ms / 3_600_000; return Number.isInteger(h) ? `${h}h` : `${Math.round(ms / 60_000)}m`; };
 const signedPct = (v: number, digits: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
 
+/** Venue ids as people write them (GATEIO → Gate, binance → Binance). */
+const VENUE_NAMES: Record<string, string> = { OKX: "OKX", GATEIO: "Gate", GATE: "Gate", KRAKEN: "Kraken", KRAKEN_FUTURES: "Kraken", HYPERLIQUID: "Hyperliquid",
+  BINANCE: "Binance", BYBIT: "Bybit", KUCOIN: "KuCoin", DERIBIT: "Deribit", COINBASE: "Coinbase" };
+export const venueName = (id: string) => VENUE_NAMES[id.toUpperCase()] ?? id;
+
 export interface Notional { usd: number | null; how: string }
 
 /**
@@ -129,11 +134,11 @@ function ContextNote({ label }: { label: string }): ReactNode {
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-muted" data-derivatives-notice="">
       <span className="whitespace-nowrap rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
-      Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here
+      <span>Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here{" "}
       <InfoTip label="derivatives context">
         Market context only, separate from the spot listing. Contracts are not ownership of {label}; the Shariah screen
         excludes derivatives, and nothing here enables futures, shorting, leverage or an order.
-      </InfoTip>
+      </InfoTip></span>
     </p>
   );
 }
@@ -156,7 +161,15 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
   const spotId = contract ? null : analysisInstrumentId(symbol) ?? symbol;
   const [history, retryHistory] = useSectionLoad(!contract && underlying.base ? `derivhist|${spotId}` : null,
     (signal) => api.analysisDerivativesHistory(spotId!, signal));
-  const summary = useMemo(() => load.status === "ready" ? derivativeSummary(load.value.rows) : null, [load]);
+  const summary = useMemo(() => {
+    if (load.status !== "ready") return null;
+    const s = derivativeSummary(load.value.rows);
+    // Say which venues the totals cover and which could not be reached — it is not "the market".
+    const venues = [...new Set(load.value.rows.map((r) => venueName(r.instrument.identity.venueId)))];
+    const missing = load.value.errors.map((e) => venueName(e.providerId.replace(/-(derivatives|usdm|coinm|perps)$/, "")));
+    return { ...s, figures: s.figures.map((f) => f.key === "oi" || f.key === "volume" ? { ...f,
+      sub: <>{f.sub} · {venues.join(", ")}{missing.length > 0 && <span className="text-ink-faint"> · not {missing.join(", ")} (unreachable)</span>}</> } : f) };
+  }, [load]);
 
   if (underlying.loading) return <p role="status" className="py-8 text-sm text-ink-muted">Checking the asset identity…</p>;
   if (!contract && !underlying.base) return <Notice tone="info">{underlying.why ?? "No verified underlying for this listing."} Derivative context is shown only for a verified asset.</Notice>;
@@ -196,9 +209,35 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
         <ViewHeading right={<span className="text-[12px] text-ink-faint">{contract ? "This contract's own venue figures — a cross-venue comparison comes from a verified spot listing, never matched by contract code" : `Perpetuals whose venue names ${label} in its own contract metadata`} · live snapshot</span>}>
           By venue
         </ViewHeading>
-        {rows.length === 0 ? <Notice tone="info">No reachable venue lists a perpetual on {label} right now.</Notice> : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[860px] border-collapse text-[13px]" data-derivatives-table="">
+        {rows.length === 0 ? <Notice tone="info">No reachable venue lists a perpetual on {label} right now.</Notice> : (<>
+          {/* Phone: one stacked block per contract instead of an 860 px table. */}
+          <ul className="divide-y divide-border border-y border-border sm:hidden" data-derivatives-cards="">
+            {rows.map(({ instrument, quote }) => {
+              const id = instrument.identity;
+              const oi = quote?.openInterest ?? null;
+              const oiUsd = usdNotional(oi, instrument, quote?.prices.mark);
+              const volUsd = usdNotional(quote?.volume24h ?? null, instrument, quote?.prices.mark);
+              const f = quote?.funding;
+              const cell = (k: string, v: ReactNode) => <div className="flex justify-between gap-2"><dt className="text-ink-muted">{k}</dt><dd className="tabular text-ink">{v}</dd></div>;
+              return (
+                <li key={id.canonicalId} className="py-2.5 text-[13px]">
+                  <div className="mb-1"><span className="font-medium text-ink">{id.venueId}</span> <span className="text-ink-muted">· {instrument.listing.providerSymbol} · {id.settlementAsset}</span></div>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-0.5">
+                    {cell("Mark", quote?.prices.mark ? fmtPrice(quote.prices.mark) : "—")}
+                    {cell("Funding", f ? `${signedPct(f.rate * 100, 4)} / ${intervalLabel(f.intervalMs)}` : "—")}
+                    {cell("Annualised", f ? signedPct(annualised(f.rate, f.intervalMs), 2) : "—")}
+                    {cell("OI (USD)", oiUsd.usd !== null ? `$${compact(oiUsd.usd)}` : "—")}
+                    {cell("Open interest", oi ? `${compact(oi.value)} ${unitLabel(oi.unit, id.baseAsset, id.quoteAsset)}` : "—")}
+                    {cell("24h vol (USD)", volUsd.usd !== null ? `$${compact(volUsd.usd)}` : "—")}
+                    {cell("Basis", quote?.basis ? signedPct(quote.basis.rate * 100, 3) : "—")}
+                    {cell("As of", quote ? new Date(quote.observedAt).toISOString().slice(11, 16) + " UTC" : "no quote")}
+                  </dl>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="hidden overflow-x-auto sm:block">
+            <table className="w-full min-w-[860px] border-collapse whitespace-nowrap text-[13px]" data-derivatives-table="">
               <thead><tr className="text-[12px] text-ink-muted">
                 {["Venue · contract", "Margin", "Mark", "Funding / interval", "Annualised", "Open interest", "OI (USD)", "24h volume (USD)", "Basis", "As of"].map((h, i) => (
                   <th key={h} scope="col" className={`border-b border-border px-2 py-1.5 font-medium ${i < 2 ? "text-left" : "text-right"}`}>{h}</th>))}
@@ -232,7 +271,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
         <p className="text-[11.5px] text-ink-faint">
           USD notional: venue-stated USD, or the venue&apos;s own quote amount (USDT/USDC counted 1:1), base amount × the venue&apos;s mark, or contracts × its contract size — hover a figure for how.
           Funding as reported per the venue&apos;s interval; annualised = rate × periods per year. Basis = (mark − index) ÷ index. “—” means not reported, never zero.

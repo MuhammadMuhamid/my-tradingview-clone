@@ -114,7 +114,9 @@ export function MiniLineChart({ points, label, format, height = 180, color = "va
  * line, hover/focus for the year's values. Colours: the categorical slots in
  * fixed order; text in the text inks.
  */
-export function AnnualBars({ years, measures, label, format }: {
+export function AnnualBars({ years, measures, label, format, period = (l) => `Fiscal year ${l}` }: {
+  /** The tooltip's heading for one group ("Fiscal year FY26", "Quarter ending Jun 26"). */
+  period?: (label: string) => string;
   /** Oldest first. */
   years: Array<{ key: string; label: string; values: Record<string, number | null> }>;
   measures: Array<{ key: string; label: string; colour: string }>;
@@ -162,7 +164,7 @@ export function AnnualBars({ years, measures, label, format }: {
       {h && hover !== null && (
         <div role="status" className="tvc-popover pointer-events-none absolute top-2 z-10 w-[220px] px-2.5 py-1.5 text-[12px] text-ink"
           style={{ left: Math.min(w - 224, Math.max(0, pad.left + hover * group + group / 2 + (hover > years.length / 2 ? -232 : 12))) }}>
-          <div className="mb-1 font-medium text-ink-muted">Fiscal year {h.label}</div>
+          <div className="mb-1 font-medium text-ink-muted">{period(h.label)}</div>
           {measures.map((m) => (
             <div key={m.key} className="flex justify-between gap-2">
               <span className="flex items-center gap-1.5 text-ink-muted"><span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: m.colour }} />{m.label}</span>

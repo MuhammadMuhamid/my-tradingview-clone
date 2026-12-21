@@ -34,6 +34,10 @@ const ROWS: Array<{ key: ConceptKey; label: string; eps?: boolean }> = [
   { key: "longTermDebtNoncurrent", label: "Long-term debt (non-current)" },
   { key: "currentAssets", label: "Current assets" },
   { key: "currentLiabilities", label: "Current liabilities" },
+  { key: "totalAssets", label: "Total assets" },
+  { key: "totalLiabilities", label: "Total liabilities" },
+  { key: "equity", label: "Shareholders' equity" },
+  { key: "dividendsPerShare", label: "Dividends declared per share", eps: true },
 ];
 
 const money = (v: number) => `${v < 0 ? "−" : ""}$${compact(Math.abs(v))}`;
@@ -109,6 +113,8 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     { label: "Net margin", get: (y) => pct(y.derived.netMargin), title: "Net income ÷ revenue, same fiscal year" },
     { label: "Free cash flow", get: (y) => y.derived.freeCashFlow === null ? "—" : money(y.derived.freeCashFlow), title: "Operating cash flow − capital expenditure, same fiscal year" },
     { label: "Current ratio", get: (y) => y.derived.currentRatio === null ? "—" : `${y.derived.currentRatio.toFixed(2)}×`, title: "Current assets ÷ current liabilities, same balance-sheet date" },
+    { label: "Return on equity", get: (y) => pct(y.derived.returnOnEquity ?? null), title: "Net income ÷ shareholders' equity at the same fiscal year end (year-end equity; withheld when equity is not positive)" },
+    { label: "Debt to equity", get: (y) => y.derived.debtToEquity == null ? "—" : `${y.derived.debtToEquity.toFixed(2)}×`, title: "Long-term debt (incl. current portion) ÷ shareholders' equity, same balance-sheet date (withheld when equity is not positive)" },
   ];
 
   const tableYears = years.slice(0, 5);
@@ -116,6 +122,7 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     values: {
       revenue: y.values.revenue?.value ?? null, operatingIncome: y.values.operatingIncome?.value ?? null,
       netIncome: y.values.netIncome?.value ?? null, fcf: y.derived.freeCashFlow,
+      assets: y.values.totalAssets?.value ?? null, liabilities: y.values.totalLiabilities?.value ?? null, equity: y.values.equity?.value ?? null,
       gross: y.derived.grossMargin === null ? null : y.derived.grossMargin * 100,
       operating: y.derived.operatingMargin === null ? null : y.derived.operatingMargin * 100,
       net: y.derived.netMargin === null ? null : y.derived.netMargin * 100,
@@ -139,6 +146,13 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
   const source = { id: "sec", name: "SEC EDGAR", url: a.source.filingUrl ?? a.source.url, attribution: "Source: SEC EDGAR company facts",
     licence: "U.S. public-domain filings; SEC fair-access policy", fetchedAt: a.source.fetchedAt, stale: a.source.stale, note: a.source.note, error: null };
   const SLOT4 = "var(--ts-viz-4, light-dark(#8a5ae0, #a477f2))", SLOT5 = "var(--ts-viz-5, light-dark(#b08000, #c99400))";
+  // Fiscal quarter label from the period end ("Jun 26"); * marks a derived fourth quarter.
+  const quarterBars = [...(a.overview.quarters ?? [])].reverse().map((q) => {
+    const d = new Date(`${q.periodEnd}T00:00:00Z`);
+    const derived = Object.values(q.values).some((v) => v?.derived);
+    return { key: q.periodEnd, label: `${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${String(d.getUTCFullYear()).slice(2)}${derived ? "*" : ""}`,
+      values: { revenue: q.values.revenue?.value ?? null, operatingIncome: q.values.operatingIncome?.value ?? null, netIncome: q.values.netIncome?.value ?? null } };
+  });
 
   return (
     <div className="space-y-8 pb-6" data-financials="company">
@@ -178,13 +192,36 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
               measures={[{ key: "gross", label: "Gross margin", colour: "var(--ts-viz-1)" }, { key: "operating", label: "Operating margin", colour: "var(--ts-viz-3)" },
                 { key: "net", label: "Net margin", colour: SLOT4 }]} />
           </figure>
+          {quarterBars.length > 1 && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Quarterly revenue and profit</h3>
+                <p className="text-[13px] text-ink-muted">Three-month figures from quarterly reports, USD.{quarterBars.some((q) => q.label.endsWith("*")) && " * Fourth quarter = annual figure − the year's first three quarters (not filed on its own)."}</p>
+              </figcaption>
+              <AnnualBars label="Quarterly revenue, operating income and net income" years={quarterBars} format={money}
+                period={(l) => l.endsWith("*") ? `Quarter ending ${l.slice(0, -1)} (derived: annual − Q1..Q3)` : `Quarter ending ${l}`}
+                measures={[{ key: "revenue", label: "Revenue", colour: "var(--ts-viz-1)" }, { key: "operatingIncome", label: "Operating income", colour: "var(--ts-viz-3)" },
+                  { key: "netIncome", label: "Net income", colour: SLOT4 }]} />
+            </figure>
+          )}
+          {chartYears.some((y) => y.values.assets !== null || y.values.equity !== null) && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Balance sheet</h3>
+                <p className="text-[13px] text-ink-muted">Total assets, total liabilities and shareholders&apos; equity at each fiscal year end, as filed.</p>
+              </figcaption>
+              <AnnualBars label="Total assets, total liabilities and shareholders' equity by fiscal year" years={chartYears} format={money}
+                measures={[{ key: "assets", label: "Total assets", colour: "var(--ts-viz-1)" }, { key: "liabilities", label: "Total liabilities", colour: "var(--ts-viz-3)" },
+                  { key: "equity", label: "Shareholders' equity", colour: SLOT4 }]} />
+            </figure>
+          )}
         </div>
       )}
 
       <section aria-label="Annual figures" className="space-y-2">
         <ViewHeading right={<span className="text-[12px] text-ink-faint">USD, as filed (10-K / 10-K/A) · latest {tableYears.length} fiscal years</span>}>Annual figures</ViewHeading>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse text-[13px]">
+          <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-[13px]">
             <thead><tr className="text-[12px] text-ink-muted">
               <th scope="col" className="sticky left-0 border-b border-border bg-surface px-2 py-1.5 text-left font-medium">Fiscal year ending</th>
               {tableYears.map((y) => <th key={y.periodEnd} scope="col" className="border-b border-border px-2 py-1.5 text-right font-medium tabular">{y.periodEnd}</th>)}

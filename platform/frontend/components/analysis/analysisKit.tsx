@@ -41,7 +41,7 @@ export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string
             {f.value}
           </dd>
           {(f.missing || f.sub) && (
-            <dd className="mt-0.5 truncate text-[12px] text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : undefined)}>
+            <dd className="mt-0.5 text-[12px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : undefined)}>
               {f.missing ?? f.sub}
             </dd>
           )}
@@ -60,21 +60,25 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
   const flagged = sources.some((s) => s.stale || s.error);
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-ink-faint" data-source-chip="">
-      {sources.map((s) => (
-        <span key={s.id ?? s.name} className="inline-flex items-center whitespace-nowrap">
+      {/* Phone: the first attribution stays visible (CoinGecko's terms ask for it near the data); the rest fold into "+N" — all are in details. */}
+      {sources.map((s, i) => (
+        <span key={s.id ?? s.name} className={`${i > 0 ? "hidden sm:inline-flex" : "inline-flex"} items-center whitespace-nowrap`}>
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
             {s.attribution}
           </a>
         </span>
       ))}
-      {latest && <span className="whitespace-nowrap">read {latest.slice(11, 16)} UTC</span>}
+      {sources.length > 1 && <span className="whitespace-nowrap sm:hidden">+{sources.length - 1} more</span>}
+      {/* "read hh:mm UTC" and "details" stay together on one line. */}
+      <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+      {latest && <span>read {latest.slice(11, 16)} UTC</span>}
       <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
         className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
         popover={() => (
           <div className="ts-app w-[340px] space-y-2 px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
             {sources.map((s) => (
               <div key={s.id ?? s.name}>
-                <div className="font-medium">{s.name}</div>
+                <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>
                 {s.licence && <div className="text-ink-muted">Licence: {s.licence}</div>}
                 <div className="text-ink-muted">Read {when(s.fetchedAt)}</div>
                 {s.note && <div className="text-warn">{s.note}</div>}
@@ -86,6 +90,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
         )}>
         {flagged ? "stale or missing · details" : "details"}
       </PopoverButton>
+      </span>
     </span>
   );
 }
@@ -113,11 +118,11 @@ function PanelSources({ panel, sources }: { panel: Panel; sources: AnalysisSourc
   );
 }
 
-function PanelCard({ panels, sources }: { panels: Panel[]; sources: AnalysisSource[] }): ReactNode {
+function PanelCard({ panels, sources, wide = false }: { panels: Panel[]; sources: AnalysisSource[]; wide?: boolean }): ReactNode {
   const [active, setActive] = useState(panels[0]!.key);
   const panel = panels.find((p) => p.key === active) ?? panels[0]!;
   return (
-    <section className="min-w-0" data-panel={panel.key}>
+    <section className={`min-w-0 ${wide ? "xl:col-span-2" : ""}`} data-panel={panel.key}>
       <AnalyticsChart key={panel.key} panel={panel}
         toolbar={panels.length > 1 ? (
           <Segmented label={`${panel.title}: measure`} value={panel.key} onChange={setActive}
@@ -136,7 +141,8 @@ export function PanelGrid({ panels, sources }: { panels: Panel[]; sources: Analy
   }
   return (
     <div className={`grid grid-cols-1 gap-x-10 gap-y-10 ${cards.length > 1 ? "xl:grid-cols-2" : ""}`} data-panel-grid="">
-      {cards.map((c) => <PanelCard key={c[0]!.key} panels={c} sources={sources} />)}
+      {/* An odd last card spans the row instead of leaving an empty half. */}
+      {cards.map((c, i) => <PanelCard key={c[0]!.key} panels={c} sources={sources} wide={cards.length > 1 && cards.length % 2 === 1 && i === cards.length - 1} />)}
     </div>
   );
 }
