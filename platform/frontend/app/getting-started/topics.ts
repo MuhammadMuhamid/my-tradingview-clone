@@ -318,8 +318,8 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "An automation runs a strategy on one market for you, acting each time a bar closes — on paper (simulated) or live.",
     steps: [
       "Open Trading → Automations and press + New automation.",
-      "Choose the strategy, the market, the timeframe, its settings and the buy size in USDT.",
-      "Choose how it delivers: Paper (simulate fills — no orders) is the safe place to start.",
+      "Fill in Strategy, Saved settings, Symbol, Timeframe and Buy size (in the quote currency, usually USDT).",
+      "Under Delivery, choose Paper (simulate fills — no orders) — the safe place to start. The Live choices send real orders.",
       "Press Create automation. It is created paused — nothing starts yet.",
       "To start it, press Activate, read the dialog and tick the box. For a live automation, the dialog says that real orders of that size will be sent.",
       "Watch it with its Timeline; a paper automation also has Paper results.",
