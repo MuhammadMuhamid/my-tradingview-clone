@@ -19,7 +19,7 @@ import { isoDay } from "@/lib/analysis/seasonality";
 import { InfoTip, Notice } from "@/components/ui";
 import { AnnualBars, compact } from "@/components/analysis/charts";
 import { ChartHeading } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, SecondaryFigures, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, ViewFooter, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const PRIMARY_EQUITY = ["market_value", "pe", "revenue", "net_income"];
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
@@ -97,7 +97,7 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
       return { close: last ? { value: last.close, date: isoDay(marketDay(last.openTime, calendar)) } : null, splitSince };
     });
 
-  if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading SEC filings…</p>;
+  if (load.status === "loading") return <ViewState state={{ status: "loading" }} what="SEC filings" />;
   if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
   if (load.status === "error") {
     return <Notice tone="error">SEC filings could not be loaded: {load.reason}{" "}
@@ -157,28 +157,28 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
       values: { revenue: q.values.revenue?.value ?? null, operatingIncome: q.values.operatingIncome?.value ?? null, netIncome: q.values.netIncome?.value ?? null } };
   });
 
+  /*
+   * R26 visual parity — the same presentation as the crypto Financials: one KeyFigures grid (size and earnings
+   * power first), ~84px to the 2-up charts (72px apart, 88px rows), the annual table set in the reference's
+   * table type (16px rows ~40px tall on hairlines), and the provenance and footnotes in the ViewFooter at the end.
+   */
   return (
-    <div className="space-y-8 pb-6" data-financials="company">
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="min-w-0 text-[13px] text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
-            <b className="font-medium text-ink">{a.identity.name}</b>
-            <span>· {a.identity.ticker} on {a.identity.exchange}{a.identity.fiscalYearEnd && ` · fiscal year ends ${a.identity.fiscalYearEnd.slice(0, 2)}/${a.identity.fiscalYearEnd.slice(2)}`}</span>
-            <InfoTip label="how the company is identified">
-              SEC CIK {a.identity.cik}. The registrant is confirmed by SEC&apos;s own record listing this ticker on this exchange.
-              {a.overview.latestFiling && ` Latest filing: ${a.overview.latestFiling.form}, filed ${a.overview.latestFiling.filed}.`}
-            </InfoTip>
-          </p>
-          <SourceChip sources={[source]} />
-        </div>
-        {/* R26 §2: the same hierarchy as crypto Financials — size and earnings power first, the rest quieter. */}
-        <KeyFigures size="primary" label={`${a.identity.name} key figures`} items={PRIMARY_EQUITY.map((k) => figures.find((f) => f.key === k)!)} />
-        <SecondaryFigures label={`${a.identity.name} more figures`} items={figures.filter((f) => !PRIMARY_EQUITY.includes(f.key))} />
-        <p className="text-[12px] text-ink-faint">Valuation uses this listing&apos;s last completed raw close against the latest annual filing, only when no split has happened since that fiscal year ended.</p>
+    <div className="pb-6" data-financials="company">
+      <section className="space-y-7">
+        <p className="min-w-0 text-[16px] leading-6 text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
+          <b className="font-medium text-ink-muted">{a.identity.name}</b>
+          <span>· {a.identity.ticker} on {a.identity.exchange}{a.identity.fiscalYearEnd && ` · fiscal year ends ${a.identity.fiscalYearEnd.slice(0, 2)}/${a.identity.fiscalYearEnd.slice(2)}`}</span>
+          <InfoTip label="how the company is identified">
+            SEC CIK {a.identity.cik}. The registrant is confirmed by SEC&apos;s own record listing this ticker on this exchange.
+            {a.overview.latestFiling && ` Latest filing: ${a.overview.latestFiling.form}, filed ${a.overview.latestFiling.filed}.`}
+          </InfoTip>
+        </p>
+        <KeyFigures label={`${a.identity.name} key figures`}
+          items={[...PRIMARY_EQUITY.map((k) => figures.find((f) => f.key === k)!), ...figures.filter((f) => !PRIMARY_EQUITY.includes(f.key))]} />
       </section>
 
       {chartYears.length > 1 && (
-        <div className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-2">
+        <div className="mt-[84px] grid grid-cols-1 gap-x-[72px] gap-y-[88px] xl:grid-cols-2">
           <figure className="min-w-0">
             <figcaption className="mb-2 flex">
               <ChartHeading title="Revenue, profit and free cash flow" description={`Each fiscal year as filed in the annual report (10-K), USD.`} />
@@ -221,22 +221,22 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
         </div>
       )}
 
-      <section aria-label="Annual figures" className="space-y-2">
-        <ViewHeading right={<span className="text-[12px] text-ink-faint">USD, as filed (10-K / 10-K/A) · latest {tableYears.length} fiscal years</span>}>Annual figures</ViewHeading>
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-[13px]">
-            <thead><tr className="text-[12px] text-ink-muted">
-              <th scope="col" className="sticky left-0 border-b border-border bg-surface px-2 py-1.5 text-left font-medium">Fiscal year ending</th>
-              {tableYears.map((y) => <th key={y.periodEnd} scope="col" className="border-b border-border px-2 py-1.5 text-right font-medium tabular">{y.periodEnd}</th>)}
+      <section aria-label="Annual figures" className="mt-[88px]">
+        <ViewHeading description={`USD, as filed (10-K / 10-K/A) · the latest ${tableYears.length} fiscal years · hover a figure for its filing`}>Annual figures</ViewHeading>
+        <div className="mt-5 overflow-x-auto">
+          <table className="w-full min-w-[560px] border-collapse whitespace-nowrap text-[16px]">
+            <thead><tr className="text-ink-faint">
+              <th scope="col" className="sticky left-0 h-[53px] border-y border-border bg-surface pr-3 text-left font-normal">Fiscal year ending</th>
+              {tableYears.map((y) => <th key={y.periodEnd} scope="col" className="h-[53px] border-y border-border pl-3 text-right font-normal tabular">{y.periodEnd}</th>)}
             </tr></thead>
             <tbody>
               {ROWS.filter((r) => tableYears.some((y) => y.values[r.key])).map((r) => (
                 <tr key={r.key} className="border-b border-border">
-                  <th scope="row" className="sticky left-0 bg-surface px-2 py-1.5 text-left font-medium text-ink-muted">{r.label}</th>
+                  <th scope="row" className="sticky left-0 h-10 bg-surface pr-3 text-left font-normal text-ink-muted">{r.label}</th>
                   {tableYears.map((y) => {
                     const cell = y.values[r.key];
                     return <td key={y.periodEnd} title={cell ? filed(cell) : "not reported for this period"}
-                      className="px-2 py-1.5 text-right tabular text-ink">
+                      className="h-10 pl-3 text-right tabular text-ink-muted">
                       {cell ? (r.eps ? `$${cell.value.toFixed(2)}` : money(cell.value)) : "—"}
                       {cell?.revised && <sup className="text-warn" aria-label="revised">†</sup>}
                     </td>;
@@ -245,19 +245,21 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
               ))}
               {derived.map((d) => (
                 <tr key={d.label} className="border-b border-border">
-                  <th scope="row" title={d.title} className="sticky left-0 bg-surface px-2 py-1.5 text-left font-medium text-ink-muted">{d.label}</th>
-                  {tableYears.map((y) => <td key={y.periodEnd} className="px-2 py-1.5 text-right tabular text-ink-muted">{d.get(y)}</td>)}
+                  <th scope="row" title={d.title} className="sticky left-0 h-10 bg-surface pr-3 text-left font-normal text-ink-muted">{d.label}</th>
+                  {tableYears.map((y) => <td key={y.periodEnd} className="h-10 pl-3 text-right tabular text-ink-faint">{d.get(y)}</td>)}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="text-[11.5px] text-ink-faint">
-          Hover a figure for its form, filing date, accession and XBRL tag. † revised by a later filing or amendment.
-          {a.overview.missing.length > 0 && ` Not shown: ${a.overview.missing.map((m) => `${m.label} (${m.reason})`).join("; ")}.`}
-          {" "}Figures as the company reported them; not audited or adjusted here. Not advice, and not a Shariah screening.
-        </p>
       </section>
+
+      <ViewFooter sources={[source]} what={a.identity.name}
+        notShown={a.overview.missing.map((m) => ({ key: m.key, title: m.label, reason: m.reason }))}>
+        <p>Valuation uses this listing&apos;s last completed raw close against the latest annual filing, only when no split has happened since that fiscal year ended.</p>
+        <p>Hover a figure for its form, filing date, accession and XBRL tag. † revised by a later filing or amendment.
+          Figures as the company reported them; not audited or adjusted here. Not advice, and not a Shariah screening.</p>
+      </ViewFooter>
     </div>
   );
 }
