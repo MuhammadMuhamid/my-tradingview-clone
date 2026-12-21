@@ -6,7 +6,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { foldBars, isEmptyIntervalFiller, type FoldableBar } from "../src/data/resolution";
+import { foldBars, isEmptyIntervalFiller, shortOfSourceBars, type FoldableBar } from "../src/data/resolution";
 import { candleCompleteness, providerResolutionPlan } from "../src/api/routes/marketCatalog";
 
 const M15 = 15 * 60_000;
@@ -52,10 +52,11 @@ test("a trailing empty interval does not override the last traded close", () => 
   assert.equal(b!.volume, 0.3);
 });
 
-test("a bucket with no trades at all folds to a filler (the read drops it) and is not short", () => {
+test("a bucket with no trades at all stays the venue's flat no-trade bar at the last close, and is not short", () => {
   const t = at("2026-12-16T03:00:00Z");
-  const [b] = foldBars([filler(t, 45000), filler(t + M15, 45001)], plan, { asOfMs: LATER, emptyFiller: true });
-  assert.equal(isEmptyIntervalFiller(b!), true, "no trades: the read leaves this bucket out");
+  const [b] = foldBars([filler(t, 45000), filler(t + M15, 45000)], plan, { asOfMs: LATER, emptyFiller: true });
+  assert.equal(isEmptyIntervalFiller(b!), true, "a flat zero-volume bar — kept, never dropped (review empty-intervals B1/M1)");
+  assert.equal(b!.close, 45000);
   assert.equal(b!.sourceBarCount, 2);
   assert.equal(b!.complete, true, "never an IncompleteDerivedCandleError for an empty interval");
 });
@@ -74,4 +75,12 @@ test("completeness: dropped no-trade intervals are not counted missing; real hol
   assert.equal(candleCompleteness(rows as never, t, end, step, false, undefined, undefined, LATER).missingBars, 1,
     "without the no-trade record the dropped slot reads as missing");
   assert.equal(candleCompleteness(rows as never, t, end, step, false, undefined, undefined, LATER, [t + 2 * step]).missingBars, 0);
+});
+
+test("review m1: filler plus a MISSING sub-bar is still a hole (short), never a no-trade bar", () => {
+  const t = at("2026-12-16T05:00:00Z");
+  const [b] = foldBars([filler(t, 45000)], plan, { asOfMs: LATER, emptyFiller: true });
+  assert.equal(b!.sourceBarCount, 1);
+  assert.equal(shortOfSourceBars(b!), true, "the missing 15m keeps the bucket short");
+  assert.equal(b!.complete, false);
 });

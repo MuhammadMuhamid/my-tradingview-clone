@@ -9,7 +9,7 @@ import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
 import {
-  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, isEmptyIntervalFiller, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
+  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type ResolutionPlan, type TradingDays,
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
@@ -239,12 +239,15 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   const calendar = plan.calendar ? calendarConventionFor(mapping.instrument) : null;
   if (plan.calendar && !calendar) throw new Error(CALENDAR_UNSUPPORTED);
   /*
-   * R25 (P0): Coinbase's ranged candles carry a flat zero-volume FILLER bar for
-   * every interval with no trades (see `isEmptyIntervalFiller`). They are
-   * folded as known-empty intervals (never as prices) and then dropped: no
-   * trades, no bar — what Coinbase itself answers without a range, and what a
-   * trade-built chart shows. Other providers are unchanged until each is
-   * checked for the same behaviour.
+   * R25 (P0, revised by review empty-intervals): these venues' ranged candles
+   * carry a flat zero-volume FILLER bar for every interval with no trades (see
+   * `isEmptyIntervalFiller`). A DERIVED bucket takes its open/high/low only from
+   * traded sub-bars and a trailing filler never sets its close — that is what
+   * fixed the 1.48% 30m bar. The filler bars themselves are KEPT, native and
+   * all-filler derived alike: a no-trade interval is the venue's own flat
+   * zero-volume row at the last traded close (Binance's kline convention), not
+   * a hole. Dropping them made backtests refuse on "missing" bars and quiet live
+   * charts go stale; drawing them as gaps would be a render option, not data.
    */
   const emptyFiller = EMPTY_INTERVAL_FILLER_PROVIDERS.has(mapping.providerId);
   const fold = (rows: readonly Candle[], sessionDays?: readonly { date: string }[]): Candle[] => {
@@ -284,12 +287,7 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   // fetches the window's pages together. See `market/candleCache.ts`.
   const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
     mapping.providerSymbol, plan.source, startMs, endMs, signal);
-  const rows = named(fold(cached.rows));
-  if (!emptyFiller) return { rows, cacheOutcome: cached.outcome };
-  // Filler already held in the cache is dropped here, on read, as well.
-  const noTradeOpens = rows.filter(isEmptyIntervalFiller).map((row) => row.openTime);
-  return { rows: noTradeOpens.length === 0 ? rows : rows.filter((row) => !isEmptyIntervalFiller(row)),
-    cacheOutcome: cached.outcome, noTradeOpens };
+  return { rows: named(fold(cached.rows)), cacheOutcome: cached.outcome };
 }
 
 /**
