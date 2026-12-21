@@ -11,15 +11,15 @@
  * section shows that answer, including a refusal, rather than a copy of the
  * mapping drifting here.
  */
-import { canonicalDisplayParts, isCanonicalInstrumentId, isTraditionalInstrumentId, tryStoredSymbol } from "@/lib/instrument";
+import { canonicalDisplayParts, canonicalizeLegacySpotSymbol, isCanonicalInstrumentId, isTraditionalInstrumentId, tryStoredSymbol } from "@/lib/instrument";
 import { parseResolution, type Resolution } from "@/lib/resolution";
 
 export type AnalysisOrigin = "chart" | "screener" | "watchlist";
-export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives";
+export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives" | "network" | "ownership";
 
 export const SECTION_LABEL: Record<AnalysisSection, string> = {
   technicals: "Technicals", seasonality: "Seasonality", asset: "Financials",
-  filings: "Financials", derivatives: "Derivatives",
+  filings: "Financials", derivatives: "Derivatives", network: "Network", ownership: "Ownership",
 };
 
 export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
@@ -28,7 +28,27 @@ export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
   asset: "Market fundamentals of the asset from public reference sources — about the asset, not this venue's listing.",
   filings: "A filing-based overview from SEC EDGAR: annual figures as reported, with the filing behind each.",
   derivatives: "Perpetual-contract figures per venue (open interest, funding, basis) — read-only context, separate from spot.",
+  network: "On-chain activity of the asset's network — addresses, transactions, fees and, for proof-of-work chains, mining.",
+  ownership: "How the supply is held, as far as addresses show it — addresses with a balance and exchange holdings.",
 };
+
+/**
+ * R25 (fundamentals lane): which on-chain sections a VERIFIED crypto asset can
+ * have — the free sources' coverage (Coin Metrics Community: Bitcoin and Ether;
+ * DefiLlama chain fees: also Solana). Keyed by the asset code the curated
+ * identity mapping covers (Kraken names Bitcoin XBT). The server still
+ * verifies the listing and refuses with the reason; this only keeps an empty
+ * category out of the menu.
+ */
+const ONCHAIN_SECTIONS: Readonly<Record<string, readonly AnalysisSection[]>> = {
+  BTC: ["network", "ownership"], XBT: ["network", "ownership"], ETH: ["network", "ownership"], SOL: ["network"],
+};
+
+function onchainSections(symbol: string): AnalysisSection[] {
+  const id = isCanonicalInstrumentId(symbol) ? symbol : canonicalizeLegacySpotSymbol(symbol);
+  const base = id ? canonicalDisplayParts(id)?.base : undefined;
+  return base ? [...(ONCHAIN_SECTIONS[base.toUpperCase()] ?? [])] : [];
+}
 
 const ORIGINS: readonly AnalysisOrigin[] = ["chart", "screener", "watchlist"];
 
@@ -119,7 +139,7 @@ export function marketKind(symbol: string): MarketKind {
 
 export function analysisSections(symbol: string): AnalysisSection[] {
   switch (marketKind(symbol)) {
-    case "crypto_spot": return ["technicals", "seasonality", "asset", "derivatives"];
+    case "crypto_spot": return ["technicals", "seasonality", "asset", ...onchainSections(symbol), "derivatives"];
     case "crypto_derivative": return ["technicals", "seasonality", "derivatives"];
     case "stock": return ["technicals", "seasonality", "filings"];
     default: return ["technicals", "seasonality"];
@@ -214,10 +234,12 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   },
   {
     id: "network", group: "fundamentals", label: "Network",
-    capability: (kind) => isCrypto(kind)
-      ? no("No on-chain data provider connected",
-        "Addresses, transactions, fees and other on-chain metrics need a network-data provider (none is connected). Adding one is an owner decision (licence and cost); nothing is estimated or scraped.", true)
-      : no("On-chain data applies to crypto only", `Network (on-chain) metrics do not exist for ${KIND_NOUN[kind]}.`, false),
+    capability: (kind, symbol) => analysisSections(symbol).includes("network") ? yes("network")
+      : kind === "crypto_derivative" ? no("Open the spot listing", "Network data is about the asset; open a spot listing whose asset identity is verified.", false)
+        : isCrypto(kind)
+          ? no("Not covered by a free source",
+            "No free source whose terms permit this use publishes network data for this asset (Coin Metrics' free tier covers Bitcoin and Ether; DefiLlama fees also Solana). A paid on-chain provider would be an owner decision; nothing is estimated or scraped.", true)
+          : no("On-chain data applies to crypto only", `Network (on-chain) metrics do not exist for ${KIND_NOUN[kind]}.`, false),
   },
   {
     id: "derivatives", group: "fundamentals", label: "Derivatives",
@@ -232,16 +254,18 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   },
   {
     id: "ownership", group: "fundamentals", label: "Ownership",
-    capability: (kind) => isCrypto(kind)
-      ? no("No holder-distribution data connected",
-        "Addresses with balance, balance bands and supply concentration need an on-chain holder-distribution provider (none is connected). Adding one is an owner decision; no distribution is estimated.", true)
+    capability: (kind, symbol) => analysisSections(symbol).includes("ownership") ? yes("ownership")
+      : kind === "crypto_derivative" ? no("Open the spot listing", "Ownership data is about the asset; open a spot listing whose asset identity is verified.", false)
+        : isCrypto(kind)
+      ? no("No free holder data for this asset",
+        "Coin Metrics' free tier publishes addresses with balance and exchange holdings for Bitcoin and Ether only; balance bands, active supply and concentration are paid-tier everywhere. Adding a provider is an owner decision; no distribution is estimated.", true)
       : no("No ownership data connected",
         `Institutional and insider ownership for ${KIND_NOUN[kind]} needs a licensed holdings provider (none is connected).`, true),
   },
   {
     id: "social", group: "fundamentals", label: "Social",
     capability: () => no("No social-data provider connected",
-      "Social volume and sentiment need a licensed provider (none is connected). Adding one is an owner decision; nothing is scraped or estimated.", true),
+      "Social rank, contributors, posts, dominance and sentiment history are only available from keyed, paid providers (LunarCrush, Santiment); CoinGecko's free API no longer returns community data. Adding one is an owner decision; nothing is scraped or estimated.", true),
   },
   { id: "technicals", group: "analysis", label: SECTION_LABEL.technicals, capability: () => yes("technicals") },
   { id: "seasonality", group: "analysis", label: SECTION_LABEL.seasonality, capability: () => yes("seasonality") },

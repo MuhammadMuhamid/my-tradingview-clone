@@ -1,0 +1,166 @@
+"use client";
+/**
+ * R25: the shared pieces of the fundamentals views (Financials, Network,
+ * Ownership, Derivatives) — so the four read as one product:
+ *
+ *  - KeyFigures: the at-a-glance summary — a few BIG numbers, each with at
+ *    most one short qualifier, instead of a grid of small values each
+ *    carrying its provider and timestamp.
+ *  - SourceChip: provenance kept, but compact — the source names (the
+ *    attribution their terms ask for stays visible and linked) and the
+ *    freshness; licence, read time, stale copies and failures open on demand.
+ *  - PanelGrid: AnalyticsCharts two-up on wide screens; panels of one group
+ *    (e.g. miner revenue · Puell · hashprice) share one card with a switch.
+ *  - NotShown: every family the view cannot show, with the exact reason,
+ *    folded away — honest, but not competing with the data.
+ */
+import { useState, type ReactNode } from "react";
+import type { AnalysisSource, Panel, Unavailable } from "@/lib/analysis/types";
+import { Disclosure, PopoverButton, Segmented } from "@/components/ui";
+import { AnalyticsChart } from "@/components/analysis/AnalyticsChart";
+
+export interface KeyFigure {
+  key: string;
+  label: string;
+  value: string;
+  /** One short qualifier under the number ("of 21 M max", "#1 by market cap"). */
+  sub?: ReactNode;
+  /** Why the value is missing (shown in place of the qualifier). */
+  missing?: string | null;
+  help?: string;
+  tone?: "up" | "down";
+}
+
+export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
+  return (
+    <dl aria-label={label} className="grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4" data-key-figures="">
+      {items.map((f) => (
+        <div key={f.key} className="min-w-0" data-fact={f.key}>
+          <dt className="truncate text-[13px] text-ink-muted" title={f.help}>{f.label}</dt>
+          <dd className={`tabular mt-0.5 text-[22px] font-semibold leading-7 ${f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
+            {f.value}
+          </dd>
+          {(f.missing || f.sub) && (
+            <dd className="mt-0.5 truncate text-[12px] text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : undefined)}>
+              {f.missing ?? f.sub}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+const when = (iso: string | null) => iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "time not reported";
+
+/** "Powered by CoinGecko · DefiLlama · read 04:05 UTC ⓘ" — the details on demand. */
+export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSource[]; label?: string }): ReactNode {
+  if (sources.length === 0) return null;
+  const latest = sources.map((s) => s.fetchedAt).filter((x): x is string => !!x).sort().pop() ?? null;
+  const flagged = sources.some((s) => s.stale || s.error);
+  return (
+    <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-faint" data-source-chip="">
+      {sources.map((s, i) => (
+        <span key={s.id ?? s.name} className="inline-flex items-center">
+          {i > 0 && <span aria-hidden="true" className="mr-1.5">·</span>}
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
+            {s.attribution}
+          </a>
+        </span>
+      ))}
+      {latest && <span>· read {latest.slice(11, 16)} UTC</span>}
+      <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
+        className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
+        popover={() => (
+          <div className="ts-app w-[340px] space-y-2 px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
+            {sources.map((s) => (
+              <div key={s.id ?? s.name}>
+                <div className="font-medium">{s.name}</div>
+                {s.licence && <div className="text-ink-muted">Licence: {s.licence}</div>}
+                <div className="text-ink-muted">Read {when(s.fetchedAt)}</div>
+                {s.note && <div className="text-warn">{s.note}</div>}
+                {s.error && <div className="text-warn">Not read: {s.error}</div>}
+              </div>
+            ))}
+            <p className="border-t border-border pt-2 text-ink-faint">Reference data only — not advice, and not a Shariah decision.</p>
+          </div>
+        )}>
+        {flagged ? "⚠ details" : "details"}
+      </PopoverButton>
+    </span>
+  );
+}
+
+/** The panel's own sources line, under its chart. */
+function PanelSources({ panel, sources }: { panel: Panel; sources: AnalysisSource[] }): ReactNode {
+  const mine = panel.sources.map((id) => sources.find((s) => s.id === id)).filter((s): s is AnalysisSource => !!s);
+  const last = panel.series.filter((s) => s.role !== "price").map((s) => {
+    for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] !== null) return s.t0 + i * 86_400_000;
+    return 0;
+  });
+  const through = last.length ? new Date(Math.max(...last)).toISOString().slice(0, 10) : null;
+  return (
+    <p className="mt-1 text-[11.5px] text-ink-faint" data-panel-sources="">
+      {mine.map((s, i) => (
+        <span key={s.id}>{i > 0 && " · "}
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink-muted">
+            {s.attribution}{s.licence?.startsWith("CC") ? ` (${s.licence.split(" —")[0]})` : ""}
+          </a>
+          {s.stale && <span className="text-warn"> · older copy</span>}
+        </span>
+      ))}
+      {through && <span> · daily, through {through}</span>}
+    </p>
+  );
+}
+
+function PanelCard({ panels, sources }: { panels: Panel[]; sources: AnalysisSource[] }): ReactNode {
+  const [active, setActive] = useState(panels[0]!.key);
+  const panel = panels.find((p) => p.key === active) ?? panels[0]!;
+  return (
+    <section className="min-w-0" data-panel={panel.key}>
+      <AnalyticsChart key={panel.key} panel={panel}
+        toolbar={panels.length > 1 ? (
+          <Segmented label={`${panel.title}: measure`} value={panel.key} onChange={setActive}
+            options={panels.map((p) => ({ value: p.key, label: p.tab ?? p.title }))} />
+        ) : undefined} />
+      <PanelSources panel={panel} sources={sources} />
+    </section>
+  );
+}
+
+export function PanelGrid({ panels, sources }: { panels: Panel[]; sources: AnalysisSource[] }): ReactNode {
+  const cards: Panel[][] = [];
+  for (const p of panels) {
+    const group = p.group ? cards.find((c) => c[0]!.group === p.group) : undefined;
+    if (group) group.push(p); else cards.push([p]);
+  }
+  return (
+    <div className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-2" data-panel-grid="">
+      {cards.map((c) => <PanelCard key={c[0]!.key} panels={c} sources={sources} />)}
+    </div>
+  );
+}
+
+export function NotShown({ items, what }: { items: Unavailable[]; what: string }): ReactNode {
+  if (items.length === 0) return null;
+  return (
+    <Disclosure summary={`Not shown for ${what} (${items.length}) — why`}>
+      <ul className="max-w-[860px] space-y-1.5 pt-1 text-[12.5px] leading-[18px]" data-not-shown="">
+        {items.map((u) => (
+          <li key={u.key}><b className="font-medium text-ink">{u.title}.</b> <span className="text-ink-muted">{u.reason}</span></li>
+        ))}
+      </ul>
+    </Disclosure>
+  );
+}
+
+/** A section heading inside a view (Open interest, Funding, …). */
+export function ViewHeading({ children, right }: { children: ReactNode; right?: ReactNode }): ReactNode {
+  return (
+    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h2 className="text-[17px] font-semibold text-ink">{children}</h2>
+      {right}
+    </div>
+  );
+}

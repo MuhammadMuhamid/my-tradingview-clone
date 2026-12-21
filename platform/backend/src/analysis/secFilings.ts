@@ -300,7 +300,7 @@ export function createSecFilings(deps: { fetcher?: Fetcher; now?: () => number; 
       const identity = verifyRegistrant(sub.value, listing, found.cik);
       if (!identity.ok) throw new FilingsRefusal(identity.code, identity.reason);
       const facts = await overviews.get(padded, async () => normalizeCompanyFacts(await getJson(fetcher, "SEC EDGAR",
-        `https://data.sec.gov/api/xbrl/companyfacts/CIK${padded}.json`, headers, 20_000)));
+        `https://data.sec.gov/api/xbrl/companyfacts/CIK${padded}.json`, headers, 20_000), 10));
       const latest = facts.value.latestFiling;
       return {
         contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity: { ...identity, cikSource: found.source },

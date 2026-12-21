@@ -29,6 +29,9 @@
  */
 import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
 import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./sourceCache";
+import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
+import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
+import type { Panel, Unavailable } from "./panels";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
 
@@ -151,8 +154,23 @@ export interface CryptoAnalysis {
   facts: Fact[];
   series: { marketCap: { unit: "USD"; source: string; points: Point[]; fetchedAt: string; stale: boolean } | null;
     tvl: { unit: "USD"; source: string; chain: string; points: Point[]; fetchedAt: string; stale: boolean } | null };
-  sources: Array<{ name: string; url: string; attribution: string; fetchedAt: string | null;
-    stale: boolean; note: string | null; error: string | null }>;
+  sources: AnalysisSource[];
+  /** R25: historical panels (Financials) and the families that cannot be shown, with the reason. */
+  panels: Panel[];
+  unavailable: Unavailable[];
+}
+
+export interface AnalysisSource { id: string; name: string; url: string; attribution: string; licence?: string;
+  fetchedAt: string | null; stale: boolean; note: string | null; error: string | null }
+
+/** R25: Network / Ownership answer for one verified asset. */
+export interface OnchainAnalysis {
+  contractVersion: typeof ANALYSIS_CONTRACT_VERSION;
+  instrumentId: string;
+  identity: Extract<CryptoIdentity, { ok: true }>;
+  panels: Panel[];
+  unavailable: Unavailable[];
+  sources: AnalysisSource[];
 }
 
 const CG = "CoinGecko", DL = "DefiLlama";
@@ -163,7 +181,7 @@ export function buildCryptoAnalysis(input: {
   coin: Cached<CoinFacts> | Error; global: Cached<ReturnType<typeof normalizeGlobal>> | Error;
   chains: Cached<unknown> | Error; marketCaps: Cached<Point[]> | Error;
   tvlHistory: (chain: string) => Cached<Point[]> | Error | null;
-}): CryptoAnalysis {
+}): Omit<CryptoAnalysis, "panels" | "unavailable"> {
   const { identity } = input;
   const coin = input.coin instanceof Error ? null : input.coin.value;
   const coinWhy = input.coin instanceof Error ? input.coin.message : null;
@@ -238,9 +256,9 @@ export function buildCryptoAnalysis(input: {
     contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId: input.instrumentId, identity, facts,
     series: { marketCap: marketCapSeries, tvl: tvlSeries },
     sources: [
-      { name: CG, url: `https://www.coingecko.com/en/coins/${identity.coingeckoId}`, attribution: "Powered by CoinGecko",
+      { id: "coingecko", name: CG, url: `https://www.coingecko.com/en/coins/${identity.coingeckoId}`, attribution: "Powered by CoinGecko",
         ...status(input.coin, [["asset record", input.coin], ["total market cap", input.global], ["market-cap history", input.marketCaps]]) },
-      { name: DL, url: chain ? `https://defillama.com/chain/${encodeURIComponent(chain.name)}` : "https://defillama.com/chains",
+      { id: "defillama", name: DL, url: chain ? `https://defillama.com/chain/${encodeURIComponent(chain.name)}` : "https://defillama.com/chains",
         attribution: "TVL data: DefiLlama", ...status(input.chains, [["chain list", input.chains], ["TVL history", tvlHist]]) },
     ],
   };
@@ -254,7 +272,7 @@ const HOUR = 3_600_000;
 const ONE_YEAR_MS = 366 * 86_400_000;
 const HEADERS = { "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)" };
 
-export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => number } = {}) {
+export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => number; env?: Record<string, string | undefined> } = {}) {
   const fetcher: Fetcher = deps.fetcher ?? ((url, init) => fetch(url, init));
   const now = deps.now ?? Date.now;
   const current = { ttlMs: 10 * 60_000, maxStaleMs: 24 * HOUR, maxEntries: 32, now };
@@ -262,39 +280,103 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const globals = new SourceCache<ReturnType<typeof normalizeGlobal>>(current);
   const chains = new SourceCache<unknown>(current);
   const history = new SourceCache<Point[]>({ ttlMs: 6 * HOUR, maxStaleMs: 24 * HOUR, maxEntries: 32, now });
+  const fees = new SourceCache<{ chain: string; points: Point[] }>({ ttlMs: 6 * HOUR, maxStaleMs: 24 * HOUR, maxEntries: 8, now });
+  const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
+  const coinMetrics = createCoinMetrics({ fetcher, now });
   const settle = async <T>(p: Promise<T>): Promise<T | Error> => p.catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  /** Coin Metrics for the asset, or why not (disabled, not in the free tier, unreachable). */
+  const readCm = async (entryId: string): Promise<{ entry: CmAsset | null; cm: Cached<CmData> | null; why: string | null; error: string | null }> => {
+    const entry = CM_ASSETS[entryId] ?? null;
+    if (!cmEnabled) return { entry, cm: null, why: "Coin Metrics Community data is switched off on this server (COINMETRICS_COMMUNITY=off)", error: null };
+    if (!entry) return { entry, cm: null, why: "Coin Metrics' free tier does not cover this asset", error: null };
+    const cm = await settle(coinMetrics.read(entry));
+    return cm instanceof Error ? { entry, cm: null, why: `Coin Metrics could not be read: ${cm.message}`, error: cm.message }
+      : { entry, cm, why: null, error: null };
+  };
+  const cmSource = (r: Awaited<ReturnType<typeof readCm>>): AnalysisSource | null => !cmEnabled || !r.entry ? null : {
+    id: CM_SOURCE.id, name: CM_SOURCE.name, url: CM_SOURCE.url, attribution: CM_SOURCE.attribution, licence: CM_SOURCE.licence,
+    fetchedAt: r.cm ? iso(r.cm.fetchedAt) : null, stale: r.cm?.stale ?? false,
+    note: r.cm?.stale ? `showing the copy from ${iso(r.cm.fetchedAt).slice(0, 16).replace("T", " ")} UTC (refresh failed: ${r.cm.staleReason})` : null,
+    error: r.error };
+  const chainOf = (list: Cached<unknown> | Error, id: string) => {
+    if (list instanceof Error) return null;
+    try { return chainForCoin(list.value, id); } catch { return null; }
+  };
+  const tvlHistory = (name: string) => settle(history.get(`tvl:${name}`, async () => {
+    const raw = await getJson(fetcher, DL, `${DL_BASE}/v2/historicalChainTvl/${encodeURIComponent(name)}`, HEADERS);
+    const rows = Array.isArray(raw) ? raw.map((r) => [Number((r as Record<string, unknown>).date) * 1000,
+      (r as Record<string, unknown>).tvl]) : [];
+    return cleanSeries(rows);
+  }));
+  const chainList = () => settle(chains.get("chains", () => getJson(fetcher, DL, `${DL_BASE}/v2/chains`, HEADERS)));
 
   return {
     async analyse(instrumentId: string, identity: Extract<CryptoIdentity, { ok: true }>): Promise<CryptoAnalysis> {
       const id = identity.coingeckoId;
-      const [coin, global, chainList, marketCaps] = await Promise.all([
+      const [coin, global, chainsAnswer, marketCaps, cmRead] = await Promise.all([
         settle(coins.get(id, async () => normalizeCoin(await getJson(fetcher, CG,
           `${CG_BASE}/coins/${id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false`, HEADERS), id))),
         settle(globals.get("global", async () => normalizeGlobal(await getJson(fetcher, CG, `${CG_BASE}/global`, HEADERS)))),
-        settle(chains.get("chains", () => getJson(fetcher, DL, `${DL_BASE}/v2/chains`, HEADERS))),
+        chainList(),
         settle(history.get(`mcap:${id}`, async () => {
           const raw = await getJson(fetcher, CG, `${CG_BASE}/coins/${id}/market_chart?vs_currency=usd&days=365&interval=daily`, HEADERS);
           return cleanSeries((raw as Record<string, unknown> | null)?.market_caps);
         })),
+        readCm(identity.entryId),
       ]);
-      let tvl: Cached<Point[]> | Error | null = null;
-      if (!(chainList instanceof Error)) {
-        let chain: ReturnType<typeof chainForCoin> = null;
-        try { chain = chainForCoin(chainList.value, id); } catch { chain = null; }
-        if (chain) {
-          const name = chain.name;
-          tvl = await settle(history.get(`tvl:${name}`, async () => {
-            const raw = await getJson(fetcher, DL, `${DL_BASE}/v2/historicalChainTvl/${encodeURIComponent(name)}`, HEADERS);
-            const rows = Array.isArray(raw) ? raw.map((r) => [Number((r as Record<string, unknown>).date) * 1000,
-              (r as Record<string, unknown>).tvl]) : [];
-            const cutoff = now() - ONE_YEAR_MS;
-            return cleanSeries(rows).filter(([t]) => t >= cutoff);
-          }));
-        }
-      }
-      return buildCryptoAnalysis({ instrumentId, identity, coin, global, chains: chainList, marketCaps,
-        tvlHistory: () => tvl });
+      const chain = chainOf(chainsAnswer, id);
+      const tvlFull: Cached<Point[]> | Error | null = chain ? await tvlHistory(chain.name) : null;
+      // The headline series keeps its one-year window (MCP and older readers); the panel gets the full history.
+      const cutoff = now() - ONE_YEAR_MS;
+      const tvlYear = tvlFull && !(tvlFull instanceof Error) ? { ...tvlFull, value: tvlFull.value.filter(([t]) => t >= cutoff) } : tvlFull;
+      const base = buildCryptoAnalysis({ instrumentId, identity, coin, global, chains: chainsAnswer, marketCaps,
+        tvlHistory: () => tvlYear });
+      const coinFacts = coin instanceof Error ? null : coin.value;
+      const { panels, unavailable } = buildFinancialPanels({
+        entryId: identity.entryId, entryName: identity.entryName, symbol: coinFacts?.symbol || identity.entryId,
+        cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
+        marketCap365: marketCaps instanceof Error ? null : marketCaps.value, maxSupply: coinFacts?.max ?? null,
+        tvl: chain && tvlFull && !(tvlFull instanceof Error) ? { chain: chain.name, points: tvlFull.value } : null,
+        tvlWhy: !chain ? `DefiLlama lists no single chain whose CoinGecko id is ${id}` : tvlFull instanceof Error ? tvlFull.message : null,
+      });
+      const cmSrc = cmSource(cmRead);
+      return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : [])], panels, unavailable };
     },
-    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); },
+
+    /** R25 Network: activity, transactions, fees and — for proof-of-work chains — mining. */
+    async network(instrumentId: string, identity: Extract<CryptoIdentity, { ok: true }>): Promise<OnchainAnalysis> {
+      const id = identity.coingeckoId;
+      const [cmRead, feeRead] = await Promise.all([readCm(identity.entryId),
+        settle(fees.get(id, async () => normalizeChainFees(await getJson(fetcher, DL,
+          `${DL_BASE}/summary/fees/${encodeURIComponent(id)}?dataType=dailyFees`, HEADERS, 20_000), id)))]);
+      const { panels, unavailable } = buildNetworkPanels({ entryName: identity.entryName, symbol: identity.entryId,
+        cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
+        fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null });
+      if (panels.length === 0) throw new SourceError(`No network data could be read for ${identity.entryName}: ${unavailable.map((u) => u.reason).slice(0, 2).join("; ")}`, "unavailable");
+      const cmSrc = cmSource(cmRead);
+      const dlSrc: AnalysisSource = { id: "defillama", name: DL, url: `https://defillama.com/chain/${encodeURIComponent(identity.entryName)}?fees=true`,
+        attribution: "Fee data: DefiLlama", licence: "DefiLlama free API",
+        fetchedAt: feeRead instanceof Error ? null : iso(feeRead.fetchedAt), stale: !(feeRead instanceof Error) && feeRead.stale,
+        note: null, error: feeRead instanceof Error ? feeRead.message : null };
+      return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
+        sources: [...(cmSrc ? [cmSrc] : []), dlSrc] };
+    },
+
+    /** R25 Ownership: addresses with balance and exchange holdings (Coin Metrics only). */
+    async ownership(instrumentId: string, identity: Extract<CryptoIdentity, { ok: true }>): Promise<OnchainAnalysis> {
+      const cmRead = await readCm(identity.entryId);
+      const { panels, unavailable } = buildOwnershipPanels({ entryName: identity.entryName, symbol: identity.entryId,
+        cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why });
+      if (panels.length === 0) {
+        throw new SourceError(cmRead.error ? `Coin Metrics could not be read: ${cmRead.error}`
+          : `No free source with suitable terms publishes holder data for ${identity.entryName}.`, cmRead.error ? "unavailable" : "refused");
+      }
+      return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
+        sources: [cmSource(cmRead)].filter((s): s is AnalysisSource => s !== null) };
+    },
+
+    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); },
   };
 }
