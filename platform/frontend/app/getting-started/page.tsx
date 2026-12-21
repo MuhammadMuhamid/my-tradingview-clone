@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { Chip, PageHeader, PageShell } from "@/components/ui";
 import { ManualLink } from "@/components/ManualLink";
+import { ManualGuide } from "@/components/manual/ManualGuide";
+import { TOPICS } from "./topics";
 
 /**
  * The in-product manual.
@@ -271,6 +273,20 @@ export default function GettingStarted() {
           Not sure whether something spends money? Only the execution bot can, only through the
           ticket you confirm or a Live automation you activated with the acknowledgement ticked.
           Paper, alerts, the Screener, backtests and the Journal never do.
+        </p>
+      </section>
+
+      {/* ── R25 §4: the quick guide — plain English first, detail folded, searchable ── */}
+      <div className="mt-6">
+        <ManualGuide topics={TOPICS} />
+      </div>
+
+      {/* ── The full reference: every rule and status word, unchanged in substance ── */}
+      <section aria-labelledby="reference-heading" className="mt-8 border-t border-border pt-5">
+        <h2 id="reference-heading" className="text-base font-semibold text-ink">Full reference</h2>
+        <p className="mt-1 text-sm leading-6 text-ink-muted">
+          The complete description of each part, with the exact words the screens use. Use the contents
+          list to jump to a section.
         </p>
       </section>
 
