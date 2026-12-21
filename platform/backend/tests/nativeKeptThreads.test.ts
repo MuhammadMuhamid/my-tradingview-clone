@@ -19,8 +19,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { MODULES, NativeEngineChangedError, simulateNative, type NativeSimulationInput } from "../src/engine/nativeRun";
+import { BACKTEST_MAX_CONCURRENT } from "../src/pine/runInWorker";
 import { markSharedFeed, type Bars } from "../src/engine/mtf";
-import { NativeRunAborted, backtestPoolState, endIdleNativeThreads, nativeThreadState, runNativeInWorker } from "../src/pine/runInWorker";
+import {
+  NativeRunAborted, backtestPoolState, endIdleNativeThreads, nativeThreadState, runNativeInWorker, setBeforeNativePost,
+} from "../src/pine/runInWorker";
 import { syntheticInput } from "./support/nativeSynthetic";
 import type { Interval } from "../src/types/market";
 
@@ -176,3 +179,20 @@ test("a kept thread reuses a search's signal arrays when only bar-loop settings 
   await runNativeInWorker(inputs[0]!);
   assert.equal(nativeThreadState().signalHits + nativeThreadState().signalMisses, s2.signalHits + s2.signalMisses);
 });
+
+test("review F2: a throw while sending a run to its kept thread fails that run at once, frees the slot, and the next run is fine", async () => {
+  const input = syntheticInput("msb_st", "1h", 600, { qty_cash: 100 });
+  await runNativeInWorker(input); // a kept thread is idle
+  setBeforeNativePost(() => { throw new RangeError("injected: cannot allocate"); });
+  const started = performance.now();
+  try {
+    await assert.rejects(runNativeInWorker(input), /worker thread failed/);
+  } finally {
+    setBeforeNativePost(null);
+  }
+  assert.ok(performance.now() - started < 5_000, "answered at once, not at the wall clock");
+  for (let i = 0; i < 100 && backtestPoolState().running > 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(backtestPoolState().running, 0);
+  assert.deepStrictEqual(await runNativeInWorker(input), simulateNative(input));
+});
+

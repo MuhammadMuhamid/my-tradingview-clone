@@ -590,6 +590,12 @@ let feedsReused = 0;
 let signalHits = 0;
 let signalMisses = 0;
 
+/** Test seam (R26 review F2/F5): called just before a run is sent to its kept thread. */
+let beforeNativePost: ((worker: Worker) => void) | null = null;
+export function setBeforeNativePost(hook: ((worker: Worker) => void) | null): void {
+  beforeNativePost = hook;
+}
+
 /**
  * Test seam: kept native threads started so far and idle now; feeds sent to them and reused there;
  * strategy signal computations reused there (hits) and computed (misses, scoped runs only).
@@ -786,9 +792,18 @@ async function inKeptNativeThread(
       void loaded.then((ok) => {
         isLoaded = ok;
         if (settled || !ok) return;
-        const { refs, transfer, evict } = feedRefs(t, input.feeds, scope);
-        const request: NativeThreadRequest = { kind: "run", scope, evict, input: { ...input, feeds: refs } };
-        t.worker.postMessage(request, transfer);
+        // R26 review F2: a throw here (packing, a clone error, an allocation) ends the run as a failed thread,
+        // never as an unhandled rejection or a run left waiting for its wall clock.
+        try {
+          const { refs, transfer, evict } = feedRefs(t, input.feeds, scope);
+          const request: NativeThreadRequest = { kind: "run", scope, evict, input: { ...input, feeds: refs } };
+          beforeNativePost?.(t.worker);
+          t.worker.postMessage(request, transfer);
+        } catch (err) {
+          console.error("[native] could not send a run to its engine thread:", (err as Error)?.message);
+          failed = true;
+          finish({ kind: "crash", message: "the native engine thread could not be sent its run" });
+        }
       });
     });
   } finally {
