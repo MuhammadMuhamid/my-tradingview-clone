@@ -176,7 +176,7 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
     const realizedDef = "Realized price = price ÷ MVRV, the same day — equal to realized capitalization ÷ supply, since MVRV = (price × supply) ÷ realized cap.";
     if (z && realized) panels.push({ key: "mvrv_z", group: "cost_basis", tab: "MVRV Z-Score", title, logAllowed: false, scale: "linear", defaultRange: "All",
       description: "Compares the market's value with what holders paid on average, scaled by how far market value usually swings.",
-      definition: `MVRV Z-Score = (market cap − realized cap) ÷ standard deviation of market cap (the standard definition). Market cap: ${CM_METRICS.CapMrktCurUSD}; realized cap = market cap ÷ MVRV (${CM_METRICS.CapMVRVCur}), the same day — all Coin Metrics. The deviation is the population σ of every daily market cap up to that day (no later data); a day enters once a year of history exists. ${realizedDef} Descriptive history, not a fair value or a signal.`,
+      definition: `MVRV Z-Score = (market cap − realized cap) ÷ standard deviation of market cap (the standard definition). Market cap = Coin Metrics CapMrktCurUSD (current supply × reference price); realized cap = market cap ÷ MVRV (Coin Metrics CapMVRVCur), the same day. The deviation is the population σ of every daily market cap up to that day (no later data); a day enters once a year of history exists. ${realizedDef} Descriptive history, not a fair value or a signal.`,
       refLines: [{ value: 0, label: "", axis: "left" }],
       series: [z, realized, { ...price, axis: "right" }], sources: [CM] });
     // Opens on 5 years, linear: the 0.5–4 band that matters is readable; Log + All shows the early years (MVRV past 100).
@@ -240,7 +240,7 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
       description: "The price against two popular model curves — models fitted to past data, not forecasts or fair values.",
       definition: [
         "MODELS, not forecasts or fair values: both curves are fitted here to the whole past history (so they fit the past by construction) and say nothing about future prices.",
-        s2f ? `Stock-to-flow model price: stock-to-flow = current supply (${CM_METRICS.SplyCur}) ÷ coins issued over the trailing 365 days (Coin Metrics IssTotNtv); ln(market cap) = ${f(s2f.a)} + ${f(s2f.b)} × ln(stock-to-flow), least squares over ${s2f.n.toLocaleString("en-US")} days to ${through} (R² ${s2f.r2.toFixed(2)}); model price = that market cap ÷ supply. It steps up at each halving.` : "",
+        s2f ? `Stock-to-flow model price: stock-to-flow = current supply (Coin Metrics SplyCur) ÷ coins issued over the trailing 365 days (Coin Metrics IssTotNtv); ln(market cap) = ${f(s2f.a)} + ${f(s2f.b)} × ln(stock-to-flow), least squares over ${s2f.n.toLocaleString("en-US")} days to ${through} (R² ${s2f.r2.toFixed(2)}); model price = that market cap ÷ supply. It steps up at each halving.` : "",
         pl ? `Power law model: log10(price) = ${f(pl.a)} + ${f(pl.b)} × log10(days since the genesis block, 2009-01-03), least squares over ${pl.n.toLocaleString("en-US")} daily prices (Coin Metrics reference rate) to ${through} (R² ${pl.r2.toFixed(2)}).` : "",
       ].filter(Boolean).join(" "),
       series: [s2fS, plS, { ...price, axis: "left" as const }].filter(nonNull), sources: [CM] });
