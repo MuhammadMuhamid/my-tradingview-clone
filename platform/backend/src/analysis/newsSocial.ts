@@ -264,9 +264,9 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
         definition: `Wikimedia pageviews, all access methods, agent = user (automated traffic excluded by Wikimedia), per UTC day since ${read.value.length ? new Date(read.value[0]![0]).toISOString().slice(0, 10) : "the article's first day"}. Attention, not social-media activity or sentiment: it does not say who looked or what they thought.`,
         series: [pv, ...(px ? [px] : [])], sources: px ? ["wikimedia", "coinmetrics"] : ["wikimedia"] }] : [];
       const unavailable: Unavailable[] = [
-        { key: "social_rank", title: "Social rank, contributors, posts", reason: "Only keyed, paid providers publish them (LunarCrush, Santiment); X and Reddit APIs need paid commercial access. Nothing is scraped." },
-        { key: "social_dominance", title: "Social dominance", reason: "Needs counts of social posts across assets from a paid social-data provider." },
-        { key: "sentiment", title: "Engagement and sentiment history", reason: "No free source publishes social sentiment with terms that permit this use; no sentiment is inferred here." },
+        { key: "social_rank", title: "AltRank, active contributors, active posts", reason: "These are LunarCrush measures: its API needs a key on a paid plan (owner action: a LunarCrush subscription and LUNARCRUSH_API_KEY — not wired). Santiment's equivalents are paid too; X and Reddit APIs need paid commercial access; CoinGecko's free API no longer returns its community counts (community_data is null, checked 2026-12-21). Nothing is scraped." },
+        { key: "social_dominance", title: "Social dominance vs. market cap dominance", reason: "Needs counts of social posts across all assets from a paid social-data provider (LunarCrush, Santiment)." },
+        { key: "sentiment", title: "Engagement and sentiment", reason: "Post interactions and sentiment history come only from paid social-data providers (LunarCrush, Santiment); no sentiment is inferred here. CoinGecko's share of up-votes today is shown in the figures — a poll of its visitors, not social-media sentiment." },
       ];
       return { contractVersion: "analysis.v1" as const, instrumentId, identity, panels, unavailable,
         sources: [{ id: "wikimedia", name: "Wikimedia Foundation", url: `https://en.wikipedia.org/wiki/${encodeURIComponent(subject.wikipedia)}`,

@@ -124,6 +124,8 @@ export interface CoinFacts {
   priceUsd: number | null; marketCapUsd: number | null; rank: number | null; fdvUsd: number | null;
   circulating: number | null; total: number | null; max: number | null; volume24hUsd: number | null;
   athUsd: number | null; athDate: string | null; athChangePct: number | null;
+  /** R26 Social: CoinGecko's own community figures — share of today's up-votes on its page, users with it in a watchlist. */
+  sentimentUpPct?: number | null; watchlistUsers?: number | null;
 }
 
 /** CoinGecko `/coins/{id}` → facts. Throws when the record is not the expected native coin. */
@@ -146,6 +148,7 @@ export function normalizeCoin(raw: unknown, expectedId: string): CoinFacts {
     athDate: md.ath_date && typeof md.ath_date === "object" ? iso((md.ath_date as Record<string, unknown>).usd) : null,
     athChangePct: md.ath_change_percentage && typeof md.ath_change_percentage === "object"
       ? signed((md.ath_change_percentage as Record<string, unknown>).usd) : null,
+    sentimentUpPct: num(r.sentiment_votes_up_percentage), watchlistUsers: num(r.watchlist_portfolio_users),
   };
 }
 
@@ -207,6 +210,8 @@ export interface OnchainAnalysis {
   panels: Panel[];
   unavailable: Unavailable[];
   sources: AnalysisSource[];
+  /** R26 Social: CoinGecko's community figures for the asset (today's values), when read. */
+  community?: { sentimentUpPct: number | null; watchlistUsers: number | null; asOf: string | null };
 }
 
 const CG = "CoinGecko", DL = "DefiLlama";
@@ -448,6 +453,22 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
       }
       return { contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity, panels, unavailable,
         sources: [cmSource(cmRead)].filter((s): s is AnalysisSource => s !== null) };
+    },
+
+    /**
+     * R26 Social: CoinGecko's community figures (share of up-votes today, watchlist users) from the same cached
+     * `/coins/{id}` read the Financials view makes — no extra request when it is warm. Null when CoinGecko failed.
+     */
+    async community(identity: Extract<CryptoIdentity, { ok: true }>): Promise<{ value: NonNullable<OnchainAnalysis["community"]>; source: AnalysisSource } | null> {
+      const id = identity.coingeckoId;
+      const coin = await settle(coins.get(id, async () => normalizeCoin(await getJson(fetcher, CG,
+        `${CG_BASE}/coins/${id}?localization=false&tickers=false&market_data=true&community_data=false&developer_data=false&sparkline=false`, HEADERS), id)));
+      if (coin instanceof Error) return null;
+      const c = coin.value;
+      if (c.sentimentUpPct == null && c.watchlistUsers == null) return null;
+      return { value: { sentimentUpPct: c.sentimentUpPct ?? null, watchlistUsers: c.watchlistUsers ?? null, asOf: c.lastUpdated },
+        source: { id: "coingecko", name: CG, url: `https://www.coingecko.com/en/coins/${id}`, attribution: "Powered by CoinGecko",
+          fetchedAt: iso(coin.fetchedAt), stale: coin.stale, note: coin.stale ? `older copy (refresh failed: ${coin.staleReason})` : null, error: null } };
     },
 
     /** The Coin Metrics daily price for context lines on other views (Social), with its source; null when not read. */

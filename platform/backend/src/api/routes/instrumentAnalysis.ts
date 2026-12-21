@@ -132,9 +132,10 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
       if (!newsSocial.supports(identity.entryId)) return reply.code(422).send({ code: "no_social_subject", error: `No curated attention source covers ${identity.entryName}.` });
       try {
-        const price = await crypto.priceHistory(identity.entryId);
+        const [price, community] = await Promise.all([crypto.priceHistory(identity.entryId), crypto.community(identity).catch(() => null)]);
         const answer = await newsSocial.social(canonicalId, identity, price.points);
-        return { ...answer, sources: [...answer.sources, ...(price.source ? [price.source] : [])] };
+        return { ...answer, ...(community ? { community: community.value } : {}),
+          sources: [...answer.sources, ...(price.source ? [price.source] : []), ...(community ? [community.source] : [])] };
       } catch (error) {
         if (error instanceof SourceError) return reply.code(502).send({ code: error.code, error: error.message });
         throw error;

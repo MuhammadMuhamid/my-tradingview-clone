@@ -41,6 +41,77 @@ export function drawdownFromHigh(points: readonly Point[]): Point[] {
   return out;
 }
 
+/**
+ * R26 visual parity — MVRV Z-Score (the standard definition): (market cap − realized cap) ÷ the standard deviation
+ * of market cap. Realized cap = market cap ÷ MVRV, the same day. The deviation is taken over every day UP TO that
+ * day (expanding window, population σ) so no day uses later data; a day enters once `minDays` of history exist.
+ */
+export function mvrvZScore(cap: readonly Point[], mvrv: readonly Point[], minDays = 365): Point[] {
+  const m = new Map<number, number>();
+  for (const [t, v] of mvrv) m.set(Math.floor(t / DAY_MS) * DAY_MS, v);
+  let n = 0, mean = 0, m2 = 0;
+  const out: Point[] = [];
+  for (const [t0, c] of [...cap].sort((a, b) => a[0] - b[0])) {
+    if (!(c > 0)) continue;
+    n++; const d = c - mean; mean += d / n; m2 += d * (c - mean); // Welford: running mean and variance
+    const t = Math.floor(t0 / DAY_MS) * DAY_MS, r = m.get(t);
+    if (n < minDays || !r || !(r > 0)) continue;
+    const sd = Math.sqrt(m2 / n);
+    if (sd > 0) out.push([t, (c - c / r) / sd]);
+  }
+  return out;
+}
+
+/** Ordinary least squares y = a + b·x; null under 30 points. */
+function ols(xs: number[], ys: number[]): { a: number; b: number; r2: number; n: number } | null {
+  const n = xs.length;
+  if (n < 30) return null;
+  const mx = xs.reduce((s, x) => s + x, 0) / n, my = ys.reduce((s, y) => s + y, 0) / n;
+  let sxy = 0, sxx = 0, syy = 0;
+  for (let i = 0; i < n; i++) { sxy += (xs[i]! - mx) * (ys[i]! - my); sxx += (xs[i]! - mx) ** 2; syy += (ys[i]! - my) ** 2; }
+  if (sxx === 0 || syy === 0) return null;
+  const b = sxy / sxx;
+  return { a: my - b * mx, b, r2: (sxy * sxy) / (sxx * syy), n };
+}
+
+/** Bitcoin's genesis block, 2009-01-03 UTC — day 0 of the power-law model. */
+export const BTC_GENESIS_MS = Date.UTC(2009, 0, 3);
+
+/**
+ * Power-law MODEL: log10(price) = a + b · log10(days since the genesis block), fitted here by least squares over every
+ * daily price. A curve fitted to past prices — not a forecast and not a fair value.
+ */
+export function powerLawModel(price: readonly Point[], genesisMs = BTC_GENESIS_MS): { points: Point[]; a: number; b: number; r2: number; n: number } | null {
+  const rows = price.filter(([t, p]) => p > 0 && t > genesisMs).map(([t, p]) => [Math.floor(t / DAY_MS) * DAY_MS, p] as Point);
+  const fit = ols(rows.map(([t]) => Math.log10((t - genesisMs) / DAY_MS)), rows.map(([, p]) => Math.log10(p)));
+  if (!fit) return null;
+  return { ...fit, points: rows.map(([t]) => [t, 10 ** (fit.a + fit.b * Math.log10((t - genesisMs) / DAY_MS))] as Point) };
+}
+
+/**
+ * Stock-to-flow MODEL: stock-to-flow = current supply ÷ the coins issued over the trailing 365 days; then
+ * ln(market cap) = a + b · ln(stock-to-flow) fitted here by least squares, and the model price = e^(a + b·ln SF) ÷ supply.
+ * A curve fitted to past market caps — not a forecast and not a fair value.
+ */
+export function stockToFlowModel(supply: readonly Point[], issuance: readonly Point[], cap: readonly Point[]): { points: Point[]; a: number; b: number; r2: number; n: number } | null {
+  const iss = [...issuance].sort((x, y) => x[0] - y[0]);
+  const flow = new Map<number, number>();
+  let sum = 0, first = 0;
+  for (let i = 0; i < iss.length; i++) {
+    sum += iss[i]![1];
+    while (iss[first]![0] <= iss[i]![0] - 365 * DAY_MS) sum -= iss[first++]![1];
+    if (iss[i]![0] - iss[0]![0] >= 364 * DAY_MS && i - first + 1 >= 360) flow.set(Math.floor(iss[i]![0] / DAY_MS) * DAY_MS, sum);
+  }
+  const sf = joinDaily(supply, [...flow.entries()], (s, f) => f > 0 && s > 0 ? s / f : null);
+  const capBy = new Map(cap.map(([t, c]) => [Math.floor(t / DAY_MS) * DAY_MS, c]));
+  const fitRows = sf.filter(([t]) => (capBy.get(t) ?? 0) > 0);
+  const fit = ols(fitRows.map(([, x]) => Math.log(x)), fitRows.map(([t]) => Math.log(capBy.get(t)!)));
+  if (!fit) return null;
+  const supplyBy = new Map(supply.map(([t, s]) => [Math.floor(t / DAY_MS) * DAY_MS, s]));
+  const points = sf.map(([t, x]) => [t, Math.exp(fit.a + fit.b * Math.log(x)) / supplyBy.get(t)!] as Point).filter(([, v]) => Number.isFinite(v));
+  return { ...fit, points };
+}
+
 export interface FinancialInputs {
   entryId: string; entryName: string; symbol: string;
   cmEntry: CmAsset | null;
@@ -94,31 +165,39 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
       series: [dd, price], sources: [CM] });
   } else unavailable.push({ key: "drawdown", title: "Drawdown history", reason: `${cmName}. The current distance from the all-time high is in the summary.` });
 
-  // MVRV and realized price.
+  // Valuation vs. holders' cost basis (R26 visual parity): MVRV Z-Score | MVRV, each with realized price and price.
   if (i.cm?.CapMVRVCur && i.cm.PriceUSD && price) {
     const mvrv = series({ key: "mvrv", label: "MVRV", unit: "ratio", axis: "left", kind: "line", role: "metric" }, i.cm.CapMVRVCur);
     const realized = series({ key: "realized_price", label: "Realized price", unit: "USD", axis: "right", kind: "line", role: "metric" },
       joinDaily(i.cm.PriceUSD, i.cm.CapMVRVCur, (p, m) => m > 0 ? p / m : null));
-    // Log by default: in the first years realized cap was tiny and MVRV ran past 100, which flattens a linear axis.
+    const z = i.cm.CapMrktCurUSD ? series({ key: "mvrv_z", label: "MVRV Z-Score", unit: "ratio", axis: "left", kind: "line", role: "metric" },
+      mvrvZScore(i.cm.CapMrktCurUSD, i.cm.CapMVRVCur)) : null;
+    const title = "Valuation vs. holders' cost basis";
+    const realizedDef = "Realized price = price ÷ MVRV, the same day — equal to realized capitalization ÷ supply, since MVRV = (price × supply) ÷ realized cap.";
+    if (z && realized) panels.push({ key: "mvrv_z", group: "cost_basis", tab: "MVRV Z-Score", title, logAllowed: false, scale: "linear", defaultRange: "All",
+      description: "Compares the market's value with what holders paid on average, scaled by how far market value usually swings.",
+      definition: `MVRV Z-Score = (market cap − realized cap) ÷ standard deviation of market cap (the standard definition). Market cap: ${CM_METRICS.CapMrktCurUSD}; realized cap = market cap ÷ MVRV (${CM_METRICS.CapMVRVCur}), the same day — all Coin Metrics. The deviation is the population σ of every daily market cap up to that day (no later data); a day enters once a year of history exists. ${realizedDef} Descriptive history, not a fair value or a signal.`,
+      refLines: [{ value: 0, label: "", axis: "left" }],
+      series: [z, realized, { ...price, axis: "right" }], sources: [CM] });
     // Opens on 5 years, linear: the 0.5–4 band that matters is readable; Log + All shows the early years (MVRV past 100).
-    if (mvrv && realized) panels.push({ key: "mvrv", title: "Valuation vs holders' cost basis", logAllowed: true, scale: "linear", defaultRange: "5Y",
+    if (mvrv && realized) panels.push({ key: "mvrv", ...(z ? { group: "cost_basis", tab: "MVRV" } : {}), title, logAllowed: true, scale: "linear", defaultRange: "5Y",
       description: "Market value against the value at which each coin last moved — above 1, the average holder is in profit.",
-      definition: `MVRV = ${CM_METRICS.CapMVRVCur} (Coin Metrics). Realized price = price ÷ MVRV, the same day — equal to realized capitalization ÷ supply, since MVRV = (price × supply) ÷ realized cap. Descriptive history, not a fair value.`,
+      definition: `MVRV = ${CM_METRICS.CapMVRVCur} (Coin Metrics). ${realizedDef} Descriptive history, not a fair value.`,
       refLines: [{ value: 1, label: "MVRV = 1", axis: "left" }],
       series: [mvrv, realized, { ...price, axis: "right" }], sources: [CM] });
-  } else unavailable.push({ key: "mvrv", title: "MVRV / realized price", reason: cmName });
+  } else unavailable.push({ key: "mvrv", title: "Valuation vs. holders' cost basis (MVRV, MVRV Z-Score, realized price)", reason: cmName });
 
   // Network TVL (DeFi on the chain — not the asset's value).
   const tvl = i.tvl ? series({ key: "tvl", label: `DeFi TVL on ${i.tvl.chain}`, unit: "USD", axis: "left", kind: "area", role: "metric" }, i.tvl.points) : null;
   if (tvl && i.tvl) {
-    panels.push({ key: "tvl", title: "Total value locked on the network", logAllowed: true, scale: "linear", defaultRange: "1Y",
-      description: `Value deposited in DeFi protocols running on ${i.tvl.chain}.`,
+    panels.push({ key: "tvl", title: "Total value locked (TVL)", logAllowed: true, scale: "linear", defaultRange: "1Y",
+      description: `The value currently deposited in the DeFi protocols running on ${i.tvl.chain}.`,
       definition: `DefiLlama's chain TVL for ${i.tvl.chain}: the sum of the DeFi protocols it tracks on that chain, excluding liquid staking and double-counted deposits by DefiLlama's default. It is not the value of ${i.entryName} itself.`,
       series: [tvl, ...(price ? [price] : [])], sources: price ? [DL, CM] : [DL] });
   } else unavailable.push({ key: "tvl", title: "Network TVL history", reason: i.tvlWhy ?? "DefiLlama reports no TVL history for this chain." });
 
   const dom = i.bg?.dominance ? series({ key: "dominance", label: "Market-cap dominance", unit: "%", axis: "left", kind: "line", role: "metric" }, i.bg.dominance) : null;
-  if (dom) panels.push({ key: "dominance", title: "Market-cap dominance", logAllowed: false, scale: "linear", defaultRange: "All",
+  if (dom) panels.push({ key: "dominance", title: "Market cap dominance", logAllowed: false, scale: "linear", defaultRange: "All",
     description: "Bitcoin's share of the whole crypto market's value, against its price.",
     definition: "BGeometrics' Bitcoin dominance: Bitcoin's market capitalization ÷ total crypto market capitalization, daily, from 2022-12-22. Today's figure in the summary is CoinGecko's and can differ slightly (different coin universes).",
     series: [dom, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
@@ -148,12 +227,28 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
   else unavailable.push({ key: "sopr", title: "Spent output profit ratio (SOPR)", reason: bgWhy });
   // NVT is not shown: BGeometrics' series (0.3–4.3, latest ≈ 0.78) is not market cap ÷ on-chain volume (that ratio is ≈ 30–90 for
   // Bitcoin) and its API does not publish the formula — a number with an unknown definition is not drawn (R25 re-review).
-  unavailable.push({ key: "nvt", title: "NVT", reason: "Needs on-chain transfer value in USD (Coin Metrics paid tier). BGeometrics publishes an 'NVT ratio' whose definition is not documented and whose values do not match market cap ÷ on-chain volume, so it is not shown. NVT is never computed here from unrelated volumes." });
-  unavailable.push(
-    { key: "valuation_models", title: "Stock-to-flow / power-law models", reason: "Not shown: both are curves fitted to price history and read as forecasts; drawn beside the price they invite reading them as fair value, which this product does not present. Whether to show them as clearly-labelled models is an owner decision." },
-  );
-  // Reading order: valuation and its share first, then the cycle measures, then holder profit, then usage.
-  const ORDER = ["market_cap", "dominance", "drawdown", "supply", "mvrv", "supply_in_profit", "sopr", "tvl", "nvt"];
+  unavailable.push({ key: "nvt", title: "Valuation vs. network activity (NVT, RVT)", reason: "Both divide a valuation by on-chain transfer value in USD, which Coin Metrics publishes only in its paid tier (TxTfrValAdjUSD — checked against its community catalogue 2026-12-21) and no other free source with suitable terms publishes. BGeometrics publishes an 'NVT ratio' whose definition is not documented and whose values do not match market cap ÷ on-chain volume, so it is not shown. NVT is never computed here from unrelated volumes (exchange volume or transaction counts)." });
+  // Stock-to-flow and power-law MODELS (R26: the owner asked for the reference's content; shown as labelled models).
+  const s2f = i.entryId === "BTC" && i.cm?.SplyCur && i.cm.IssTotNtv && i.cm.CapMrktCurUSD ? stockToFlowModel(i.cm.SplyCur, i.cm.IssTotNtv, i.cm.CapMrktCurUSD) : null;
+  const pl = i.entryId === "BTC" && i.cm?.PriceUSD ? powerLawModel(i.cm.PriceUSD) : null;
+  const s2fS = s2f ? series({ key: "s2f_model", label: "Stock-to-flow model price", unit: "USD", axis: "left", kind: "line", role: "metric" }, s2f.points) : null;
+  const plS = pl ? series({ key: "power_law_model", label: "Power law model", unit: "USD", axis: "left", kind: "line", role: "metric" }, pl.points) : null;
+  if ((s2fS || plS) && price) {
+    const through = new Date(Math.max(...(i.cm?.PriceUSD ?? []).map(([t]) => t))).toISOString().slice(0, 10);
+    const f = (x: number) => x.toFixed(3);
+    panels.push({ key: "models", title: "Stock-to-Flow and Power law models", logAllowed: true, scale: "log", defaultRange: "All",
+      description: "The price against two popular model curves — models fitted to past data, not forecasts or fair values.",
+      definition: [
+        "MODELS, not forecasts or fair values: both curves are fitted here to the whole past history (so they fit the past by construction) and say nothing about future prices.",
+        s2f ? `Stock-to-flow model price: stock-to-flow = current supply (${CM_METRICS.SplyCur}) ÷ coins issued over the trailing 365 days (Coin Metrics IssTotNtv); ln(market cap) = ${f(s2f.a)} + ${f(s2f.b)} × ln(stock-to-flow), least squares over ${s2f.n.toLocaleString("en-US")} days to ${through} (R² ${s2f.r2.toFixed(2)}); model price = that market cap ÷ supply. It steps up at each halving.` : "",
+        pl ? `Power law model: log10(price) = ${f(pl.a)} + ${f(pl.b)} × log10(days since the genesis block, 2009-01-03), least squares over ${pl.n.toLocaleString("en-US")} daily prices (Coin Metrics reference rate) to ${through} (R² ${pl.r2.toFixed(2)}).` : "",
+      ].filter(Boolean).join(" "),
+      series: [s2fS, plS, { ...price, axis: "left" as const }].filter(nonNull), sources: [CM] });
+  } else unavailable.push({ key: "valuation_models", title: "Stock-to-Flow and Power law models",
+    reason: i.entryId === "BTC" ? `${cmName} (the models are fitted to Coin Metrics' supply, issuance and price).`
+      : `Both models are defined for Bitcoin's fixed issuance schedule and price history; they are not fitted to ${i.entryName}.` });
+  // R26 visual parity: the reference's order, then this product's extra charts (market cap, supply).
+  const ORDER = ["dominance", "drawdown", "mvrv_z", "mvrv", "supply_in_profit", "sopr", "tvl", "models", "market_cap", "supply"];
   panels.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
   return { panels, unavailable };
 }
@@ -185,17 +280,22 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
 
   const tx = s("transactions", "Transactions", "count", i.cm?.TxCnt);
   const tfr = s("transfers", "Transfers", "count", i.cm?.TxTfrCnt);
-  if (tx || tfr) panels.push({ key: "transactions", title: "Transactions and transfers", logAllowed: false, scale: "linear", defaultRange: "1Y",
+  if (tx || tfr) panels.push({ key: "transactions", title: "Transaction count", logAllowed: false, scale: "linear", defaultRange: "1Y",
     description: "How many transactions the network confirmed each day, and how many value transfers they contained.",
     definition: `Transactions: ${CM_METRICS.TxCnt}. Transfers: ${CM_METRICS.TxTfrCnt}. (Coin Metrics.) Counts, not value moved: transfer VALUE in USD is paid-tier only.`,
     series: [tx, tfr].filter(nonNull), sources: [CM] });
   else unavailable.push({ key: "transactions", title: "Transactions", reason: cmWhy });
 
-  const fees = i.fees ? s("fees", "Fees paid", "USD", i.fees.points, "area") : null;
+  const fees = i.fees ? s("fees", "Total fees", "USD", i.fees.points, "bar") : null;
+  // R26 visual parity: the reference pairs total fees with the MEDIAN fee per transfer — paid-tier at Coin Metrics
+  // (FeeMedUSD); the MEAN fee per transaction is computable from its free series and is labelled as a mean.
+  const meanFee = i.cm?.FeeTotNtv && i.cm.PriceUSD && i.cm.TxCnt
+    ? s("mean_fee", "Average fee per transaction", "USD", joinDaily(joinDaily(i.cm.FeeTotNtv, i.cm.PriceUSD, (f, p) => f * p), i.cm.TxCnt, (usd, n) => n > 0 ? usd / n : null), "line", "right") : null;
   if (fees && i.fees) panels.push({ key: "fees", title: "Network fees", logAllowed: true, scale: "linear", defaultRange: "1Y",
-    description: `What users paid in transaction fees on ${i.fees.chain} each day, in USD.`,
-    definition: `DefiLlama's daily chain fees for ${i.fees.chain} (transaction fees paid by users, valued in USD at the day's price; DefiLlama methodology linked in the source).`,
-    series: [fees, ...(price ? [price] : [])], sources: price ? [DL, CM] : [DL] });
+    description: `What users paid in network fees on ${i.fees.chain} each day, and the average fee per transaction.`,
+    definition: `Total fees: DefiLlama's daily chain fees for ${i.fees.chain} (transaction fees paid by users, valued in USD at the day's price; DefiLlama methodology linked in the source).` +
+      (meanFee ? ` Average fee per transaction = fees in native units (${CM_METRICS.FeeTotNtv}) × the day's reference price ÷ transactions (${CM_METRICS.TxCnt}), all Coin Metrics, the same day — a MEAN; the median fee per transfer is Coin Metrics paid-tier (FeeMedUSD), so it is not shown.` : ""),
+    series: [fees, ...(meanFee ? [meanFee] : price ? [price] : [])], sources: meanFee || price ? [DL, CM] : [DL] });
   else unavailable.push({ key: "fees", title: "Network fees", reason: i.feesWhy ?? "DefiLlama reports no fee history for this chain." });
 
   // Mining — proof-of-work chains only.
@@ -229,7 +329,7 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
   const hashFromMempool = !i.cm?.HashRate && !!i.hashrateFallback && i.difficultySource === "mempool";
   const hash = i.cmEntry?.proofOfWork ? s("hashrate", "Hash rate", "TH/s", i.cm?.HashRate ?? (hashFromMempool ? i.hashrateFallback! : undefined)) : null;
   const diff = i.cmEntry?.proofOfWork && i.difficulty ? s("difficulty", "Difficulty", "difficulty", i.difficulty, "line", "right") : null;
-  if (hash) panels.push({ key: "hashrate", title: diff ? "Hash rate and difficulty" : "Hash rate", logAllowed: true, scale: "log", defaultRange: "5Y",
+  if (hash) panels.push({ key: "hashrate", title: diff ? "Hashrate and difficulty" : "Hashrate", logAllowed: true, scale: "log", defaultRange: "5Y",
     description: diff ? "The computing power securing the network, and how hard the protocol makes finding a block." : "The computing power securing the network (estimated).",
     definition: `${hashFromMempool ? "Mean hash rate of the day, terahashes per second (mempool.space)" : `${CM_METRICS.HashRate} (Coin Metrics)`}. Estimated from the difficulty and the time between blocks, so day-to-day noise is expected.` +
       (diff ? (i.difficultySource === "mempool"
@@ -241,8 +341,9 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
     unavailable.push({ key: "difficulty", title: "Mining difficulty", reason: i.difficultyWhy ?? "Coin Metrics' free tier does not include difficulty (DiffMean is paid-tier) and BGeometrics did not answer. mempool.space publishes it (read only with ANALYSIS_PERSONAL_USE=1); blockchain.com's API terms forbid caching, so it is not used." });
   }
   unavailable.push(
-    { key: "transfer_volume", title: "Transfer volume (USD)", reason: "Adjusted transfer value is paid-tier only at Coin Metrics; no free source with suitable terms publishes it." },
-    { key: "large_transactions", title: "Large transactions", reason: "Counts of transfers over a USD threshold need a paid on-chain provider; nothing is estimated." },
+    { key: "new_addresses", title: "New addresses", reason: "Coin Metrics publishes new-address counts (AdrNewCnt) only in its paid tier (community catalogue checked 2026-12-21); no other free source with suitable terms publishes them. Active addresses are shown." },
+    { key: "transfer_volume", title: "Transaction volume (USD)", reason: "Adjusted transfer value (TxTfrValAdjUSD) is paid-tier only at Coin Metrics (checked 2026-12-21); no free source with suitable terms publishes it. Transaction counts are shown instead under their own name." },
+    { key: "large_transactions", title: "Large transactions (over $100K)", reason: "Counts and volume of transfers over a USD threshold need a paid on-chain provider (Coin Metrics TxTfrValAdjUSD-based bands, IntoTheBlock); nothing is estimated." },
   );
   return { panels, unavailable };
 }
@@ -282,7 +383,7 @@ export function buildOwnershipPanels(i: { entryName: string; symbol: string; cm:
   unavailable.push(
     { key: "active_supply", title: "1-year active supply", reason: NOT_COMMUNITY + " (Coin Metrics SplyAct1yr)." },
     { key: "balance_bands", title: "Supply distribution by balance", reason: NOT_COMMUNITY + " (Coin Metrics AdrBal*/SplyAdrBal* bands)." },
-    { key: "concentration", title: "Concentration (top holders)", reason: NOT_COMMUNITY + " (Coin Metrics SplyAdrTop*). Holder concentration is never estimated from address counts." },
+    { key: "concentration", title: "Supply concentration (top 100 addresses)", reason: NOT_COMMUNITY + " (Coin Metrics SplyAdrTop*). Holder concentration is never estimated from address counts." },
   );
   return { panels, unavailable };
 }

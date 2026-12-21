@@ -52,6 +52,7 @@ export const CM_METRICS = {
   TxTfrCnt: "Transfers in the day (value moved between addresses)",
   FeeTotNtv: "Fees paid to validate transactions in the day, native units",
   IssTotUSD: "New native units issued in the day (block subsidy), USD",
+  IssTotNtv: "New native units issued in the day (block subsidy), native units",
   HashRate: "Mean hash rate of the day, terahashes per second (estimated from difficulty and block times)",
   SplyExNtv: "Supply held at the exchanges Coin Metrics tracks, native units",
   FlowInExUSD: "Value sent to the exchanges Coin Metrics tracks in the day, USD",
@@ -72,7 +73,7 @@ export interface CmAsset {
 export const CM_ASSETS: Readonly<Record<string, CmAsset>> = Object.freeze({
   BTC: { asset: "btc", proofOfWork: true,
     metrics: ["PriceUSD", "CapMrktCurUSD", "CapMVRVCur", "SplyCur", "AdrActCnt", "AdrBalCnt", "TxCnt", "TxTfrCnt",
-      "FeeTotNtv", "IssTotUSD", "HashRate", "SplyExNtv", "FlowInExUSD", "FlowOutExUSD"],
+      "FeeTotNtv", "IssTotUSD", "IssTotNtv", "HashRate", "SplyExNtv", "FlowInExUSD", "FlowOutExUSD"],
     evidence: "catalog-v2/asset-metrics?assets=btc: all listed metrics community:true at 1d (from 2009/2010/2011). Read 2026-12-21." },
   // Ethereum moved to proof of stake on 2022-09-15: no mining metrics, whatever history exists.
   ETH: { asset: "eth", proofOfWork: false,

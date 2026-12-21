@@ -61,7 +61,7 @@ created and no key requested (agents may not sign up). Results marked with an HT
    LunarCrush for social; Coinglass for market-wide liquidations.
 4. **SEC contact** (D-3) and **CoinGecko terms** (D-4) — unchanged from earlier rounds.
 5. **Venue market-data terms** — confirm before redistributing venue data beyond the owner's own use.
-6. **Valuation models** — whether to show stock-to-flow / power-law curves as clearly labelled models.
+6. **Valuation models** — R26 visual parity (owner asked for the reference's content): Bitcoin's stock-to-flow and power-law curves are SHOWN, fitted here to Coin Metrics Community supply/issuance/price and labelled "models — not forecasts or fair values" (coefficients and R² in the chart's ⓘ). Switching them off again is an owner decision.
 
 ## 4. News (R25 OR-B, 2026-12-21)
 

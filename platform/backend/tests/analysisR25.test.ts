@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { CM_ASSETS, coinMetricsEnabled, coinMetricsOffReason, createCoinMetrics, parseCmRows } from "../src/analysis/coinMetrics";
-import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, drawdownFromHigh, normalizeChainFees } from "../src/analysis/onchainAnalysis";
+import { BTC_GENESIS_MS, buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, drawdownFromHigh, mvrvZScore, normalizeChainFees, powerLawModel, stockToFlowModel } from "../src/analysis/onchainAnalysis";
 import { DAY_MS, toDaily, trailingMean, type Point } from "../src/analysis/panels";
 import {
   annualise, buildDerivativesHistory, fundingIntervalMs, parseGateStats, parseOkxOiVolume,
@@ -80,7 +80,8 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   // R26 §2: a drawdown is a loss measure — signed, drawn in the loss colour.
   assert.equal(panels.find((p) => p.key === "drawdown")!.series.find((s) => s.key === "drawdown")!.tone, "loss");
   assert.ok(unavailable.some((u) => u.key === "nvt" && /paid tier/.test(u.reason)));
-  assert.ok(unavailable.some((u) => u.key === "valuation_models" && /fair value/.test(u.reason) && /owner decision/.test(u.reason)));
+  // R26: models are drawn when Coin Metrics has supply + issuance (BTC); here IssTotNtv is missing → listed with the reason.
+  assert.ok(unavailable.some((u) => u.key === "valuation_models"));
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
   const sol = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!, cm: { PriceUSD: days(3, () => 60) }, cmWhy: null,
     marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: "DefiLlama did not answer" });
@@ -92,6 +93,56 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   assert.deepEqual(sol.panels.find((p) => p.key === "market_cap")!.sources, ["coingecko"]);
   assert.ok(sol.unavailable.some((u) => u.key === "mvrv"));
   assert.equal(sol.unavailable.find((u) => u.key === "tvl")!.reason, "DefiLlama did not answer");
+});
+
+test("R26: MVRV Z-Score = (cap − cap ÷ MVRV) ÷ σ(cap up to that day); no day uses later data", () => {
+  const cap = days(5, (i) => [10, 20, 30, 40, 50][i]!), mvrv = days(5, () => 2);
+  const z = mvrvZScore(cap, mvrv, 3);
+  assert.equal(z.length, 3, "a day enters once minDays of history exist");
+  // Day 3 (cap 30): σ of [10, 20, 30] = √(200/3); realized = 15 → (30 − 15) ÷ σ.
+  assert.ok(Math.abs(z[0]![1] - 15 / Math.sqrt(200 / 3)) < 1e-9);
+  // Changing a LATER day does not change an earlier value.
+  const z2 = mvrvZScore(days(5, (i) => [10, 20, 30, 40, 5000][i]!), mvrv, 3);
+  assert.equal(z2[0]![1], z[0]![1]);
+});
+
+test("R26: power-law and stock-to-flow MODELS recover exact fits; drawn for Bitcoin only, labelled as models", () => {
+  // price = 10^-17 × days^5.8 exactly → the fit returns those coefficients.
+  const price: Array<[number, number]> = Array.from({ length: 400 }, (_, k) => { const d = 1000 + k * 10; return [BTC_GENESIS_MS + d * DAY_MS, 10 ** (-17 + 5.8 * Math.log10(d))]; });
+  const pl = powerLawModel(price)!;
+  assert.ok(Math.abs(pl.b - 5.8) < 1e-6 && Math.abs(pl.a + 17) < 1e-5 && pl.r2 > 0.999999);
+  // Supply grows, issuance halves on day 500: SF = supply ÷ 365-day issuance; cap = e^3 × SF^2 exactly.
+  const n = 900, iss = days(n, (i) => (i < 500 ? 100 : 50));
+  let acc = 1e6; const supply = iss.map(([t, v]) => [t, (acc += v)] as [number, number]);
+  const flow = (i: number) => iss.slice(Math.max(0, i - 364), i + 1).reduce((s, [, v]) => s + v, 0);
+  const cap = supply.map(([t, sp], i) => [t, Math.exp(3) * (sp / flow(i)) ** 2] as [number, number]);
+  const s2f = stockToFlowModel(supply, iss, cap)!;
+  assert.ok(Math.abs(s2f.b - 2) < 1e-6 && Math.abs(s2f.a - 3) < 1e-5);
+  assert.equal(s2f.points.length, n - 364, "a day enters once 365 days of issuance exist");
+  const last = s2f.points[s2f.points.length - 1]!;
+  assert.ok(Math.abs(last[1] - cap[n - 1]![1] / supply[n - 1]![1]) / last[1] < 1e-6, "model price = model cap ÷ supply");
+  const cm = { PriceUSD: price.map(([t, p]) => [t, p] as [number, number]), CapMVRVCur: days(3, () => 2), CapMrktCurUSD: cap, SplyCur: supply, IssTotNtv: iss };
+  const btc = buildFinancialPanels({ entryId: "BTC", entryName: "Bitcoin", symbol: "BTC", cmEntry: CM_ASSETS.BTC!, cm, cmWhy: null, marketCap365: null, maxSupply: 21e6, tvl: null, tvlWhy: null });
+  const models = btc.panels.find((p) => p.key === "models")!;
+  assert.deepEqual(models.series.map((s) => s.key), ["s2f_model", "power_law_model", "price"]);
+  assert.match(models.description, /not forecasts or fair values/);
+  assert.match(models.definition, /MODELS, not forecasts/);
+  assert.ok(!btc.unavailable.some((u) => u.key === "valuation_models"));
+  const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null, marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
+  assert.ok(!eth.panels.some((p) => p.key === "models"));
+  assert.match(eth.unavailable.find((u) => u.key === "valuation_models")!.reason, /Bitcoin's fixed issuance/);
+});
+
+test("R26: cost-basis group = MVRV Z-Score | MVRV, in the reference's order", () => {
+  const n = 400;
+  const cm = { PriceUSD: days(n, (i) => 100 + i), CapMVRVCur: days(n, () => 2), CapMrktCurUSD: days(n, (i) => 1e9 + i * 1e6), SplyCur: days(n, () => 19e6) };
+  const { panels } = buildFinancialPanels({ entryId: "BTC", entryName: "Bitcoin", symbol: "BTC", cmEntry: CM_ASSETS.BTC!, cm, cmWhy: null, marketCap365: null, maxSupply: 21e6, tvl: null, tvlWhy: null });
+  const keys = panels.map((p) => p.key);
+  assert.ok(keys.indexOf("drawdown") < keys.indexOf("mvrv_z") && keys.indexOf("mvrv_z") < keys.indexOf("mvrv") && keys.indexOf("mvrv") < keys.indexOf("market_cap"));
+  const z = panels.find((p) => p.key === "mvrv_z")!;
+  assert.equal(z.group, "cost_basis"); assert.equal(panels.find((p) => p.key === "mvrv")!.group, "cost_basis");
+  assert.deepEqual(z.series.map((s) => s.key), ["mvrv_z", "realized_price", "price"]);
+  assert.equal(z.series[0]!.values.filter((v) => v !== null).length, n - 364);
 });
 
 test("network panels: mining only for proof of work; Puell and hashprice by their stated definitions", () => {
@@ -107,6 +158,14 @@ test("network panels: mining only for proof of work; Puell and hashprice by thei
   assert.equal(hp.values[hp.values.length - 1], Number(((20 + 50_000) / 1000).toPrecision(6)));
   assert.ok(btc.panels.some((p) => p.key === "hashrate"));
   assert.ok(btc.unavailable.some((u) => u.key === "difficulty"));
+  assert.ok(btc.unavailable.some((u) => u.key === "new_addresses" && /AdrNewCnt/.test(u.reason)));
+  const withFees = buildNetworkPanels({ entryName: "Bitcoin", symbol: "BTC", cmEntry: CM_ASSETS.BTC!, cm, cmWhy: null, fees: { chain: "Bitcoin", points: days(n, () => 1e6) }, feesWhy: null });
+  const fees = withFees.panels.find((p) => p.key === "fees")!;
+  assert.equal(fees.series[0]!.kind, "bar");
+  // mean fee = 1 BTC × 50,000 ÷ 400,000 transactions = 0.125 USD — labelled as an average, not the reference's median.
+  const mf = fees.series.find((s) => s.key === "mean_fee")!;
+  assert.equal(mf.values[mf.values.length - 1], 0.125);
+  assert.match(fees.definition, /MEAN; the median/);
   const eth = buildNetworkPanels({ entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null, fees: null, feesWhy: "x" });
   assert.ok(!eth.panels.some((p) => ["hashrate", "puell", "hashprice", "miner_revenue"].includes(p.key)), "no mining panels for proof of stake");
   assert.ok(eth.panels.find((p) => p.key === "address_activity")!.definition.includes("Addresses are not users"));
