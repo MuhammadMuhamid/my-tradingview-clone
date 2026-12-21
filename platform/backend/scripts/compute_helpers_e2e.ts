@@ -359,6 +359,17 @@ async function main(): Promise<void> {
     check("F: disconnecting a helper stops it (exit 2); listed disconnected", del.status === 200 && oneCode === 2
       && (oneRow === undefined || oneRow.status === "disconnected"), `delete ${del.status}, exit ${String(oneCode)}, status ${oneRow?.status ?? "(not listed)"}`);
 
+    // E2E_HOLD_MS (evidence only): keep the backend up with one helper busy, one never connected, so the
+    // Research → Computers page can be looked at (e.g. a dev frontend with BACKEND_URL=http://127.0.0.1:$E2E_PORT).
+    const hold = Number(process.env.E2E_HOLD_MS ?? 0);
+    if (hold > 0) {
+      await enroll("never-started");
+      const long = await search(Array.from({ length: 60 }, (_, i) => Math.round((0.5 + i * 0.02) * 1000) / 1000));
+      process.stdout.write(`holding ${hold} ms (search ${long} running on helper-two)\n`);
+      await sleep(hold);
+      await http("POST", `/api/optimizer/runs/${long}/cancel`);
+    }
+
     process.stdout.write(`${JSON.stringify({ settings: SETTINGS, bars: BARS, lanesPerHelper: LANES, repeat: REPEAT, singleMs: tAs, twoHelpersMs: tBs,
       loadavg: (await import("node:os")).loadavg().map((x) => Math.round(x * 10) / 10), cpus: (await import("node:os")).cpus().length,
       medianSpeedup: Number((tA / tB).toFixed(2)), split })}\n`);
