@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
 import { act, fireEvent } from "@testing-library/react";
 import { closeBrowser, render, resetBrowser } from "./harness/env";
 import { MANUAL_MODE_KEY, ManualGuide } from "@/components/manual/ManualGuide";
-import { TOPICS } from "@/app/getting-started/topics";
+import { TOPIC_GROUP_TITLES, TOPICS } from "@/app/getting-started/topics";
 
 beforeEach(() => { resetBrowser(); window.localStorage.removeItem(MANUAL_MODE_KEY); });
 after(closeBrowser);
@@ -24,8 +24,9 @@ const topicIds = (root: HTMLElement): string[] =>
 test("every topic renders what it does, How to steps, an example and a folded More detail", () => {
   const view = render(<ManualGuide topics={TOPICS} />);
   const root = view.container as HTMLElement;
-  assert.deepEqual(topicIds(root), TOPICS.map((t) => t.id).filter((id) =>
-    topicIds(root).includes(id)), "topics render in group order");
+  const groupOrder = Object.keys(TOPIC_GROUP_TITLES);
+  const expected = [...TOPICS].sort((a, b) => groupOrder.indexOf(a.group) - groupOrder.indexOf(b.group)).map((t) => t.id);
+  assert.deepEqual(topicIds(root), expected, "topics render grouped, in the group order, source order within a group");
   assert.equal(topicIds(root).length, TOPICS.length, "every topic is listed");
   for (const topic of TOPICS) {
     const el = root.querySelector<HTMLElement>(`#${topic.id}`)!;

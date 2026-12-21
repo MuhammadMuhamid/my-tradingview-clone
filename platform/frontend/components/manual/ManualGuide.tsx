@@ -97,7 +97,8 @@ export function ManualGuide({ topics }: { topics: readonly ManualTopicSpec[] }) 
 
       <nav aria-label="Quick guide topics" className="mt-3">
         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-[13px]">
-          {shown.map((t) => (
+          {groups.flatMap((g) => g.items).map((t) => (
+            // accent-is-meaning: a hyperlink to the topic's anchor, like every Manual link
             <li key={t.id}><a href={`#${t.id}`} className="text-accent underline-offset-2 hover:underline">{t.title}</a></li>
           ))}
         </ul>
