@@ -158,6 +158,9 @@ export interface ChartBottomPanelProps {
   onJumpTo?: (timeMs: number) => void;
   /** R25: the trade inspected in the Strategy Tester (null: none), for the chart to mark. */
   onInspectTrade?: (trade: Trade | null) => void;
+  /** R25: the engine strategy list could not be read after retries; Retry asks again. */
+  strategiesFailed?: boolean;
+  onRetryStrategies?: () => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -636,6 +639,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           height={height}
           {...(props.onJumpTo ? { onJumpTo: props.onJumpTo } : {})}
           {...(props.onInspectTrade ? { onInspectTrade: props.onInspectTrade } : {})}
+          strategiesFailed={props.strategiesFailed ?? false}
+          {...(props.onRetryStrategies ? { onRetryStrategies: props.onRetryStrategies } : {})}
         />
       ) : null}
       {pineBody}

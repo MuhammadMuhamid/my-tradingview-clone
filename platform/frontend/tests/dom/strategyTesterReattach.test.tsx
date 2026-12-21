@@ -142,7 +142,10 @@ test("an error run shows its stored error", async () => {
   history([row({ id: "err-0001", status: "error", error: "No candles for SOL-USDT in that window." })]);
   render(ui(SOL, spies()));
   await settle();
-  assert.equal(screen.getByText("No candles for SOL-USDT in that window.") !== null, true);
+  // R25 review: the reader's sentence leads (runFailure); the stored words are one hover away.
+  const detail = document.querySelector("[data-failure-detail]");
+  assert.equal(detail?.getAttribute("title"), "No candles for SOL-USDT in that window.");
+  assert.ok((detail?.textContent ?? "").length > 0);
   assert.equal(runLink()?.getAttribute("href"), "/research/err-0001");
 });
 

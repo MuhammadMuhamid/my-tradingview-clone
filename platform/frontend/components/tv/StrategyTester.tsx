@@ -1,6 +1,6 @@
 "use client";
 import { isEquityAdjustment, strategySeriesNote, type EquityAdjustment } from "@/lib/equityAdjustment";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { nativeOnlyNotice, storedIntervalFor } from "@/lib/timeframes";
 import { bucketOpenTime, resolutionMs, type Resolution } from "@/lib/resolution";
@@ -22,6 +22,8 @@ import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
+import { runFailure } from "@/lib/backtestFigures";
+import { waitingNote } from "@/components/research/jobState";
 
 function isoDaysAgo(days: number): string {
   return new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
@@ -63,7 +65,11 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
   properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest, onInspectTrade,
+  strategiesFailed = false, onRetryStrategies,
 }: {
+  /** R25: the engine strategy list could not be read (after retries). */
+  strategiesFailed?: boolean;
+  onRetryStrategies?: () => void;
   symbol: string;
   /** OWNER17 CH-01: the series the chart draws for a stock/ETF (undefined elsewhere). */
   chartAdjustment?: EquityAdjustment;
@@ -557,6 +563,22 @@ export function StrategyTester({
   /* R25 (owner: phones 390/430, tablet 768): under 640px the bars stack — strategy, properties and Run on one line; dates and capital on the next; touch-sized (36px) controls. */
   const narrow = (width || 1200) < 640;
   const chip = `tvc-control flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-ink`;
+  /*
+   * R25 review (laptop 1280, tablet with the watchlist open): the bar CLIPPED
+   * ("Running…" read "Ru" once Cancel appeared). The bar now measures itself:
+   * while its content is wider than it, it folds one more thing (market text →
+   * period to its length → capital to its amount → a shorter strategy chip),
+   * so Run / Cancel and every chip stay whole. A wider dock unfolds again.
+   */
+  const barRef = useRef<HTMLDivElement>(null);
+  const [squeeze, setSqueeze] = useState(0);
+  const squeezeKey = `${Math.round(w)}|${running}|${cancelling}|${selectedName}|${run?.id ?? ""}|${start}|${end}`;
+  useLayoutEffect(() => { setSqueeze(0); }, [squeezeKey]);
+  useLayoutEffect(() => {
+    const el = barRef.current;
+    if (!el || narrow) return;
+    if (el.scrollWidth > el.clientWidth + 1 && squeeze < 4) setSqueeze((q) => Math.min(4, q + 1));
+  });
   const hasReport = Boolean(m && run && model);
   const venue = displayVenue(symbol);
   const market = `${displayTicker(symbol)} · ${timeframe}${venue ? ` · ${venue}` : ""}`;
@@ -579,8 +601,9 @@ export function StrategyTester({
   return (
     <div ref={wrapRef} className="flex flex-col bg-plot" style={height ? { height } : undefined} data-strategy-tester="" data-tester-width={w}>
       {/* ── 1. identity bar: what runs, on what terms, and Run ── */}
-      <div className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1.5 py-1.5" : "h-11 overflow-hidden"}`} data-tester-setup="">
-        <label className={`${chip} relative min-w-0 font-semibold ${narrow ? "order-1 flex-1" : ""}`} style={{ maxWidth: narrow ? undefined : w >= 1100 ? 260 : w >= 820 ? 210 : 160 }} title={`${selectedName} — change strategy`}>
+      <div ref={barRef} className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1.5 py-1.5" : "h-11 overflow-hidden"}`}
+        data-tester-setup="" data-squeeze={squeeze}>
+        <label className={`${chip} relative min-w-0 font-semibold ${narrow ? "order-1 flex-1" : ""}`} style={{ maxWidth: narrow ? undefined : squeeze >= 4 ? 130 : w >= 1100 ? 260 : w >= 820 ? 210 : 160 }} title={`${selectedName} — change strategy`}>
           <StrategyGlyph />
           <span className="min-w-0 truncate" data-tester-strategy="">{selectedName}</span>
           <Caret />
@@ -625,7 +648,7 @@ export function StrategyTester({
         >
           <GearGlyph />
         </button>
-        {w >= 820 && (
+        {w >= 820 && squeeze < 1 && (
           <span className="shrink-0 truncate px-1 text-xs text-ink-muted" data-tester-market="" title={`Tested on the chart's market and timeframe: ${market}`}>{market}</span>
         )}
         {narrow ? <span aria-hidden="true" className="order-4 h-0 basis-full" /> : <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />}
@@ -667,7 +690,7 @@ export function StrategyTester({
             </div>
           )}>
           <CalendarGlyph />
-          <span data-testing-period-text="" className="tabular">{w < 1000 ? `${start} → ${end}` : `${fmtRangeDate(start)} — ${fmtRangeDate(end)}`}</span>
+          <span data-testing-period-text="" className="tabular">{squeeze >= 2 ? spanText(start, end) : w < 1000 ? `${start} → ${end}` : `${fmtRangeDate(start)} — ${fmtRangeDate(end)}`}</span>
           <Caret />
         </PopoverButton>
         </div>
@@ -699,8 +722,8 @@ export function StrategyTester({
           {!run && pineMode && pineOverrides.initialCapital === undefined
             ? <span className="text-ink-muted">Script&apos;s capital</span>
             : <span className="tabular">{compactAmount(shownCapital)}</span>}
-          {shownCurrency && <span className="text-xs text-ink-muted">{shownCurrency}</span>}
-          {w >= 1300 && <span className="text-xs text-ink-muted" data-tester-assumptions="">· {assumptions}</span>}
+          {shownCurrency && squeeze < 3 && <span className="text-xs text-ink-muted">{shownCurrency}</span>}
+          {w >= 1300 && squeeze < 1 && <span className="text-xs text-ink-muted" data-tester-assumptions="">· {assumptions}</span>}
           <Caret />
         </PopoverButton>
         </div>
@@ -720,7 +743,7 @@ export function StrategyTester({
             data-run-state={runState}
           >
             {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
-            {running ? "Running…" : w >= 820 ? "Run backtest" : "Run"}
+            {running ? (squeeze >= 3 ? "Running" : "Running…") : w >= 820 && squeeze < 2 ? "Run backtest" : "Run"}
           </button>
         </div>
       </div>
@@ -784,6 +807,7 @@ export function StrategyTester({
       {!(m && run && model) ? (
         <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
           <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled} strategyChosen={pineMode || strategy !== null}
+            listFailed={strategiesFailed} {...(onRetryStrategies ? { onRetry: onRetryStrategies } : {})}
             lastDone={lastDone && run?.status === "error" ? { label: `${lastDone.startTime.slice(0, 10)} → ${lastDone.endTime.slice(0, 10)}`,
               open: () => { const token = ++attachSeq.current; setErr(null); setLastDone(null); void show(lastDone, token).catch(() => {}); } } : null}
             market={market} planned={planned} pine={pineMode} />
@@ -845,6 +869,17 @@ function fmtRangeDate(iso: string, noYear = false): string {
     : d.toLocaleDateString("en-US", { month: "short", day: "numeric", ...(noYear ? {} : { year: "numeric" }), timeZone: "UTC" });
 }
 
+/** "45 s", "6 min" — how long a run has been going. */
+function elapsedText(ms: number): string {
+  return ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`;
+}
+
+/** "365 days" — the testing period's length, when the bar has no room for its dates (they stay in the chip's title). */
+function spanText(start: string, end: string): string {
+  const d = Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 864e5);
+  return Number.isFinite(d) && d >= 0 ? `${d} day${d === 1 ? "" : "s"}` : `${start} → ${end}`;
+}
+
 /** "2026-03-21" from epoch ms (UTC). */
 function fmtDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
@@ -900,7 +935,8 @@ const CoinGlyph = () => (
  * keeps the engine's words one hover away; with no run yet, the planned run
  * is spelled out so Run is not a leap.
  */
-function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true, lastDone = null }: {
+function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true, lastDone = null, listFailed = false, onRetry }: {
+  listFailed?: boolean; onRetry?: () => void;
   running: boolean; run: Backtest | null; err: FailureCopy | null;
   name: string; market: string; planned: string; pine: boolean; cancelled?: boolean; strategyChosen?: boolean;
   /** R25: the newest completed run of this market and strategy, when the newest one did not finish. */
@@ -923,13 +959,26 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
     );
   }
   if (running) {
+    /*
+     * R25 review: 6.5 minutes of one spinner sentence. Now: how long it has
+     * been running, and the stage the server reports (its computer, its stage,
+     * how long since its last report, or why it waits) — never a guessed
+     * percentage or ETA, which the engine does not report.
+     */
+    const since = run ? Date.parse(run.startedAt ?? run.createdAt) : NaN;
+    const elapsed = Number.isFinite(since) ? Math.max(0, Date.now() - since) : null;
+    const stage = run ? waitingNote(run as Parameters<typeof waitingNote>[0], Date.now()) : null;
     return (
       <div role="status" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-2 px-6 text-center" data-tester-state="running">
         <span aria-hidden="true" className="h-5 w-5 animate-spin rounded-full border-2 border-border border-t-accent" />
         <p className="text-sm text-ink">
           {run?.status === "queued" ? "Waiting for a backtest worker…" : pine ? "Running the Pine strategy…" : "Backtest running — reading bars and simulating…"}
         </p>
-        <p className="text-xs text-ink-muted">{name} · {market}</p>
+        <p className="text-xs text-ink-muted">{name} · {market}{elapsed !== null && elapsed > 3000 ? ` · ${run?.status === "queued" ? "waiting" : "running"} for ${elapsedText(elapsed)}` : ""}</p>
+        {stage && <p className="max-w-[640px] text-xs text-ink-faint" data-run-stage="">{stage}</p>}
+        {!stage && elapsed !== null && elapsed > 60_000 && run?.status === "running" && (
+          <p className="max-w-[640px] text-xs text-ink-faint">A long window on a short timeframe reads many bars first; the run reports no percentage. You can leave — it keeps running and reopens here.</p>
+        )}
       </div>
     );
   }
@@ -937,10 +986,11 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
     return (
       <div role="alert" className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="error">
         <p className="text-sm font-medium text-down">{err ? "This run was not started." : "The last run did not finish."}</p>
-        <p className="max-w-[720px] text-xs text-ink-muted" title={err?.detail || run?.error || undefined}>
-          {err?.headline ?? run?.error}
+        {/* R25 review: the engine's / provider's own words are one hover away, never the headline. */}
+        <p className="max-w-[720px] text-xs text-ink-muted" title={err?.detail || run?.error || undefined} data-failure-detail="">
+          {err?.headline ?? runFailure(run?.error).headline}
         </p>
-        <p className="text-xs text-ink-faint">Change the dates, market or settings and press Run backtest again.</p>
+        <p className="text-xs text-ink-faint">{err ? "Change the dates, market or settings and press Run backtest again." : runFailure(run?.error).action}</p>
         {offer}
       </div>
     );
@@ -948,8 +998,22 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
   if (!strategyChosen) {
     return (
       <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="no-strategy">
-        <p className="text-sm text-ink">No strategy is selected for {market}.</p>
-        <p className="max-w-[640px] text-xs text-ink-muted">Pick one in the strategy menu at the top left. If the menu is empty, the strategy list has not been read from the server yet — it is asked for again when the chart reloads.</p>
+        {listFailed ? (
+          <>
+            <p role="alert" className="text-sm font-medium text-down" data-strategies-failed="">The strategy list could not be loaded.</p>
+            <p className="max-w-[640px] text-xs text-ink-muted">The server did not answer after four tries. Pine strategies in the menu still run; engine strategies need the list.</p>
+            {onRetry && (
+              <button type="button" onClick={onRetry} className="tvc-control mt-1 inline-flex h-8 items-center rounded-md border border-border px-3 text-xs text-ink">
+                Retry
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-ink">No strategy is selected for {market}.</p>
+            <p className="max-w-[640px] text-xs text-ink-muted">Pick one in the strategy menu at the top left. The engine strategies load from the server; this says so if they cannot be read.</p>
+          </>
+        )}
       </div>
     );
   }

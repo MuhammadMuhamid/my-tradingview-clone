@@ -1645,12 +1645,33 @@ export default function TvWorkspace() {
   }, [strategyKey]);
 
   // The strategies feed the tester, which every account has (OWNER17:ACCT-A: the catalog is read-only, global).
+  /*
+   * R25 review: this was one request with its error swallowed — under a stalled
+   * backend the tester silently had no engine strategies. Now: up to four
+   * tries with growing waits, then an explicit failure the tester says, with
+   * Retry (a new nonce asks again).
+   */
+  const [strategiesFailed, setStrategiesFailed] = useState(false);
+  const [strategiesNonce, setStrategiesNonce] = useState(0);
   useEffect(() => {
-    api.listStrategies().then((s) => {
-      setStrategies(s);
-      if (s.length > 0 && !s.some((x) => x.key === "ma_rr_v9")) setStrategyKey(s[0].key);
-    }).catch(() => {});
-  }, []);
+    let live = true;
+    setStrategiesFailed(false);
+    void (async () => {
+      for (const wait of [0, 2000, 5000, 10000]) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        if (!live) return;
+        try {
+          const s = await api.listStrategies();
+          if (!live) return;
+          setStrategies(s);
+          if (s.length > 0 && !s.some((x) => x.key === "ma_rr_v9")) setStrategyKey(s[0].key);
+          return;
+        } catch { /* the next try, or the failure below */ }
+      }
+      if (live) setStrategiesFailed(true);
+    })();
+    return () => { live = false; };
+  }, [strategiesNonce]);
 
   /*
    * ── R4b-05: a letter over the chart opens the symbol search ──────────────
@@ -3583,6 +3604,8 @@ export default function TvWorkspace() {
           onOpenTrade={setOpenTrade}
           onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
           onInspectTrade={setInspectedTrade}
+          strategiesFailed={strategiesFailed}
+          onRetryStrategies={() => setStrategiesNonce((n) => n + 1)}
           startTime={pineStartTime}
           endTime={pineEndTime}
           indicatorCount={activeIndicatorList.length}
