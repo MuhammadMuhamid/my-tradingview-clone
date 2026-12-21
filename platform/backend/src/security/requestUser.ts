@@ -200,6 +200,8 @@ const USER_ROUTES: readonly [Method, RegExp][] = [
   ["POST", /^\/api\/research\/optimize\/runs$/],
   ["GET", /^\/api\/research\/optimize\/runs\/[^/]+(\/results)?$/],
   ["POST", /^\/api\/research\/optimize\/runs\/[^/]+\/stop$/],
+  // R26-D6: the account's own KEPT recipe results (owner-keyed read only; researchGateway.ts `/kept`).
+  ["GET", /^\/api\/research\/optimize\/kept(\/[^/]+)?$/],
   ["GET", /^\/api\/strategies$/],
   ["*", /^\/api\/strategies\/[^/]+\/configs$/],
   ["*", /^\/api\/configs\/[^/]+$/],

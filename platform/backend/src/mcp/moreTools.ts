@@ -25,7 +25,7 @@ import { INTERVALS, INTERVAL_MS } from "../types/market";
 import type { DrawingState } from "../repositories/chartState";
 import type { WatchlistRow } from "../repositories/watchlists";
 import type { MaAlertRow } from "../types/maAlerts";
-import { SECRET_KEY, withoutSecretKeys } from "../research/secretKeys";
+import { SECRET_KEY, withoutSecretInputs, withoutSecretKeys } from "../research/secretKeys";
 
 interface Ctx {
   has: (...scopes: string[]) => boolean;
@@ -181,13 +181,6 @@ export function provenanceOf(b: { inputs?: RunInputs | null; dataset: { fingerpr
 function settingsOf(params: unknown): { params: Record<string, unknown>; params_left_out?: string[] } {
   const { value, dropped } = withoutSecretKeys(params);
   return { params: value, ...(dropped.length ? { params_left_out: dropped } : {}) };
-}
-/** R26-D6: recipe rows carry `inputs` (and fold `rules[].inputs`): a setting named like a credential is left out. */
-function withoutSecretInputs(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(withoutSecretInputs);
-  if (!v || typeof v !== "object") return v;
-  return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) =>
-    [k, k === "inputs" && x && typeof x === "object" && !Array.isArray(x) ? withoutSecretKeys(x).value : withoutSecretInputs(x)]));
 }
 function withoutSecretParams(row: unknown): unknown {
   if (!row || typeof row !== "object" || !("params" in row)) return row;
@@ -554,7 +547,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
     // R26-D6: kept recipe results (Research app recipes: searches, walk-forwards, holdout/replay re-tests). Read only.
     server.registerTool("recipe_results", {
       title: "My kept research-recipe results",
-      description: "Results of my own FINISHED research-recipe runs (searches, walk-forward folds, holdout/replay re-tests) that Trading Scene has kept. Without run_id: a list, newest first. With run_id: that run's kept results (each list capped at `max_items`; `truncated` says so). Only results already kept are shown — a run still going, or one never opened on the website, is not here yet. Read only: recipes are started and stopped on the website. Results are simulations, not promises.",
+      description: "Results of my own FINISHED research-recipe runs (searches, walk-forward folds, holdout/replay re-tests) that Trading Scene has kept. Without run_id: a list, newest first. With run_id: that run's kept results — the search rows, folds and re-tests lists are each capped at `max_items` (`truncated` names any that were cut); the rules inside a fold and the rows inside a re-test are not cut by this tool (they are already bounded when the results are kept). `computed_on` says when a connected computer computed them, and what this site did and did not check. Only results already kept are shown — a run still going, or one never opened on the website, is not here yet. Read only: recipes are started and stopped on the website. Results are simulations, not promises.",
       inputSchema: z.object({
         run_id: z.string().regex(/^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/, "a recipe run id (bt-…) from this tool's list").optional(),
         limit: z.number().int().min(1).max(50).default(20),
@@ -565,11 +558,12 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
       if (run_id === undefined) {
         const b = (await api<{ runs: Record<string, unknown>[] }>("GET", `/api/research/optimize/kept?limit=${limit}`)).body;
         return { total: b.runs.length, runs: b.runs.map((r) => ({ run_id: r.id, kind: r.kind, name: r.name, tree: r.treeId, symbols: r.symbols,
-          state: r.state, kept_at: r.keptAt, partial: r.partial, incomplete: r.incomplete, counts: r.counts })),
+          state: r.state, kept_at: r.keptAt, partial: r.partial, incomplete: r.incomplete, computed_on_device: r.computedOnDevice, counts: r.counts })),
           next: "Pass a run_id to read its results." };
       }
       const b = (await api<{ id: string; kind: string; name: string | null; treeId: string; fromRun: string | null; symbols: unknown;
-        state: string; results: { readAt?: string; incomplete?: string | null; partial?: string | null; search?: unknown[]; folds?: unknown[]; retests?: unknown[] } }>(
+        state: string; results: { readAt?: string; incomplete?: string | null; partial?: string | null; search?: unknown[]; folds?: unknown[];
+          retests?: unknown[]; computedOn?: unknown } }>(
         "GET", `/api/research/optimize/kept/${encodeURIComponent(run_id)}`)).body;
       const r = b.results ?? {};
       const cap = <T>(v: T[] | undefined) => (Array.isArray(v) ? v.slice(0, max_items).map(withoutSecretInputs) : []);
@@ -577,6 +571,8 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
       return { run_id: b.id, kind: b.kind, name: b.name, tree: b.treeId, from_run: b.fromRun, symbols: b.symbols, state: b.state,
         kept_at: r.readAt ?? null, partial: r.partial ?? null, incomplete: r.incomplete ?? null,
         search: cap(r.search), folds: cap(r.folds), retests: cap(r.retests), truncated,
+        // R26 review F2: a connected computer's results keep their caveat (engine self-reported, data not read by this site).
+        computed_on: r.computedOn ?? null,
         note: "Ranked by each recipe's own in-sample score; out-of-sample/full/test figures are shown beside it where the recipe wrote them." };
     }));
 

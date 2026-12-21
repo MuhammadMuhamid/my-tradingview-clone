@@ -234,19 +234,30 @@ test("R26-D6 on the real Platform routes: a Pine run over MCP is Ada's stored Re
     }
     const search = Array.from({ length: 30 }, (_, i) => ({ symbol: "BTCUSDT", score: 30 - i, metrics: { netPct: 10 - i * 0.1 },
       outOfSample: { netPct: 1 }, full: null, inputs: { fast: i + 2, api_key: "should-not-leave" } }));
+    const computedOn = { where: "device", deviceName: "Ada's Mac", engineCheck: "reported by the computer; not re-run here",
+      data: "This site did not read or check them." };
     const results = (who: string) => JSON.stringify({ kind: "search", provisional: false, readAt: "2026-12-20T13:00:00.000Z",
-      incomplete: null, partial: null, search: who === "ada" ? search : [{ ...search[0], inputs: { fast: 99 } }] });
+      incomplete: null, partial: null, search: who === "ada" ? search : [{ ...search[0], inputs: { fast: 99 } }],
+      ...(who === "ada" ? { computedOn } : {}) });
     await query("INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results) VALUES ($1, $2, 'search', 'completed', $3)",
       [ADA_RUN, ada.id, results("ada")]);
     await query("INSERT INTO research_recipe_results (run_id, owner_user_id, kind, state, results) VALUES ($1, $2, 'search', 'completed', $3)",
       [BOB_RUN, bob.id, results("bob")]);
     const keptBefore = (await query("SELECT run_id, read_at FROM research_recipe_results ORDER BY run_id")).rows;
 
-    const list = sc<{ total: number; runs: { run_id: string; counts: { search: number } }[] }>(await tool(adaRun, "recipe_results"));
+    const list = sc<{ total: number; runs: { run_id: string; computed_on_device: boolean; counts: { search: number; folds: number } }[] }>(
+      await tool(adaRun, "recipe_results"));
     assert.deepEqual(list.runs.map((r) => r.run_id), [ADA_RUN], "Ada's kept run only: not Bob's, not her unkept one");
-    assert.equal(list.runs[0]!.counts.search, 30);
-    const one = sc<{ search: { inputs: Record<string, unknown> }[]; truncated: string[]; state: string }>(
+    assert.deepEqual([list.runs[0]!.counts.search, list.runs[0]!.counts.folds, list.runs[0]!.computed_on_device], [30, 0, true],
+      "counted in SQL (review F3)");
+    const one = sc<{ search: { inputs: Record<string, unknown> }[]; truncated: string[]; state: string; computed_on: Record<string, unknown> }>(
       await tool(adaRun, "recipe_results", { run_id: ADA_RUN, max_items: 5 }));
+    assert.deepEqual(one.computed_on, computedOn, "review F2: the computer's caveat is carried");
+    // Review F4(b): the REST response leaves the credential-named setting out too.
+    const rest = await call(ada.cookie, "GET", `/api/research/optimize/kept/${ADA_RUN}`);
+    assert.equal(rest.statusCode, 200, rest.body);
+    assert.ok(!rest.body.includes("should-not-leave") && !rest.body.includes("api_key"), "no credential-named input over REST");
+    assert.equal((rest.json() as { results: { search: { inputs: { fast: number } }[] } }).results.search[1]!.inputs.fast, 3);
     assert.equal(one.search.length, 5);
     assert.deepEqual(one.truncated, ["search"]);
     assert.equal(one.state, "completed");
