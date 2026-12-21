@@ -424,3 +424,52 @@ export function sellContracts(input: {
   const exited = Math.min(100, Math.max(0, input.alreadyExitedPct ?? 0));
   return originalQty * (1 - exited / 100);
 }
+
+/**
+ * Percentage of the ORIGINAL position the take-profit tiers had taken in
+ * `state`. The tier sizes live in the deployment's params; absent, mtf_lean's
+ * and ma_rr_v9's shipped defaults (40 % / 30 %).
+ */
+export function exitedPctIn(
+  params: Record<string, unknown>,
+  state: { tp1Done?: boolean | null; tp2Done?: boolean | null },
+): number {
+  const tp1 = typeof params.rrTp1Size === "number" ? params.rrTp1Size : 40;
+  const tp2 = typeof params.rrTp2Size === "number" ? params.rrTp2Size : 30;
+  return (state.tp1Done ? tp1 : 0) + (state.tp2Done ? tp2 : 0);
+}
+
+/**
+ * E-02: the base quantities of ONE order leg, from the state BEFORE that leg.
+ *
+ * `prior` must be the state the leg starts from: for the first leg of a bar
+ * the persisted state, for a later leg of the same bar the previous leg's
+ * `stateAfter`. A partial leg (`sellPercent`, a share of what is still held)
+ * sells only that share; a full close sells the remainder the earlier tiers
+ * left. The 3Commas payload's `order.amount` is `contracts` (base units,
+ * `currency_type: "base"` — docs/WEBHOOK-CONTRACT.md), so before this a TP1
+ * leg asked 3Commas to sell 100 % of the position.
+ */
+export function legQuantities(input: {
+  buyQuoteQty: number | null;
+  params: Record<string, unknown>;
+  prior: { position?: "flat" | "long" | null; entryPrice: number | null; tp1Done?: boolean | null; tp2Done?: boolean | null };
+  action: "buy" | "sell";
+  price: number;
+  sellPercent?: number | null;
+}): { contracts: number; positionSize: number; prevPositionSize: number } {
+  if (input.action === "buy") {
+    const qty = sellContracts({ buyQuoteQty: input.buyQuoteQty, entryPrice: input.price, exitPrice: input.price });
+    return { contracts: qty, positionSize: qty, prevPositionSize: 0 };
+  }
+  const held = sellContracts({
+    buyQuoteQty: input.buyQuoteQty,
+    entryPrice: input.prior.entryPrice,
+    exitPrice: input.price,
+    alreadyExitedPct: exitedPctIn(input.params, input.prior),
+  });
+  const pct = input.sellPercent;
+  const share = pct != null && Number.isFinite(pct) && pct > 0 && pct < 100 ? pct / 100 : 1;
+  const contracts = held * share;
+  return { contracts, positionSize: held - contracts, prevPositionSize: held };
+}
