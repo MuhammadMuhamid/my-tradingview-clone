@@ -113,16 +113,25 @@ export type AttestationReader = (dep: DeploymentRow, ownerFallback: string) =>
   Promise<{ current: boolean; staleBecause: string | null }>;
 
 /**
- * Refuse a BUY to an unverified receiver under Shariah Mode. Called AFTER the
- * Shariah gate allowed it (so the context is the gate's own) and only when
- * mode is enforce. Throws `ShariahExposureBlockedError`; returns nothing.
- * A read failure refuses (fail closed) — the BUY, never a SELL.
+ * Refuse new exposure to an unverified receiver under Shariah Mode. Called
+ * AFTER the Shariah gate allowed the signal (so the context is the gate's own)
+ * and only when mode is enforce. Throws `ShariahExposureBlockedError`.
+ *
+ * - BUY: needs a current attestation. A read failure refuses (fail closed).
+ * - SELL (R26 lead ruling): reducing or closing the long this automation
+ *   tracks always passes. A SELL with NO tracked long (`trackedLong: false`)
+ *   would, at a receiver that may short or reverse, open or increase a short —
+ *   new exposure, and not Shariah-compliant — so without a current
+ *   attestation it is refused too.
  */
 export async function assertReceiverMayTakeExposure(
-  input: { dep: DeploymentRow; side: "BUY" | "SELL"; gateContext: ShariahRequestContext | null; ownerFallback: string },
+  input: { dep: DeploymentRow; side: "BUY" | "SELL"; gateContext: ShariahRequestContext | null; ownerFallback: string;
+    /** For a SELL: whether the runner tracks a long for this automation (its `runtimeState.position`). */
+    trackedLong?: boolean },
   read: AttestationReader = readAttestation,
 ): Promise<void> {
-  if (input.side !== "BUY" || input.gateContext?.mode !== "enforce") return;
+  if (input.gateContext?.mode !== "enforce") return;
+  if (input.side === "SELL" && input.trackedLong !== false) return;
   if (receiverKind(input.dep) !== "third_party") return;
   let verdict: { current: boolean; staleBecause: string | null };
   try {
@@ -131,12 +140,21 @@ export async function assertReceiverMayTakeExposure(
     verdict = { current: false, staleBecause: "the attestation could not be read" };
   }
   if (verdict.current) return;
+  const receiver = input.dep.delivery === "3commas" ? "a 3Commas bot"
+    : "a custom webhook that is not this installation's Execution Bot";
+  const why = verdict.staleBecause ?? "missing";
+  const context = { ...(input.gateContext ?? { mode: "enforce", policyVersion: TS_SHARIAH_V1, assetId: null,
+    baseAsset: null, effectiveStatus: "REVIEW", publicationId: null }) } as ShariahRequestContext;
+  if (input.side === "SELL") {
+    throw new ShariahExposureBlockedError(
+      `Shariah Mode is on and this automation holds no tracked long position, so this SELL to ${receiver} ` +
+      "could open or increase a short there, which is new exposure. It is refused without your attestation " +
+      `that the receiver trades Spot only, this pair only, no leverage and no short (${why}). ` +
+      "Selling a position this automation holds is always allowed.", context);
+  }
   throw new ShariahExposureBlockedError(
-    `Shariah Mode is on and this automation delivers to a receiver Trading Scene cannot verify ` +
-    `(${input.dep.delivery === "3commas" ? "a 3Commas bot" : "a custom webhook that is not this installation's Execution Bot"}). ` +
+    `Shariah Mode is on and this automation delivers to a receiver Trading Scene cannot verify (${receiver}). ` +
     "Its Shariah answer covers the Binance Spot listing only, so a BUY needs your attestation that the receiver " +
-    `trades Spot only, this pair only, no leverage and no short (${verdict.staleBecause ?? "missing"}). ` +
-    "New exposure is blocked. Selling or reducing an existing position is still allowed.",
-    { ...(input.gateContext ?? { mode: "enforce", policyVersion: TS_SHARIAH_V1, assetId: null, baseAsset: null,
-      effectiveStatus: "REVIEW", publicationId: null }) });
+    `trades Spot only, this pair only, no leverage and no short (${why}). ` +
+    "New exposure is blocked. Selling or reducing an existing position is still allowed.", context);
 }

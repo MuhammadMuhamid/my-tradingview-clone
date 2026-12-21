@@ -67,7 +67,7 @@ function harness(t: { mock: { method: typeof import("node:test").mock.method } }
   runner.attestationReader = opts.attestation;
   runner.riskSnapshot = async () => ({ currentExposureQuote: 0, openPositions: 0, realisedPnlInWindow: -999 });
   const fire = async (input: { action: "buy" | "sell"; delivery?: DeliveryMode; url?: string | null;
-    owner?: string; symbol?: string; reason?: string; exitLeg?: MtfLeanDecision["exitLeg"] }) => {
+    owner?: string; symbol?: string; reason?: string; exitLeg?: MtfLeanDecision["exitLeg"]; flat?: boolean }) => {
     events.length = 0;
     const dep = depOf(input);
     const decision: MtfLeanDecision = { action: input.action, price: 50000, barTime: 1_788_678_000_000, barIndex: 0,
@@ -86,13 +86,15 @@ function harness(t: { mock: { method: typeof import("node:test").mock.method } }
   return { fire };
 }
 
-function depOf(input: { action: "buy" | "sell"; delivery?: DeliveryMode; url?: string | null; owner?: string; symbol?: string }): DeploymentRow {
+function depOf(input: { action: "buy" | "sell"; delivery?: DeliveryMode; url?: string | null; owner?: string; symbol?: string;
+  flat?: boolean }): DeploymentRow {
   const delivery = input.delivery ?? "3commas";
   return { id: "11111111-1111-4111-8111-111111111111", strategyId: 1, configId: null,
     symbol: input.symbol ?? "BTCUSDT", timeframe: "1m", params: {}, status: "active", delivery,
     webhookUrl: input.url === undefined ? "https://receiver.example.test/hook" : input.url,
     secret: "fixture", botUuid: delivery === "3commas" ? "fixture-bot" : null, buyQuoteQty: 10,
-    runtimeState: { ...initialRuntimeState(), position: input.action === "sell" ? "long" : "flat", entryPrice: 50000 },
+    runtimeState: { ...initialRuntimeState(), position: input.action === "sell" && !input.flat ? "long" : "flat",
+      entryPrice: 50000 },
     lastBarTime: null, createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-01T00:00:00.000Z",
     ownerUserId: input.owner ?? A };
 }
@@ -165,15 +167,38 @@ test("M-1 scope: a re-send after the automation drifted (receiver, pair, account
   }
 });
 
-test("F-BOT-8 at the chokepoint: a daily-loss latch delivers the stop exit only; an operator halt holds it", async (t) => {
+test("F-BOT-8 at the chokepoint: a daily-loss latch delivers every exit of the tracked long; an operator halt holds it", async (t) => {
   const loss = harness(t, { haltedBy: "daily_loss" });
   assert.equal(await loss.fire({ action: "sell", reason: "SL" }), "sent");
   assert.equal(await loss.fire({ action: "sell", reason: "Trail", exitLeg: "stop" }), "sent");
-  assert.match(await loss.fire({ action: "sell", reason: "TP", exitLeg: "tp1" }), /\[blocked: trading_halted\]/);
-  assert.match(await loss.fire({ action: "sell", reason: "Below ST" }), /\[blocked: trading_halted\]/);
+  assert.equal(await loss.fire({ action: "sell", reason: "TP", exitLeg: "tp1" }), "sent");
+  assert.equal(await loss.fire({ action: "sell", reason: "Below ST" }), "sent");
   assert.match(await loss.fire({ action: "buy", reason: "SL" }), /\[blocked: trading_halted\]/);
   const operator = harness(t, { haltedBy: "operator" });
   assert.match(await operator.fire({ action: "sell", reason: "SL" }), /\[blocked: trading_halted\]/);
+  assert.match(await operator.fire({ action: "sell", reason: "TP", exitLeg: "tp1" }), /\[blocked: trading_halted\]/);
+});
+
+test("F-BOT-8: an exit is sized from the position's own remainder, never more (TP larger than what remains)", async () => {
+  const { sellContracts } = await import("../src/alerts/dispatcher");
+  const full = sellContracts({ buyQuoteQty: 100, entryPrice: 50, exitPrice: 40 });
+  assert.equal(full, 2);
+  assert.ok(Math.abs(sellContracts({ buyQuoteQty: 100, entryPrice: 50, exitPrice: 40, alreadyExitedPct: 70 }) - 0.6) < 1e-12);
+  assert.equal(sellContracts({ buyQuoteQty: 100, entryPrice: 50, exitPrice: 40, alreadyExitedPct: 140 }), 0,
+    "already exited more than the position: nothing left to sell, never negative");
+});
+
+test("M-1 SELL under Shariah Mode: closing the tracked long always goes; a SELL with no tracked long is refused unattested", async (t) => {
+  const blocked = harness(t, { mode: "enforce", attestation: missing });
+  assert.equal(await blocked.fire({ action: "sell", delivery: "3commas" }), "sent", "reducing/closing the long");
+  assert.match(await blocked.fire({ action: "sell", delivery: "3commas", flat: true }),
+    /\[blocked: shariah_unattested_receiver\]/, "a SELL from flat could open a short at the receiver");
+  assert.match(await blocked.fire({ action: "sell", delivery: "custom", flat: true }), /shariah_unattested_receiver/);
+  const attestedRunner = harness(t, { mode: "enforce", attestation: attested });
+  assert.equal(await attestedRunner.fire({ action: "sell", delivery: "3commas", flat: true }), "sent",
+    "an attested long-only receiver cannot short");
+  const off = harness(t, { mode: "off", attestation: missing });
+  assert.equal(await off.fire({ action: "sell", delivery: "3commas", flat: true }), "sent");
 });
 
 test("MCP path: an AI token reaches no order, deployment, attestation, compliance or resting-BUY route; only the status read", async () => {

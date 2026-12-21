@@ -482,8 +482,10 @@ those, a newer statement version, another account, or `DELETE` (revoke) makes
 it stale; an unreadable attestation refuses (fail closed). A `custom` receiver
 at this installation's own Bot origin (`BOT_PUBLIC_ORIGIN` /
 `MANUAL_TRADING_BOT_URL`, with the shared HMAC secret) is first party: it
-verifies the signed decision itself. Paper/off send nothing. SELLs are never
-refused. The attestation is the owner's recorded word, not verification of the
+verifies the signed decision itself. Paper/off send nothing. A SELL that reduces
+or closes the long the runner tracks is never refused; a SELL while no long is
+tracked (it could open or increase a short at such a receiver) is refused without
+a current attestation (lead ruling 2026-12-21). The attestation is the owner's recorded word, not verification of the
 receiver and not a religious ruling (migration 101,
 `automation_shariah_attestations`).
 

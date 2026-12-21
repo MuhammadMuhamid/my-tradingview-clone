@@ -27,7 +27,7 @@ async function appWith(t: { after: (fn: () => void) => void; mock: { method: typ
     stepUp: async () => { throw new Error("a cancel never asks for step-up"); },
     riskLimits: async () => ({ tradingHalted: false, haltedReason: null }),
     shariah: { readMode: async () => mode,
-      lookupBaseAsset: async (base) => ({ assetId: base, baseAsset: base,
+      lookupBaseAsset: async (base: string) => ({ assetId: base, baseAsset: base,
         effectiveStatus: base === "BTC" ? "ELIGIBLE" : "EXCLUDED", currentPublicationId: "1" }) },
     botRequest: (async (input: BotCall) => {
       calls.push(input);

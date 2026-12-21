@@ -32,7 +32,7 @@ import {
 import * as liveSafety from "../repositories/liveSafety";
 import { ADMIN_USER_ID } from "../repositories/users";
 import {
-  countOpenPositions, describeRiskState, evaluateAccountAutomation, evaluateRisk, intendedExposure, isProtectiveStopExit,
+  countOpenPositions, describeRiskState, evaluateAccountAutomation, evaluateRisk, intendedExposure,
   shouldLatchHalt, type RiskSnapshot,
 } from "./riskControls";
 import { assessForEvaluation } from "../data/feedHealth";
@@ -661,8 +661,6 @@ export class LiveRunner {
       action: decision.action,
       quoteQty: decision.action === "buy" ? (dep.buyQuoteQty ?? 0) : 0,
       alreadyLong: (dep.runtimeState.position ?? "flat") === "long",
-      // R26 F-BOT-8: only the evaluator's own stop/trail SELL may pass a daily-loss latch.
-      protectiveExit: isProtectiveStopExit(decision),
     });
     if (!risk.allowed) {
       this.log.error(
@@ -781,10 +779,12 @@ export class LiveRunner {
      * attestation. Every delivery mode passes here; paper/off and the own Bot
      * are not third parties. A SELL is never refused here.
      */
-    if (shariah && decision.action === "buy") {
+    if (shariah) {
       try {
-        await assertReceiverMayTakeExposure({ dep, side: "BUY", gateContext: shariah.context,
-          ownerFallback: ADMIN_USER_ID }, this.attestationReader);
+        // A SELL is checked only when no long is tracked (it would open a short at the receiver).
+        await assertReceiverMayTakeExposure({ dep, side: decision.action === "buy" ? "BUY" : "SELL",
+          gateContext: shariah.context, ownerFallback: ADMIN_USER_ID,
+          trackedLong: (dep.runtimeState.position ?? "flat") === "long" }, this.attestationReader);
       } catch (error) {
         if (!(error instanceof ShariahExposureBlockedError)) throw error;
         this.log.error({ deploymentId: dep.id, symbol: dep.symbol }, `signal BLOCKED by Shariah Mode: ${error.message}`);

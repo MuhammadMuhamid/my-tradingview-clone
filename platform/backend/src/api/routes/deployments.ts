@@ -515,11 +515,13 @@ export function deploymentRoutes(
       if (shariah && !shariah.allowed) {
         return reply.code(403).send({ error: shariah.reason, shariah: shariah.context });
       }
-      // R26 M-1: a test BUY to an unverified receiver under Shariah Mode needs a current attestation.
-      if (shariah && body.action === "buy") {
+      // R26 M-1: a test BUY to an unverified receiver under Shariah Mode needs a current attestation,
+      // and so does a test SELL while this automation tracks no long (it could open a short there).
+      if (shariah) {
         try {
-          await assertReceiverMayTakeExposure({ dep, side: "BUY", gateContext: shariah.context,
-            ownerFallback: users.ADMIN_USER_ID }, deps.attestation);
+          await assertReceiverMayTakeExposure({ dep, side: body.action === "buy" ? "BUY" : "SELL",
+            gateContext: shariah.context, ownerFallback: users.ADMIN_USER_ID,
+            trackedLong: (dep.runtimeState.position ?? "flat") === "long" }, deps.attestation);
         } catch (error) {
           if (error instanceof ShariahExposureBlockedError) {
             return reply.code(403).send({ code: "shariah_unattested_receiver", error: error.message, shariah: error.context });

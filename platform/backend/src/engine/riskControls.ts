@@ -99,17 +99,6 @@ export interface ProposedOrder {
   quoteQty: number;
   /** True when the deployment is already long, so a BUY would add to it. */
   alreadyLong: boolean;
-  /**
-   * R26 F-BOT-8: a strategy's STOP-LOSS / trailing-stop exit (never a take-profit or a
-   * signal exit). Set by the runner from the evaluator's own decision, never from input.
-   */
-  protectiveExit?: boolean;
-}
-
-/** R26 F-BOT-8: a decision is a protective stop exit when its stop (or trail) caused a SELL. */
-export function isProtectiveStopExit(decision: { action: string; reason?: string | null; exitLeg?: string | null }): boolean {
-  return decision.action === "sell"
-    && (decision.exitLeg === "stop" || decision.reason === "SL" || decision.reason === "Trail");
 }
 
 export type RiskDecision =
@@ -164,14 +153,16 @@ export function evaluateRisk(
   // An operator halt stops everything, entries and exits alike. It means "do
   // not touch the market", which is a different instruction from "stop taking
   // on more risk".
-  // R26 F-BOT-8 (owner decision 2026-12-21): a DAILY-LOSS latch blocks new and increasing
-  // risk only. A stop-loss exit (a SELL of the long the strategy already holds, sized by
-  // that entry) still goes out, so a loss limit can never leave a falling position without
-  // its stop. Any other halt source — the operator's, a data gap, an exposure/concurrency
-  // latch — is still "do not touch the market".
-  const lossHaltStop = limits.tradingHalted && limits.haltedBy === "daily_loss"
-    && order.action === "sell" && order.protectiveExit === true;
-  if (limits.tradingHalted && !lossHaltStop) {
+  // R26 F-BOT-8 (owner decision 2026-12-21, lead ruling): a DAILY-LOSS latch blocks new and
+  // increasing risk only. Every exit of a long the strategy holds (stop, trail, take-profit
+  // legs, signal exits) still goes out; its size is that position's own remainder
+  // (`sellContracts` / the receiver's `sell_percent` of what it tracks), so it can never
+  // increase or flip exposure. A SELL with no tracked long is not an exit and stays held.
+  // Any other halt source — the operator's, a data gap, an exposure/concurrency latch — is
+  // still "do not touch the market".
+  const lossHaltExit = limits.tradingHalted && limits.haltedBy === "daily_loss"
+    && order.action === "sell" && order.alreadyLong === true;
+  if (limits.tradingHalted && !lossHaltExit) {
     return block(
       "trading_halted",
       limits.haltedReason
