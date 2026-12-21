@@ -504,7 +504,7 @@ export const EPHEMERAL_TOOLS: ReadonlySet<DrawingTool> = new Set<DrawingTool>(["
 export const DEFAULT_STYLE: DrawingStyle = { color: "#4f8cff", width: 2 };
 
 export const PALETTE = [
-  "#4f8cff", "#2ebd85", "#f6465d", "#f0b90b", "#a855f7",
+  "#4f8cff", "#089981", "#f23645", "#f0b90b", "#a855f7",
   "#dbdbdb", "#a8a8a8", "#22d3ee", "#fb923c",
 ];
 

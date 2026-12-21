@@ -62,10 +62,12 @@ export const CHART_FONT =
 export const CHART_UP = "#089981";
 export const CHART_DOWN = "#f23645";
 export const CHART_ACCENT = "#4f8ef5";
+/** R24 (owner round 3): the default line / area / baseline / high-low series colour is TradingView's #2962FF — a data colour, not the UI accent. */
+export const CHART_SERIES = "#2962ff";
 export const CHART_CAUTION = "#e6b23a";
 /** A series with no direction yet (an empty volume histogram, a muted line). */
 export const CHART_MUTED = "#3a3a3a";
-export const CHART_CROSSHAIR = "#78746e";
+export const CHART_CROSSHAIR = "#9b9b9b";
 export const CHART_LABEL_BG = "#2d2d2d";
 
 function cssToken(name: string, fallback: string): string {

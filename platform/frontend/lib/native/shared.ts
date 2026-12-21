@@ -23,8 +23,8 @@ import type { Candle } from "@/lib/types";
 // line is ACCENT; a second and third line are AMBER and VIOLET; MUTED is for
 // a band edge, a fill or a zero line — something present but not the subject.
 
-export const UP = "#2ebd85";
-export const DOWN = "#f6465d";
+export const UP = "#089981";
+export const DOWN = "#f23645";
 export const ACCENT = "#4f8cff";
 export const AMBER = "#f0b90b";
 export const VIOLET = "#9b7cf5";

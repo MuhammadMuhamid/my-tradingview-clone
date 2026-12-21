@@ -142,7 +142,7 @@ export function alertEventMarkers(placed: readonly PlacedAlertEvent[]): ChartMar
        */
       time,
       position: down ? "aboveBar" : "belowBar",
-      color: up ? "#2ebd85" : down ? "#f6465d" : "#f0b90b",
+      color: up ? "#089981" : down ? "#f23645" : "#f0b90b",
       // "Alert" rather than a bell glyph: a dingbat renders as a different
       // symbol, or as nothing, depending on the font that resolves.
       text: stacked > 1 ? `Alert ×${stacked}` : "Alert",

@@ -56,8 +56,8 @@ function BacktestDetailView() {
   const openLines: ChartPriceLine[] = ot
     ? [
         { price: ot.entryPrice, color: "#f0b90b", title: "ENTRY", dashed: true },
-        ...(ot.target !== null ? [{ price: ot.target, color: "#2ebd85", title: "TP" }] : []),
-        ...(ot.stop !== null ? [{ price: ot.stop, color: "#f6465d", title: "SL" }] : []),
+        ...(ot.target !== null ? [{ price: ot.target, color: "#089981", title: "TP" }] : []),
+        ...(ot.stop !== null ? [{ price: ot.stop, color: "#f23645", title: "SL" }] : []),
       ]
     : [];
 

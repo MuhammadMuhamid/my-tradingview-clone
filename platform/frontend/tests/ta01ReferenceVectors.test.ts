@@ -180,7 +180,7 @@ test("TA-01 — Volatility Stop colours by the side the reference says it is on"
   const up = out.colors!.stop!;
   for (let i = 0; i < trend.length; i++) {
     const side = trend[i] === 1 ? "up" : "down";
-    assert.equal(up[i] === "#2ebd85" ? "up" : "down", side, `volatility_stop side at ${i}`);
+    assert.equal(up[i] === "#089981" ? "up" : "down", side, `volatility_stop side at ${i}`);
   }
 });
 

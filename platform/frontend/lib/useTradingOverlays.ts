@@ -239,7 +239,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
       return { id: item.id, time: item.anchorTime,
         position: item.side === "BUY" && !realization ? "belowBar" : "aboveBar",
         color: paper ? "#f0b90b" : item.source === "MANUAL" ? "#4f8cff"
-          : item.side === "SELL" ? "#f6465d" : "#2ebd85",
+          : item.side === "SELL" ? "#f23645" : "#089981",
         shape: realization ? "square" : item.side === "BUY" ? "arrowUp" : "arrowDown",
         text: `${compactOverlaySource(item)} · ${realization ? "REALIZE" : item.side ?? "EVENT"}` };
     }), [visibleTradingOverlays, visibleCandles]);
@@ -253,7 +253,7 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
       return { id: item.id, price: item.price,
         color: item.environment === "PAPER" ? "#f0b90b"
           : item.source === "MANUAL" ? "#4f8cff" : item.kind === "ACTIVE_ORDER_LINE"
-            ? "#a78bfa" : "#2ebd85",
+            ? "#a78bfa" : "#089981",
         title: item.kind === "ACTIVE_ORDER_LINE"
           ? `${compactOverlaySource(item)} ${item.side ?? ""} ACTIVE`
           : `${compactOverlaySource(item)} POSITION`,

@@ -185,7 +185,7 @@ test("TA-06 — Woodies CCI colours its histogram by the reference's side rule",
   const colors = out.colors!.hist!;
   for (let i = 0; i < side.length; i++) {
     if (side[i] === null) { assert.equal(colors[i], null, `side na at ${i}`); continue; }
-    assert.equal(colors[i], side[i] === 1 ? "#2ebd85" : "#f6465d", `woodies side at ${i}`);
+    assert.equal(colors[i], side[i] === 1 ? "#089981" : "#f23645", `woodies side at ${i}`);
   }
   // The histogram is the CCI(14) itself.
   sameSeries("woodies hist", out.plots.hist!, load("woodies_cci").plots.cci!);

@@ -36,7 +36,7 @@ import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/com
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
-  baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
+  baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
@@ -666,8 +666,8 @@ function addMainSeries(
       downColor: highLow ? clear : CHART_DOWN,
       borderUpColor: highLow ? clear : CHART_UP,
       borderDownColor: highLow ? clear : CHART_DOWN,
-      wickUpColor: highLow ? CHART_ACCENT : CHART_UP,
-      wickDownColor: highLow ? CHART_ACCENT : CHART_DOWN,
+      wickUpColor: highLow ? CHART_SERIES : CHART_UP,
+      wickDownColor: highLow ? CHART_SERIES : CHART_DOWN,
     });
   }
   if (kind === "baseline") {
@@ -701,19 +701,19 @@ function addMainSeries(
   }
   if (kind === "area") {
     return chart.addAreaSeries({
-      lineColor: CHART_ACCENT, lineWidth: 2,
+      lineColor: CHART_SERIES, lineWidth: 2,
       topColor: "rgba(79,140,255,0.28)", bottomColor: "rgba(79,140,255,0.02)",
       priceLineVisible: false,
     });
   }
   if (kind === "histogram") {
     return chart.addHistogramSeries({
-      color: CHART_ACCENT, base: 0, priceLineVisible: false,
+      color: CHART_SERIES, base: 0, priceLineVisible: false,
       priceFormat: { type: "price", precision: 2, minMove: 0.01 },
     });
   }
   return chart.addLineSeries({
-    color: CHART_ACCENT, lineWidth: 2, priceLineVisible: false,
+    color: CHART_SERIES, lineWidth: 2, priceLineVisible: false,
     /*
      * A step holds each close until the next one, which is what a close IS —
      * the price at one instant, not a path between two of them.
@@ -1286,7 +1286,6 @@ export function CandleChart({
   /** R24c: the Volume indicator's optional `Volume MA` line, on the volume's own scale. */
   const volMaRef = useRef<ISeriesApi<"Line"> | null>(null);
   /** The MA's value per canonical bar time (seconds), for the legend. */
-  const volMaValuesRef = useRef<Map<number, number>>(new Map());
   /**
    * The newest bar time the VOLUME series has been given.
    *
@@ -1298,6 +1297,8 @@ export function CandleChart({
    */
   const volHeadRef = useRef<number | null>(null);
   const overlayRefs = useRef<Map<string, OverlaySeriesEntry>>(new Map());
+  /* R24: declared after the overlay registry — tooling that walks this component's refs takes the first Map as that registry. */
+  const volMaValuesRef = useRef<Map<number, number>>(new Map());
   /* R20-01: refused overlays per source (price pane, each study pane). */
   const overlayFailuresRef = useRef(new Map<string, OverlayFailure[]>());
   const overlayFailureKey = useRef("");
@@ -4974,7 +4975,7 @@ export function CandleChart({
        * for a line. Not `lastValueLineColor`: that is the dashed line's
        * setting, and taking it first is what made every plate slate.
        */
-      palette: { up: upColor, down: downColor, line: CHART_ACCENT },
+      palette: { up: upColor, down: downColor, line: CHART_SERIES },
       ownsPriceRow: shown && settings.lastValueLabel,
     });
   }, [

@@ -130,7 +130,7 @@
    * low-salience dotted line. Light states its own canvas below.
    */
   --ts-chart-grid: #181818;
-  --ts-chart-crosshair: #78746e;
+  --ts-chart-crosshair: #9b9b9b;
   --ts-chart-label: #2d2d2d;
   --ts-chart-muted: #3a3a3a;
   --ts-chart-black-ground: var(--ts-plot);

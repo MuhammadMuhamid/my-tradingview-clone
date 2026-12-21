@@ -35,7 +35,7 @@ const dashed = (id: string, value: number, color = MUTED) => ({ id, title: Strin
 // ── Technical Ratings ───────────────────────────────────────────────────────
 
 const CATEGORY_COLOR: Record<RatingCategory, string> = {
-  "Strong Sell": DOWN, Sell: "#f6465d99", Neutral: MUTED, Buy: "#2ebd8599", "Strong Buy": UP,
+  "Strong Sell": DOWN, Sell: "#f2364599", Neutral: MUTED, Buy: "#08998199", "Strong Buy": UP,
 };
 
 /**

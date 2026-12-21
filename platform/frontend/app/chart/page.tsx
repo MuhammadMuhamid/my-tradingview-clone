@@ -501,8 +501,8 @@ export default function TvWorkspace() {
     const lines: ChartPriceLine[] = [
       { price: openTrade.entryPrice, color: "#f0b90b", title: "ENTRY", dashed: true },
     ];
-    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: "#2ebd85", title: "TP" });
-    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: "#f6465d", title: "SL" });
+    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: "#089981", title: "TP" });
+    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: "#f23645", title: "SL" });
     return lines;
   }, [openTrade]);
 

@@ -23,7 +23,7 @@ test("A8 — the series' own chip is off in every state, not only while the coun
 });
 
 test("A8 — the plate is given the series' colours, not the price line's", () => {
-  assert.match(chart, /palette: \{ up: upColor, down: downColor, line: CHART_ACCENT \}/);
+  assert.match(chart, /palette: \{ up: upColor, down: downColor, line: CHART_SERIES \}/);
   assert.doesNotMatch(chart, /chipBackColor/,
     "`priceLineColor || lastBarColor` is what painted every plate slate");
 });

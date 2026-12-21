@@ -170,8 +170,8 @@ export function manualProtectionLines(
     const tag = position.id.slice(0, 4);
     // Entry is rendered by the normalized explicit ManualPosition overlay;
     // these remain the separate Bot-managed protection levels.
-    if (position.manualTpPrice != null) lines.push({ price: position.manualTpPrice, color: "#2ebd85", title: `MANUAL TP · BOT · ${tag}`, dashed: true });
-    if (position.manualSlPrice != null) lines.push({ price: position.manualSlPrice, color: "#f6465d", title: `MANUAL SL · BOT · ${tag}`, dashed: true });
+    if (position.manualTpPrice != null) lines.push({ price: position.manualTpPrice, color: "#089981", title: `MANUAL TP · BOT · ${tag}`, dashed: true });
+    if (position.manualSlPrice != null) lines.push({ price: position.manualSlPrice, color: "#f23645", title: `MANUAL SL · BOT · ${tag}`, dashed: true });
   }
   return lines;
 }
