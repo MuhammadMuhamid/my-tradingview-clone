@@ -239,6 +239,8 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
   /* R25: past MARKS_ON_BY_DEFAULT entries the dots are off until asked for (a dense run reads as a smear); the selected trade is always drawn. */
   const [showMarks, setShowMarks] = useState(() => (marks?.length ?? 0) <= MARKS_ON_BY_DEFAULT);
   const [zoom, setZoom] = useState<{ days: number | null; nonce: number }>({ days: null, nonce: 0 });
+  /** R25 review: after a wheel zoom or a drag no preset is pressed ("All" stayed pressed). */
+  const [customRange, setCustomRange] = useState(false);
   const [bench, setBench] = useState<{ state: "off" | "loading" | "on" | "none" | "failed"; data: Benchmark | null }>({ state: "off", data: null });
   const cur = model.currency;
   const curve = bt.equityCurve ?? [];
@@ -293,10 +295,10 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
           {zooms.length > 0 && (
             <span role="group" aria-label="Date range" data-seg="filled" className="inline-flex items-center gap-0.5 rounded-md p-0.5" data-curve-zoom="">
               {[[null, "All"] as const, ...[...zooms].reverse()].map(([d, label]) => (
-                <button key={label} type="button" aria-pressed={zoom.days === d}
+                <button key={label} type="button" aria-pressed={!customRange && zoom.days === d}
                   title={d === null ? "The whole run (wheel to zoom, drag to pan)" : `The run's last ${label}`}
-                  onClick={() => setZoom((z) => ({ days: d, nonce: z.nonce + 1 }))}
-                  className={`tvc-control inline-flex h-[28px] items-center rounded px-2 text-xs ${zoom.days === d ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                  onClick={() => { setCustomRange(false); setZoom((z) => ({ days: d, nonce: z.nonce + 1 })); }}
+                  className={`tvc-control inline-flex h-[28px] items-center rounded px-2 text-xs ${!customRange && zoom.days === d ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
                   {label}
                 </button>
               ))}
@@ -358,7 +360,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
         ? <div style={fill ? undefined : { height }} className={fill ? "min-h-[160px] flex-1" : undefined}>
             <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
               realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom}
+              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)}
               marks={showMarks ? marks : selected && marks ? marks.filter((x) => x.key === selected) : null} selected={selected} {...(onMarkClick ? { onMarkClick } : {})} />
           </div>
         : <EmptyNote>No equity data</EmptyNote>}

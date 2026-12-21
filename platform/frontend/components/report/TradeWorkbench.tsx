@@ -110,7 +110,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
   const th = (label: string, key: SortKey | null, right = false, title?: string) => {
     const on = key !== null && sort.key === key;
     return (
-      <th scope="col" className={`sticky top-0 z-10 bg-plot px-3 py-2 font-medium ${right ? "text-right" : "text-left"}`}
+      <th scope="col" className={`sticky top-0 z-10 bg-plot px-2 py-2 font-medium ${right ? "text-right" : "text-left"}`}
         aria-sort={on ? (sort.dir === 1 ? "ascending" : "descending") : undefined} title={title}>
         {key === null ? label : (
           <button type="button" onClick={() => setSort((s) => ({ key, dir: s.key === key ? (s.dir === 1 ? -1 : 1) : key === "no" || key === "entry" || key === "exit" ? 1 : -1 }))}
@@ -138,7 +138,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
         if (e.key === "Escape") onSelect(null);
       }}
       className="min-h-0 overflow-x-auto overflow-y-auto rounded-md border border-border focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong">
-      <table className="w-full min-w-[1040px] whitespace-nowrap text-[13px] tabular" data-trade-table="">
+      <table className="w-full min-w-[960px] whitespace-nowrap text-[12.5px] tabular" data-trade-table="">
         <thead>
           <tr className="border-b border-border text-xs text-ink-muted">
             {th("#", "no")}
@@ -169,28 +169,28 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
               <tr key={t.tradeNo} data-trade-row={t.tradeNo} aria-selected={isSel} style={virtual ? { height: ROW_H } : undefined}
                 onClick={() => onSelect(isSel ? null : String(t.tradeNo))}
                 className={`cursor-pointer border-b border-border/50 ${isSel ? "bg-state-active" : "hover:bg-state-hover"} ${open ? "bg-warn/5" : ""}`}>
-                <td className="px-3 py-1.5 text-ink-faint">
+                <td className="px-2 py-1.5 text-ink-faint">
                   <span className={`mr-2 inline-block h-3 w-0.5 rounded-full align-middle ${open ? "bg-warn" : (t.pnl ?? 0) > 0 ? "bg-up" : (t.pnl ?? 0) < 0 ? "bg-down" : "bg-ink-faint"}`} aria-hidden="true" />
                   {t.tradeNo}
                 </td>
-                {hasShort && <td className="px-3 py-1.5 capitalize text-ink-muted">{t.direction}</td>}
-                <td className="px-3 py-1.5 text-ink-muted">{utcMinute(t.entryTime)}</td>
-                <td className="px-3 py-1.5 text-ink-muted">{open ? "—" : utcMinute(t.exitTime)}</td>
-                <td className="px-3 py-1.5">
+                {hasShort && <td className="px-2 py-1.5 capitalize text-ink-muted">{t.direction}</td>}
+                <td className="px-2 py-1.5 text-ink-muted">{utcMinute(t.entryTime)}</td>
+                <td className="px-2 py-1.5 text-ink-muted">{open ? "—" : utcMinute(t.exitTime)}</td>
+                <td className="px-2 py-1.5">
                   {open
                     ? <span className="rounded bg-warn/15 px-1.5 py-0.5 text-xs font-medium text-warn">OPEN</span>
                     : <span className="rounded bg-surface-2 px-1.5 py-0.5 text-xs text-ink-muted">{t.exitReason ?? "—"}</span>}
                 </td>
-                <td className={`px-3 py-1.5 text-right font-medium ${signClass(t.pnl)}`}>{t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}</td>
-                <td className={`px-3 py-1.5 text-right ${signClass(pct)}`}>{fmtPct(pct)}</td>
-                <td className={`px-3 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>
-                <td className="px-3 py-1.5 text-right">{fmtPrice(t.entryPrice)}</td>
-                <td className="px-3 py-1.5 text-right">{open ? "—" : fmtPrice(t.exitPrice)}</td>
-                <td className="px-3 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>
-                {commissionPct !== null && <td className="px-3 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>}
-                <td className="px-3 py-1.5 text-right text-ink-muted">{durationText(held(t))}</td>
-                <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.runUpPct === null ? "—" : `+${fmtNum(t.runUpPct)}%`}</td>
-                <td className="px-3 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
+                <td className={`px-2 py-1.5 text-right font-medium ${signClass(t.pnl)}`}>{t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}</td>
+                <td className={`px-2 py-1.5 text-right ${signClass(pct)}`}>{fmtPct(pct)}</td>
+                <td className={`px-2 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>
+                <td className="px-2 py-1.5 text-right">{fmtPrice(t.entryPrice)}</td>
+                <td className="px-2 py-1.5 text-right">{open ? "—" : fmtPrice(t.exitPrice)}</td>
+                <td className="px-2 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>
+                {commissionPct !== null && <td className="px-2 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>}
+                <td className="px-2 py-1.5 text-right text-ink-muted">{durationText(held(t))}</td>
+                <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.runUpPct === null ? "—" : `+${fmtNum(t.runUpPct)}%`}</td>
+                <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
               </tr>
             );
           })}
@@ -213,7 +213,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
         <span className="text-xs text-ink-faint max-sm:hidden">One row per exit leg · click a row to inspect it · ↑ ↓ to step</span>
         <div className="ml-auto flex items-center gap-2">{actions}</div>
       </div>
-      <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_280px] gap-2" : "flex flex-col gap-2"}`}>
+      <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_260px] gap-2" : "flex flex-col gap-2"}`}>
         {!wide && sel && <TradeInspector t={sel} trades={trades} commissionPct={commissionPct} currency={currency}
           unreliable={withheld.has(sel.tradeNo)} onClose={() => onSelect(null)} onStep={step} compact
           {...(onShowOnChart ? { onShowOnChart } : {})} />}

@@ -517,6 +517,17 @@ export default function TvWorkspace() {
     }
     return lines;
   }, [openTrade, inspectedTrade]);
+  const inspectedMarkers = useMemo<ChartMarker[]>(() => {
+    const t = inspectedTrade;
+    if (!t) return [];
+    const ink = chartInkMuted();
+    const out: ChartMarker[] = [{ id: "tester-trade-in", time: Math.floor(t.entryTime / 1000), position: "belowBar", shape: "square", color: ink, text: `#${t.tradeNo} in` }];
+    if (t.exitTime !== null) {
+      out.push({ id: "tester-trade-out", time: Math.floor(t.exitTime / 1000), position: "aboveBar", shape: "square",
+        color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(), text: `#${t.tradeNo} out` });
+    }
+    return out;
+  }, [inspectedTrade]);
 
   /*
    * ── FG-01: the right side of the screen was empty ─────────────────────────
@@ -2099,7 +2110,14 @@ export default function TvWorkspace() {
     for (const pane of workspace.panes) {
       const onEvidenceSymbol = sameSymbol(pane.symbol, symbol);
       const onTradingSymbol = sameSymbol(pane.symbol, tradingSymbol);
-      const markers = onEvidenceSymbol ? overlays.markers : NO_MARKERS;
+      /*
+       * R25 review: the inspected tester trade is marked at its entry and exit
+       * bars (a labelled pair, "#n in" / "#n out"), not only by two price
+       * lines — on the pane that ran it (same instrument and interval).
+       */
+      const markers = onEvidenceSymbol
+        ? (inspectedMarkers.length > 0 && pane.interval === interval && !replayActive ? [...overlays.markers, ...inspectedMarkers] : overlays.markers)
+        : NO_MARKERS;
       if (replayActive) {
         map.set(pane.id, {
           markers,
@@ -2125,7 +2143,7 @@ export default function TvWorkspace() {
       });
     }
     return map;
-  }, [workspace, symbol, tradingSymbol, interval, replayActive, overlays.markers,
+  }, [workspace, symbol, tradingSymbol, interval, replayActive, overlays.markers, inspectedMarkers,
     overlays.priceLines, priceLines, alertLinesFor, manualPriceLines, trades]);
 
   /** One definition, rendered twice: as the desktop column and the phone drawer. */
