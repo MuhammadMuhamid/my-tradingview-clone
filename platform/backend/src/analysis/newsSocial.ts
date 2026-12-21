@@ -12,8 +12,8 @@
  * cached 1 h, and a failed refresh serves the last list (≤ 24 h) marked
  * stale. GDELT's coverage timelines answered empty for 12-month spans and
  * 429 for 3-month spans during the audit, so no timeline is drawn.
- * Query per asset is curated; GDELT matches a mention anywhere in the
- * article, so only articles whose HEADLINE names the asset are kept.
+ * R25 OR-B: the query, relevance, dedupe, publisher feeds and pages are the
+ * normalized news service in newsService.ts (see its header for the diagnosis).
  *
  * ── Social: Wikimedia pageviews (wikimedia.org/api/rest_v1/metrics/pageviews)
  * Daily views of the asset's English Wikipedia article (agent=user, i.e.
@@ -29,14 +29,14 @@ import { SourceCache, getJson, patientFetcher, type Fetcher } from "./sourceCach
 import { DiskCache } from "./diskCache";
 import { DAY_MS, series, type Panel, type Point, type Unavailable } from "./panels";
 import type { AnalysisSource } from "./cryptoFundamentals";
+import { NEWS_SUBJECTS, RSS_FEEDS, enabledRssFeeds, mergeNews, pageOf, parseFeed, readFeed,
+  type MarketKind, type NewsItem, type NewsPage, type RawItem } from "./newsService";
 
 const HEADERS = { "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)" };
 
-/** Curated per verified asset: the GDELT query and the Wikipedia article. */
-export const NEWS_SOCIAL_SUBJECTS: Readonly<Record<string, { gdeltQuery: string; headline: RegExp; wikipedia: string }>> = Object.freeze({
-  BTC: { gdeltQuery: "bitcoin sourcelang:english", headline: /\b(bitcoin|btc)\b/i, wikipedia: "Bitcoin" },
-  ETH: { gdeltQuery: "(ethereum OR ether) sourcelang:english", headline: /\b(ethereum|ether|eth)\b/i, wikipedia: "Ethereum" },
-  SOL: { gdeltQuery: "solana sourcelang:english", headline: /\bsolana\b/i, wikipedia: "Solana_(blockchain_platform)" },
+/** Verified crypto assets with an attention source (Wikipedia article). News subjects live in newsService.ts. */
+export const NEWS_SOCIAL_SUBJECTS: Readonly<Record<string, { wikipedia: string }>> = Object.freeze({
+  BTC: { wikipedia: "Bitcoin" }, ETH: { wikipedia: "Ethereum" }, SOL: { wikipedia: "Solana_(blockchain_platform)" },
 });
 
 export interface Article { title: string; url: string; domain: string | null; seen: string | null; country: string | null }
@@ -82,23 +82,34 @@ export function parseWikiViews(raw: unknown): Point[] {
 
 export interface NewsAnswer {
   contractVersion: "analysis.v1";
-  subject: { entryId: string; entryName: string; query: string };
-  articles: Article[];
-  /** Set when there is nothing to show yet because GDELT is refusing (with when it will be asked again). */
+  subject: { entryId: string; entryName: string; query: string; market: MarketKind };
+  /** This page, newest first (relevance filtered, deduplicated). */
+  articles: NewsItem[];
+  page: NewsPage;
+  /** Per provider: rows it contributed after relevance and dedupe (all pages). */
+  coverage: Array<{ id: string; name: string; rows: number; ok: boolean }>;
+  /** Set when there is nothing to show because every provider is refusing (with when it will be asked again). */
   notice?: string;
   sources: AnalysisSource[];
 }
 
-export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; minGapMs?: number; cacheDir?: string | null } = {}) {
+const GDELT_SOURCE = { id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project" } as const;
+const GDELT_LICENCE = "GDELT: free and open for any use, with citation; headlines belong to their publishers (linked, not reproduced)";
+const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+
+export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; minGapMs?: number; cacheDir?: string | null;
+  env?: Record<string, string | undefined> } = {}) {
   const fetcher: Fetcher = deps.fetcher ?? ((url, init) => fetch(url, init));
   // GDELT often takes > 10 s to connect/answer (observed 12.8 s): Node's fetch gives up at 10 s, so GDELT goes through the
   // patient fetcher (30 s) unless a fetcher is injected (tests).
   const gdeltFetcher: Fetcher = deps.fetcher ?? patientFetcher;
   const now = deps.now ?? Date.now;
-  // Last good list on disk, refreshed in the background after 1 h; a failure waits 10 min and says so.
-  // One query per asset, kept 3 h (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s.
-  const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
+  const rssOn = enabledRssFeeds(deps.env ?? process.env);
+  // GDELT's RAW answer per subject on disk (relevance applied on read), refreshed in the background after 3 h
+  // (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s. "gdelt2": the 30-day OR'd query.
+  const articles = new DiskCache<Article[]>("gdelt2", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
     dir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : undefined });
+  const feeds = new SourceCache<RawItem[]>({ ttlMs: 30 * 60_000, maxStaleMs: 24 * 3_600_000, maxEntries: 32, retryAfterMs: 15 * 60_000, now });
   const views = new SourceCache<Point[]>({ ttlMs: 12 * 3_600_000, maxStaleMs: 72 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
   // GDELT: one request at a time, at least `minGapMs` apart, across the whole server.
   let gdeltChain: Promise<unknown> = Promise.resolve();
@@ -117,28 +128,57 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
 
   return {
     supports(entryId: string): boolean { return entryId in NEWS_SOCIAL_SUBJECTS; },
+    /** Headlines exist for this crypto entry id or stock ticker. */
+    supportsNews(key: string): boolean { return key in NEWS_SUBJECTS; },
 
-    async news(entryId: string, entryName: string): Promise<NewsAnswer> {
-      const subject = NEWS_SOCIAL_SUBJECTS[entryId]!;
+    async news(key: string, entryName: string, opts: { offset?: number; limit?: number } = {}): Promise<NewsAnswer> {
+      const subject = NEWS_SUBJECTS[key]!;
       const q = encodeURIComponent(subject.gdeltQuery);
-      // GDELT matches any mention in the body; only articles whose HEADLINE names the asset are kept (stated in the view).
-      const read = await articles.get(entryId, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
-        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=7d`, HEADERS, 35_000))
-        .filter((a) => subject.headline.test(a.title)).slice(0, 60)))
+      const gdeltRead = articles.get(key, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
+        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=30d`, HEADERS, 35_000))))
         .catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
-      // No good copy yet and GDELT refusing (long 429 stretches): an honest empty answer with the next try, not an error page.
-      if (read instanceof Error) {
-        return { contractVersion: "analysis.v1", subject: { entryId, entryName, query: subject.gdeltQuery }, articles: [],
-          notice: `GDELT is not answering this server right now (${read.message}). No headlines are shown rather than old or invented ones.`,
-          sources: [{ id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project",
-            licence: "GDELT: free and open for any use, with citation", fetchedAt: null, stale: false, note: null, error: read.message }] };
+      // Enabled publisher feeds: the subject's tag feed (publisher-tagged) and the market's general feed (headline must name it).
+      const wanted: Array<{ feed: string; url: string; tagged: boolean }> = [];
+      for (const id of rssOn) {
+        const tag = subject.tagFeeds?.[id];
+        if (tag) wanted.push({ feed: id, url: tag, tagged: true });
+        const general = RSS_FEEDS[id]!.general[subject.market];
+        if (general) wanted.push({ feed: id, url: general, tagged: false });
       }
-      return { contractVersion: "analysis.v1", subject: { entryId, entryName, query: subject.gdeltQuery }, articles: read.value,
-        sources: [{ id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project",
-          licence: "GDELT: free and open for any use, with citation; headlines belong to their publishers (linked, not reproduced)",
-          fetchedAt: new Date(read.fetchedAt).toISOString(), stale: read.stale,
-          note: read.stale ? `showing the list read ${new Date(read.fetchedAt).toISOString().slice(0, 16).replace("T", " ")} UTC (refresh failed: ${read.staleReason})` : null,
-          error: null }] };
+      const feedReads = await Promise.all(wanted.map((w) => feeds.get(w.url, async () =>
+        parseFeed(await readFeed(fetcher, RSS_FEEDS[w.feed]!.name, w.url, RSS_FEEDS[w.feed]!.host, HEADERS), w.feed, w.tagged))
+        .then((r) => ({ ...w, read: r as typeof r | Error }), (e: unknown) => ({ ...w, read: e instanceof Error ? e : new Error(String(e)) }))));
+      const g = await gdeltRead;
+
+      const rows: RawItem[] = [];
+      if (!(g instanceof Error)) for (const a of g.value) rows.push({ provider: "gdelt", title: a.title, url: a.url, domain: a.domain, publishedAt: null, seenAt: a.seen, country: a.country, bodyMatched: true });
+      for (const f of feedReads) if (!(f.read instanceof Error)) rows.push(...f.read.value);
+      const merged = mergeNews(subject, rows);
+      const { items, page } = pageOf(merged, opts.offset ?? 0, opts.limit ?? 25);
+      const count = (p: string) => merged.filter((m) => m.providers.includes(p)).length;
+
+      const sources: AnalysisSource[] = [g instanceof Error
+        ? { ...GDELT_SOURCE, licence: "GDELT: free and open for any use, with citation", fetchedAt: null, stale: false, note: null, error: g.message }
+        : { ...GDELT_SOURCE, licence: GDELT_LICENCE, fetchedAt: new Date(g.fetchedAt).toISOString(), stale: g.stale,
+          note: g.stale ? `showing the list read ${stamp(g.fetchedAt)} UTC (refresh failed: ${g.staleReason})` : null, error: null }];
+      const coverage: NewsAnswer["coverage"] = [{ id: "gdelt", name: "GDELT Project", rows: count("gdelt"), ok: !(g instanceof Error) }];
+      for (const id of [...new Set(feedReads.map((f) => f.feed))]) {
+        const mine = feedReads.filter((f) => f.feed === id);
+        const bad = mine.find((f) => f.read instanceof Error)?.read as Error | undefined;
+        const good = mine.map((f) => f.read).filter((r): r is Exclude<typeof r, Error> => !(r instanceof Error));
+        const meta = RSS_FEEDS[id]!;
+        sources.push({ id: `rss:${id}`, name: meta.name, url: `https://${meta.host}/`, attribution: `Headlines: ${meta.name} (RSS, linked)`, licence: meta.terms,
+          fetchedAt: good.length ? new Date(Math.min(...good.map((r) => r.fetchedAt))).toISOString() : null,
+          stale: good.some((r) => r.stale), note: null, error: bad ? bad.message : null });
+        coverage.push({ id: `rss:${id}`, name: meta.name, rows: count(id), ok: !bad });
+      }
+      const answer: NewsAnswer = { contractVersion: "analysis.v1", subject: { entryId: key, entryName: subject.market === "equity" ? subject.name : entryName, query: subject.gdeltQuery, market: subject.market },
+        articles: items, page, coverage, sources };
+      // Nothing to show and the providers refusing: an honest empty answer with the next try, not an error page.
+      if (merged.length === 0 && coverage.every((c) => !c.ok)) {
+        answer.notice = `${g instanceof Error ? `GDELT is not answering this server right now (${g.message}). ` : ""}No headlines are shown rather than old or invented ones.`;
+      }
+      return answer;
     },
 
     async social(instrumentId: string, identity: { entryId: string; entryName: string }, price: Point[] | null) {
@@ -162,6 +202,6 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
           attribution: "Page views: Wikimedia", licence: "Wikimedia pageview data, CC0", fetchedAt: new Date(read.fetchedAt).toISOString(),
           stale: read.stale, note: null, error: null }] };
     },
-    clear(): void { articles.clear(); views.clear(); },
+    clear(): void { articles.clear(); feeds.clear(); views.clear(); },
   };
 }

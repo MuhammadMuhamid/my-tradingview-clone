@@ -105,12 +105,20 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
 
     app.get("/api/market/v1/analysis/news/:canonicalId", async (req, reply) => {
       const { canonicalId } = req.params as { canonicalId: string };
+      const qs = req.query as { view?: string; offset?: string; limit?: string };
+      const paging = { offset: Number(qs.offset ?? 0), limit: Number(qs.limit ?? 25) };
       try {
-        if (parseStockListing(canonicalId).ok) return { kind: "filings", ...(await filings.recentFilings(canonicalId, 120)) };
+        const stock = parseStockListing(canonicalId);
+        if (stock.ok) {
+          // A stock: its SEC filings feed, or (view=headlines) curated GDELT headlines for the company.
+          if (qs.view !== "headlines") return { kind: "filings", ...(await filings.recentFilings(canonicalId, 120)), headlines: newsSocial.supportsNews(stock.ticker) };
+          if (!newsSocial.supportsNews(stock.ticker)) return reply.code(422).send({ code: "no_news_subject", error: `No curated headline query covers ${stock.ticker}; its SEC filings are shown instead.` });
+          return { kind: "articles", ...(await newsSocial.news(stock.ticker, stock.ticker, paging)) };
+        }
         const identity = resolveCryptoAsset(canonicalId);
         if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
-        if (!newsSocial.supports(identity.entryId)) return reply.code(422).send({ code: "no_news_subject", error: `No curated news query covers ${identity.entryName}.` });
-        return { kind: "articles", ...(await newsSocial.news(identity.entryId, identity.entryName)) };
+        if (!newsSocial.supportsNews(identity.entryId)) return reply.code(422).send({ code: "no_news_subject", error: `No curated news query covers ${identity.entryName}.` });
+        return { kind: "articles", ...(await newsSocial.news(identity.entryId, identity.entryName, paging)) };
       } catch (error) {
         if (error instanceof FilingsRefusal) return reply.code(422).send({ code: error.code, error: error.message });
         if (error instanceof SourceError) return reply.code(502).send({ code: error.code, error: error.message });
