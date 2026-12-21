@@ -168,7 +168,9 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
     const venues = [...new Set(load.value.rows.map((r) => venueName(r.instrument.identity.venueId)))];
     const missing = load.value.errors.map((e) => venueName(e.providerId.replace(/-(derivatives|usdm|coinm|perps)$/, "")));
     return { ...s, figures: s.figures.map((f) => f.key === "oi" || f.key === "volume" ? { ...f,
-      sub: <>{f.sub} · {venues.join(", ")}{missing.length > 0 && <span className="text-ink-faint"> · not {missing.join(", ")} (unreachable)</span>}</> } : f) };
+      // One short line under the number: the venue names are in the sources line above, the unreachable ones in the tooltip and under the table.
+      sub: <>{f.sub}{missing.length > 0 && <span className="text-warn"> · {missing.length} unreachable</span>}</>,
+      help: `${f.help ?? ""} Venues: ${venues.join(", ")}.${missing.length > 0 ? ` Not reachable: ${missing.join(", ")} — missing, not zero.` : ""}`.trim() } : f) };
   }, [load]);
 
   if (underlying.loading) return <p role="status" className="py-8 text-sm text-ink-muted">Checking the asset identity…</p>;

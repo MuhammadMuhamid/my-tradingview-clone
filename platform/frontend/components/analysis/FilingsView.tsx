@@ -18,6 +18,7 @@ import { marketDay } from "@/lib/resolution";
 import { isoDay } from "@/lib/analysis/seasonality";
 import { InfoTip, Notice } from "@/components/ui";
 import { AnnualBars, compact } from "@/components/analysis/charts";
+import { ChartHeading } from "@/components/analysis/AnalyticsChart";
 import { KeyFigures, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 
@@ -175,18 +176,16 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
       {chartYears.length > 1 && (
         <div className="grid grid-cols-1 gap-x-10 gap-y-10 xl:grid-cols-2">
           <figure className="min-w-0">
-            <figcaption className="mb-2">
-              <h3 className="text-[15px] font-semibold text-ink">Revenue, profit and free cash flow</h3>
-              <p className="text-[13px] text-ink-muted">Each fiscal year as filed in the annual report (10-K), USD.</p>
+            <figcaption className="mb-2 flex">
+              <ChartHeading title="Revenue, profit and free cash flow" description={`Each fiscal year as filed in the annual report (10-K), USD.`} />
             </figcaption>
             <AnnualBars label="Revenue, operating income, net income and free cash flow by fiscal year" years={chartYears} format={money}
               measures={[{ key: "revenue", label: "Revenue", colour: "var(--ts-viz-1)" }, { key: "operatingIncome", label: "Operating income", colour: "var(--ts-viz-3)" },
                 { key: "netIncome", label: "Net income", colour: SLOT4 }, { key: "fcf", label: "Free cash flow", colour: SLOT5 }]} />
           </figure>
           <figure className="min-w-0">
-            <figcaption className="mb-2">
-              <h3 className="text-[15px] font-semibold text-ink">Margins</h3>
-              <p className="text-[13px] text-ink-muted">Profit as a share of revenue, each from the same fiscal year.</p>
+            <figcaption className="mb-2 flex">
+              <ChartHeading title="Margins" description={`Profit as a share of revenue, each from the same fiscal year.`} />
             </figcaption>
             <AnnualBars label="Gross, operating and net margin by fiscal year" years={chartYears} format={(x) => `${x.toFixed(0)}%`}
               measures={[{ key: "gross", label: "Gross margin", colour: "var(--ts-viz-1)" }, { key: "operating", label: "Operating margin", colour: "var(--ts-viz-3)" },
@@ -194,9 +193,10 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
           </figure>
           {quarterBars.length > 1 && (
             <figure className="min-w-0">
-              <figcaption className="mb-2">
-                <h3 className="text-[15px] font-semibold text-ink">Quarterly revenue and profit</h3>
-                <p className="text-[13px] text-ink-muted">Three-month figures from quarterly reports, USD.{quarterBars.some((q) => q.label.endsWith("*")) && " * Fourth quarter = annual figure − the year's first three quarters (not filed on its own)."}</p>
+              <figcaption className="mb-2 flex">
+                <ChartHeading title="Quarterly revenue and profit"
+                  description={`Three-month figures from quarterly reports, USD.${quarterBars.some((q) => q.label.endsWith("*")) ? " * = fourth quarter derived." : ""}`}
+                  definition={quarterBars.some((q) => q.label.endsWith("*")) ? "* Fourth quarter = annual figure − the year's first three quarters (not filed on its own)." : undefined} />
               </figcaption>
               <AnnualBars label="Quarterly revenue, operating income and net income" years={quarterBars} format={money}
                 period={(l) => l.endsWith("*") ? `Quarter ending ${l.slice(0, -1)} (derived: annual − Q1..Q3)` : `Quarter ending ${l}`}
@@ -206,10 +206,9 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
           )}
           {chartYears.some((y) => y.values.assets !== null || y.values.equity !== null) && (
             <figure className="min-w-0">
-              <figcaption className="mb-2">
-                <h3 className="text-[15px] font-semibold text-ink">Balance sheet</h3>
-                <p className="text-[13px] text-ink-muted">Total assets, total liabilities and shareholders&apos; equity at each fiscal year end, as filed.</p>
-              </figcaption>
+              <figcaption className="mb-2 flex">
+              <ChartHeading title="Balance sheet" description={`Total assets, total liabilities and shareholders' equity at each fiscal year end, as filed.`} />
+            </figcaption>
               <AnnualBars label="Total assets, total liabilities and shareholders' equity by fiscal year" years={chartYears} format={money}
                 measures={[{ key: "assets", label: "Total assets", colour: "var(--ts-viz-1)" }, { key: "liabilities", label: "Total liabilities", colour: "var(--ts-viz-3)" },
                   { key: "equity", label: "Shareholders' equity", colour: SLOT4 }]} />

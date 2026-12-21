@@ -177,6 +177,28 @@ function scaleFor(ext: [number, number], log: boolean, bars: boolean, refs: numb
 
 const PAD = { top: 12, bottom: 26 };
 
+/**
+ * The one chart-card heading of the analysis views (AnalyticsChart and the
+ * filings bar charts): title + ⓘ, and a ONE-line description so cards side by
+ * side keep their controls and plots aligned. The full description and the
+ * exact definition are in the ⓘ (and the description's tooltip).
+ */
+export function ChartHeading({ title, description, definition }: { title: string; description: string; definition?: ReactNode }): ReactNode {
+  return (
+    /* At least 240px for the title block: on a phone a panel switch wraps BELOW it instead of squeezing it to one word per line. */
+    <div className="min-w-[240px] flex-1" data-chart-heading="">
+      <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
+        {title}
+        <InfoTip label={title}>
+          <span className="block">{description}</span>
+          {definition && <span className="mt-1 block">{definition}</span>}
+        </InfoTip>
+      </h3>
+      <p className="truncate text-[13px] leading-5 text-ink-muted" title={description} data-panel-description="">{description}</p>
+    </div>
+  );
+}
+
 // ── component ────────────────────────────────────────────────────────────────
 
 export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
@@ -339,18 +361,7 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
   return (
     <figure className="min-w-0" data-analytics-chart={panel.key}>
       <figcaption className="mb-2 flex flex-wrap items-start gap-x-4 gap-y-2">
-        {/* At least 240px for the title block: on a phone a panel switch wraps BELOW it instead of squeezing it to one word per line. */}
-        <div className="min-w-[240px] flex-1">
-          <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
-            {panel.title}
-            <InfoTip label={panel.title}>
-              <span className="block">{panel.description}</span>
-              <span className="mt-1 block">{panel.definition}</span>
-            </InfoTip>
-          </h3>
-          {/* One line, so cards side by side keep their controls and plots aligned; the full text is in the ⓘ. */}
-          <p className="truncate text-[13px] leading-5 text-ink-muted" title={panel.description} data-panel-description="">{panel.description}</p>
-        </div>
+        <ChartHeading title={panel.title} description={panel.description} definition={panel.definition} />
         {toolbar}
       </figcaption>
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">

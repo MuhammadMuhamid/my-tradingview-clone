@@ -125,7 +125,8 @@ export function AnnualBars({ years, measures, label, format, period = (l) => `Fi
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>(560);
   const [hover, setHover] = useState<number | null>(null);
-  const height = 240, pad = { left: 64, right: 12, top: 12, bottom: 26 };
+  // The same card proportions as AnalyticsChart: taller on a laptop, compact on a phone.
+  const height = width < 520 ? 220 : 280, pad = { left: 64, right: 12, top: 12, bottom: 26 };
   const all = years.flatMap((y) => measures.map((m) => y.values[m.key])).filter((v): v is number => v !== null && Number.isFinite(v));
   if (years.length === 0 || all.length === 0) return null;
   const lo = Math.min(0, ...all), hi = Math.max(0, ...all);
