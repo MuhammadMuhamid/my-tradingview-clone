@@ -58,6 +58,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "The small feed badge on each chart says whether prices are live. If it is not live, the last price may be old.",
       "Layouts let you show one to sixteen charts at once. The Sync menu can keep their symbol, timeframe or crosshair together.",
       "The watchlist on the right keeps the markets you follow. Selecting one shows its details panel.",
+      "Quick search (⌘K on a Mac, Ctrl+K elsewhere) finds any chart tool or function by name. The ? button opens Help, with Keyboard shortcuts and this Manual.",
     ],
     advanced: [
       "Heikin Ashi, Renko and the other transformed chart types draw prices that never traded. They are for reading the chart only — orders, alerts and backtests always use the real prices.",
