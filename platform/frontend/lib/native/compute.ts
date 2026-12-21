@@ -79,7 +79,12 @@ export interface PlotStyleOverride {
   width?: number;
   visible?: boolean;
   style?: PlotDef["style"];
+  /** R25: a LEVEL's own value (RSI 70 / 30 …), stored under `level:<id>`. */
+  value?: number;
 }
+
+/** The style key a study level's override is stored under. */
+export const levelStyleKey = (levelId: string): string => `level:${levelId}`;
 
 export interface NativeStudyOutput {
   overlays: ChartOverlay[];
@@ -469,7 +474,21 @@ export function runNativeStudy(
   // Levels are constant lines in the study's own pane. They use the same
   // `constantValue` hline shape Pine's `hline` already produces, so the price
   // scale and the legend treat them identically.
-  for (const level of [...(def.levels ?? []), ...(result.levels ?? [])]) {
+  for (const raw of [...(def.levels ?? []), ...(result.levels ?? [])]) {
+    /*
+     * R25: a level is styled like a plot — shown or hidden, its colour and its
+     * value — from the study's Style tab (`level:<id>` overrides), as the
+     * reference's RSI Upper / Middle / Lower Band rows are.
+     */
+    const lo = applied.styles[levelStyleKey(raw.id)] ?? {};
+    if (lo.visible === false) continue;
+    const moved = typeof lo.value === "number" && Number.isFinite(lo.value) && lo.value !== raw.value;
+    const level = {
+      ...raw,
+      color: lo.color ?? raw.color,
+      value: moved ? lo.value! : raw.value,
+      title: moved ? String(lo.value) : raw.title,
+    };
     if (!Number.isFinite(level.value) || times.length === 0) continue;
     overlays.push({
       id: `${applied.key}:level:${level.id}`,

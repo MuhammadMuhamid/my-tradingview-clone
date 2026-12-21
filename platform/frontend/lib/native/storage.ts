@@ -87,7 +87,7 @@ export function loadStoredNative(scope: string = PRIMARY_SCOPE): StoredNativeStu
         defId: def.id,
         params: normalizeParams(def, entry.params as NativeParams | undefined),
         visible: entry.visible !== false,
-        styles: sanitizeStyles(def.plots.map((p) => p.id), entry.styles),
+        styles: sanitizeStyles([...def.plots.map((p) => p.id), ...(def.levels ?? []).map((l) => `level:${l.id}`)], entry.styles),
         ...(typeof entry.precision === "number" && Number.isFinite(entry.precision)
           ? { precision: Math.max(0, Math.min(8, Math.round(entry.precision))) } : {}),
         ...(typeof entry.labelsOnPriceScale === "boolean"
@@ -148,6 +148,7 @@ function sanitizeStyles(
     }
     if (typeof style.visible === "boolean") kept.visible = style.visible;
     if (typeof style.style === "string") kept.style = style.style;
+    if (typeof style.value === "number" && Number.isFinite(style.value)) kept.value = style.value;
     if (Object.keys(kept).length > 0) out[id] = kept;
   }
   return out;

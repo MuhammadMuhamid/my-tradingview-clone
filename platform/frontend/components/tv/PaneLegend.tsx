@@ -251,12 +251,12 @@ export function PaneLegend(props: PaneLegendProps) {
       <div
         data-pane-legend={paneId}
         className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
-          dense ? "min-w-0 flex-1 basis-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
+          dense ? "flex-none flex-nowrap" : "flex-wrap"}`}
       >
         {titleVisible && (<>
         <button
-          {...{ className: `${HIT} tvc-control -mx-1 flex h-6 items-center rounded-md px-1 !text-[16px] leading-6 text-ink ${
-            dense ? "min-w-0 shrink" : "shrink-0"}` }}
+          {...{ className: `${HIT} tvc-control -mx-1 flex h-6 items-center rounded-md px-1 !text-[15px] leading-6 text-ink ${
+            "shrink-0"}` }}
           onClick={() => props.onOpenSymbolSearch(paneId)}
           title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
             props.historyFrom != null && Number.isFinite(props.historyFrom)
@@ -264,14 +264,17 @@ export function PaneLegend(props: PaneLegendProps) {
               } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
-          <span className={dense ? "min-w-0 truncate" : undefined}>{titleLabel}</span>
+          {/* R25: a small pane says the TICKER, whole — it is never the thing that truncates. */}
+          <span className={dense ? "whitespace-nowrap" : undefined}>{dense ? tickerLabel : titleLabel}</span>
         </button>
 
-        <DerivativeIdentity symbol={symbol} dense={dense} />
-        <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
+        {/* R25: in a small pane the type / adjustment chips are the first thing to go — the mark,
+            ticker, interval and status dot keep the line (workstation review). */}
+        {!dense && <DerivativeIdentity symbol={symbol} dense={dense} />}
+        {!dense && <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
           drawingMismatch={props.drawingSeriesMismatch ?? null}
-          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />
-        <TraditionalIdentity symbol={symbol} dense={dense} />
+          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />}
+        {!dense && <TraditionalIdentity symbol={symbol} dense={dense} />}
 
         {/*
           The pane's own timeframe, as ONE control.
@@ -281,7 +284,7 @@ export function PaneLegend(props: PaneLegendProps) {
           autonomous without being a second, divergent implementation of the
           timeframe UI.
         */}
-        {!dense && <span aria-hidden="true" className="shrink-0 text-[16px] text-ink">&middot;</span>}
+        {!dense && <span aria-hidden="true" className="shrink-0 text-[15px] text-ink">&middot;</span>}
         {/*
           R3-14: the interval reads as TEXT, at the headline's own size.
 
@@ -293,7 +296,7 @@ export function PaneLegend(props: PaneLegendProps) {
           than by forking a second timeframe control.
         */}
         <LegendTimeframe
-          className={`${HIT} [&>button]:h-6 [&>button]:!text-[16px] [&>button]:font-normal
+          className={`${HIT} [&>button]:h-6 [&>button]:!text-[15px] [&>button]:font-normal
             [&>button]:!px-0 [&>button]:text-ink [&>button>svg]:hidden`}
           scope={paneId}
           interval={interval}
@@ -303,7 +306,7 @@ export function PaneLegend(props: PaneLegendProps) {
         />
 
         {venueLabel && !dense && (
-          <span className="shrink-0 text-[16px] text-ink" title={symbolLabel}>
+          <span className="shrink-0 text-[15px] text-ink" title={symbolLabel}>
             &middot; {venueLabel}
           </span>
         )}

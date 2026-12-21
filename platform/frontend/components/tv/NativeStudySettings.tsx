@@ -45,9 +45,9 @@ import { Modal } from "@/components/Modal";
 import { studyById } from "@/lib/native/catalog";
 import {
   PRICE_SOURCES, PRICE_SOURCE_LABELS, defaultParams, normalizeParams,
-  type NativeInput, type NativeInputValue, type PlotDef,
+  type LevelDef, type NativeInput, type NativeInputValue, type PlotDef,
 } from "@/lib/native/registry";
-import type { AppliedNativeStudy, PlotStyleOverride } from "@/lib/native/compute";
+import { levelStyleKey, type AppliedNativeStudy, type PlotStyleOverride } from "@/lib/native/compute";
 import type { SourceOption } from "@/lib/native/graph";
 import type { Resolution } from "@/lib/resolution";
 import {
@@ -204,6 +204,12 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
         visible: !plot.hiddenByDefault,
       });
     }
+    // R25: the study's levels (RSI 70/50/30 …) restore the same way.
+    for (const level of def0?.levels ?? []) {
+      const key = levelStyleKey(level.id);
+      if (!target.styles[key] && !restoreAbsent) continue;
+      props.onStyle(target.key, key, target.styles[key] ?? { color: level.color, visible: true, value: level.value });
+    }
     props.onVisibleOn?.(target.key, target.visibleOn);
     props.onDisplay(target.key, {
       precision: target.precision,
@@ -335,6 +341,10 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
                 {input.group && input.group !== def.inputs[index - 1]?.group && (
                   <Section>{input.group}</Section>
                 )}
+                {/* R25: ungrouped leading inputs get the reference's "<STUDY> SETTINGS" heading. */}
+                {index === 0 && !input.group && (
+                  <Section>{`${def.aliases?.[0] ?? def.name} settings`}</Section>
+                )}
                 <InputRow
                   input={input}
                   value={params[input.key]!}
@@ -358,6 +368,17 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
                 override={view.styles[plot.id] ?? {}}
                 value={props.values?.[plot.id] ?? null}
                 onChange={(style) => editStyle(plot.id, style)}
+              />
+            ))}
+            {/* R25: the study's levels are styled here too (shown, colour, value), as the reference's
+                Upper / Middle / Lower band rows — they were fixed dashed lines nothing could change. */}
+            {(def.levels ?? []).map((level) => (
+              <LevelRow
+                key={level.id}
+                level={level}
+                name={levelName(level)}
+                override={view.styles[levelStyleKey(level.id)] ?? {}}
+                onChange={(style) => editStyle(levelStyleKey(level.id), style)}
               />
             ))}
             <Section>Output values</Section>
@@ -932,6 +953,32 @@ function InputRow({ input, value, sources, onChange }: {
   }
 }
 
+/** A level's row name: the reference's band words where the id says which band it is. */
+function levelName(level: LevelDef): string {
+  const words: Record<string, string> = {
+    upper: "Upper band", middle: "Middle band", lower: "Lower band", zero: "Zero line",
+    overbought: "Overbought", oversold: "Oversold",
+  };
+  return words[level.id] ?? `Level ${level.title}`;
+}
+
+/** `[☑] Upper band … [swatch][value]` — a constant line's own row. */
+function LevelRow({ level, name, override, onChange }: {
+  level: LevelDef; name: string; override: PlotStyleOverride;
+  onChange: (style: PlotStyleOverride) => void;
+}) {
+  const color = override.color ?? level.color;
+  const value = typeof override.value === "number" && Number.isFinite(override.value) ? override.value : level.value;
+  return (
+    <CheckRow label={name} checked={override.visible ?? true} onChange={(next) => onChange({ visible: next })}>
+      <Swatch label={`${name} colour`} id={`study-level-color:${level.id}`} value={color}
+        onChange={(next) => onChange({ color: next })} />
+      <NumberField label={`${name} value`} value={value} min={-1e9} max={1e9} step={1} width={84}
+        onChange={(next) => onChange({ value: next })} />
+    </CheckRow>
+  );
+}
+
 function StyleRow({ plot, override, value, onChange }: {
   plot: PlotDef;
   override: PlotStyleOverride;
@@ -980,9 +1027,6 @@ function StyleRow({ plot, override, value, onChange }: {
         onChange={(next) => onChange({ style: next as PlotDef["style"] })}
         options={PLOT_STYLES.map((o) => ({ value: o.value, label: o.label }))}
       />
-      {value !== null && (
-        <span className="tabular shrink-0 text-xs text-ink-muted">{value.toFixed(4)}</span>
-      )}
     </CheckRow>
   );
 }

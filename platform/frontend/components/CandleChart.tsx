@@ -39,6 +39,7 @@ import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "
 import {
   baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
   nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
+  PRICE_AXIS_WIDTH, priceAxisWidthFor,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -3154,6 +3155,33 @@ export function CandleChart({
   }, [precision, chartType, chartReady, priceTick, fallbackDigits]);
 
   /*
+   * R25 C3: the axis is sized from the labels this chart can print — the
+   * loaded range's extremes at the axis precision (or a percentage label in
+   * the relative modes) — not a fixed 76px. Measured over the whole LOADED
+   * range so scrolling never makes it jitter; every study pane takes the same
+   * minimum so the plots stay aligned (`axisMinWidth`).
+   */
+  const [axisMinWidth, setAxisMinWidth] = useState<number>(PRICE_AXIS_WIDTH);
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || candles.length === 0) return;
+    let high = -Infinity, low = Infinity;
+    for (const c of candles) { if (c.high > high) high = c.high; if (c.low < low) low = c.low; }
+    if (!Number.isFinite(high) || !Number.isFinite(low)) return;
+    const digits = axisDigitsRef.current;
+    const relative = scale.mode === "percentage" || scale.mode === "indexedTo100";
+    const labels = relative
+      ? ["-100.00%", `${fmtPriceAt(((high - low) / Math.max(Math.abs(low), 1e-9)) * 100, 2)}%`]
+      : [fmtPriceAt(high, digits), fmtPriceAt(low, digits), fmtPriceAt(high * 1.1, digits)];
+    const width = priceAxisWidthFor(labels, settings.scaleFontSize);
+    setAxisMinWidth((current) => (current === width ? current : width));
+    try {
+      chart.priceScale("right").applyOptions({ minimumWidth: width });
+      chart.priceScale("left").applyOptions({ minimumWidth: width });
+    } catch { /* the chart went away between render and effect */ }
+  }, [candles, precision, priceTick, fallbackDigits, scale.mode, settings.scaleFontSize, chartReady]);
+
+  /*
    * ── B-08 / B-03 / B-22: how a newly drawn dataset is framed — ONE place ──
    *
    * Reloading the same saved state opened on about two days, then twenty-five,
@@ -5461,12 +5489,12 @@ export function CandleChart({
                     never the qualified `BINANCE:BTC/USDT · SPOT` form, which
                     the reference does not offer and §5 keeps out of primary
                     copy. R3b-16: one ink for the whole line. */}
-                <span className="text-[16px] text-ink">{
+                <span className="text-[15px] text-ink">{
                   settings.statusTitle === "symbol" ? displayTicker(symbol)
                     : settings.statusTitle === "description" ? displayDescription(symbol)
                       : displayName(symbol)
                 }</span>
-                <span className="text-[16px] text-ink">· {heldInterval} ·</span>
+                <span className="text-[15px] text-ink">· {heldInterval} ·</span>
               </>
             )}
             {/*
@@ -5579,7 +5607,7 @@ export function CandleChart({
         /* R25 (3B): a second row with its own air — 6px under the identity
            line — at a fixed height, so a quote arriving, going stale or
            missing never moves the legends below. */
-        <div data-quote-row="" className="mt-1.5 flex h-8 max-w-full items-center max-sm:h-10">
+        <div data-quote-row="" className="mt-1 flex h-[30px] max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
@@ -5962,6 +5990,7 @@ export function CandleChart({
               <IndicatorPane
                 key={pane.id}
                 id={pane.id}
+                axisMinWidth={axisMinWidth}
                 onOverlayFailures={reportOverlayFailures}
                 title={pane.title}
                 params={pane.params}
@@ -6268,7 +6297,7 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
   /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
     <span data-status-logo="" className="flex shrink-0 self-center">
-      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} identity={symbol} />
+      <AssetMark asset={markAsset(symbol)} size={18} title={displayName(symbol)} identity={symbol} />
     </span>
   );
 }

@@ -417,7 +417,29 @@ export function graphiteCanvas(): { ground: string; grid: string } {
  * and it is the single change that makes a multi-pane layout read as one
  * chart rather than three stacked ones.
  */
-export const PRICE_AXIS_WIDTH = 76;
+export const PRICE_AXIS_WIDTH = 48;
+
+/**
+ * R25 C3: the price axis is as wide as its LABELS, not a fixed 76px.
+ *
+ * lightweight-charts sizes an axis as its widest tick label plus border, tick
+ * and inner/outer padding (≈ 21px at the 12px scale font). Every pane of one
+ * chart is then given the SAME minimum — the widest label the main series
+ * can print — so the plots stay aligned without reserving room for a
+ * countdown row or for a BTC-sized price on a SOL chart.
+ */
+export const PRICE_AXIS_LABEL_PADDING = 21;
+let measureCanvas: HTMLCanvasElement | null = null;
+export function priceAxisWidthFor(labels: readonly string[], fontSize: number): number {
+  if (typeof document === "undefined") return PRICE_AXIS_WIDTH;
+  measureCanvas ??= document.createElement("canvas");
+  const ctx = measureCanvas.getContext("2d");
+  if (!ctx) return PRICE_AXIS_WIDTH;
+  ctx.font = `${fontSize}px ${CHART_FONT}`;
+  const widest = Math.max(0, ...labels.map((label) => ctx.measureText(label).width));
+  const width = Math.ceil(widest + PRICE_AXIS_LABEL_PADDING);
+  return Math.max(PRICE_AXIS_WIDTH, width + (width % 2));
+}
 
 /**
  * Base options shared by every chart.
@@ -491,6 +513,8 @@ export function subscribeChartTheme(chart: IChartApi): () => void {
     const options = baseChartOptions();
     if (options.grid?.vertLines) delete options.grid.vertLines.style;
     if (options.grid?.horzLines) delete options.grid.horzLines.style;
+    // …nor the measured axis width (R25 C3) the chart set from its own labels.
+    if (options.rightPriceScale) delete options.rightPriceScale.minimumWidth;
     chart.applyOptions(options);
   };
   window.addEventListener("trading-scene-theme", apply);

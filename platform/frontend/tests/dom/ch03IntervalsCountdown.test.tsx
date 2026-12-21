@@ -19,6 +19,9 @@ import {
 } from "@/components/tv/TimeframePicker";
 import { CandleChart } from "@/components/CandleChart";
 import type { Candle } from "@/lib/types";
+import { DEFAULT_CHART_SETTINGS as R25_DEFAULTS } from "@/lib/chartSettings";
+/** R25 C3: the countdown is an opt-in Scales setting (off by default); these tests are about it, so they turn it on. */
+const COUNTDOWN_ON = { ...R25_DEFAULTS, countdownToBarClose: true };
 import { chartMarketClosed, resetMarketSessionCache, useMarketSession } from "@/lib/useMarketSession";
 
 beforeEach(() => {
@@ -104,12 +107,12 @@ function candles(symbol: string): Candle[] {
 
 test("CH-03b: a closed market's countdown says Market closed, an open one counts", async () => {
   server.setDefaultCandles(compactSeries(120, { intervalMs: 3_600_000 }));
-  const closed = render(<CandleChart symbol={AAPL} interval="1h" candles={candles(AAPL)} live={false} marketClosed />);
+  const closed = render(<CandleChart symbol={AAPL} interval="1h" candles={candles(AAPL)} live={false} chartSettings={COUNTDOWN_ON} marketClosed />);
   await settle();
   assert.equal(closed.container.querySelector("[data-bar-close-countdown]")?.textContent, "Market closed");
   closed.unmount();
 
-  const open = render(<CandleChart symbol={AAPL} interval="1h" candles={candles(AAPL)} live={false} />);
+  const open = render(<CandleChart symbol={AAPL} interval="1h" candles={candles(AAPL)} live={false} chartSettings={COUNTDOWN_ON} />);
   await settle();
   assert.match(open.container.querySelector("[data-bar-close-countdown]")?.textContent ?? "",
     /^(\d{2}:)?\d{2}:\d{2}$/, "an open market keeps its mm:ss countdown");
@@ -147,7 +150,7 @@ test("CH-02: picking 1W asks the server for calendar weeks and the chart keeps w
 /** ChartPane's own wiring: the relay state where the interval has one, else the session calendar. */
 function SessionChart({ symbol, interval, bars }: { symbol: string; interval: "45m" | "1W"; bars: Candle[] }) {
   const session = useMarketSession(symbol);
-  return <CandleChart symbol={symbol} interval={interval} candles={bars} live={false}
+  return <CandleChart symbol={symbol} interval={interval} candles={bars} live={false} chartSettings={COUNTDOWN_ON}
     marketClosed={chartMarketClosed(null, session)} />;
 }
 

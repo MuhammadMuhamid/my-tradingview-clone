@@ -419,7 +419,7 @@ function WorkspaceActions(props: ClusterProps) {
           ? <OverflowRow label={`Layout · ${props.layouts.find((l) => l.id === props.currentLayoutId)?.name ?? "Unnamed"}`}
             /* R25 (theme-3 #3): the "Manage layouts" caret sits at the row's END, after the label — not
                between the glyph and "Layout · …". Visual placement only; it is the same control. */
-            className={`relative [&_[data-layout-menu]]:static [&_[data-layout-caret]]:absolute [&_[data-layout-caret]]:right-1.5 ${tier("savedLayouts", "menu")}`}>
+            className={`relative [&_[data-layout-menu]]:static [&_[data-layout-menu]]:w-[38px] [&_[data-layout-menu]]:justify-center [&_[data-layout-caret]]:absolute [&_[data-layout-caret]]:right-1.5 ${tier("savedLayouts", "menu")}`}>
             <SavedLayoutIdentity {...props} className="flex" />
           </OverflowRow>
           : <SavedLayoutIdentity {...props} className={tier("savedLayouts", "row")} />}

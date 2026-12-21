@@ -44,7 +44,7 @@ export const viewport: Viewport = {
   // Must match `bg` in tailwind.config.ts, or mobile Safari paints its chrome
   // a different near-black and the page appears to start with a seam.
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f3f3f2" },
+    { media: "(prefers-color-scheme: light)", color: "#f3f3f3" },
     { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
 };
