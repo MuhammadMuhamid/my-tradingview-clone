@@ -298,6 +298,8 @@ test("AI connection tokens", async (t) => {
       // R25 §6: the analysis views' histories (Network, Ownership, Derivatives history) — same scope, GET only.
       "GET /api/market/v1/analysis/network/:canonicalId", "GET /api/market/v1/analysis/ownership/:canonicalId",
       "GET /api/market/v1/analysis/derivatives/:canonicalId",
+      // R25 OR-E: the News view (market:read) and the account's own computers' status (research:read) — GET only.
+      "GET /api/market/v1/analysis/news/:canonicalId", "GET /api/compute/devices",
     ].sort());
     for (const [key, scope] of AI_ROUTES) {
       if (!key.startsWith("GET ") && scope !== null) {

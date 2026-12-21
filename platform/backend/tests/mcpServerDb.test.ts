@@ -162,7 +162,8 @@ test("Trading Scene MCP server", async (t) => {
     const lookNames = (await look.listTools()).tools.map((x) => x.name).sort();
     // R24: the chart's instrument views (analysis_*) are market reads, offered with the Look preset.
     // R25: analysis_history (financials/network/ownership/derivatives histories) joins them, same scope.
-    assert.deepEqual(lookNames, ["alert_list", "analysis_history", "analysis_reference", "analysis_seasonality", "analysis_technicals",
+    // R25 OR-E: analysis_news (the News view) too; compute_status needs research:read, so it is not here.
+    assert.deepEqual(lookNames, ["alert_list", "analysis_history", "analysis_news", "analysis_reference", "analysis_seasonality", "analysis_technicals",
       "chart_get", "chart_list_layouts", "drawings_list", "market_candles",
       "market_instrument", "market_search", "script_compile", "script_get", "script_list", "study_search", "ts_health", "ts_whoami", "watchlist_list"]);
     const tools = (await edit.listTools()).tools;
