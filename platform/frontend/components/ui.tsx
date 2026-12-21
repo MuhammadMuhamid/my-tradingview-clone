@@ -1946,6 +1946,9 @@ export function ChromeTooltip() {
     };
 
     const over = (event: PointerEvent): void => {
+      // R25 (theme-B-J #7): a TAP also fires pointerover; on touch the name is the long press's
+      // job (below), so a tap on a menu row never drops a hover chip over the row it chose.
+      if (event.pointerType === "touch") return;
       if (bubble.current?.contains(event.target as Node)) { cancelLeave(); return; }
       const el = targetOf(event.target);
       if (el && el === target) { cancelLeave(); return; }

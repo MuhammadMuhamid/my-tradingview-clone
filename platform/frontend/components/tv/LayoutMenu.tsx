@@ -289,7 +289,7 @@ export function LayoutMenu({
         {/* R1c-19: the 18.9px line box the interval chips use. `text-sm`'s own
             20px box put the layout name's caps at y=13 where every other word
             on the row sits at 15. */}
-        <span className="hidden min-w-0 max-w-[160px] truncate text-sm font-normal leading-[18.9px] text-ink sm:inline">
+        <span className="hidden min-w-0 max-w-[160px] truncate text-sm font-normal leading-[18.9px] sm:inline">
           {current?.name ?? "Unnamed"}
         </span>
         {/*
