@@ -315,7 +315,8 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
   return (
     <figure className="min-w-0" data-analytics-chart={panel.key}>
       <figcaption className="mb-2 flex flex-wrap items-start gap-x-4 gap-y-2">
-        <div className="min-w-0 flex-1">
+        {/* At least 240px for the title block: on a phone a panel switch wraps BELOW it instead of squeezing it to one word per line. */}
+        <div className="min-w-[240px] flex-1">
           <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
             {panel.title}
             <InfoTip label={panel.title}><span className="block">{panel.definition}</span></InfoTip>
