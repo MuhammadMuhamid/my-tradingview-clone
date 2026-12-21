@@ -108,7 +108,7 @@ test("R3b-24 — Logo and Open market status put a mark and a dot on the status 
     chart.pane(0).querySelector<HTMLElement>('[data-market-status="open"]');
 
   assert.ok(logo(), "the reference draws the logo before anybody chooses, and so does this");
-  assert.equal(logo()!.textContent, "\u25ce", "R25: our own shared disc — SOL carries its currency sign, not a generic initial");
+  assert.equal(logo()!.textContent, "SO", "R25: our own shared disc — SOL is its ticker on its colour at the 20px status-line size");
   assert.ok(dot(), "a crypto pair trades continuously — that is a fact, not a guess");
 
   await openSettings(chart, "Status line");

@@ -13,7 +13,7 @@ import { assetMark } from "@/lib/instrument";
 export function AssetMark({ asset, size, className = "", title }: {
   asset: string; size: number; className?: string; title?: string;
 }) {
-  const mark = assetMark(asset);
+  const mark = assetMark(asset, size);
   const sign = mark.kind === "sign";
   return (
     <span
@@ -23,7 +23,8 @@ export function AssetMark({ asset, size, className = "", title }: {
       className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none ${className}`}
       style={{
         width: size, height: size,
-        fontSize: Math.round(size * (sign ? 0.58 : mark.initial.length > 1 ? 0.4 : 0.5)),
+        fontSize: Math.round(size * (sign ? 0.58 : mark.initial.length > 2 ? 0.32 : mark.initial.length > 1 ? 0.4 : 0.5)),
+        letterSpacing: mark.initial.length > 2 ? "-0.02em" : undefined,
         background: mark.background, color: mark.ink,
       }}
     >

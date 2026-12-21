@@ -418,11 +418,13 @@ export function ChartSettingsModal(props: {
       */}
       <div className="flex min-h-0 flex-1 flex-col gap-3 sm:flex-row sm:gap-5">
         <nav aria-label="Chart settings sections"
-          className="flex w-full shrink-0 gap-1 overflow-x-auto pb-1
+          /* R25 phone: a scrolling strip with an edge fade, so a clipped "Scales a…" reads as "more this way". */
+          className="no-scrollbar flex w-full shrink-0 gap-1 overflow-x-auto pb-1
+            [mask-image:linear-gradient(to_right,#000_82%,transparent)] sm:[mask-image:none]
             sm:block sm:w-[206px] sm:overflow-x-visible sm:pb-0">
           {TABS.map((item) => (
             <button key={item.id} role="tab" aria-selected={tab === item.id}
-              onClick={() => setTab(item.id)}
+              onClick={(e) => { setTab(item.id); e.currentTarget.scrollIntoView?.({ block: "nearest", inline: "center" }); }}
               /*
                 Selected is the neutral chip `.tvc-control[aria-selected]`
                 already draws, plus the reference's weight change. It was 400
@@ -455,7 +457,7 @@ export function ChartSettingsModal(props: {
         */}
         <section
           role="tabpanel"
-          className="grid min-h-0 min-w-0 flex-1 auto-rows-min content-start grid-cols-1 gap-x-5
+          className="grid min-h-0 min-w-0 flex-1 auto-rows-min content-start grid-cols-[minmax(0,1fr)_auto] gap-x-3 sm:gap-x-5
             overflow-y-auto pt-2 sm:[grid-template-columns:var(--ts-settings-cols)]"
           /*
             R6b-06: the Status tab's column is FIXED, not `max-content`.
@@ -1211,15 +1213,15 @@ function CheckRow({ label, checked, onChange, children, disabled = false, indent
     <>
       <label
         style={{ paddingLeft: indent ? 26 : 0 }}
-        className={`flex min-h-[50px] cursor-pointer items-center gap-2.5 text-sm ${
+        className={`flex min-h-[50px] cursor-pointer items-center gap-2.5 text-sm max-sm:min-h-[44px] ${
           disabled ? "cursor-not-allowed text-ink-faint" : "text-ink"
         }`}
       >
         <Checkbox checked={checked} onChange={onChange} label={label} disabled={disabled} />
-        <span className="whitespace-nowrap">{label}</span>
+        <span className="whitespace-nowrap max-sm:whitespace-normal">{label}</span>
       </label>
-      {/* R25 phone: one column — an empty control cell takes no height, a filled one sits tight under its row. */}
-      <div className={`flex min-h-[50px] items-center gap-2 max-sm:min-h-0 max-sm:pb-2 ${children ? "" : "max-sm:hidden"}`}>{children}</div>
+      {/* R25 phone: the same label | control row as the dialog (review theme-B-J #5), 44px touch rows. */}
+      <div className="flex min-h-[50px] items-center justify-end gap-2 max-sm:min-h-[44px] sm:justify-start">{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );
@@ -1236,12 +1238,11 @@ function FieldRow({ label, children, indent = false, note }: {
     <>
       <span
         style={{ paddingLeft: indent ? 26 : 0 }}
-        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink max-sm:min-h-[28px] max-sm:pt-2"
+        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink max-sm:min-h-[44px] max-sm:whitespace-normal"
       >
         {label}
       </span>
-      {/* R25 phone: the control directly under its label, a 44px touch row. */}
-      <div className="flex min-h-[50px] items-center gap-2 max-sm:min-h-[44px] max-sm:pb-1">{children}</div>
+      <div className="flex min-h-[50px] items-center justify-end gap-2 max-sm:min-h-[44px] sm:justify-start">{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );

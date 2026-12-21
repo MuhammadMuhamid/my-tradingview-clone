@@ -573,6 +573,10 @@
 :is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible) {
   color: var(--ts-icon-hover);
 }
+/* …and a word INSIDE a toolbar button never restates ink: it takes the button's role (review theme-B-J #3). */
+:is(.tv-workstation, .ts-app) [data-toolbar-row] button.tvc-control .text-ink {
+  color: inherit;
+}
 /* R25: the lit roles, named. An inverted chip (an ON switch, the chosen layout cell) keeps its own ink. */
 :is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible):where(:not([data-switch][aria-pressed="true"], [data-layout-cell][aria-checked="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon-hover);

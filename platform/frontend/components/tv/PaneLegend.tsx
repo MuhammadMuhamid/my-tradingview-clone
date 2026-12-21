@@ -248,11 +248,15 @@ export function PaneLegend(props: PaneLegendProps) {
       */}
       <div
         data-pane-legend={paneId}
-        className="pointer-events-none group/series flex max-w-full flex-wrap items-center gap-x-[5px] gap-y-0.5"
+        /* R25: a small grid pane (≈260px) keeps the identity on ONE line — the name truncates
+           with an ellipsis (its full form is the button's tooltip) instead of wrapping to three. */
+        className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
+          dense ? "min-w-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
       >
         {titleVisible && (<>
         <button
-          {...{ className: `${HIT} tvc-control -mx-1 flex h-6 shrink-0 items-center rounded-md px-1 !text-[16px] leading-6 text-ink` }}
+          {...{ className: `${HIT} tvc-control -mx-1 flex h-6 items-center rounded-md px-1 !text-[16px] leading-6 text-ink ${
+            dense ? "min-w-0 shrink" : "shrink-0"}` }}
           onClick={() => props.onOpenSymbolSearch(paneId)}
           title={`Change this pane's symbol — currently ${tickerLabel} (${nameLabel}, ${symbolLabel}) · ${props.bars.toLocaleString()} bars loaded${
             props.historyFrom != null && Number.isFinite(props.historyFrom)
@@ -260,7 +264,7 @@ export function PaneLegend(props: PaneLegendProps) {
               } (the oldest bar on this chart, not the provider's full history)` : ""}`}
           aria-label={`Change symbol for the ${symbolLabel} pane`}
         >
-          {titleLabel}
+          <span className={dense ? "min-w-0 truncate" : undefined}>{titleLabel}</span>
         </button>
 
         <DerivativeIdentity symbol={symbol} dense={dense} />
