@@ -9,6 +9,8 @@ import { query } from "../db/pool";
 import type { Ageable } from "./freshness";
 
 const DAY_MS = 86_400_000;
+/** The same tolerance `publication.ts` allows a review stamp ahead of the clock. */
+const FUTURE_STAMP_TOLERANCE_MS = 60_000;
 
 // Strict compliance
 // is a separate, explicit per-account choice (migration 101, default OFF): with
@@ -61,6 +63,9 @@ export function strictTimeHold(
   const stamp = asset.reviewedAt ?? asset.publishedAt;
   const ms = stamp ? Date.parse(stamp) : Number.NaN;
   if (!Number.isFinite(ms)) return "unknown_age";
+  // R26 review R-3: a stamp in the future (legacy/imported/clock-skewed rows; publication
+  // itself refuses > now + 60 s) has no knowable age — never "fresh until then + N days".
+  if (ms > now + FUTURE_STAMP_TOLERANCE_MS) return "unknown_age";
   return now - ms >= policy.hardExpiryDays * DAY_MS ? "expired" : null;
 }
 
