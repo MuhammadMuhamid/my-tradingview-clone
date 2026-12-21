@@ -306,17 +306,17 @@ function TradeInspector({ t, trades, commissionPct, currency, unreliable, onClos
     <div className="flex items-baseline justify-between gap-3 py-0.5"><dt className="text-ink-muted">{k}</dt><dd className={`tabular ${cls}`}>{v}</dd></div>
   );
   const nav = (
-    <div className="flex items-center gap-1">
+    <div className="flex items-center gap-0.5">
       <button type="button" onClick={() => onStep(-1)} aria-label="Previous trade" title="Previous trade (↑)"
-        className="tvc-control flex h-7 w-7 items-center justify-center rounded text-ink-muted hover:text-ink">‹</button>
+        className="tvc-control flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:text-ink">‹</button>
       <button type="button" onClick={() => onStep(1)} aria-label="Next trade" title="Next trade (↓)"
-        className="tvc-control flex h-7 w-7 items-center justify-center rounded text-ink-muted hover:text-ink">›</button>
+        className="tvc-control flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:text-ink">›</button>
       <button type="button" onClick={onClose} aria-label="Close the trade inspector" title="Close (Esc)"
-        className="tvc-control flex h-7 w-7 items-center justify-center rounded text-ink-muted hover:text-ink">×</button>
+        className="tvc-control flex h-7 w-6 items-center justify-center rounded text-ink-muted hover:text-ink">×</button>
     </div>
   );
   const head = (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-1.5 whitespace-nowrap">
       <span className="text-sm font-semibold text-ink">Trade #{t.tradeNo}</span>
       <span className="text-xs capitalize text-ink-muted">{t.direction}</span>
       <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${open ? "bg-warn/15 text-warn" : outcome === "Won" ? "bg-up/15 text-up" : outcome === "Lost" ? "bg-down/15 text-down" : "bg-surface-2 text-ink-muted"}`}>{outcome}</span>

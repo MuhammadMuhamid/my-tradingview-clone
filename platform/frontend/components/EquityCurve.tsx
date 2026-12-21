@@ -341,7 +341,7 @@ export function EquityCurve({
 
       // R25: with the underwater band the line keeps the upper four fifths.
       for (const s of [area, base, real, bench]) {
-        s.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: showUw ? 0.24 : 0.08 } });
+        s.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: showUw ? 0.24 : 0.08 } });
       }
       area.applyOptions({ visible: view === "equity" });
       base.applyOptions({ visible: view === "equity" });
