@@ -9,7 +9,7 @@ import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
 import { ProviderUnavailableError } from "../../market/retry";
 import {
-  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
+  calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, isEmptyIntervalFiller, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type ResolutionPlan, type TradingDays,
 } from "../../data/resolution";
 import { resolveSpotStreamRequest, type SpotStreamKind } from "../../market/spotStreams";
@@ -210,7 +210,9 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
     /** OWNER17 CH-01: anchor an adjusted read at this date (`chartAdjustmentAnchor`); absent = the window's end. */
     adjustThrough?: string };
   signal?: AbortSignal;
-}): Promise<{ rows: Candle[]; dataset?: EquityBarSet; cacheOutcome?: string }> {
+}): Promise<{ rows: Candle[]; dataset?: EquityBarSet; cacheOutcome?: string;
+  /** R25: open times of intervals the provider reported as traded-nothing (dropped from `rows`). */
+  noTradeOpens?: number[] }> {
   const { canonicalId, mapping, plan, sessionFold, source, startMs, requestedStartMs, endMs, signal } = input;
   const provider = registry.get(mapping.providerId);
   if (!provider) throw new Error(`provider is not registered: ${mapping.providerId}`);
@@ -218,9 +220,19 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   const named = (rows: readonly Candle[]) => rows.filter(inWindow).map((row) => ({ ...row, symbol: canonicalId })) as Candle[];
   const calendar = plan.calendar ? calendarConventionFor(mapping.instrument) : null;
   if (plan.calendar && !calendar) throw new Error(CALENDAR_UNSUPPORTED);
+  /*
+   * R25 (P0): Coinbase's ranged candles carry a flat zero-volume FILLER bar for
+   * every interval with no trades (see `isEmptyIntervalFiller`). They are
+   * folded as known-empty intervals (never as prices) and then dropped: no
+   * trades, no bar — what Coinbase itself answers without a range, and what a
+   * trade-built chart shows. Other providers are unchanged until each is
+   * checked for the same behaviour.
+   */
+  const emptyFiller = mapping.providerId === "coinbase-spot";
   const fold = (rows: readonly Candle[], sessionDays?: readonly { date: string }[]): Candle[] => {
     const folded = foldBars(rows, plan, calendar
-      ? { calendar, tradingDays: calendarTradingDays(mapping.instrument, sessionDays) } : {}) as Candle[];
+      ? { calendar, tradingDays: calendarTradingDays(mapping.instrument, sessionDays) }
+      : { emptyFiller }) as Candle[];
     // A read that began after its first period's content started (a
     // provider's page bound) would make that bar from its last few days: drop it.
     if (calendar && folded.length > 0 && calendarPeriod(folded[0]!.openTime, plan, calendar).startTime < startMs) {
@@ -254,7 +266,12 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
   // fetches the window's pages together. See `market/candleCache.ts`.
   const cached = await registry.candles(provider.id, canonicalVenue(canonicalId) ?? provider.id,
     mapping.providerSymbol, plan.source, startMs, endMs, signal);
-  return { rows: named(fold(cached.rows)), cacheOutcome: cached.outcome };
+  const rows = named(fold(cached.rows));
+  if (!emptyFiller) return { rows, cacheOutcome: cached.outcome };
+  // Filler already held in the cache is dropped here, on read, as well.
+  const noTradeOpens = rows.filter(isEmptyIntervalFiller).map((row) => row.openTime);
+  return { rows: noTradeOpens.length === 0 ? rows : rows.filter((row) => !isEmptyIntervalFiller(row)),
+    cacheOutcome: cached.outcome, noTradeOpens };
 }
 
 /**
@@ -273,11 +290,13 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
  */
 export function candleCompleteness(rows: readonly Candle[], startMs: number, endMs: number,
   stepMs: number, truncated: boolean, limitation?: string, sessions?: SessionModel,
-  now: number = Date.now()): CandleCompleteness {
+  now: number = Date.now(),
+  /** R25: intervals the provider reported with no trades — not bars, and not missing either. */
+  noTradeOpens: readonly number[] = []): CandleCompleteness {
   const closedEnd = Math.min(endMs, now - stepMs);
-  const opens = [...new Set(rows.filter((row) => row.openTime >= startMs && row.openTime <= closedEnd &&
-      !shortOfSourceBars(row))
-    .map((row) => row.openTime))].sort((a, b) => a - b);
+  const opens = [...new Set([...rows.filter((row) => row.openTime >= startMs && row.openTime <= closedEnd &&
+      !shortOfSourceBars(row)).map((row) => row.openTime),
+    ...noTradeOpens.filter((open) => open >= startMs && open <= closedEnd)])].sort((a, b) => a - b);
   const present = opens.length;
   let missingBars: number;
   if (!sessions || sessions.kind === "continuous") {
@@ -881,7 +900,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       const completeness = { ...(calendar
         ? calendarCompleteness(named, windowStartMs, endMs, plan, calendar, truncated, provider.candles.pagination.limitation)
         : candleCompleteness(named, windowStartMs, endMs, plan.ms,
-          truncated, provider.candles.pagination.limitation, mapping.instrument.sessions)),
+          truncated, provider.candles.pagination.limitation, mapping.instrument.sessions, Date.now(), read.noTradeOpens)),
       ...(historyLimit ? { note: historyLimit } : {}) };
       const traditional = mapping.instrument.fx ? { priceBasis: query.priceBasis, marketStructure: "otc_provider_quote",
         spreadIncluded: query.priceBasis === "bid" || query.priceBasis === "ask", providerHours: mapping.instrument.sessions,
