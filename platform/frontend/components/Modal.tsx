@@ -22,6 +22,13 @@ import { createPortal } from "react-dom";
 const openDialogs: symbol[] = [];
 
 /** Everything that can hold keyboard focus inside the panel. */
+/** An element's ancestors below <body>, nearest first — recorded while they are still on the page. */
+function ancestorsOf(node: HTMLElement | null): HTMLElement[] {
+  const chain: HTMLElement[] = [];
+  for (let el = node?.parentElement ?? null; el && el !== document.body; el = el.parentElement) chain.push(el);
+  return chain;
+}
+
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), ' +
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -104,6 +111,7 @@ export function Modal({
    * must ignore focus landing in any dialog, not only its own.
    */
   const lastOutsideFocus = useRef<HTMLElement | null>(null);
+  const lastOutsideChain = useRef<HTMLElement[]>([]);
   const titleId = useId();
 
   useEffect(() => {
@@ -111,6 +119,7 @@ export function Modal({
       const target = e.target as HTMLElement | null;
       if (!target?.closest || target.closest('[role="dialog"]')) return;
       lastOutsideFocus.current = target;
+      lastOutsideChain.current = ancestorsOf(target);
     };
     document.addEventListener("focusin", onFocusIn);
     return () => document.removeEventListener("focusin", onFocusIn);
@@ -135,7 +144,8 @@ export function Modal({
     if (!open) return;
     const active = document.activeElement as HTMLElement | null;
     restoreTo.current =
-      active && !panelRef.current?.contains(active) ? active : lastOutsideFocus.current;
+      // <body> is not an opener: it is where focus falls when the opener (a menu row) was just removed.
+      active && active !== document.body && !panelRef.current?.contains(active) ? active : lastOutsideFocus.current;
     /*
      * The PANEL takes focus, not the first focusable.
      *
@@ -146,11 +156,23 @@ export function Modal({
      * then lands on a real control instead of on "cancel this".
      */
     (panelRef.current ?? focusables()[0])?.focus();
+    /*
+     * R25 owner review D: a dialog opened from a menu row (the ⋯ menu's
+     * Chart settings on a phone) lost focus to <body> on close — the row was
+     * unmounted with its menu. Keep the opener's ancestors; on close, the
+     * nearest one still on the page hands focus to its first control (the ⋯
+     * button that opened the menu).
+     */
+    const chain = restoreTo.current === lastOutsideFocus.current ? lastOutsideChain.current : ancestorsOf(restoreTo.current);
     return () => {
       // `isConnected` guards the case where the trigger itself was removed by
       // whatever the dialog just did — deleting the alert it was opened from.
       const target = restoreTo.current;
-      if (target?.isConnected) target.focus();
+      if (target?.isConnected) { target.focus(); return; }
+      const host = chain.find((el) => el.isConnected);
+      const fallback = host && [...host.querySelectorAll<HTMLElement>(FOCUSABLE)]
+        .find((el) => el.getAttribute("tabindex") !== "-1" && !el.closest('[role="dialog"]'));
+      fallback?.focus();
     };
   }, [open, focusables]);
 

@@ -53,3 +53,31 @@ test("Tab and Shift+Tab cycle inside the dialog from any element; Escape returns
   assert.equal(document.querySelector('[role="dialog"]'), null);
   assert.equal(document.activeElement, opener, "focus did not return to the opener");
 });
+
+function MenuHarness() {
+  const [menu, setMenu] = useState(false);
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <div data-host="">
+        <button type="button" onClick={() => setMenu(true)}>More</button>
+        {menu && <div role="menu"><button type="button" onClick={() => { setMenu(false); setOpen(true); }}>Settings row</button></div>}
+      </div>
+      <Modal open={open} onClose={() => setOpen(false)} title="Probe"><button type="button">Inside</button></Modal>
+    </div>
+  );
+}
+
+test("a dialog opened from a menu row that closed returns focus to the menu's own button", async () => {
+  const view = render(<MenuHarness />);
+  fireEvent.click(view.getByRole("button", { name: "More" }));
+  await settle();
+  const row = view.getByRole("button", { name: "Settings row" });
+  row.focus();
+  fireEvent.click(row);
+  await settle();
+  assert.ok(document.querySelector('[role="dialog"]'));
+  fireEvent.keyDown(document, { key: "Escape" });
+  await settle();
+  assert.equal((document.activeElement as HTMLElement).textContent, "More", "focus fell to the page instead of the menu's button");
+});
