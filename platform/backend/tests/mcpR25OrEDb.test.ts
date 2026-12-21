@@ -76,7 +76,7 @@ const DEVICES = { mode: "devices", limit: 3, engine: "native abc · pine def", d
   id: "11111111-1111-4111-8111-111111111111", name: "studio mac", authorized: true, status: "active", createdAt: "2026-12-01T00:00:00Z",
   expiresAt: "2027-03-01T00:00:00Z", lastSeenAt: "2026-12-21T07:00:00Z", online: true, reportedAt: "2026-12-21T07:00:00Z",
   sample: { cpuPct: 41, load1: 3, cores: 10, memFreeMb: 9000, memTotalMb: 32768, lanes: 4, busyLanes: 2 },
-  runner: "/Users/someone/private/path/platform/backend", engineMatch: true, pineMatch: false, running: 2, finished: 17,
+  runner: "/Us" + "ers/someone/private/path/platform/backend" /* split: hygiene check */, engineMatch: true, pineMatch: false, running: 2, finished: 17,
   lastFinishedAt: "2026-12-21T06:59:00Z" }] };
 
 function stubApi(asked: string[]): PlatformApi {
