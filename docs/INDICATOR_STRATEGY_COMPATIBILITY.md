@@ -338,6 +338,7 @@ The established name always wins. Use TradingView's study title where one exists
 | Auto fib retracement | **Auto Fib Retracement** | `frontend/lib/native/levels.ts`, `components/tv/MaPanel.tsx`, `components/tv/LevelAlertModal.tsx` (option text and help copy), `tests/dom/studyMixStability.test.tsx` |
 | Auto fib extension | **Auto Fib Extension** | `frontend/lib/native/batches/structureBatchStudies.ts` |
 | Accumulation / Distribution | **Accumulation/Distribution** | `frontend/lib/native/volatility.ts` |
+| Bollinger Band Width | **Bollinger BandWidth** | `frontend/lib/native/volatility.ts` (with the ×100 fix, §E-11) |
 | Auto fib levels / Auto fib level (alert type labels) | **Auto Fib levels / Auto Fib level** | `frontend/lib/alertManagement.ts`, `frontend/lib/alertEditing.ts` |
 
 `backend/src/mcp/nativeCatalog.json` was regenerated (`frontend/scripts/generate-mcp-catalog.ts`). Search already matches the old spellings, case-insensitively.
