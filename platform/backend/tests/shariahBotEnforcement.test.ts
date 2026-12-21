@@ -789,7 +789,8 @@ test("R26 security review: the arming retry reads the Bot OUTSIDE the floor lock
   // While the Bot is unreachable the retry reads (outside the lock) and never takes the lock.
   events.length = 0; lockEntries = 0;
   await new Promise((r) => setTimeout(r, 120));
-  assert.ok(events.length > 0 && events.every((e) => e === "read:unlocked"), events.join(","));
+  // (explicit boolean return: an inferred type predicate would narrow `events` for the rest of the test)
+  assert.ok(events.length > 0 && events.every((e): boolean => e === "read:unlocked"), events.join(","));
   assert.equal(lockEntries, 0, "an unreachable Bot never holds Mode changes behind the lock");
   // The Bot comes back: reads outside, the two arming pushes inside the lock.
   botUp = true; events.length = 0;
