@@ -28,6 +28,7 @@
  *
  * Only one position at a time; a new break while in a trade is ignored.
  */
+import { memoSignals } from "../../signalMemo";
 import type { Interval } from "../../../types/market";
 import { INTERVAL_MS } from "../../../types/market";
 import type { StrategyParams } from "../../../types/strategy";
@@ -147,7 +148,7 @@ export function runBars(
   signals?: MsbStSignals,
 ): RunResult {
   const chart = feeds.get(symbol, chartTf);
-  let sig = signals ?? computeSignals(feeds, symbol, chartTf, p);
+  let sig = signals ?? memoSignals("msb_st", feeds, symbol, chartTf, p, computeSignals);
   // Reused signals carry exit EMAs for their own lengths; rebuild any that differ.
   if (sig.trailEmaLen !== p.trail_ema_len) sig = { ...sig, trailEma: ema(chart.close, p.trail_ema_len), trailEmaLen: p.trail_ema_len };
   if (sig.slEmaLen !== p.sl_ema_len) sig = { ...sig, slEma: ema(chart.close, p.sl_ema_len), slEmaLen: p.sl_ema_len };

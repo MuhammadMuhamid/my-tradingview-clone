@@ -11,6 +11,7 @@
  *
  * Long only: there is no short path anywhere in this module.
  */
+import { memoSignals } from "../../signalMemo";
 import type { Interval } from "../../../types/market";
 import { INTERVAL_MS } from "../../../types/market";
 import type { StrategyParams } from "../../../types/strategy";
@@ -64,7 +65,7 @@ export function runBars(
   trace?: (bar: MtfLeanHistoricalBarTrace) => void,
 ): RunResult {
   const chart = feeds.get(symbol, chartTf);
-  const sig: SignalArrays = computeSignals(feeds, symbol, chartTf, p);
+  const sig: SignalArrays = memoSignals("mtf_lean", feeds, symbol, chartTf, p, computeSignals);
   const broker = new Broker(brokerOpts);
 
   // ── Pine `var` state ──

@@ -38,6 +38,7 @@
  * bar that closes with that candle), optionally only if that bar is green or
  * closes above VWAP (`support_confirm`).
  */
+import { memoSignals } from "../../signalMemo";
 import type { Interval } from "../../../types/market";
 import { INTERVAL_MS } from "../../../types/market";
 import type { EquityPoint } from "../../../types/backtest";
@@ -269,7 +270,7 @@ export function runBars(
   signals?: MsbSrSignals,
 ): RunResult {
   const chart = feeds.get(symbol, chartTf);
-  const sig = signals ?? computeSignals(feeds, symbol, chartTf, p);
+  const sig = signals ?? memoSignals("msb_sr", feeds, symbol, chartTf, p, computeSignals);
   const broker = new Broker(brokerOpts);
 
   let armedUntil = -1, armLevel = NaN, armSwing = NaN, armed = false, signalBar = -1, signalSupport = NaN;

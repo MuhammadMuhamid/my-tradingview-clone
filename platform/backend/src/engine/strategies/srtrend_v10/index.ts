@@ -1,3 +1,4 @@
+import { memoSignals } from "../../signalMemo";
 import type { Interval } from "../../../types/market";
 import type { StrategyParams } from "../../../types/strategy";
 import type { EquityPoint } from "../../../types/backtest";
@@ -9,7 +10,7 @@ import { computeSignals } from "./signals";
 
 export function runBars(feeds: FeedStore, symbol: string, chartTf: Interval, p: SrTrendParams,
   opts: BrokerOptions, range: { startMs: number; endMs: number }) {
-  const chart = feeds.get(symbol, chartTf), sig = computeSignals(feeds, symbol, chartTf, p);
+  const chart = feeds.get(symbol, chartTf), sig = memoSignals("srtrend_v10", feeds, symbol, chartTf, p, computeSignals);
   const broker = new Broker(opts); const equityCurve: EquityPoint[] = [];
   const corrections = opts.corrections ?? ACTIVE_CORRECTIONS;
   let peak = opts.initialCapital, prevPos = 0, prevClosed = 0, consec = 0, choppyUntil = -1, lastExit = -1;

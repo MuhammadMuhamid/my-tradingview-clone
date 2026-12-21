@@ -156,3 +156,23 @@ test("a cancel terminates a kept thread; the next run starts a new thread and is
   assert.deepStrictEqual(await runNativeInWorker(small), simulateNative(small));
   assert.equal(nativeThreadState().started, s0.started + 1, "the terminated thread was replaced, not reused");
 });
+
+test("a kept thread reuses a search's signal arrays when only bar-loop settings change, with the same results", async () => {
+  const a = syntheticInput("msb_st", "1h", 2000, { qty_cash: 100 });
+  for (const f of a.feeds) markSharedFeed(f);
+  const exitOnly = [{ tp1_pct: 2.5 }, { tp1_pct: 4 }, { tp1_pct: 1.5, tp1_size: 30 }, { sl_pct: 2 }];
+  const inputs = exitOnly.map((p) => sameFeeds(a, { qty_cash: 100, ...p }));
+  const reuse = { scope: "test:signal-reuse" };
+  const s0 = nativeThreadState();
+  for (const input of inputs) assert.deepStrictEqual(await runNativeInWorker(input, undefined, undefined, reuse), simulateNative(input));
+  const s1 = nativeThreadState();
+  assert.ok(s1.signalHits - s0.signalHits >= inputs.length - 1, `signals reused: ${s1.signalHits - s0.signalHits}`);
+  // A setting the signals are built from changes: computed, never reused.
+  const zig = sameFeeds(a, { qty_cash: 100, zigzag_len: 12 });
+  assert.deepStrictEqual(await runNativeInWorker(zig, undefined, undefined, reuse), simulateNative(zig));
+  assert.equal(nativeThreadState().signalMisses - s1.signalMisses, 1);
+  // No scope: no memo at all.
+  const s2 = nativeThreadState();
+  await runNativeInWorker(inputs[0]!);
+  assert.equal(nativeThreadState().signalHits + nativeThreadState().signalMisses, s2.signalHits + s2.signalMisses);
+});

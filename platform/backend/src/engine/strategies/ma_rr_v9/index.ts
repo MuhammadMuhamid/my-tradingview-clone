@@ -14,6 +14,7 @@
  *   1141 R:R exit engine (brackets re-issued per bar; tier-touch flags)
  *   1177 flat-state reset
  */
+import { memoSignals } from "../../signalMemo";
 import type { Interval } from "../../../types/market";
 import type { StrategyParams } from "../../../types/strategy";
 import { Broker, BrokerOptions } from "../../broker";
@@ -43,7 +44,7 @@ export function runBars(
   range: { startMs: number; endMs: number }
 ): RunResult {
   const chart = feeds.get(symbol, chartTf);
-  const sig: SignalArrays = computeSignals(feeds, symbol, chartTf, p);
+  const sig: SignalArrays = memoSignals("ma_rr_v9", feeds, symbol, chartTf, p, computeSignals);
   const broker = new Broker(brokerOpts);
   const corrections = brokerOpts.corrections ?? ACTIVE_CORRECTIONS;
 

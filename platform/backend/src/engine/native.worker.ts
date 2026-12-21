@@ -22,8 +22,11 @@
  * the next combination of the same search need not send them again. The
  * caller decides what is kept and what is dropped (`evict`), so the two sides
  * never disagree; a request naming a feed this thread does not hold is a
- * failed run, never a guess. A request in another scope (another search,
- * another account) starts from nothing: every kept feed is dropped first.
+ * failed run, never a guess. Within the scope, a strategy's signal arrays are
+ * reused when they would be computed from the same kept feeds and the same
+ * values of every setting they read (`signalMemo.ts`). A request in another
+ * scope (another search, another account) starts from nothing: every kept
+ * feed and signal array is dropped first.
  *
  * The engine identity is taken once, when the modules are loaded, and every
  * request is checked against it (`simulateNative`), so a thread loaded before
@@ -36,6 +39,7 @@ import {
   type NativeSimulationResult, type PackedBars,
 } from "./nativeRun";
 import type { Bars } from "./mtf";
+import { SignalMemo, withSignalMemo } from "./signalMemo";
 
 /** The input with its feeds packed for transfer (`packFeeds`). */
 export interface NativeWorkerRequest {
@@ -56,10 +60,13 @@ export interface NativeThreadRequest {
   input: Omit<NativeSimulationInput, "feeds"> & { feeds: NativeFeedRef[] };
 }
 
+/** What a kept thread adds to its answer for the caller's bookkeeping (removed before anyone else sees it). */
+export interface KeptThreadNote { heapUsed?: number; signalHits?: number; signalMisses?: number }
+
 export type NativeWorkerResponse =
-  | { kind: "native"; result: NativeSimulationResult; heapUsed?: number }
+  | ({ kind: "native"; result: NativeSimulationResult } & KeptThreadNote)
   /** `engineChanged`: this thread's engine is not the caller's (review M1). */
-  | { kind: "native-error"; message: string; engineChanged?: true; heapUsed?: number };
+  | ({ kind: "native-error"; message: string; engineChanged?: true } & KeptThreadNote);
 
 function answer(input: NativeSimulationInput): NativeWorkerResponse {
   try {
@@ -77,10 +84,22 @@ export function executeNative(req: NativeWorkerRequest): NativeWorkerResponse {
 /** The feeds a kept thread holds, by the caller's id, and the scope they were sent in. */
 const kept = new Map<number, Bars>();
 let keptScope: string | null = null;
+const envNumber = (name: string, fallback: number): number => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+};
+/*
+ * The scope's signal arrays (`signalMemo.ts`): reused only when the feeds are
+ * these very kept arrays and every setting `computeSignals` read is the same.
+ * `SIGNAL_MEMO_MAX_ENTRIES=0` turns it off.
+ */
+const memo = new SignalMemo(envNumber("SIGNAL_MEMO_MAX_ENTRIES", 6), envNumber("SIGNAL_MEMO_MAX_MB", 192) * 1024 * 1024);
+const memoOn = envNumber("SIGNAL_MEMO_MAX_ENTRIES", 6) > 0;
 
 export function executeKept(req: NativeThreadRequest): NativeWorkerResponse {
   if (req.scope === null || req.scope !== keptScope) {
     kept.clear();
+    memo.clear();
     keptScope = req.scope;
   }
   for (const id of req.evict) kept.delete(id);
@@ -96,7 +115,13 @@ export function executeKept(req: NativeThreadRequest): NativeWorkerResponse {
       feeds.push(bars);
     }
   }
-  return answer({ ...req.input, feeds });
+  if (req.scope === null || !memoOn) return answer({ ...req.input, feeds });
+  const before = memo.stats();
+  const out = withSignalMemo(memo, () => answer({ ...req.input, feeds }));
+  const after = memo.stats();
+  out.signalHits = after.hits - before.hits;
+  out.signalMisses = after.misses - before.misses;
+  return out;
 }
 
 if (parentPort) {

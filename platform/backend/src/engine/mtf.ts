@@ -145,6 +145,11 @@ export class FeedStore {
   has(symbol: string, interval: Interval): boolean {
     return this.map.has(feedKey(symbol, interval));
   }
+
+  /** Every feed held, in the order set (R26 perf: `signalMemo` compares these by identity). */
+  list(): Bars[] {
+    return [...this.map.values()];
+  }
 }
 
 /**

@@ -558,9 +558,11 @@ function durationWords(ms: number): string {
  * unchanged object) are kept. What a thread keeps is decided here, within
  * `NATIVE_THREAD_KEEP_MB` (LRU), and the thread is told what to drop, so the
  * two sides agree. A run in another scope, or with none, starts from nothing
- * on the thread. The result is the same either way: the feeds a run reads
- * are value-for-value the ones it would have been sent
- * (`tests/nativeKeptThreads.test.ts`).
+ * on the thread. Within a scope the thread also reuses a strategy's signal
+ * arrays when their inputs are the same (`engine/signalMemo.ts`). The result
+ * is the same either way: the feeds a run reads are value-for-value the ones
+ * it would have been sent, and reused signals are a copy of what the same
+ * computation returned (`tests/nativeKeptThreads.test.ts`).
  */
 const NATIVE_KEEP_THREADS = envInt("NATIVE_KEEP_THREADS", 1, 0, 1) === 1;
 const NATIVE_THREAD_MAX_RUNS = envInt("NATIVE_THREAD_MAX_RUNS", 500, 1);
@@ -585,10 +587,18 @@ const idleNativeThreads: KeptThread[] = [];
 let nativeThreadsStarted = 0;
 let feedsSent = 0;
 let feedsReused = 0;
+let signalHits = 0;
+let signalMisses = 0;
 
-/** Test seam: kept native threads started so far and idle now; feeds sent to them, and reused there. */
-export function nativeThreadState(): { started: number; idle: number; feedsSent: number; feedsReused: number } {
-  return { started: nativeThreadsStarted, idle: idleNativeThreads.length, feedsSent, feedsReused };
+/**
+ * Test seam: kept native threads started so far and idle now; feeds sent to them and reused there;
+ * strategy signal computations reused there (hits) and computed (misses, scoped runs only).
+ */
+export function nativeThreadState(): {
+  started: number; idle: number; feedsSent: number; feedsReused: number; signalHits: number; signalMisses: number;
+} {
+  return { started: nativeThreadsStarted, idle: idleNativeThreads.length, feedsSent, feedsReused, signalHits,
+    signalMisses };
 }
 
 /** Test seam: end every idle kept thread (its next run starts a fresh one). */
@@ -749,7 +759,11 @@ async function inKeptNativeThread(
         if (msg.kind === "loaded") return;
         t.runs += 1;
         const heap = msg.heapUsed ?? Infinity;
+        signalHits += msg.signalHits ?? 0;
+        signalMisses += msg.signalMisses ?? 0;
         delete msg.heapUsed;
+        delete msg.signalHits;
+        delete msg.signalMisses;
         // A refusal for a changed engine means this thread is stale: never kept.
         keepThread = !(msg.kind === "native-error" && msg.engineChanged)
           && t.runs < NATIVE_THREAD_MAX_RUNS && heap <= NATIVE_THREAD_RETIRE_HEAP;
