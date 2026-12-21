@@ -7,7 +7,7 @@
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { useState } from "react";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import { closeBrowser, compactSeries, render, resetBrowser, server, settle } from "./harness/env";
 import { providerSymbolOf } from "./harness/market";
 import { InstrumentViewSwitcher } from "@/components/analysis/InstrumentViewSwitcher";
@@ -44,18 +44,16 @@ test("the switcher is labelled with the active view, groups its rows and marks t
   const button = screen.getByRole("button", { name: /Instrument view — Chart of SOLUSDT/ });
   fireEvent.click(button);
   const menu = screen.getByRole("menu", { name: /Views of SOLUSDT/ });
-  for (const group of ["Chart", "Fundamentals", "Analysis"]) assert.ok(screen.getByRole("group", { name: group }));
+  for (const group of ["Chart", "Fundamentals", "Analysis"]) assert.ok(within(menu).getByRole("group", { name: group }));
   const checked = menu.querySelectorAll('[aria-checked="true"]');
   assert.equal(checked.length, 1);
   assert.equal(checked[0]!.getAttribute("data-view"), "chart");
-  assert.equal(menu.querySelector('[data-view="fundamentals"]')!.textContent, "Asset facts");
-  // Unavailable rows say why, are announced, and do nothing.
-  const network = menu.querySelector<HTMLElement>('[data-view="network"]')!;
-  assert.equal(network.getAttribute("aria-disabled"), "true");
-  assert.match(network.textContent ?? "", /No on-chain data provider connected/);
-  assert.ok(document.getElementById(network.getAttribute("aria-describedby")!));
-  fireEvent.click(network);
-  assert.ok(screen.getByRole("menu"), "an unavailable view keeps the menu open, opening nothing");
+  assert.equal(menu.querySelector('[data-view="fundamentals"]')!.textContent, "Financials");
+  // R25: only what SOL genuinely has is offered — no inert "Not connected" rows mixed in.
+  assert.deepEqual([...menu.querySelectorAll("[data-view]")].map((el) => el.getAttribute("data-view")),
+    ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+  assert.equal(menu.querySelector("[aria-disabled]"), null);
+  assert.doesNotMatch(menu.textContent ?? "", /Not connected|Network|Social|News|Community|Ownership/);
   assert.equal(document.querySelector("[data-instrument-view-host]"), null);
 });
 
@@ -87,6 +85,20 @@ test("a symbol change re-targets the open view; an inapplicable view says why fo
   assert.match(host.textContent ?? "", /No equity options or single-stock futures provider/);
   assert.doesNotMatch(host.textContent ?? "", /SOLUSDT/, "nothing of the previous instrument remains");
   assert.equal(host.querySelector('[data-view-chip="fundamentals"]')!.textContent?.trim(), "Financials");
+});
+
+test("the workspace answers 'why is X not here?' from the registry, without offering X", async () => {
+  render(<HostOnly symbol={SOL} v="technicals" />);
+  const host = document.querySelector<HTMLElement>("[data-instrument-view-host]")!;
+  assert.deepEqual([...host.querySelectorAll("[data-view-chip]")].map((el) => el.getAttribute("data-view-chip")),
+    ["fundamentals", "derivatives", "technicals", "seasonality"]);
+  assert.equal(host.querySelector('[data-view-chip="technicals"]')!.getAttribute("aria-selected"), "true");
+  fireEvent.click(within(host).getByRole("button", { name: /Not covered \(5\)/ }));
+  const note = within(host).getByRole("region", { name: /Views not available for SOLUSDT/ });
+  assert.deepEqual([...note.querySelectorAll("[data-coverage-view]")].map((el) => el.getAttribute("data-coverage-view")),
+    ["network", "ownership", "social", "news", "community"]);
+  assert.match(note.textContent ?? "", /No on-chain data provider connected/);
+  assert.equal(note.querySelectorAll("button").length, 0, "nothing in the note opens a view");
 });
 
 function HostOnly({ symbol, v }: { symbol: string; v: Exclude<InstrumentViewId, "chart"> }) {

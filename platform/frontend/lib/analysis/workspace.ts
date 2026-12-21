@@ -18,14 +18,14 @@ export type AnalysisOrigin = "chart" | "screener" | "watchlist";
 export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives";
 
 export const SECTION_LABEL: Record<AnalysisSection, string> = {
-  technicals: "Technicals", seasonality: "Seasonality", asset: "Asset facts",
+  technicals: "Technicals", seasonality: "Seasonality", asset: "Financials",
   filings: "Financials", derivatives: "Derivatives",
 };
 
 export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
   technicals: "Technical Ratings (26 public inputs) and standard pivots for this listing's own bars.",
   seasonality: "How this listing's completed daily bars moved by calendar year and month. History, not a forecast.",
-  asset: "Asset-level facts from public reference sources — about the asset, not this venue's listing.",
+  asset: "Market fundamentals of the asset from public reference sources — about the asset, not this venue's listing.",
   filings: "A filing-based overview from SEC EDGAR: annual figures as reported, with the filing behind each.",
   derivatives: "Perpetual-contract figures per venue (open interest, funding, basis) — read-only context, separate from spot.",
 };
@@ -134,17 +134,26 @@ export function analysisSections(symbol: string): AnalysisSection[] {
 export { canonicalizeLegacySpotSymbol as analysisInstrumentId } from "@/lib/instrument";
 
 /*
- * ── R24 B: the instrument view switcher's catalogue ────────────────────────
+ * ── R25: the instrument-analysis category registry ─────────────────────────
  *
- * One list for every surface that offers instrument views: the chart
- * toolbar's switcher beside the symbol, the in-chart view host and the
- * /analysis page. A view is either AVAILABLE for this listing (it maps to one
- * of the sections above) or carries the specific reason it is not — a missing
- * licensed provider (an owner decision), or a market type the view does not
- * apply to. Nothing here is a placeholder that opens onto an empty page.
+ * ONE list for every surface that offers instrument views: the view switcher
+ * in the symbol pill, the in-chart analysis workspace and the /analysis page.
+ * Each category DECLARES its capability per market (crypto spot, crypto
+ * contract, stock, ETF, FX, …): either it is available for this listing and
+ * names the section it renders, or it is not — with the specific reason.
+ *
+ * Unavailable categories are NOT offered as entries (owner R25 §3C: no
+ * cosmetic rows leading to placeholder screens; the menu must not mix what
+ * works with what does not). They stay in this registry with their reason so
+ * the workspace can answer "why is X not here?" honestly in one place, and so
+ * a lane that connects a provider flips ONE capability function.
+ *
+ * To add or change a category: edit its entry in `ANALYSIS_CATEGORIES` (and,
+ * for a new section, `AnalysisSection` + `SECTION_LABEL` + `SECTION_PURPOSE`
+ * above and the renderer in components/analysis/InstrumentSection.tsx).
  */
 export type InstrumentViewId =
-  | "chart" | "fundamentals" | "network" | "derivatives" | "social"
+  | "chart" | "fundamentals" | "network" | "derivatives" | "ownership" | "social"
   | "technicals" | "seasonality" | "news" | "community";
 
 export type InstrumentViewGroup = "chart" | "fundamentals" | "analysis";
@@ -153,109 +162,137 @@ export const INSTRUMENT_VIEW_GROUP_LABEL: Record<InstrumentViewGroup, string> = 
   chart: "Chart", fundamentals: "Fundamentals", analysis: "Analysis",
 };
 
-export interface InstrumentViewEntry {
+/** What one category can show for one listing. */
+export type ViewCapability =
+  | { available: true; section: AnalysisSection | null }
+  | {
+    available: false;
+    /** Short reason ("No on-chain data provider connected"). */
+    reason: string;
+    /** The full reason, for the coverage note and an opened-but-unavailable view. */
+    detail: string;
+    /** True when the missing piece is a provider/licence the owner would have to choose. */
+    ownerDecision: boolean;
+  };
+
+export interface AnalysisCategory {
   id: InstrumentViewId;
   group: InstrumentViewGroup;
-  /** What the row says — "Financials" for a company, "Asset facts" for a crypto asset. */
   label: string;
-  /** The analysis section this view shows; null when the view is unavailable (or is the chart). */
-  section: AnalysisSection | null;
-  /** Short reason: the unavailable row's description (and the in-workspace notice). */
-  reason: string | null;
-  /**
-   * R24b: the one- or two-word muted tag an unavailable row carries at its
-   * right end ("Not connected", "Not applicable"), so the menu stays one line
-   * per view as the reference's does; null when the view is available.
-   */
-  tag: string | null;
-  /** The full reason (tooltip and the in-workspace notice). */
-  detail: string | null;
-  /** True when the missing piece is a provider/licence the owner would have to choose. */
-  ownerDecision: boolean;
+  capability: (kind: MarketKind, symbol: string) => ViewCapability;
 }
-
-const VIEW_ORDER: ReadonlyArray<{ id: InstrumentViewId; group: InstrumentViewGroup }> = [
-  { id: "chart", group: "chart" },
-  { id: "fundamentals", group: "fundamentals" },
-  { id: "network", group: "fundamentals" },
-  { id: "derivatives", group: "fundamentals" },
-  { id: "social", group: "fundamentals" },
-  { id: "technicals", group: "analysis" },
-  { id: "seasonality", group: "analysis" },
-  { id: "news", group: "analysis" },
-  { id: "community", group: "analysis" },
-];
 
 const KIND_NOUN: Record<MarketKind, string> = {
   crypto_spot: "crypto spot listings", crypto_derivative: "crypto contracts", stock: "stocks", etf: "ETFs",
   fx: "currency pairs", commodity: "metals and commodities", index: "indices", traditional_future: "futures",
 };
 
-function unavailable(id: InstrumentViewId, group: InstrumentViewGroup, label: string,
-  reason: string, detail: string, ownerDecision: boolean, tag?: string): InstrumentViewEntry {
-  return {
-    id, group, label, section: null, reason, detail, ownerDecision,
-    tag: tag ?? (ownerDecision ? "Not connected" : "Not applicable"),
-  };
+const isCrypto = (kind: MarketKind): boolean => kind === "crypto_spot" || kind === "crypto_derivative";
+const yes = (section: AnalysisSection | null): ViewCapability => ({ available: true, section });
+const no = (reason: string, detail: string, ownerDecision: boolean): ViewCapability =>
+  ({ available: false, reason, detail, ownerDecision });
+
+export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
+  { id: "chart", group: "chart", label: "Chart", capability: () => yes(null) },
+  {
+    id: "fundamentals", group: "fundamentals", label: "Financials",
+    capability: (kind, symbol) => {
+      const sections = analysisSections(symbol);
+      if (sections.includes("filings")) return yes("filings");
+      if (sections.includes("asset")) return yes("asset");
+      if (kind === "crypto_derivative") {
+        return no("Open the spot listing for Financials",
+          "A contract has no asset record of its own. Financials are shown for a spot listing whose asset identity is verified.", false);
+      }
+      if (kind === "etf") {
+        return no("Funds have no SEC company facts",
+          "SEC EDGAR company facts cover operating companies, not funds; no fund-holdings provider is connected.", false);
+      }
+      return no(`Not applicable to ${KIND_NOUN[kind]}`,
+        `There are no company financials or asset fundamentals for ${KIND_NOUN[kind]}.`, false);
+    },
+  },
+  {
+    id: "network", group: "fundamentals", label: "Network",
+    capability: (kind) => isCrypto(kind)
+      ? no("No on-chain data provider connected",
+        "Addresses, transactions, fees and other on-chain metrics need a network-data provider (none is connected). Adding one is an owner decision (licence and cost); nothing is estimated or scraped.", true)
+      : no("On-chain data applies to crypto only", `Network (on-chain) metrics do not exist for ${KIND_NOUN[kind]}.`, false),
+  },
+  {
+    id: "derivatives", group: "fundamentals", label: "Derivatives",
+    capability: (kind, symbol) => {
+      if (analysisSections(symbol).includes("derivatives")) return yes("derivatives");
+      return kind === "stock" || kind === "etf"
+        ? no("No options/futures data source connected",
+          "Derivative context is shown for crypto perpetuals from the venues' public data. No equity options or single-stock futures provider is connected — adding one is an owner decision (licence and cost).", true)
+        : no(`Not offered for ${KIND_NOUN[kind]}`,
+          `Derivative context is offered for crypto listings only; no derivatives source is connected for ${KIND_NOUN[kind]}.`, false);
+    },
+  },
+  {
+    id: "ownership", group: "fundamentals", label: "Ownership",
+    capability: (kind) => isCrypto(kind)
+      ? no("No holder-distribution data connected",
+        "Addresses with balance, balance bands and supply concentration need an on-chain holder-distribution provider (none is connected). Adding one is an owner decision; no distribution is estimated.", true)
+      : no("No ownership data connected",
+        `Institutional and insider ownership for ${KIND_NOUN[kind]} needs a licensed holdings provider (none is connected).`, true),
+  },
+  {
+    id: "social", group: "fundamentals", label: "Social",
+    capability: () => no("No social-data provider connected",
+      "Social volume and sentiment need a licensed provider (none is connected). Adding one is an owner decision; nothing is scraped or estimated.", true),
+  },
+  { id: "technicals", group: "analysis", label: SECTION_LABEL.technicals, capability: () => yes("technicals") },
+  { id: "seasonality", group: "analysis", label: SECTION_LABEL.seasonality, capability: () => yes("seasonality") },
+  {
+    id: "news", group: "analysis", label: "News",
+    capability: () => no("No news feed connected",
+      "No licensed news provider is wired into this installation. Choosing one (licence, cost, display rights) is an owner decision; no headlines are scraped.", true),
+  },
+  {
+    id: "community", group: "analysis", label: "Community",
+    capability: () => no("No community service",
+      "Trading Scene has no community or public-ideas service, and building a public community platform is out of scope.", true),
+  },
+];
+
+/** One category for one listing, flattened for rendering. */
+export interface InstrumentViewEntry {
+  id: InstrumentViewId;
+  group: InstrumentViewGroup;
+  label: string;
+  available: boolean;
+  /** The analysis section this view shows; null for the chart and for an unavailable view. */
+  section: AnalysisSection | null;
+  reason: string | null;
+  detail: string | null;
+  ownerDecision: boolean;
+}
+
+function entryOf(cat: AnalysisCategory, symbol: string): InstrumentViewEntry {
+  const cap = cat.capability(marketKind(symbol), symbol);
+  return cap.available
+    ? { id: cat.id, group: cat.group, label: cat.label, available: true, section: cap.section, reason: null, detail: null, ownerDecision: false }
+    : { id: cat.id, group: cat.group, label: cat.label, available: false, section: null, reason: cap.reason, detail: cap.detail, ownerDecision: cap.ownerDecision };
 }
 
 /** One view for one listing: available (with its section) or the specific reason it is not. */
 export function instrumentView(symbol: string, id: InstrumentViewId): InstrumentViewEntry {
-  const kind = marketKind(symbol);
-  const sections = analysisSections(symbol);
-  const group = VIEW_ORDER.find((v) => v.id === id)!.group;
-  const ok = (label: string, section: AnalysisSection | null): InstrumentViewEntry =>
-    ({ id, group, label, section, reason: null, detail: null, ownerDecision: false, tag: null });
-  const crypto = kind === "crypto_spot" || kind === "crypto_derivative";
-  switch (id) {
-    case "chart": return ok("Chart", null);
-    case "technicals": return ok(SECTION_LABEL.technicals, "technicals");
-    case "seasonality": return ok(SECTION_LABEL.seasonality, "seasonality");
-    case "fundamentals":
-      if (sections.includes("filings")) return ok(SECTION_LABEL.filings, "filings");
-      if (sections.includes("asset")) return ok(SECTION_LABEL.asset, "asset");
-      if (kind === "crypto_derivative") {
-        return unavailable(id, group, SECTION_LABEL.asset, "Open the spot listing for asset facts",
-          "A contract has no asset record of its own. Asset facts are shown for a spot listing whose asset identity is verified.", false, "Spot only");
-      }
-      if (kind === "etf") {
-        return unavailable(id, group, SECTION_LABEL.filings, "Funds have no SEC company facts",
-          "SEC EDGAR company facts cover operating companies, not funds; no fund-holdings provider is connected.", false);
-      }
-      return unavailable(id, group, "Fundamentals", `Not applicable to ${KIND_NOUN[kind]}`,
-        `There are no company financials or asset facts for ${KIND_NOUN[kind]}.`, false);
-    case "derivatives":
-      if (sections.includes("derivatives")) return ok(SECTION_LABEL.derivatives, "derivatives");
-      return unavailable(id, group, SECTION_LABEL.derivatives,
-        kind === "stock" || kind === "etf" ? "No options/futures data source connected" : `Not offered for ${KIND_NOUN[kind]}`,
-        kind === "stock" || kind === "etf"
-          ? "Derivative context is shown for crypto perpetuals from the venues' public data. No equity options or single-stock futures provider is connected — adding one is an owner decision (licence and cost)."
-          : `Derivative context is offered for crypto listings only; no derivatives source is connected for ${KIND_NOUN[kind]}.`,
-        kind === "stock" || kind === "etf");
-    case "network":
-      return crypto
-        ? unavailable(id, group, "Network", "No on-chain data provider connected",
-          "Addresses, transactions, fees and other on-chain metrics need a licensed network-data provider (none is connected). Adding one is an owner decision (licence and cost); nothing is estimated or scraped.", true)
-        : unavailable(id, group, "Network", "On-chain data applies to crypto only",
-          `Network (on-chain) metrics do not exist for ${KIND_NOUN[kind]}.`, false);
-    case "social":
-      return unavailable(id, group, "Social", "No social-data provider connected",
-        "Social volume and sentiment need a licensed provider (none is connected). Adding one is an owner decision; nothing is scraped or estimated.", true);
-    case "news":
-      return unavailable(id, group, "News", "No news feed connected",
-        "No licensed news provider is wired into this installation. Choosing one (licence, cost, display rights) is an owner decision; no headlines are scraped.", true);
-    case "community":
-      return unavailable(id, group, "Community", "No community service",
-        "Trading Scene has no community or public-ideas service, and building a public community platform is out of scope.", true, "Not offered");
-  }
+  return entryOf(ANALYSIS_CATEGORIES.find((c) => c.id === id)!, symbol);
 }
 
-/** Every view, in menu order, for this listing. */
+/** Every category, in registry order, with its availability — the coverage record. */
 export function instrumentViews(symbol: string): InstrumentViewEntry[] {
-  return VIEW_ORDER.map((v) => instrumentView(symbol, v.id));
+  return ANALYSIS_CATEGORIES.map((c) => entryOf(c, symbol));
 }
 
-/** The view a section belongs to (the /analysis page's tabs use sections). */
+/** Only what this listing genuinely has — what menus and the workspace nav offer. */
+export function offeredViews(symbol: string): InstrumentViewEntry[] {
+  return instrumentViews(symbol).filter((v) => v.available);
+}
+
+/** The view a section belongs to (the /analysis page's `section=` links use sections). */
 export function viewForSection(section: AnalysisSection): InstrumentViewId {
   return section === "asset" || section === "filings" ? "fundamentals" : section;
 }

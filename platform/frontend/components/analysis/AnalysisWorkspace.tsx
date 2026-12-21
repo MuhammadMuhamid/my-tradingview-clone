@@ -1,41 +1,41 @@
 "use client";
 /**
- * The instrument analysis workspace (R23 §4): one exact listing, the
- * sections its market type can have, and a way back to where it was opened.
+ * The /analysis page (R23 §4 → R25): the SAME instrument-analysis workspace
+ * the chart shows in place (`InstrumentAnalysisShell`), opened from the
+ * Screener, the watchlist or a link, with a way back to where it came from.
  *
- * Only the OPEN section is mounted, so only it reads anything — an unopened
- * tab sends no request and runs no timer. Everything here is read-only:
- * nothing stages, arms or places an order, and nothing changes the chart's
- * saved layout or the account's preferences (the chosen tab lives in this
- * page's URL only).
+ * Only the OPEN view is mounted, so only it reads anything. Everything here
+ * is read-only: nothing stages, arms or places an order, and nothing changes
+ * the chart's saved layout or the account's preferences (the chosen view
+ * lives in this page's URL only).
  */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel,
-} from "@/lib/instrument";
-import {
-  SECTION_LABEL, SECTION_PURPOSE, analysisSections, instrumentViews, forgetAnalysisOrigin, recordedOrigin, returnTarget,
-  type AnalysisLink, type AnalysisSection,
+  forgetAnalysisOrigin, instrumentView, offeredViews, recordedOrigin, returnTarget, viewForSection,
+  type AnalysisLink,
 } from "@/lib/analysis/workspace";
-import { PageHeader, PageShell } from "@/components/ui";
-import { InstrumentSection } from "@/components/analysis/InstrumentSection";
+import { displayTicker } from "@/lib/instrument";
+import { InstrumentAnalysisShell, type AnalysisViewId } from "@/components/analysis/InstrumentViewHost";
+
+/** The view a link opens: its section's view when this listing has it, else Technicals. */
+export function initialAnalysisView(link: AnalysisLink): AnalysisViewId {
+  const wanted = link.section ? viewForSection(link.section) : null;
+  if (wanted && wanted !== "chart" && instrumentView(link.symbol, wanted).available) return wanted;
+  return offeredViews(link.symbol).find((v) => v.id === "technicals") ? "technicals" : "seasonality";
+}
 
 export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
   const router = useRouter();
-  const sections = analysisSections(link.symbol);
-  const [section, setSection] = useState<AnalysisSection>(
-    link.section && sections.includes(link.section) ? link.section : sections[0]!);
+  const [view, setView] = useState<AnalysisViewId>(() => initialAnalysisView(link));
   const back = returnTarget(link.from);
-  const parts = canonicalDisplayParts(link.symbol);
-  const venue = displayVenue(link.symbol);
-  const type = parts ? instrumentTypeLabel(parts.type) : "SPOT";
 
-  const choose = (next: AnalysisSection) => {
-    setSection(next);
+  const choose = (next: AnalysisViewId) => {
+    setView(next);
+    const section = instrumentView(link.symbol, next).section;
     const url = new URL(window.location.href);
-    url.searchParams.set("section", next);
+    if (section) url.searchParams.set("section", section);
     window.history.replaceState(window.history.state, "", url.toString());
   };
 
@@ -52,55 +52,25 @@ export function AnalysisWorkspace({ link }: { link: AnalysisLink }): ReactNode {
   const canGoBack = origin !== null && window.history.length > 1;
 
   return (
-    <PageShell aria-label="Instrument analysis">
-      <PageHeader
-        leading={
-          <Link href={origin ?? back.href} data-analysis-back
-            onClick={(e) => { if (canGoBack) { e.preventDefault(); router.back(); } }}
-            className="tvc-control flex h-8 shrink-0 items-center gap-1 rounded-md border border-border px-2.5 text-[13px] text-ink"
-            aria-label={`Back to ${back.label}`}>
-            <span aria-hidden="true">←</span> {back.label}
-          </Link>
-        }
-        title={<>{displayTicker(link.symbol)} <span className="font-normal text-ink-muted">· Analysis</span></>}
-        description={
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span>{displayName(link.symbol)}</span>
-            {venue && <span className="text-ink-faint">· {venue}</span>}
-            <span className="rounded border border-border px-1.5 text-[11px] font-semibold tracking-wide text-ink-muted">{type}</span>
-            <span className="text-[12px] text-ink-faint">Read-only analysis — nothing here places or changes an order.</span>
-          </span>
-        }
+    <div className="ts-app flex h-full min-h-[calc(100vh-48px)] flex-col" aria-label="Instrument analysis" role="region">
+      <h1 className="sr-only">{displayTicker(link.symbol)} analysis</h1>
+      <InstrumentAnalysisShell
+        symbol={link.symbol}
+        view={view}
+        onView={choose}
+        timeframe={link.timeframe}
+        back={{
+          label: back.label,
+          href: origin ?? back.href,
+          onBack: (e) => { if (canGoBack && e) { e.preventDefault(); router.back(); } },
+        }}
         actions={link.from === "screener" ? (
           <Link href={`/chart?source=scanner&symbol=${encodeURIComponent(link.symbol)}`}
-            className="tvc-control flex h-8 items-center rounded-md border border-border px-2.5 text-[13px] text-ink">
+            className="tvc-control flex h-8 items-center rounded-md border border-border-strong px-2.5 text-[13px] text-ink">
             Open chart
           </Link>
         ) : undefined}
       />
-      <div>
-        <div role="tablist" aria-label="Analysis sections" className="flex gap-0.5 overflow-x-auto border-b border-border">
-          {sections.map((s) => (
-            <button key={s} type="button" role="tab" id={`analysis-tab-${s}`}
-              aria-selected={section === s} aria-controls={`analysis-panel-${s}`} aria-pressed={section === s}
-              onClick={() => choose(s)}
-              className="tvc-control flex h-[34px] items-center whitespace-nowrap px-3 text-[14px] text-ink">
-              {SECTION_LABEL[s]}
-            </button>
-          ))}
-        </div>
-        <p data-section-purpose className="mt-2 text-sm text-ink-muted">{SECTION_PURPOSE[section]}</p>
-        {/* R24 B: the views this listing does not have, each with its specific reason — never a dead tab. */}
-        <p data-unavailable-views="" className="mt-1 text-[11px] text-ink-faint">
-          Not available here: {instrumentViews(link.symbol).filter((v) => v.reason !== null)
-            .map((v) => <span key={v.id} title={v.detail ?? undefined}>{v.label} ({(v.reason ?? "").toLowerCase()})</span>)
-            .flatMap((el, i) => (i ? [<span key={`s${i}`}> · </span>, el] : [el]))}
-        </p>
-      </div>
-      <section role="tabpanel" id={`analysis-panel-${section}`} aria-labelledby={`analysis-tab-${section}`}
-        className="rounded-md border border-border-strong bg-surface p-3">
-        <InstrumentSection key={`${section}|${link.symbol}`} section={section} symbol={link.symbol} timeframe={link.timeframe} />
-      </section>
-    </PageShell>
+    </div>
   );
 }

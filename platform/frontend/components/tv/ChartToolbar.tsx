@@ -97,6 +97,7 @@ import { BINDINGS, isMacPlatform } from "@/lib/shortcuts";
 import { TOOLBAR_SEPARATOR_TIERS, TOOLBAR_TIERS } from "@/components/tv/toolbarDensity";
 import { displaySymbol, displayTicker } from "@/lib/instrument";
 import { InstrumentViewSwitcher } from "@/components/analysis/InstrumentViewSwitcher";
+import { chartChrome } from "@/lib/analysis/chartChrome";
 import type { InstrumentViewId } from "@/lib/analysis/workspace";
 import type {
   TradingOverlayItem, TradingOverlayPreferences, TradingOverlayResponse,
@@ -973,7 +974,17 @@ export function ChartToolbar(props: ChartToolbarProps) {
    */
   const symbolLabel = displaySymbol(symbol);
   const tickerLabel = displayTicker(symbol);
-  const { moreOpen, onMoreOpen } = props;
+  /*
+   * R25 (owner addendum §2): in an analysis view the bar keeps only the
+   * instrument — the symbol pill and its view switcher. Timeframe, chart
+   * type, indicators, compare, alerts, replay, undo/redo, layout, sync,
+   * fullscreen, snapshot, ⋯ and the order button are chart controls; the
+   * decision is `chartChrome()`'s, shared with the rail and the dock.
+   */
+  const instrumentOnly = chartChrome(props.instrumentView).toolbar === "instrument";
+  const { onMoreOpen } = props;
+  /** The More strip is a chart control too: never drawn in an analysis view. */
+  const moreOpen = props.moreOpen && !instrumentOnly;
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const overflowRef = useRef<HTMLDivElement>(null);
   /*
@@ -1108,6 +1119,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
           )}
         </div>
 
+        {!instrumentOnly && (<>
         {!overflowed?.has("compare") && <CompareButton {...props} className={tier("compare", "row")} />}
 
         <Separator className={`${SEPARATOR} ${TOOLBAR_SEPARATOR_TIERS.context}`} />
@@ -1242,6 +1254,7 @@ export function ChartToolbar(props: ChartToolbarProps) {
 
           {!overflowed?.has("trade") && <TradeButton {...props} className={`ml-1.5 ${tier("trade", "row")}`} />}
         </div>
+        </>)}
       </div>
 
       {/*
