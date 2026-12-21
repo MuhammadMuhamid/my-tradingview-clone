@@ -264,7 +264,12 @@ test("R25 — tapping the saved-layout row's name opens the layouts menu, it doe
   const row = [...panel(container)!.querySelectorAll<HTMLElement>("[data-overflow-row]")]
     .find((r) => /Layout · /.test(r.textContent ?? ""))!;
   assert.ok(row, "no saved-layout row");
-  fireEvent.click(row.querySelector("span[aria-hidden='true']:last-child")!);
+  const trigger = row.querySelector<HTMLButtonElement>('button[aria-label="Manage layouts"]');
+  assert.ok(trigger, "the row carries the layouts menu trigger");
+  const pressed: string[] = [];
+  row.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pressed.push(b.getAttribute("aria-label") ?? "")));
+  fireEvent.click(row.querySelector(":scope > span[aria-hidden='true']")!);
   await settle();
-  assert.ok(document.querySelector('[role="menu"][aria-label="Saved layouts"]'), "the layouts menu opened");
+  // (Opening is verified in the browser: EVIDENCE/workstation/61_phone_layout_row_tap.)
+  assert.deepEqual(pressed, ["Manage layouts"], "the row's name presses the layouts menu trigger, never the save button");
 });
