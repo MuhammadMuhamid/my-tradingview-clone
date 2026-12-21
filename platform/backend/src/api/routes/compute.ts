@@ -53,9 +53,11 @@ import {
 } from "../../security/aiTokens";
 import { listComputers, recordEngineCheck, recordReport } from "../../compute/telemetry";
 import { cleanName } from "./aiConnections";
+import { engineLabel } from "../../compute/wire";
+import { pineEngineFingerprint } from "../../pine/pineIdentity";
 import {
   CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
-  sentJob, submitForDevice,
+  sentJob, serverEngine, submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
@@ -145,6 +147,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     return {
       mode: computeExecution(),
       limit: MAX_COMPUTE_DEVICES,
+      // R25: the engine a computer must run, as its own log prints it at start (`engineLabel`).
+      engine: engineLabel({ code: serverEngine().identity.code, pine: pineEngineFingerprint() }),
       devices: devices.map((d) => ({ ...d, running: work.get(d.id)?.running ?? 0, finished: work.get(d.id)?.finished ?? 0,
         lastFinishedAt: work.get(d.id)?.last_finished?.toISOString() ?? null })),
     };
@@ -189,7 +193,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     // CMP-11: the computer is only reporting in (its memory pressure is critical): nothing is handed over.
     if (body.take === false) return { job: null };
     // CMP-10: Pine search settings only to a computer on this server's Pine engine; sizes within its own report.
-    const job = await claimForDevice(device, req.log, claimAbility(body));
+    const ability = claimAbility(body);
+    const job = await claimForDevice(device, req.log, ability);
     // Review M3: this account already has the most claims being prepared at once; the computer asks again.
     if (job === "busy") {
       return reply.code(429).header("retry-after", "2").send({ code: "claims_busy",
@@ -201,7 +206,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
         error: "This site is already preparing as much price history for computers as it can hold at once; ask again shortly." });
     }
     // CMP-11: a job with parts goes as its parts (the columns the computer holds are left out).
-    return { job: job ? sentJob(job) : null };
+    // R25: say when this computer's Pine engine differs, so it can tell its owner it takes native runs only.
+    return { job: job ? sentJob(job) : null, pineEngine: ability.pine };
   });
 
   app.post("/api/compute/jobs/:id/heartbeat", async (req, reply) => {

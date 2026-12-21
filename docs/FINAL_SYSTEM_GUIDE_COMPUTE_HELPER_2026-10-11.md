@@ -1,3 +1,5 @@
+> **Historical (superseded 2026-12-21).** This describes the retired Python/mTLS helper of the old `research` repository. The current Computer Helper is documented in [`docs/COMPUTE_HELPER.md`](COMPUTE_HELPER.md).
+
 # Trading Scene — Compute Helper: Final System Guide
 
 Date: 2026-10-11 · Research branch `finalization/nonvisual-compute-delivery-20261011` @ `2297cd6`

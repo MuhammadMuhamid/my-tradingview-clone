@@ -133,3 +133,10 @@ export function decodePineInput(text: string): Record<string, unknown> & { sourc
   }
   return raw as Record<string, unknown> & { source: string; bars: unknown };
 }
+
+/**
+ * R25: an engine identity in a form people can compare by eye — the server's
+ * Computers list and a computer's start-up log line print the same words.
+ */
+export const engineLabel = (e: { code: string; pine?: string }): string =>
+  `${e.code.slice(0, 19)}${e.pine ? ` · ${e.pine.slice(0, 17)}` : ""}`;

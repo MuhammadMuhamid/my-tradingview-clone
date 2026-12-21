@@ -3143,7 +3143,7 @@ export interface ComputerEnrolled {
 }
 
 export const computersApi = {
-  list: () => req<{ mode: "local" | "devices"; limit: number; devices: Computer[] }>("/api/compute/devices"),
+  list: () => req<{ mode: "local" | "devices"; limit: number; devices: Computer[]; engine?: string }>("/api/compute/devices"),
   enroll: (name: string, credential?: BotCredential) => req<ComputerEnrolled>("/api/compute/devices",
     { method: "POST", body: JSON.stringify({ name, ...(credential ? { credential } : {}) }) }),
   disconnect: (id: string) => req<{ ok: true; released: number }>(`/api/compute/devices/${encodeURIComponent(id)}`, { method: "DELETE" }),

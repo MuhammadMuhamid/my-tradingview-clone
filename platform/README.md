@@ -298,7 +298,9 @@ has no `COMPUTE_EXECUTION` and no `--no-maglev`: re-render it
 `EnvironmentVariables` and `<string>--no-maglev</string>` right after the node
 path in `ProgramArguments`, then `launchctl unload`/`load` it.
 
-**Your computers run your research (OWNER17:CMP-08).** Connect a computer in
+**Your computers run your research (OWNER17:CMP-08).** Full guide — versions, supported
+systems, states, troubleshooting and the two-computer owner test: [`docs/COMPUTE_HELPER.md`](../docs/COMPUTE_HELPER.md).
+Connect a computer in
 Trading Scene → Research → Computers (a fresh confirmation; the key is shown
 once). On that computer, save the key in a file only you can read
 (`chmod 600`, e.g. `~/.trading-scene/device-token`), then from

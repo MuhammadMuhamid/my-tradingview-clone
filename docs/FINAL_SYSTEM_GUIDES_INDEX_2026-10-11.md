@@ -13,7 +13,7 @@ current security posture take precedence where behavior has since been hardened.
 | [FINAL_RELEASE_ACCEPTANCE_2026-10-11.md](FINAL_RELEASE_ACCEPTANCE_2026-10-11.md) | Is it ready, on what evidence: Git state, visual and interaction acceptance, defects fixed, validation counts, cleanup, main promotion, external actions. |
 | [FINAL_SYSTEM_GUIDE_BACKTESTER_2026-10-11.md](FINAL_SYSTEM_GUIDE_BACKTESTER_2026-10-11.md) | How a backtest is created, validated, simulated and reported: fills, fees (MONEY-FEE), impossible fills (MONEY-FILL), metrics, windows, Stress, versioning, reproducibility. |
 | [FINAL_SYSTEM_GUIDE_SHARIAH_2026-10-11.md](FINAL_SYSTEM_GUIDE_SHARIAH_2026-10-11.md) | The controlled screening workflow (pack → external research → validated import → publication → enforcement), the status model, BUY vs SELL, outages (SHARIAH-EXIT-OUTAGE) and import concurrency (SHARIAH-IMPORT-RACE). |
-| [FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md](FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md) | The donating-Mac worker for the Research Backtester: pairing, presence (HELPER-PRESENCE), assignment, delivery, retention (HELPER-DELIVERY/OWNER, HELPER-DELIVERY-REPOINT, HELPER-REVOKED-STORAGE). |
+| [FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md](FINAL_SYSTEM_GUIDE_COMPUTE_HELPER_2026-10-11.md) | HISTORICAL (retired Python helper; current: [COMPUTE_HELPER.md](COMPUTE_HELPER.md)). The donating-Mac worker for the Research Backtester: pairing, presence (HELPER-PRESENCE), assignment, delivery, retention (HELPER-DELIVERY/OWNER, HELPER-DELIVERY-REPOINT, HELPER-REVOKED-STORAGE). |
 
 ## Engineering closure evidence (still authoritative for what it covers)
 

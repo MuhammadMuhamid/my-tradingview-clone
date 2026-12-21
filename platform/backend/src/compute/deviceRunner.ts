@@ -35,7 +35,7 @@ import {
   type PineRunRequest,
 } from "../pine/runInWorker";
 import { pineEngineFingerprint } from "../pine/pineIdentity";
-import { decodeNativeInput, decodePineInput, encodeWire } from "./wire";
+import { decodeNativeInput, decodePineInput, encodeWire, engineLabel } from "./wire";
 import { runnerWords, sampler } from "./deviceSample";
 import { InputCache, type InputPart } from "./inputCache";
 import { runRecipeLane } from "./recipeRunner";
@@ -146,6 +146,8 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
   let rebuildFailures = 0;
   let reuse = cache.maxBytes > 0;
   let pausedForMemory = false;
+  /** R25: the Pine-engine notice is logged once (again only after the Platform accepted the Pine engine in between). */
+  let warnedPine = false;
   /** Runs this computer holds now, by job id: their stop switch. */
   const inFlight = new Map<string, () => void>();
   // CMP-10: the heaps one run may use here, so the Platform sizes what it hands this computer by this computer.
@@ -305,7 +307,14 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         if (offline) { log("Platform reachable again", { lane: n }); offline = false; }
         if (res.status === 409) throw new Fatal((res.json as { error?: string } | null)?.error ?? "the Platform refused this computer");
         if (res.status !== 200) { await sleep(pollMs, stopping.signal); continue; }
-        const claimed = (res.json as { job: (Job & { inputParts?: InputPart[] }) | null }).job;
+        const answer = res.json as { job: (Job & { inputParts?: InputPart[] }) | null; pineEngine?: boolean };
+        // R25: native runs still come; Pine search settings wait for a computer on the site's Pine engine.
+        if (answer.pineEngine === false && !warnedPine) {
+          warnedPine = true;
+          log("this computer's Pine engine differs from the site's: it takes native runs only; update Trading Scene here to take Pine search settings too",
+            { engine: engineLabel(runnerEngine()) });
+        } else if (answer.pineEngine === true) warnedPine = false;
+        const claimed = answer.job;
         if (!claimed) { await sleep(pollMs, stopping.signal); continue; }
         const got = await receive(claimed, offered);
         if (!got) continue;
@@ -333,7 +342,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     }
   };
 
-  log("computer started", { url: opts.url, lanes, recipes: !!opts.recipes });
+  log("computer started", { url: opts.url, lanes, recipes: !!opts.recipes, engine: engineLabel(runnerEngine()) });
   const done = Promise.all([...Array.from({ length: lanes }, (_, i) => lane(i + 1)), recipeLane()]).then(() => {
     const why = fatal ?? "stopped";
     log("computer stopped", { why });

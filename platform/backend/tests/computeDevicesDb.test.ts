@@ -117,6 +117,8 @@ test("hosted control with the account's own computers", async (t) => {
   const claim = async (device: { token: string }) => {
     const res = await bearer(device.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
     assert.equal(res.statusCode, 200, res.body);
+    // R25: a claim that states no Pine engine is told so (the runner then says it takes native runs only).
+    assert.equal((res.json() as { pineEngine?: boolean }).pineEngine, false);
     return (res.json() as { job: Job | null }).job;
   };
   const beat = (device: { token: string }, job: Job, stage?: string) =>
@@ -151,8 +153,13 @@ test("hosted control with the account's own computers", async (t) => {
     assert.equal(rows[0]!.user_id, ada.id);
     const dump = JSON.stringify((await query("SELECT * FROM ai_tokens")).rows);
     assert.ok(!dump.includes(adaMac.token), "the key itself is stored nowhere");
-    const list = (await call(ada.cookie, "GET", "/api/compute/devices")).json() as { mode: string; devices: { id: string }[] };
+    const list = (await call(ada.cookie, "GET", "/api/compute/devices")).json() as { mode: string; engine: string; devices: { id: string }[] };
     assert.equal(list.mode, "devices");
+    // R25: the list names this site's engine in the words a computer's start-up log line uses.
+    const { engineLabel } = await import("../src/compute/wire");
+    const { runnerEngine } = await import("../src/compute/deviceRunner");
+    assert.equal(list.engine, engineLabel(runnerEngine()));
+    assert.match(list.engine, /^native:[0-9a-z:]+ · pine:[0-9a-f]+$/);
     assert.deepStrictEqual(list.devices.map((d) => d.id), [adaMac.id], "Ada sees her computer only");
     const ai = (await call(ada.cookie, "GET", "/api/auth/ai-connections")).json() as { connections: unknown[] };
     assert.equal(ai.connections.length, 0, "a computer is not listed as an AI connection");
