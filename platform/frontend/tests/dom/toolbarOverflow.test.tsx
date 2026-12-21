@@ -256,3 +256,15 @@ test("the phone's More sheet takes Escape first, in the capture phase (B-23)", (
   assert.match(src, /if \(!moreOpen \|\| !isMobile\) return;[\s\S]{0,260}e\.stopPropagation\(\);[\s\S]{0,80}setMoreOpen\(false\)/);
   assert.match(src, /window\.addEventListener\("keydown", onEsc, true\)/);
 });
+
+test("R25 — tapping the saved-layout row's name opens the layouts menu, it does not save", async () => {
+  const { container } = render(<Harness />);
+  fireEvent.click(more(container));
+  await settle();
+  const row = [...panel(container)!.querySelectorAll<HTMLElement>("[data-overflow-row]")]
+    .find((r) => /Layout · /.test(r.textContent ?? ""))!;
+  assert.ok(row, "no saved-layout row");
+  fireEvent.click(row.querySelector("span[aria-hidden='true']:last-child")!);
+  await settle();
+  assert.ok(document.querySelector('[role="menu"][aria-label="Saved layouts"]'), "the layouts menu opened");
+});

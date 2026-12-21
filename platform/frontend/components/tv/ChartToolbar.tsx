@@ -334,7 +334,8 @@ function OverflowRow({ label, className, children, trailing }: {
       onClick={(e) => {
         const target = e.target as HTMLElement;
         if (target.closest("button, [role='menu'], [role='dialog']")) return;
-        e.currentTarget.querySelector<HTMLButtonElement>("button")?.click();
+        (e.currentTarget.querySelector<HTMLButtonElement>("button[data-overflow-primary]")
+          ?? e.currentTarget.querySelector<HTMLButtonElement>("button"))?.click();
       }}
       className={`h-[38px] cursor-pointer items-center gap-1 rounded-md pr-3 hover:bg-state-hover ${className}`}>
       <span className="flex shrink-0 items-center">{children}</span>
