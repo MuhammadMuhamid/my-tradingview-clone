@@ -90,18 +90,34 @@ export function RecipeRunResults({ runId }: { runId: string }) {
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (
         <div className="overflow-x-auto">
-        <table data-recipe-results-search className="w-full min-w-[560px] text-left">
-          <caption className="pb-1 text-left text-ink-muted">Best setting per symbol (in-sample: chosen and scored on the same dates)</caption>
-          <thead><tr className="text-ink-faint">
-            <th className="px-2 py-1">Symbol</th><th className="px-2 py-1 text-right">Score</th><th className="px-2 py-1 text-right">Net</th>
-            <th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th><th className="px-2 py-1">Inputs</th>
-          </tr></thead>
+        <table data-recipe-results-search className="w-full min-w-[760px] text-left">
+          <caption className="pb-1 text-left text-ink-muted">
+            Best setting per symbol. In-sample: chosen and scored on the same dates. Out-of-sample: the same setting on the later
+            dates it was not chosen on. Full: the whole window. &ldquo;—&rdquo;: the engine wrote no such figure.
+          </caption>
+          <thead>
+            <tr className="text-ink-faint">
+              <th className="px-2 py-1" rowSpan={2}>Symbol</th><th className="px-2 py-1 text-right" rowSpan={2}>Score</th>
+              <th className="px-2 py-1 text-center" colSpan={3}>In-sample</th>
+              <th className="px-2 py-1 text-center" colSpan={3}>Out-of-sample</th>
+              <th className="px-2 py-1 text-center" colSpan={2}>Full</th>
+              <th className="px-2 py-1" rowSpan={2}>Inputs</th>
+            </tr>
+            <tr className="text-ink-faint">
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th>
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th><th className="px-2 py-1 text-right">Trades</th>
+              <th className="px-2 py-1 text-right">Net</th><th className="px-2 py-1 text-right">Max DD</th>
+            </tr>
+          </thead>
           <tbody>
             {r.search.map((b) => (
               <tr key={b.symbol} className="border-t border-border">
                 <td className="px-2 py-1">{displayTicker(b.symbol)}</td>
                 <td className="px-2 py-1 text-right">{num(b.score)}</td>
                 <MetricCells m={b.metrics} />
+                <MetricCells m={b.outOfSample ?? null} />
+                <td className="px-2 py-1 text-right">{b.full ? pct(b.full.netPct) : "—"}</td>
+                <td className="px-2 py-1 text-right">{b.full ? pct(b.full.ddPct) : "—"}</td>
                 <td className="px-2 py-1 text-ink-muted">{inputsText(b.inputs)}</td>
               </tr>
             ))}

@@ -69,3 +69,24 @@ test("review L1: more result files than are read is said, never silent", () => {
   const r = summarise("walk-forward", false, resultFiles("walk-forward", files), () => ({ format: "json", content: { fold: "F", rules: {} } }), all.length);
   assert.match(r.incomplete!, new RegExp(`${MAX_RESULT_FILES} of its ${MAX_RESULT_FILES + 7} result files are shown`));
 });
+
+test("R25: a search's best setting carries the in-sample, out-of-sample and full figures the engine wrote", () => {
+  const files = ["artifacts/output/best/BTC.json", "artifacts/output/best/ETH.json"];
+  const r = summarise("search", false, files, (p) => ({
+    format: "json",
+    content: p.includes("BTC")
+      // As written by the engine (PREVIEW run bt-20261221T120320Z-88d6c457459e, trimmed).
+      ? { score: -21.36, metrics: { net_pct: -5.76, dd_pct: 6.24, win_rate: 35.85, trades: 53, profit_factor: 0.223,
+        oos_net_pct: -8.84, oos_dd_pct: 9, oos_win_rate: 28.79, oos_trades: 66, oos_profit_factor: 0.164, full_net_pct: -14.6, full_dd_pct: 14.6 },
+        inputs_to_apply: { len: 20 } }
+      : { score: 1, metrics: { net_pct: 2, dd_pct: 1, trades: 4 }, inputs_to_apply: {} },
+  }));
+  const btc = r.search!.find((b) => b.symbol === "BTC")!;
+  assert.deepEqual(btc.metrics, { netPct: -5.76, ddPct: 6.24, winRate: 35.85, trades: 53, profitFactor: 0.223 });
+  assert.deepEqual(btc.outOfSample, { netPct: -8.84, ddPct: 9, winRate: 28.79, trades: 66, profitFactor: 0.164 });
+  assert.deepEqual(btc.full, { netPct: -14.6, ddPct: 14.6, winRate: null, trades: null, profitFactor: null });
+  // No holdout written: said as none, never filled in from the in-sample figures.
+  const eth = r.search!.find((b) => b.symbol === "ETH")!;
+  assert.equal(eth.outOfSample, null);
+  assert.equal(eth.full, null);
+});

@@ -1153,7 +1153,9 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   server.routes.set(`GET /api/research/optimize/runs/${OWN_SEARCH}/results`, () => ({
     id: OWN_SEARCH, scope: "run", state: "completed", kind: "search", fromRun: null,
     results: { kind: "search", provisional: false, readAt: "2026-12-18T13:00:00Z",
-      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 }, inputs: { "Fast length": 20 } }] },
+      search: [{ symbol: "BTCUSDT", score: 12.5, metrics: { netPct: 8.2, ddPct: 3.1, winRate: 55, trades: 61, profitFactor: 1.7 },
+        outOfSample: { netPct: -4.4, ddPct: 6.6, winRate: 30, trades: 47, profitFactor: 0.8 },
+        full: { netPct: 3.4, ddPct: 7.7, winRate: null, trades: null, profitFactor: null }, inputs: { "Fast length": 20 } }] },
   }));
   window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${OWN_SEARCH}`);
   await mount();
@@ -1163,6 +1165,11 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   assert.match(results!.textContent ?? "", /yours only: no other account sees them, and they are not ranked against anyone/);
   const row = within(results as HTMLElement).getByText("BTCUSDT").closest("tr")!;
   assert.match(row.textContent ?? "", /12\.50.*8\.20%.*3\.10%.*61.*Fast length 20/);
+  // R25: the holdout and whole-window figures the engine wrote are shown next to the in-sample ones, labelled.
+  const cells = [...row.querySelectorAll("td")].map((td) => td.textContent);
+  assert.deepEqual(cells.slice(2, 10), ["+8.20%", "+3.10%", "61", "-4.40%", "+6.60%", "47", "+3.40%", "+7.70%"]);
+  const head = results!.querySelector("[data-recipe-results-search] thead")!.textContent ?? "";
+  assert.match(head, /In-sample.*Out-of-sample.*Full/);
 });
 
 // ── OWNER17:D1: recipes on the account's own computers (a hosted site) ──

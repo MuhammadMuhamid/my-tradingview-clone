@@ -2908,7 +2908,11 @@ export interface ResearchRecipeResults {
   incomplete?: string | null;
   /** OWNER17:D1: computed on one of the account's own computers (its own Research service and data). */
   computedOn?: { where: "device"; deviceName: string } | null;
-  search?: { symbol: string; score: number | null; metrics: ResearchRecipeMetrics; inputs: Record<string, unknown> }[];
+  /** `metrics` is in-sample; `outOfSample` the holdout after it and `full` the whole window, as the engine wrote them (null: none written). */
+  search?: {
+    symbol: string; score: number | null; metrics: ResearchRecipeMetrics;
+    outOfSample?: ResearchRecipeMetrics | null; full?: ResearchRecipeMetrics | null; inputs: Record<string, unknown>;
+  }[];
   folds?: {
     fold: string; symbol: string; skipped: string | null;
     train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;

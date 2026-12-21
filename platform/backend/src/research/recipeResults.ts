@@ -30,7 +30,16 @@ export interface ArtifactPreview { format?: string; content?: unknown; truncated
 export interface Metrics {
   netPct: number | null; ddPct: number | null; winRate: number | null; trades: number | null; profitFactor: number | null;
 }
-export interface SearchBest { symbol: string; score: number | null; metrics: Metrics; inputs: Record<string, unknown> }
+/**
+ * R25: a search's best setting, with every figure the engine wrote for it.
+ * `metrics` is IN-SAMPLE (the setting was chosen and scored on those dates);
+ * `outOfSample` is the holdout after them (the engine's `oos_*` figures) and
+ * `full` the whole window (`full_*`); null when the engine wrote none.
+ */
+export interface SearchBest {
+  symbol: string; score: number | null; metrics: Metrics;
+  outOfSample: Metrics | null; full: Metrics | null; inputs: Record<string, unknown>;
+}
 export interface FoldResult {
   fold: string; symbol: string; skipped: string | null;
   train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
@@ -67,12 +76,18 @@ const SYMBOL = /^[A-Za-z0-9._:-]{1,120}$/;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const str = (v: unknown): string | null => (typeof v === "string" && v.length <= 64 ? v : null);
 
-function metricsOf(raw: unknown): Metrics {
+function metricsOf(raw: unknown, prefix = ""): Metrics {
   const m = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   return {
-    netPct: num(m.net_pct), ddPct: num(m.dd_pct), winRate: num(m.win_rate),
-    trades: num(m.trades), profitFactor: num(m.profit_factor),
+    netPct: num(m[`${prefix}net_pct`]), ddPct: num(m[`${prefix}dd_pct`]), winRate: num(m[`${prefix}win_rate`]),
+    trades: num(m[`${prefix}trades`]), profitFactor: num(m[`${prefix}profit_factor`]),
   };
+}
+
+/** R25: the `oos_*` / `full_*` figures of a search's metrics, or null when the engine wrote none of them. */
+function prefixedMetricsOf(raw: unknown, prefix: "oos_" | "full_"): Metrics | null {
+  const m = metricsOf(raw, prefix);
+  return Object.values(m).some((v) => v !== null) ? m : null;
 }
 
 /** A setting's inputs: plain values only, bounded. */
@@ -121,7 +136,11 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
       const symbol = path.slice(`${OUT}best/`.length, -".json".length);
       const rec = read(path)?.content as Record<string, unknown> | undefined;
       if (!SYMBOL.test(symbol) || !rec || typeof rec !== "object") continue;
-      out.search.push({ symbol, score: num(rec.score), metrics: metricsOf(rec.metrics), inputs: inputsOf(rec.inputs_to_apply ?? rec.params) });
+      out.search.push({
+        symbol, score: num(rec.score), metrics: metricsOf(rec.metrics),
+        outOfSample: prefixedMetricsOf(rec.metrics, "oos_"), full: prefixedMetricsOf(rec.metrics, "full_"),
+        inputs: inputsOf(rec.inputs_to_apply ?? rec.params),
+      });
     }
     out.search.sort((a, b) => (b.score ?? -Infinity) - (a.score ?? -Infinity) || a.symbol.localeCompare(b.symbol));
   } else if (kind === "walk-forward") {
