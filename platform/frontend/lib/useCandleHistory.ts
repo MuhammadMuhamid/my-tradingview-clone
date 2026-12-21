@@ -212,6 +212,36 @@ function windowOf(symbol: string, interval: Resolution, bars: number,
   return adjustment ? { symbol, interval, bars, adjustment } : { symbol, interval, bars };
 }
 
+/*
+ * ── R26 E-14: one merge per tick ──────────────────────────────────────────
+ *
+ * The chart page reads the focused pane's window a second time (replay
+ * picker, MA readout, the workspace's Last). It used to run its OWN live
+ * subscription for that, so every canonical tick was merged twice (two
+ * `mergeLiveBarsInto` passes over up to 10 000 bars, two `applyLiveBar`s) and
+ * set state on the whole page from inside the stream callback. A live reader
+ * (a pane) now PUBLISHES its held window and whether its stream is live, by
+ * window; a `live: "follow"` reader adopts that exact object — same bars, same
+ * stale flag, no second merge — and opens no stream or poll of its own.
+ */
+interface SharedWindow { owner: object; held: HeldWindow; streamLive: boolean }
+const sharedWindows = new Map<string, SharedWindow>();
+const sharedListeners = new Map<string, Set<() => void>>();
+
+function notifyShared(key: string): void {
+  for (const listener of sharedListeners.get(key) ?? []) listener();
+}
+
+function subscribeShared(key: string, listener: () => void): () => void {
+  let set = sharedListeners.get(key);
+  if (!set) { set = new Set(); sharedListeners.set(key, set); }
+  set.add(listener);
+  return () => {
+    set!.delete(listener);
+    if (set!.size === 0) sharedListeners.delete(key);
+  };
+}
+
 export interface HeldWindow {
   candles: Candle[];
   dataset: HistoryRequest;
@@ -292,6 +322,12 @@ export function heldWindow(
     ? false : isTailStale(candles, dataset.interval, now) };
 }
 
+function sameBar(a: Candle, b: Candle): boolean {
+  return a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close
+    && a.volume === b.volume && a.closeTime === b.closeTime && a.sourceBarCount === b.sourceBarCount
+    && a.expectedSourceBarCount === b.expectedSourceBarCount && a.noTradeBefore === b.noTradeBefore;
+}
+
 /**
  * Fold a live bar (and the bar it closed) into a held window.
  *
@@ -320,7 +356,11 @@ export function mergeLiveBarsInto(
   for (const bar of [closed, current]) {
     if (!bar || datasetKey(bar) !== datasetKey(held.dataset)) continue;
     const index = next.findIndex((candidate) => candidate.openTime === bar.openTime);
-    if (index >= 0) { next[index] = bar; changed = true; }
+    if (index >= 0) {
+      // R26 E-14: a frame that repeats the bar already held is not news.
+      if (sameBar(next[index]!, bar)) continue;
+      next[index] = bar; changed = true;
+    }
     else if (next.length === 0 || bar.openTime > next[next.length - 1]!.openTime) {
       /*
        * A bar far past the tail is the FIRST frame after a sleep, an outage or
@@ -421,13 +461,15 @@ export function useCandleHistory(
      * A replay is a window onto history. Streaming new bars into it is work
      * nobody asked for even when it is harmless, and it was not harmless.
      */
-    live?: boolean;
+    live?: boolean | "follow";
     /** R22-02: keep the relayed stream's quote events (they re-render on every tick). Default false. */
     quote?: boolean;
   } = {}
 ): CandleHistoryState {
   const enabled = options.enabled !== false;
-  const live = enabled && options.live !== false;
+  // R26 E-14: a follower adopts a live reader's published window instead of streaming itself.
+  const follow = enabled && options.live === "follow";
+  const live = enabled && options.live !== false && !follow;
   const { symbol, interval, bars } = request;
   // OWNER17 CH-01: a stock/ETF's series; undefined on every other market (`requestAdjustment`).
   const adjustment = request.adjustment;
@@ -467,7 +509,10 @@ export function useCandleHistory(
    * stream simply is not this one's — so nothing has to remember to reset it.
    */
   const [liveStreamKey, setLiveStreamKey] = useState<string | null>(null);
-  const streamLive = liveStreamKey === datasetKey({ symbol: request.symbol, interval: request.interval });
+  const ownStreamLive = liveStreamKey === datasetKey({ symbol: request.symbol, interval: request.interval });
+  const [followedStreamLive, setFollowedStreamLive] = useState(false);
+  const followedLiveRef = useRef(false);
+  const streamLive = follow ? followedStreamLive : ownStreamLive;
 
   const requestSeq = useRef(new LatestRequest());
   const inFlight = useRef(new CancellableRequest());
@@ -526,6 +571,39 @@ export function useCandleHistory(
   }, [symbol, interval, bars, adjustment, enabled, reloadNonce]);
 
   useEffect(() => { void load(); }, [load]);
+
+  // R26 E-14: a live reader publishes what it holds, for followers of the same window.
+  const publishOwner = useRef({});
+  const heldKey = historyKey(held.dataset);
+  useEffect(() => {
+    if (!live) return;
+    sharedWindows.set(heldKey, { owner: publishOwner.current, held, streamLive: ownStreamLive });
+    notifyShared(heldKey);
+  }, [live, heldKey, held, ownStreamLive]);
+  // Withdrawn only when this reader stops being live for that window (not on every tick).
+  useEffect(() => {
+    if (!live) return undefined;
+    const owner = publishOwner.current;
+    return () => {
+      if (sharedWindows.get(heldKey)?.owner !== owner) return;
+      sharedWindows.delete(heldKey);
+      notifyShared(heldKey);
+    };
+  }, [live, heldKey]);
+
+  const followKey = historyKey(windowOf(symbol, interval, bars, adjustment));
+  useEffect(() => {
+    if (!follow) { followedLiveRef.current = false; setFollowedStreamLive(false); return undefined; }
+    const adopt = (): void => {
+      const shared = sharedWindows.get(followKey);
+      const liveNow = shared?.streamLive ?? false;
+      if (followedLiveRef.current !== liveNow) { followedLiveRef.current = liveNow; setFollowedStreamLive(liveNow); }
+      if (!shared || shared.held.candles.length === 0 || heldRef.current === shared.held) return;
+      setHeld(shared.held);
+    };
+    adopt();
+    return subscribeShared(followKey, adopt);
+  }, [follow, followKey]);
 
   // Unmounting must not leave a request running against a dead pane. The cache
   // only cancels upstream when the LAST waiter has gone, so a pane closing

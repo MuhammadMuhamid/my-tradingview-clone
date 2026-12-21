@@ -67,7 +67,11 @@ export function useLivePrice(
         // A frame is only news about the dataset it names.
         if (datasetKey(tick) !== wanted) return;
         if (!Number.isFinite(tick.close) || tick.close <= 0) return;
-        setState({ price: tick.close, barCloseTime: tick.closeTime, openTime: tick.openTime });
+        // R26 E-14: an unchanged frame is not news; returning the held state
+        // lets React skip the render of the whole chart page.
+        setState((held) => held.price === tick.close && held.barCloseTime === tick.closeTime
+          && held.openTime === tick.openTime
+          ? held : { price: tick.close, barCloseTime: tick.closeTime, openTime: tick.openTime });
       },
       onStatus: (_status, feed: FeedState) => {
         // Reconnecting or silent: what we hold is no longer the market.

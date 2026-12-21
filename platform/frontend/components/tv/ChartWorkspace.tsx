@@ -37,7 +37,7 @@
  * and only the geometry around it changes. What still unmounts is exactly what
  * the paragraph above says should: the panes that are no longer on screen.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import {
   cellGridStyle, draggableBoundaries, evenFractions, presetGridStyle, resizeTrack,
   type GridFractions, type LayoutPreset, type PaneCell,
@@ -166,7 +166,7 @@ function PaneSeparator({
 /** The full-bleed cell a maximised pane occupies. */
 const SOLO_CELL: PaneCell = { col: 1, row: 1, colSpan: 1, rowSpan: 1 };
 
-export function ChartWorkspace({ workspace, renderPane, compact = false, onActivate }: ChartWorkspaceProps) {
+function ChartWorkspaceImpl({ workspace, renderPane, compact = false, onActivate }: ChartWorkspaceProps) {
   const preset = workspacePreset(workspace);
   const [fractions, setFractions] = useState<GridFractions>(() => evenFractions(preset));
   // Read on the client only: `localStorage` does not exist while this renders
@@ -286,3 +286,6 @@ export function ChartWorkspace({ workspace, renderPane, compact = false, onActiv
     </div>
   );
 }
+
+/** R26 E-14: memoised, so a page render that changed nothing about the panes renders none of them. */
+export const ChartWorkspace = memo(ChartWorkspaceImpl);
