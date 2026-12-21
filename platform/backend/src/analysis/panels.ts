@@ -45,6 +45,8 @@ export interface Panel {
   definition: string;
   /** Panels sharing a group are one card with a switch between them (e.g. miner revenue · Puell · hashprice). */
   group?: string;
+  /** R26: the left-axis area series are drawn stacked (each venue's layer on the ones before it). */
+  stacked?: boolean;
   tab?: string;
   logAllowed: boolean;
   /** Initial scale; the reader can switch when logAllowed. */

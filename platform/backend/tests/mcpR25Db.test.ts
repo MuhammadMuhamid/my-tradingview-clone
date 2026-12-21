@@ -179,7 +179,8 @@ test("analysis_history derivatives: each venue's measured funding interval in ho
   const r = sc<{ funding_interval_hours: Record<string, number | null>; note: string; panels: { series: { unit: string }[] }[] }>(
     await client.callTool({ name: "analysis_history", arguments: { instrument_id: BTC, family: "derivatives" } }) as Result);
   assert.deepEqual(r.funding_interval_hours, { okx: 8, kraken: 1, gate: null });
-  assert.match(r.note, /never summed/);
+  assert.match(r.note, /oi_total is the sum of the venues drawn/);
+  assert.match(r.note, /never summed into a market total/);
   assert.match(r.note, /Shariah screen excludes derivatives/);
   await client.close();
 });

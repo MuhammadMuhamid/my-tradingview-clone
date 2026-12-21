@@ -15,6 +15,7 @@ import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, drawdow
 import { DAY_MS, toDaily, trailingMean, type Point } from "../src/analysis/panels";
 import {
   annualise, buildDerivativesHistory, fundingIntervalMs, parseGateStats, parseOkxOiVolume,
+  parseHtxOi, parseKrakenOi, parseKrakenMark, parseOkxLiquidations, liquidationWindow, sumLiquidations, sumOnCommonDays,
 } from "../src/analysis/derivativesHistory";
 import { instrumentAnalysisRoutes } from "../src/api/routes/instrumentAnalysis";
 import type { Fetcher } from "../src/analysis/sourceCache";
@@ -138,7 +139,7 @@ test("funding: the interval is measured from the venue's own timestamps and ever
   assert.equal(fundingIntervalMs([{ at: D0, rate: 0 }]), null);
 });
 
-test("derivatives history: venues side by side (never summed), partial days of flows dropped, failures named", () => {
+test("derivatives history: venues stacked, their total only on common days, partial days of flows dropped, failures named", () => {
   const now = D0 + 3 * DAY_MS + 3_600_000; // day 3 is in progress
   const okx = parseOkxOiVolume({ code: "0", data: [[String(D0 + 3 * DAY_MS), "3", "1"], [String(D0), "2", "4"], [String(D0 + DAY_MS), "2", "2"]] });
   const gate = parseGateStats([0, 1, 2, 3].map((k) => ({ time: (D0 + k * DAY_MS) / 1000, open_interest_usd: 10, long_liq_usd: 7, short_liq_usd: 4, mark_price: 100 })));
@@ -146,9 +147,14 @@ test("derivatives history: venues side by side (never summed), partial days of f
   const h = buildDerivativesHistory({ entryId: "BTC", entryName: "Bitcoin", now, okxOi: at(okx) as never, gate: at(gate) as never,
     funding: { okx: at([0, 1, 2].map((k) => ({ at: D0 + k * 8 * 3_600_000, rate: 0.0001 }))) as never, gate: new Error("Gate answered HTTP 500"),
       kraken: at([]) as never, hyperliquid: at([0, 1].map((k) => ({ at: D0 + k * 3_600_000, rate: 0.00001 }))) as never } });
-  const oi = h.panels.find((p) => p.key === "open_interest")!;
-  assert.deepEqual(oi.series.filter((s) => s.role === "metric").map((s) => s.key), ["oi_okx", "oi_gate"], "one line per venue, no total");
+  const oi = h.panels.find((p) => p.key === "oi_breakdown")!;
+  assert.equal(oi.stacked, true);
+  assert.deepEqual(oi.series.filter((s) => s.role === "metric").map((s) => s.key), ["oi_okx", "oi_gate"], "one layer per venue");
   assert.deepEqual(oi.series.find((s) => s.key === "oi_gate")!.values, [5, 5, 5, 5], "Gate's two-sided statistics halved to one-sided open interest");
+  // R26: the covered venues' total only on days BOTH report (OKX has days 0, 1, 3 — day 2 is missing, not zero).
+  const total = h.panels.find((p) => p.key === "oi_total")!.series.find((s) => s.key === "oi_total")!;
+  assert.deepEqual(total.values, [7, 7, null, 8]);
+  assert.match(h.panels.find((p) => p.key === "oi_total")!.definition, /never counted as zero/);
   assert.deepEqual(h.panels.find((p) => p.key === "liquidations")!.series.find((s) => s.key === "liq_short")!.tone, "down");
   const liq = h.panels.find((p) => p.key === "liquidations")!;
   assert.equal(liq.series.find((s) => s.key === "liq_long")!.values.length, 3, "the day in progress is left out");
@@ -158,6 +164,32 @@ test("derivatives history: venues side by side (never summed), partial days of f
   assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000, deribit: null });
   assert.match(h.sources.find((s) => s.id === "gate")!.error ?? "", /HTTP 500/);
   assert.ok(h.unavailable.some((u) => u.key === "binance_bybit"));
+  assert.deepEqual(h.liquidations24h.venues, [], "no 24-hour read given: no venue row, nothing invented");
+});
+
+test("R26 derivatives: HTX/Kraken open interest, OKX liquidation orders, the 24-hour window, the common-day sum", () => {
+  assert.deepEqual(parseHtxOi({ status: "ok", data: { tick: [{ ts: D0 + DAY_MS, value: "2" }, { ts: D0, value: 1 }, { ts: D0, value: -1 }] } }), [[D0, 1], [D0 + DAY_MS, 2]]);
+  assert.throws(() => parseHtxOi({ status: "error" }), /HTX/);
+  assert.deepEqual(parseKrakenOi({ result: { timestamp: [D0 / 1000], data: [["1", "3", "0.5", "2"]] } }), [[D0, 2]], "the day's close");
+  assert.deepEqual(parseKrakenMark({ candles: [{ time: D0, close: "100" }, { time: D0 + DAY_MS, close: "0" }] }), [[D0, 100]]);
+  const orders = parseOkxLiquidations({ code: "0", data: [{ details: [
+    { ts: String(D0 + 10), posSide: "long", sz: "2", bkPx: "100" }, { ts: String(D0 + 20), posSide: "short", sz: "1", bkPx: "100" },
+    { ts: String(D0 + 30), posSide: "net", side: "sell", sz: "1", bkPx: "50" }] }] }, 0.01);
+  assert.deepEqual(orders.map((o) => [o.side, o.usd]), [["long", 2], ["short", 1], ["long", 0.5]], "contracts × contract value × bankruptcy price; net-mode sell = long closed");
+  const w = liquidationWindow(D0 + DAY_MS + 90 * 60_000);
+  assert.deepEqual(w, { from: D0 + 3_600_000, to: D0 + DAY_MS + 3_600_000 }, "the last 24 complete hours");
+  assert.deepEqual(sumLiquidations(orders, { from: D0, to: D0 + 25 }), { long: 2, short: 1 });
+  assert.deepEqual(sumOnCommonDays([[[D0, 1], [D0 + DAY_MS, 2]], [[D0 + DAY_MS, 3]]]), [[D0 + DAY_MS, 5]]);
+  const now = D0 + 3 * DAY_MS;
+  const at = (v: unknown) => ({ value: v, fetchedAt: now, stale: false, staleReason: null });
+  const h = buildDerivativesHistory({ entryId: "BTC", entryName: "Bitcoin", now, okxOi: new Error("x"), gate: new Error("Gate answered HTTP 500"),
+    funding: { okx: at([]) as never, gate: at([]) as never, kraken: at([]) as never, hyperliquid: at([]) as never },
+    htxOi: at([[D0, 10], [D0 + DAY_MS, 20]]) as never, krakenOi: new Error("Kraken did not answer"),
+    liq24h: { okx: at({ long: 3, short: 1 }) as never, gate: new Error("Gate sent fewer than 24 hourly rows") } });
+  assert.deepEqual(h.panels.find((p) => p.key === "oi_total")!.series[0]!.values, [10, 20], "one venue left: its own figures, named");
+  assert.ok(h.unavailable.some((u) => u.key === "oi_kraken" && /missing, not zero/.test(u.reason)));
+  assert.deepEqual(h.liquidations24h.venues.map((v) => v.venue), ["OKX"]);
+  assert.deepEqual(h.liquidations24h.missing, [{ venue: "Gate", reason: "Gate sent fewer than 24 hourly rows" }]);
 });
 
 // ── routes ─────────────────────────────────────────────────────────────────
