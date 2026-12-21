@@ -249,7 +249,7 @@ export function BacktestForm({
       */}
       <CardHeader title={preset ? "New backtest — from an earlier run's settings" : "New backtest"}
         right={onQueuedBatch && (
-          <Select aria-label="Markets" className="max-w-full sm:w-auto" value={several ? "several" : "one"} onChange={(e) => {
+          <Select aria-label="Markets" className="w-full sm:w-[220px]" value={several ? "several" : "one"} onChange={(e) => {
             const on = e.target.value === "several";
             setSeveral(on);
             setErr(null);
