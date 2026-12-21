@@ -102,18 +102,29 @@ function toolTitle(tool: string): string {
  * reference's `Weeks`, `Months`, `Ticks` and `Ranges` rows are therefore
  * omitted rather than drawn dead — see the header.
  */
-const VISIBILITY_UNITS: { unit: "s" | "m" | "h" | "d"; label: string; max: number }[] = [
+type VisibilityUnit = "s" | "m" | "h" | "d" | "W" | "M";
+/*
+ * R25 (finish-1): Weeks and Months rows, as the reference's Visibility tab has
+ * them. Their ids are the calendar resolutions (`1W`…`4W`, `1M` `3M` `6M` `12M`),
+ * which the allow-list used to leave out entirely — so any restriction hid a
+ * drawing or study on every weekly and monthly chart.
+ */
+const VISIBILITY_UNITS: { unit: VisibilityUnit; label: string; max: number }[] = [
   { unit: "s", label: "Seconds", max: 59 },
   { unit: "m", label: "Minutes", max: 1439 },
   { unit: "h", label: "Hours", max: 23 },
   { unit: "d", label: "Days", max: 1 },
+  { unit: "W", label: "Weeks", max: 4 },
+  { unit: "M", label: "Months", max: 12 },
 ];
+const CALENDAR_COUNTS: Record<"W" | "M", number[]> = { W: [1, 2, 3, 4], M: [1, 3, 6, 12] };
 
 export interface VisibilityRange { on: boolean; from: number; to: number }
-export type VisibilityRanges = Record<"s" | "m" | "h" | "d", VisibilityRange>;
+export type VisibilityRanges = Record<VisibilityUnit, VisibilityRange>;
 
 /** Every native resolution written in one unit, as its count. */
-function countsIn(unit: "s" | "m" | "h" | "d"): number[] {
+function countsIn(unit: VisibilityUnit): number[] {
+  if (unit === "W" || unit === "M") return CALENDAR_COUNTS[unit];
   return NATIVE_RESOLUTIONS
     .map((id) => parseResolution(id))
     .filter((plan): plan is NonNullable<typeof plan> => plan !== null && plan.unit === unit)
@@ -123,11 +134,13 @@ function countsIn(unit: "s" | "m" | "h" | "d"): number[] {
 
 /** A stored allow-list, read back as the reference's per-unit from/to rows. */
 export function visibilityRanges(visibleOn: readonly Resolution[] | undefined): VisibilityRanges {
-  const empty = (unit: "s" | "m" | "h" | "d"): VisibilityRange => {
+  const empty = (unit: VisibilityUnit): VisibilityRange => {
     const counts = countsIn(unit);
     return { on: false, from: counts[0] ?? 1, to: counts[counts.length - 1] ?? 1 };
   };
-  const ranges: VisibilityRanges = { s: empty("s"), m: empty("m"), h: empty("h"), d: empty("d") };
+  const ranges: VisibilityRanges = {
+    s: empty("s"), m: empty("m"), h: empty("h"), d: empty("d"), W: empty("W"), M: empty("M"),
+  };
   /*
    * An absent or empty allow-list means EVERY timeframe, which is what the
    * drawing model has always meant by it — so every row opens ticked at its
@@ -140,9 +153,9 @@ export function visibilityRanges(visibleOn: readonly Resolution[] | undefined): 
   }
   for (const resolution of visibleOn) {
     const plan = parseResolution(resolution);
-    // Calendar ids (`1W`, `1M`) have no row in this dialog's s/m/h/d ranges.
-    if (!plan || plan.calendar) continue;
-    const row = ranges[plan.unit as "s" | "m" | "h" | "d"];
+    if (!plan) continue;
+    const row = ranges[plan.unit as VisibilityUnit];
+    if (!row) continue;
     if (!row.on) { row.on = true; row.from = plan.count; row.to = plan.count; continue; }
     row.from = Math.min(row.from, plan.count);
     row.to = Math.max(row.to, plan.count);
