@@ -2906,6 +2906,8 @@ export interface ResearchRecipeResults {
   kind: string; provisional: boolean; readAt: string;
   /** Review L1: what this summary does not hold, in words (null/absent: everything the run wrote). */
   incomplete?: string | null;
+  /** R25: why these results are partial (a stopped run: "Stopped at N of M evaluations…"); null/absent: the run ran to its end. */
+  partial?: string | null;
   /** OWNER17:D1: computed on one of the account's own computers (its own Research service and data). */
   computedOn?: { where: "device"; deviceName: string } | null;
   /** `metrics` is in-sample; `outOfSample` the holdout after it and `full` the whole window, as the engine wrote them (null: none written). */

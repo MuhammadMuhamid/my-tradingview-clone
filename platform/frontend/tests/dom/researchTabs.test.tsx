@@ -1172,6 +1172,31 @@ test("RES-02 / CMP-08 L6: ?recipeRun= opens that run with its own kept results, 
   assert.match(head, /In-sample.*Out-of-sample.*Full/);
 });
 
+test("R25: a stopped walk-forward says its results are partial and how far it got, with the evaluations each fold trained on", async () => {
+  serve();
+  const WF = "bt-20261221T120450Z-62a07099a9c0";
+  const NOTE = "Stopped at 420 of 25,000 evaluations: these are partial results, from the work done before the stop.";
+  server.routes.set("GET /api/research/optimize/recipes", () => OWN_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [
+    { id: WF, name: "Walk-forward ma_rr_v9 15m", treeId: "optimizer1y15m_wf", createdAt: "2026-12-21T12:04:50Z", state: "stopped",
+      startedAt: null, endedAt: null, stopReason: "stopped-from-platform", symbolCount: 1, kind: "walk-forward", resultsScope: "run" }] }));
+  server.routes.set(`GET /api/research/optimize/runs/${WF}/results`, () => ({
+    id: WF, scope: "run", state: "stopped", kind: "walk-forward", fromRun: null,
+    results: { kind: "walk-forward", provisional: false, readAt: "2026-12-21T12:30:00Z", partial: NOTE,
+      folds: [{ fold: "F1", symbol: "BTCUSDT", skipped: null,
+        train: { start: "2024-08-01T00:00:00.000Z", end: "2025-08-01T00:00:00Z", evaluations: 420, valid: 420 },
+        test: { start: "2025-08-01T00:00:00Z", end: "2025-10-01T00:00:00Z" },
+        rules: [{ rule: "peak", trainScore: 1, train: { netPct: -21.59, ddPct: 22, winRate: 30, trades: 40, profitFactor: 0.4 },
+          test: { netPct: -17.4, ddPct: 17.4, winRate: 25, trades: 12, profitFactor: 0.1 }, inputs: {} }] }] },
+  }));
+  window.history.replaceState(null, "", `/research?tab=optimize&recipeRun=${WF}`);
+  await mount();
+  await settle(8);
+  assert.equal(document.querySelector("[data-recipe-results-partial]")?.textContent, NOTE);
+  const row = within(document.querySelector("[data-recipe-results-folds]") as HTMLElement).getByText("peak").closest("tr")!;
+  assert.match(row.textContent ?? "", /F1.*BTCUSDT.*420 evaluations.*peak.*-21\.59%.*-17\.40%/);
+});
+
 // ── OWNER17:D1: recipes on the account's own computers (a hosted site) ──
 
 test("D1: a hosted site's recipes run on your own computers: it says so, a waiting run says why, results say where they were computed", async () => {

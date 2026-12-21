@@ -39,7 +39,7 @@ import { pool, query } from "../db/pool";
 import * as aiTokens from "../repositories/aiTokens";
 import { isComputeDevice, COMPUTE_DEVICE_SCOPE } from "../security/aiTokens";
 import { DEVICE_LEASE_MS, MAX_DEVICE_ATTEMPTS } from "../engine/worker";
-import { allResultFiles, MAX_RESULT_FILES, summarise, type ArtifactPreview, type RecipeResults } from "../research/recipeResults";
+import { allResultFiles, MAX_RESULT_FILES, partialNote, summarise, type ArtifactPreview, type RecipeResults } from "../research/recipeResults";
 import { engineMatches, ENGINE_MISMATCH, type Device, type EngineIdentity, type StopReason } from "./deviceJobs";
 
 /** Recipe runs an account may have waiting or running on its computers at once. */
@@ -488,7 +488,8 @@ export async function submitRecipeForDevice(
     const own = allResultFiles(row.kind, files.map((p) => ({ relativeToRun: p })));
     const read = own.slice(0, MAX_RESULT_FILES);
     const results: RecipeResults & { computedOn?: Record<string, unknown> } =
-      summarise(row.kind, false, read, (p) => previews[p] ?? null, Math.max(own.length, Math.min(totalFiles, 100_000)));
+      summarise(row.kind, false, read, (p) => previews[p] ?? null, Math.max(own.length, Math.min(totalFiles, 100_000)),
+        partialNote(row.kind, state)); // R25: a stopped run's results are partial, said so
     // As `readOwnResults` (review L1): a listed file whose content did not arrive is said, never silently dropped.
     const unread = read.filter((p) => !previews[p]).length;
     if (unread > 0) {

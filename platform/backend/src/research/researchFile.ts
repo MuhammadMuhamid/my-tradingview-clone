@@ -812,8 +812,9 @@ function parseRecipeSummary(raw: Record<string, unknown>, problems: string[]): v
   if (!isRecord(res) || res.kind !== (isRecord(r) ? r.kind : undefined) || res.provisional !== false) {
     problems.push("summary.results must be the finished results of that recipe");
   } else {
-    unknownKeys(res, new Set(["kind", "provisional", "readAt", "incomplete", "search", "folds", "retests"]), "summary.results", problems);
+    unknownKeys(res, new Set(["kind", "provisional", "readAt", "incomplete", "partial", "search", "folds", "retests"]), "summary.results", problems);
     if (res.incomplete !== undefined && res.incomplete !== null) text(res.incomplete, "summary.results.incomplete", problems, 1_000);
+    if (res.partial !== undefined && res.partial !== null) text(res.partial, "summary.results.partial", problems, 1_000);
     for (const k of ["search", "folds", "retests"]) {
       if (res[k] !== undefined && (!Array.isArray(res[k]) || (res[k] as unknown[]).length > 2_000)) problems.push(`summary.results.${k} must be a list`);
     }

@@ -23,6 +23,13 @@ const num = (n: number | null, d = 2) => (n === null ? "—" : fmtNum(n, d));
 const inputsText = (inputs: Record<string, unknown>) =>
   Object.entries(inputs).slice(0, 12).map(([k, v]) => `${k} ${String(v)}`).join(", ") || "—";
 
+/** A fold's training count as the engine wrote it: "420 evaluations" (with "N valid" when some failed). */
+function trainedOn(t: { evaluations: number | null; valid: number | null } | null): string {
+  if (!t || t.evaluations === null) return "—";
+  const n = `${t.evaluations.toLocaleString("en-US")} evaluations`;
+  return t.valid !== null && t.valid !== t.evaluations ? `${n} (${t.valid.toLocaleString("en-US")} valid)` : n;
+}
+
 function MetricCells({ m }: { m: ResearchRecipeMetrics | null }) {
   return (
     <>
@@ -86,6 +93,12 @@ export function RecipeRunResults({ runId }: { runId: string }) {
           by that computer; this site kept the results and did not re-run them.
         </p>
       )}
+      {(r.partial || data.state === "stopped") && (
+        <p data-recipe-results-partial className="text-warn">
+          {/* Results kept before R25 carry no note: the run's state still says it was stopped. */}
+          {r.partial ?? "Stopped before its end: these are partial results, from the work done before the stop."}
+        </p>
+      )}
       {r.incomplete && <p data-recipe-results-incomplete className="text-warn">{r.incomplete}</p>}
       {empty && <p data-recipe-results-empty>The run wrote no results{r.provisional ? " yet" : ""}.</p>}
       {r.search && r.search.length > 0 && (
@@ -127,10 +140,12 @@ export function RecipeRunResults({ runId }: { runId: string }) {
       )}
       {r.folds && r.folds.length > 0 && (
         <div className="overflow-x-auto">
-        <table data-recipe-results-folds className="w-full min-w-[560px] text-left">
+        <table data-recipe-results-folds className="w-full min-w-[680px] text-left">
           <caption className="pb-1 text-left text-ink-muted">Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)</caption>
           <thead><tr className="text-ink-faint">
-            <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th><th className="px-2 py-1">Rule</th>
+            <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th>
+            <th className="px-2 py-1 text-right" title="Settings evaluated on the training window (valid of evaluated)">Trained on</th>
+            <th className="px-2 py-1">Rule</th>
             <th className="px-2 py-1 text-right">Train net</th><th className="px-2 py-1 text-right">Test net</th>
             <th className="px-2 py-1 text-right">Test DD</th><th className="px-2 py-1 text-right">Test trades</th>
           </tr></thead>
@@ -138,11 +153,13 @@ export function RecipeRunResults({ runId }: { runId: string }) {
             {r.folds.flatMap((f) => (f.skipped || f.rules.length === 0
               ? [<tr key={`${f.fold}-${f.symbol}`} className="border-t border-border">
                 <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                <td className="px-2 py-1 text-right">{trainedOn(f.train)}</td>
                 <td className="px-2 py-1 text-ink-muted" colSpan={5}>Skipped: {(f.skipped ?? "no result").replaceAll("_", " ")}</td>
               </tr>]
               : f.rules.map((rule) => (
                 <tr key={`${f.fold}-${f.symbol}-${rule.rule}`} className="border-t border-border">
                   <td className="px-2 py-1">{f.fold}</td><td className="px-2 py-1">{displayTicker(f.symbol)}</td>
+                  <td className="px-2 py-1 text-right">{trainedOn(f.train)}</td>
                   <td className="px-2 py-1">{rule.rule}</td>
                   <td className="px-2 py-1 text-right">{pct(rule.train.netPct)}</td>
                   <MetricCells m={rule.test} />

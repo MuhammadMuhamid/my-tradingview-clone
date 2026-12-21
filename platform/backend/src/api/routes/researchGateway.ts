@@ -83,7 +83,7 @@ import { isHostedControlOnly } from "../../compute/executionMode";
 import { query } from "../../db/pool";
 import { userIdOf } from "../../security/requestUser";
 import { ADMIN_USER_ID, isInstallationOwner } from "../../repositories/users";
-import { allResultFiles, MAX_RESULT_FILES, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
+import { allResultFiles, MAX_RESULT_FILES, partialNote, summarise, type ArtifactPreview, type ArtifactRecord, type RecipeResults } from "../../research/recipeResults";
 import { ControllerRefused, RESEARCH_UNAVAILABLE, Unavailable, controller, controllerUrl } from "../../research/controllerClient";
 import {
   PARENT_COMPUTER_GONE, RECIPES_OPEN_CAP, accountRecipeCatalog, cancelDeviceRecipe, listDeviceRecipes, newRecipeRunId, openDeviceRecipes, parentComputer,
@@ -526,7 +526,8 @@ const FINISHED = new Set(["completed", "stopped", "failed"]);
  * A finished run's summary is kept as its starter's; a running one's is
  * returned as provisional and not kept.
  */
-async function readOwnResults(runId: string, ownerId: string, kind: string, state: string): Promise<RecipeResults> {
+async function readOwnResults(runId: string, ownerId: string, kind: string, state: string,
+  progress?: ControllerStatus["progress"]): Promise<RecipeResults> {
   const { artifacts } = await controller<{ artifacts: ArtifactRecord[] }>(`/api/runs/${runId}/artifacts`, { timeoutMs: 15_000 });
   const every = allResultFiles(kind, Array.isArray(artifacts) ? artifacts : []);
   const files = every.slice(0, MAX_RESULT_FILES);
@@ -543,7 +544,8 @@ async function readOwnResults(runId: string, ownerId: string, kind: string, stat
    * read tries again; what is beyond the bound is said in `incomplete`.
    */
   const finished = FINISHED.has(state) && unread === 0;
-  const results = summarise(kind, !finished, files, (p) => previews.get(p) ?? null, every.length);
+  // R25: a stopped run's results are partial, and say how far it got (the controller's own progress).
+  const results = summarise(kind, !finished, files, (p) => previews.get(p) ?? null, every.length, partialNote(kind, state, progress));
   if (unread > 0) {
     results.incomplete = [results.incomplete, `${unread} result file(s) could not be read yet; they are read again next time.`]
       .filter(Boolean).join(" ");
@@ -578,8 +580,8 @@ async function keepFinishedResults(req: FastifyRequest, runs: readonly Controlle
         AND NOT EXISTS (SELECT 1 FROM research_recipe_results r WHERE r.run_id = q.run_id)
       LIMIT 3`, [ended.map((r) => r.id), userIdOf(req)]);
   for (const row of rows) {
-    const state = ended.find((r) => r.id === row.run_id)!.status.state;
-    await readOwnResults(row.run_id, userIdOf(req), row.kind, state)
+    const { state, progress } = ended.find((r) => r.id === row.run_id)!.status;
+    await readOwnResults(row.run_id, userIdOf(req), row.kind, state, progress)
       .catch((error: Error) => req.log.warn({ runId: row.run_id, err: error.message }, "recipe results not kept yet"));
   }
 }
@@ -1012,7 +1014,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
     try {
       const status = await controller<ControllerStatus>(`/api/runs/${id}/status`);
       if (status.state === "created") return { ...about, scope: "run", state: status.state, results: null };
-      const results = await readOwnResults(id, me, run.kind, status.state);
+      const results = await readOwnResults(id, me, run.kind, status.state, status.progress);
       return { ...about, scope: "run", state: status.state, results };
     } catch (error) { return fail(reply, error); }
   });

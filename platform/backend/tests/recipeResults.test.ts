@@ -4,7 +4,7 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allResultFiles, MAX_RESULT_FILES, resultFiles, summarise } from "../src/research/recipeResults";
+import { allResultFiles, MAX_RESULT_FILES, partialNote, resultFiles, summarise } from "../src/research/recipeResults";
 
 test("only the run's own output files of its kind are read, bounded", () => {
   const records = [
@@ -89,4 +89,23 @@ test("R25: a search's best setting carries the in-sample, out-of-sample and full
   const eth = r.search!.find((b) => b.symbol === "ETH")!;
   assert.equal(eth.outOfSample, null);
   assert.equal(eth.full, null);
+});
+
+test("R25: a stopped run's results are partial and say how far it got; a finished one's are not", () => {
+  assert.equal(partialNote("walk-forward", "stopped", { completed: 420, total: 25_000 }),
+    "Stopped at 420 of 25,000 evaluations: these are partial results, from the work done before the stop.");
+  assert.equal(partialNote("replay", "stopped", { completed: 3, total: 10 }),
+    "Stopped at 3 of 10 steps: these are partial results, from the work done before the stop.");
+  // No count from the controller: said as stopped, never estimated.
+  assert.equal(partialNote("search", "stopped", null), "Stopped before its end: these are partial results, from the work done before the stop.");
+  assert.equal(partialNote("search", "stopped", { completed: 5, total: 0 }), "Stopped before its end: these are partial results, from the work done before the stop.");
+  for (const state of ["completed", "failed", "running"]) assert.equal(partialNote("walk-forward", state, { completed: 1, total: 2 }), null);
+  const note = partialNote("walk-forward", "stopped", { completed: 420, total: 25_000 });
+  const r = summarise("walk-forward", false, ["artifacts/output/folds/F1/BTC.json"], () => ({ format: "json",
+    content: { fold: "F1", train: { start: "2024-08-01", end: "2025-08-01", evals: 420, valid: 420 }, test: { start: "2025-08-01", end: "2025-10-01" }, rules: {} } }),
+  1, note);
+  assert.equal(r.provisional, false, "a stopped run's results are final (kept), not provisional");
+  assert.equal(r.partial, note);
+  assert.deepEqual(r.folds![0]!.train, { start: "2024-08-01", end: "2025-08-01", evaluations: 420, valid: 420 });
+  assert.equal(summarise("search", false, [], () => null).partial, null);
 });
