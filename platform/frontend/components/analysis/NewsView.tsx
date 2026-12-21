@@ -29,13 +29,15 @@ const FORM_WORDS: Record<string, string> = {
   "S-8": "Employee share plan registration", "144": "Proposed sale of restricted shares", "11-K": "Employee plan annual report",
   "8-K/A": "Current report amendment", "10-Q/A": "Quarterly report amendment", "10-K/A": "Annual report amendment",
   "424B2": "Prospectus supplement (securities offering)", "FWP": "Free-writing prospectus (offering terms)",
-  "25-NSE": "Exchange notice: securities removed from listing", "S-3ASR": "Shelf registration", "SD": "Specialized disclosure (conflict minerals)",
+  "25-NSE": "Exchange notice: a listed security class removed (often a note or bond series, not the shares)",
+  "SCHEDULE 13G": "Large-holder report (13G)", "SCHEDULE 13G/A": "Large-holder report amendment (13G/A)",
+  "SCHEDULE 13D": "Large-holder report (13D)", "SCHEDULE 13D/A": "Large-holder report amendment (13D/A)", "S-3ASR": "Shelf registration", "SD": "Specialized disclosure (conflict minerals)",
   "DEFA14A": "Additional proxy material", "PX14A6G": "Shareholder proposal notice", "ARS": "Annual report to shareholders",
 };
 
 type Group = "key" | "insiders" | "all";
 /** Insider and large-holder forms (3/4/5, 144, 13D/G) vs the company's own reports, events and statements. */
-const isInsider = (form: string) => /^(3|4|5|144|SC 13[DG])(\/A)?$/.test(form);
+const isInsider = (form: string) => /^(3|4|5|144|SC 13[DG]|SCHEDULE 13[DG])(\/A)?$/.test(form);
 
 export function NewsView({ symbol }: { symbol: string }): ReactNode {
   const id = isCanonicalInstrumentId(symbol) ? symbol : analysisInstrumentId(symbol) ?? symbol;

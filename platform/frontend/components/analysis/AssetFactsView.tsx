@@ -51,7 +51,7 @@ export function keyFigures(a: CryptoAnalysis): KeyFigure[] {
       help: "Price × maximum (or total) supply, as CoinGecko reports it." },
     { key: "circulating_supply", label: "Circulating supply", value: amount(circ), missing: why("circulating_supply"),
       sub: total !== null && total !== circ ? `total ${amount(total)}` : undefined },
-    { key: "max_supply", label: "Maximum supply", value: max === null ? "None" : amount(max),
+    { key: "max_supply", label: "Maximum supply", value: max === null ? "No maximum" : amount(max),
       sub: max !== null && circ !== null ? `${((circ / max) * 100).toFixed(1)}% issued` : "no cap reported by CoinGecko" },
     { key: "volume_24h", label: "24h volume", value: v("volume_24h") === null ? "—" : usd(v("volume_24h")!), missing: why("volume_24h"),
       sub: "all venues CoinGecko tracks", help: f("volume_24h")?.note },

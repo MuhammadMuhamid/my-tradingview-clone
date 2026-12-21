@@ -75,7 +75,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
       <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
         className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
         popover={() => (
-          <div className="ts-app w-[340px] space-y-2 px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
+          <div className="ts-app w-[min(320px,calc(100vw-32px))] space-y-2 whitespace-normal px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
             {sources.map((s) => (
               <div key={s.id ?? s.name}>
                 <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>

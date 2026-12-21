@@ -140,7 +140,7 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
       const px = price ? series({ key: "price", label: "Price", unit: "USD", axis: "right", kind: "line", role: "price" }, price) : null;
       const panels: Panel[] = pv ? [{ key: "wikipedia_views", title: "Public attention", logAllowed: true, scale: "log", defaultRange: "5Y",
         description: `Daily views of the English Wikipedia article “${subject.wikipedia.replace(/_/g, " ")}” — a measure of public interest.`,
-        definition: "Wikimedia pageviews, all access methods, agent = user (automated traffic excluded by Wikimedia), per UTC day since July 2015. Attention, not social-media activity or sentiment: it does not say who looked or what they thought.",
+        definition: `Wikimedia pageviews, all access methods, agent = user (automated traffic excluded by Wikimedia), per UTC day since ${read.value.length ? new Date(read.value[0]![0]).toISOString().slice(0, 10) : "the article's first day"}. Attention, not social-media activity or sentiment: it does not say who looked or what they thought.`,
         series: [pv, ...(px ? [px] : [])], sources: px ? ["wikimedia", "coinmetrics"] : ["wikimedia"] }] : [];
       const unavailable: Unavailable[] = [
         { key: "social_rank", title: "Social rank, contributors, posts", reason: "Only keyed, paid providers publish them (LunarCrush, Santiment); X and Reddit APIs need paid commercial access. Nothing is scraped." },

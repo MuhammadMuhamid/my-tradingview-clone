@@ -23,11 +23,17 @@ export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyF
   let i = s.values.length - 1;
   while (i >= 0 && s.values[i] === null) i--;
   if (i < 0) return null;
-  const v = s.values[i]!, prev = i >= 30 ? s.values[i - 30] : null;
-  const change = prev !== null && prev !== undefined && prev !== 0 && s.unit !== "%" ? ((v - prev) / Math.abs(prev)) * 100 : null;
+  const v = s.values[i]!;
+  // Daily counts swing with the weekday: compare 7-day averages, not two single days.
+  const avg7 = (end: number) => {
+    const w = s.values.slice(Math.max(0, end - 6), end + 1).filter((x): x is number => x !== null);
+    return w.length >= 5 ? w.reduce((a, b) => a + b, 0) / w.length : null;
+  };
+  const now7 = avg7(i), prev7 = i >= 36 ? avg7(i - 30) : null;
+  const change = now7 !== null && prev7 !== null && prev7 !== 0 && s.unit !== "%" ? ((now7 - prev7) / Math.abs(prev7)) * 100 : null;
   const on = new Date(s.t0 + i * 86_400_000).toISOString().slice(0, 10);
   return { key: `${p.key}:${s.key}`, label: label ?? s.label, value: formatValue(v, s.unit),
-    sub: change === null ? `on ${on}` : `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs 30 days earlier`,
+    sub: change === null ? `on ${on}` : `7-day avg ${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs a month earlier`,
     help: `${s.label} on ${on} (daily).` };
 }
 

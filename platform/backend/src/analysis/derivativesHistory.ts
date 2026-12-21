@@ -197,7 +197,9 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
     fundingIntervals[venue] = interval;
     if (!events || !interval) continue;
     const contract = venue === "okx" ? c.okx.swap : c[venue];
-    const s = series({ key: `funding_${venue}`, label: `${VENUE_NAME[venue]} · ${contract} (every ${hoursLabel(interval)})`, unit: "%", axis: "left", kind: "line", role: "metric" },
+    // Venue notes: Deribit is read for funding history only (not in the venue snapshot above); Gate serves 30 days at most.
+    const note = venue === "deribit" ? "; history only" : venue === "gate" ? "; Gate serves 30 days" : "";
+    const s = series({ key: `funding_${venue}`, label: `${VENUE_NAME[venue]} · ${contract} (every ${hoursLabel(interval)}${note})`, unit: "%", axis: "left", kind: "line", role: "metric" },
       annualise(events, interval), "mean");
     if (s) fundingLines.push(s);
   }
