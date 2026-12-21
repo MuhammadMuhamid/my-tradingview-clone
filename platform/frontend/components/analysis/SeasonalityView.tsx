@@ -20,7 +20,7 @@ import {
 } from "@/lib/analysis/seasonality";
 import { niceTicks, useWidth } from "@/components/analysis/charts";
 import { Notice } from "@/components/ui";
-import { KeyFigures, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const MEMO_MS = 60_000;
 /** true: proven first bar · false: bounded, more exists · "unknown": the older read failed · null: checking. */
@@ -124,17 +124,10 @@ export function SeasonalityView({ symbol, nowMs }: { symbol: string; nowMs?: num
     bars: load.bars, calendar: marketCalendarFor(symbol), nowMs: nowMs ?? Date.now(), sessionMarket: isSessionMarketId(symbol),
   }), [load, symbol, nowMs]);
 
-  if (load.status === "loading") {
-    return <p role="status" className="py-8 text-sm text-ink-muted">Loading daily history…</p>;
-  }
+  // R26 §2: the analysis views' one loading / error presentation.
+  if (load.status === "loading") return <ViewState state={load} what="daily history" />;
   if (load.status === "error") {
-    return (
-      <Notice tone="error">
-        Daily history could not be loaded: {load.error}{" "}
-        <button type="button" onClick={retry} className="underline">Try again</button>
-        {load.detail && <span className="sr-only"> ({load.detail})</span>}
-      </Notice>
-    );
+    return <ViewState state={{ status: "error", reason: load.detail ? `${load.error} (${load.detail})` : load.error }} what="daily history" retry={retry} />;
   }
   if (!model || model.years.length === 0) {
     return <Notice tone="info">No completed daily bars are available for this listing yet, so there are no seasonals to show.</Notice>;
