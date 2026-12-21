@@ -43,6 +43,7 @@ test("search → Enter arms the emoji; a click places it; the bar resizes it; un
   assert.ok(bar, "the placed icon is selected and shows its bar");
   const size = within(bar).getByRole("button", { name: "Icon size" });
   assert.equal(size.textContent?.trim(), "22", "an icon starts at the 22px it always had");
+  assert.equal(within(bar).queryByRole("button", { name: "Line width" }), null, "an emoji has no line width");
   fireEvent.click(size);
   await settle();
   const option = [...document.querySelectorAll<HTMLElement>('[role="listbox"] [aria-selected]')]

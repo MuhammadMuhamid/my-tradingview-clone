@@ -1769,7 +1769,8 @@ export function DrawingCanvas({
               <span className="tabular">{textSizeOf(sel.style, sel.tool)}</span>
             </PopoverButton>
           )}
-          {!TEXT_TOOLS.has(sel.tool) && (
+          {/* R25 D: an emoji/icon has no line — its bar offers size and colour, not width/style. */}
+          {!TEXT_TOOLS.has(sel.tool) && sel.tool !== "icon" && (
           <>
           <PopoverButton
             label="Line width"
