@@ -258,6 +258,38 @@ export function dayOfWeekFormatter(
 }
 
 /**
+ * R25 §2 — how many characters the time axis reserves per label.
+ *
+ * lightweight-charts spaces its time marks (and the vertical grid lines, which
+ * are drawn at exactly those marks) by `tickMarkMaxCharacterLength` ×
+ * (fontSize + 4) × 5⁄8 px, then keeps the highest-weight marks (year › month ›
+ * day › 12h › 6h › 3h › 1h › 30m …) that are at least that far apart. Its
+ * default of 8 characters (80 px at 12 px) is wider than any label this axis
+ * prints in the default formats, so a 30-minute chart at the default zoom
+ * fitted only 12-hour divisions (6-hour marks are 72 px apart) and a 5-minute
+ * chart fell back to every third half-hour (`04:30 06:00 07:30`) where the
+ * reference prints every hour.
+ *
+ * The budget is therefore the LONGEST label the formatter installed by
+ * `axisTickFormatter` can produce for these settings — nothing hard-coded per
+ * timeframe: the density still adapts to bar spacing, pane width and zoom, and
+ * still uses only real calendar boundaries. Because the library allots ~10 px
+ * per character at 12 px (real glyphs are ~7 px), the budget already keeps a
+ * gap of a third of a label or more between neighbours.
+ */
+export function tickMarkCharacterBudget(
+  dayOfWeek: boolean,
+  twentyFourHour: boolean,
+  timeZone: ChartTimeZone = "UTC",
+): number {
+  // UTC leaves intraday ticks to the library (`12:00`); other zones honour the
+  // 12-hour row (`12:00 pm`).
+  const time = timeZone !== "UTC" && !twentyFourHour ? "12:00 pm".length : "12:00".length;
+  const day = dayOfWeek ? "Wed 28".length : "28".length;
+  return Math.max(time, day, "2026".length, "Sep".length);
+}
+
+/**
  * The complete time-axis formatter for a selected display zone.
  *
  * UTC deliberately preserves the library's native month/year/intraday labels
