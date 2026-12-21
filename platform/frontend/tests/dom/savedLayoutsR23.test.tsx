@@ -347,6 +347,7 @@ test("R25 — a failed layout list at load is retried: the saved layout is resto
   try {
     const chart = await mountOn("l1");
     assert.match(saveState(chart.container), /Unnamed/, "nothing is current while the list has not answered");
+    assert.match(saveState(chart.container), /Reconnecting…/, "the outage says it is reconnecting, not 'Not saved'");
     down = false;
     await advance(LIST_RETRY_DELAYS_MS[0] + LIST_RETRY_DELAYS_MS[1] + 500);
     await settle(6);

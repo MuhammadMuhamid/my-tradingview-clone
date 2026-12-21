@@ -189,6 +189,12 @@ export function LayoutMenu({
         ? "Autosave tries again on its own; Save layout tries now." : "Save layout tries again."} `
         + "Until then the changes are in this browser only.",
     }
+    : state === "reconnecting"
+      ? {
+        label: "Reconnecting…",
+        tone: "text-ink-muted",
+        help: "The saved layouts could not be read just now and are being retried. The layout left open here comes back on its own; nothing is saved until then.",
+      }
     : state === "none"
       ? {
         label: "Not saved",

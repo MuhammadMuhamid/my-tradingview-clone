@@ -110,7 +110,7 @@ export const AUTOSAVE_RETRY_MS = 10_000;
 export const LIST_RETRY_DELAYS_MS = [2_000, 5_000, 10_000, 20_000, 40_000] as const;
 
 /** One sentence for the save control: where this workspace's arrangement lives right now. */
-export type LayoutSaveState = "none" | "saved" | "unsaved" | "saving" | "failed";
+export type LayoutSaveState = "none" | "saved" | "unsaved" | "saving" | "failed" | "reconnecting";
 
 /*
  * ── R23 S4: which revision this browser's arrangement was based on ─────────
@@ -239,6 +239,8 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
   const ready = input.ready ?? true;
   const [layouts, setLayouts] = useState<Layout[]>([]);
   const [currentLayoutId, setCurrentLayoutId] = useState<string | null>(null);
+  /** R25: the list of saved layouts failed at load and is being retried. */
+  const [reconnecting, setReconnecting] = useState(false);
   const [autosave, setAutosaveState] = useState(true);
   const [autosaveError, setAutosaveError] = useState<string | null>(null);
   /** TVP8 F-07: the order `RECENTLY USED` and `Open layout…` are drawn in. */
@@ -396,8 +398,13 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
      */
     const listWithRetry = async (attempt: number): Promise<Layout[] | null> => {
       try {
-        return await layoutStore.listLayouts();
+        const all = await layoutStore.listLayouts();
+        if (live) setReconnecting(false);
+        return all;
       } catch {
+        // R25 review m7: a layout was left open here — say we are getting it
+        // back, not "Unnamed, Not saved", while the list is retried.
+        if (live && !skipRestore && layoutStore.getCurrentLayoutId()) setReconnecting(attempt < LIST_RETRY_DELAYS_MS.length);
         if (!live || attempt >= LIST_RETRY_DELAYS_MS.length) return null;
         await new Promise<void>((resolve) => { retry = setTimeout(resolve, LIST_RETRY_DELAYS_MS[attempt]); });
         return live ? listWithRetry(attempt + 1) : null;
@@ -743,7 +750,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
   }, [saveNow]);
 
   const saving = pending || inFlight > 0;
-  const saveState: LayoutSaveState = !currentLayout ? "none"
+  const saveState: LayoutSaveState = !currentLayout ? (reconnecting ? "reconnecting" : "none")
     : autosaveError ? "failed"
       : saving ? "saving"
         : dirty ? "unsaved" : "saved";
