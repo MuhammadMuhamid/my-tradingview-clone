@@ -93,7 +93,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
     <div className="space-y-8 pb-6" data-financials="crypto">
       <section className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="flex items-center gap-1 text-[13px] text-ink-muted">
+          <p className="min-w-0 text-[13px] text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
             <b className="font-medium text-ink">{a.identity.entryName}</b>
             <span>· asset-level figures across venues, not this listing&apos;s quote</span>
             <InfoTip label="how this listing maps to the asset">

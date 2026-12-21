@@ -159,7 +159,7 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     <div className="space-y-8 pb-6" data-financials="company">
       <section className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="flex items-center gap-1 text-[13px] text-ink-muted">
+          <p className="min-w-0 text-[13px] text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
             <b className="font-medium text-ink">{a.identity.name}</b>
             <span>· {a.identity.ticker} on {a.identity.exchange}{a.identity.fiscalYearEnd && ` · fiscal year ends ${a.identity.fiscalYearEnd.slice(0, 2)}/${a.identity.fiscalYearEnd.slice(2)}`}</span>
             <InfoTip label="how the company is identified">
