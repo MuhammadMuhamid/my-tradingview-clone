@@ -41,8 +41,9 @@ function arc(fromScore: number, toScore: number, gapDeg: number): string {
   return `M ${x0.toFixed(2)} ${y0.toFixed(2)} A ${R} ${R} 0 0 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 }
 
+/** The rating word is set in the page's text colour, as the reference sets it — the dial carries the tone. */
 export const CATEGORY_TEXT: Record<RatingCategory, string> = {
-  "Strong Sell": "text-down", Sell: "text-down", Neutral: "text-ink", Buy: "text-up", "Strong Buy": "text-up",
+  "Strong Sell": "text-ink", Sell: "text-ink", Neutral: "text-ink", Buy: "text-ink", "Strong Buy": "text-ink",
 };
 
 export function RatingGauge({ title, score, category, counts, size = "side", withheldLabel = "Withheld", testId }: {
@@ -58,44 +59,42 @@ export function RatingGauge({ title, score, category, counts, size = "side", wit
   const active = score === null ? null : categoryOf(score);
   const needle = score === null ? null : point(gaugeAngle(score), R - 22);
   const label = category ?? withheldLabel;
+  // R26 visual parity — the reference's proportions at 1920: side dials ~155px across, the Summary dial ~220px
+  // and raised above them (bottoms aligned), a 16px title over the 20px (Summary 24px) rating word, and the
+  // Sell · Neutral · Buy counts on one ~212px rounded chip-ground box under each dial.
   return (
     <section aria-label={`${title} rating`} data-rating-gauge={title}
-      className={`flex min-w-0 flex-col items-center ${main ? "w-full max-w-[300px]" : "w-full max-w-[240px]"}`}>
-      <svg viewBox="0 0 200 108" role="img" className="w-full"
+      className="flex w-full min-w-0 flex-col items-center">
+      <svg viewBox="0 0 200 108" role="img" className={main ? "w-[258px] max-w-full" : "w-[182px] max-w-full"}
         aria-label={score === null ? `${title}: ${withheldLabel}` : `${title}: ${label}, score ${score.toFixed(2)} on −1 to +1`}>
         {GAUGE_SEGMENTS.map((seg) => (
           <path key={seg.category} d={arc(seg.from, seg.to, 1.6)} fill="none" strokeLinecap="round"
-            strokeWidth={main ? 9 : 8}
-            className={`${seg.tone} transition-opacity ${active === null ? "opacity-25" : active === seg.category ? "opacity-100" : "opacity-30"}`} />
+            strokeWidth={main ? 6 : 6.5}
+            className={`${seg.tone} transition-opacity ${active === null ? "opacity-25" : active === seg.category ? "opacity-100" : "opacity-80"}`} />
         ))}
-        {/* boundary ticks inside the dial */}
-        {[-0.5, -0.1, 0.1, 0.5].map((b) => {
-          const [x0, y0] = point(gaugeAngle(b), R - 11), [x1, y1] = point(gaugeAngle(b), R - 15);
-          return <line key={b} x1={x0} y1={y0} x2={x1} y2={y1} className="stroke-ink-faint/60" strokeWidth={1} />;
-        })}
         {needle && (
           <g data-gauge-needle="">
-            <line x1={CX} y1={CY} x2={needle[0]} y2={needle[1]} className="stroke-ink" strokeWidth={main ? 3 : 2.5} strokeLinecap="round" />
-            <circle cx={CX} cy={CY} r={main ? 5.5 : 4.5} className="fill-ink" />
-            <circle cx={CX} cy={CY} r={main ? 2 : 1.6} className="fill-surface" />
+            <line x1={CX} y1={CY} x2={needle[0]} y2={needle[1]} className="stroke-ink-muted" strokeWidth={main ? 3.2 : 3.6} strokeLinecap="round" />
+            <circle cx={CX} cy={CY} r={main ? 3.4 : 3.8} className="fill-ink-muted" />
           </g>
         )}
       </svg>
-      <h3 className={`-mt-1 text-ink-muted ${main ? "text-[15px]" : "text-[14px]"}`}>{title}</h3>
-      <p data-testid={testId} className={`font-semibold tracking-tight ${main ? "text-[26px] leading-8" : "text-[20px] leading-7"} ${
+      <h3 className="mt-2 text-[16px] font-medium leading-6 text-ink-muted">{title}</h3>
+      <p data-testid={testId} className={`font-semibold leading-8 ${main ? "text-[24px]" : "text-[20px]"} ${
         category ? CATEGORY_TEXT[category] : "text-ink-faint"}`}>
         {label}
       </p>
-      <dl className={`mt-3 grid w-full grid-cols-3 rounded-lg bg-surface-2 py-2 text-center tabular-nums ${main ? "max-w-[260px]" : "max-w-[220px]"}`}>
+      <dl className="mt-[18px] grid w-full max-w-[212px] grid-cols-3 rounded-lg py-1.5 text-center tabular-nums"
+        style={{ backgroundColor: "var(--ts-analysis-chip)" }}>
         {(["sell", "neutral", "buy"] as const).map((k) => (
           <div key={k} className="min-w-0">
-            <dt className="text-[12px] capitalize text-ink-faint">{k}</dt>
+            <dt className="text-[16px] capitalize leading-6 text-ink-muted">{k}</dt>
             <dd className={`text-[18px] font-medium leading-6 ${counts[k] === 0 ? "text-ink-faint" : "text-ink"}`}>{counts[k]}</dd>
           </div>
         ))}
       </dl>
       {counts.missing > 0 && (
-        <p className="mt-1.5 text-[12px] text-ink-faint">{counts.missing} without a value yet — not counted as neutral</p>
+        <p className="mt-2 text-[14px] text-ink-faint">{counts.missing} without a value yet — not counted as neutral</p>
       )}
     </section>
   );

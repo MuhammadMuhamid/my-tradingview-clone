@@ -81,32 +81,43 @@ test("too little history withholds the summary instead of calling it neutral", a
   assert.match(view.getByTestId("technicals-view").textContent ?? "", /needs at least 200/);
 });
 
-test("R25 wide workspace: three gauges (summary centre), counts that add up, side-by-side tables, pivots below, method collapsed", async () => {
+test("R26 wide workspace: words timeframes, three gauges (summary centre), counts that add up, Name·Value·Action tables, pivots, closing Disclaimer", async () => {
   const view = render(<TechnicalsView symbol="BTCUSDT" defaultTimeframe="1h" variant="wide" />);
   await settle(8);
   const root = view.getByTestId("technicals-view");
+  // The reference's timeframe words; the active one pressed.
+  assert.equal(within(root).getByRole("button", { name: "1 hour" }).getAttribute("aria-pressed"), "true");
+  assert.ok(within(root).getByRole("button", { name: "1 month" }));
   const gauges = [...root.querySelectorAll<HTMLElement>("[data-rating-gauge]")];
-  assert.deepEqual(gauges.map((g) => g.getAttribute("data-rating-gauge")), ["Oscillators", "Summary", "Moving averages"]);
+  assert.deepEqual(gauges.map((g) => g.getAttribute("data-rating-gauge")), ["Oscillators", "Summary", "Moving Averages"]);
   const n = (g: HTMLElement, k: string) => Number(within(g).getByText(k, { selector: "dt" }).nextElementSibling!.textContent);
   for (const k of ["sell", "neutral", "buy"]) {
     assert.equal(n(gauges[1]!, k), n(gauges[0]!, k) + n(gauges[2]!, k), `summary ${k} = oscillators + moving averages`);
   }
   assert.match(gauges[1]!.querySelector("svg")!.getAttribute("aria-label") ?? "", /^Summary: (Strong Sell|Sell|Neutral|Buy|Strong Buy), score -?\d\.\d\d on −1 to \+1$/);
   assert.ok(gauges[1]!.querySelector("[data-gauge-needle]"), "a complete rating has a needle");
-  // Tables: Name · Settings · Value · Action; 11 + 15 rows; settings split out of the name.
+  // Tables: Name (with its parameters) · Value · Action; 11 + 15 rows.
   const osc = within(root).getByRole("region", { name: "Oscillators" });
-  const ma = within(root).getByRole("region", { name: "Moving averages" });
-  assert.deepEqual(within(osc).getAllByRole("columnheader").map((h) => h.textContent), ["Name", "Settings", "Value", "Action"]);
+  const ma = within(root).getByRole("region", { name: "Moving Averages" });
+  assert.deepEqual(within(osc).getAllByRole("columnheader").map((h) => h.textContent), ["Name", "Value", "Action"]);
   assert.equal(within(osc).getAllByRole("rowheader").length, 11);
   assert.equal(within(ma).getAllByRole("rowheader").length, 15);
-  const rsi = within(osc).getByRole("rowheader", { name: "Relative Strength Index" }).closest("tr")!;
-  assert.equal(rsi.querySelectorAll("td")[0]!.textContent, "14");
+  const rsi = within(osc).getByRole("rowheader", { name: "Relative Strength Index (14)" }).closest("tr")!;
+  assert.match(rsi.querySelectorAll("td")[0]!.textContent ?? "", /^\d+\.\d\d$/, "RSI value");
+  assert.match(rsi.querySelectorAll("td")[1]!.textContent ?? "", /^(Buy|Sell|Neutral|—)$/, "RSI action");
   // Pivots come after both tables, as their own section.
   const pivots = within(root).getByRole("region", { name: "Pivot points" });
   assert.ok(ma.compareDocumentPosition(pivots) & Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.ok(within(pivots).getByRole("columnheader", { name: "DeMark" }));
-  // Method: collapsed, one essential qualification visible.
-  const method = view.getByTestId("technicals-method") as HTMLDetailsElement;
+  assert.ok(within(pivots).getByRole("columnheader", { name: "DM" }));
+  // Disclaimer last: what bar is rated, the pivot basis, the qualification; the method collapsed inside it.
+  const disclaimer = root.querySelector<HTMLElement>("[data-technicals-disclaimer]")!;
+  assert.ok(pivots.compareDocumentPosition(disclaimer) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.match(within(disclaimer).getByTestId("technicals-asof").textContent ?? "", /^Closed 1h bar/);
+  assert.match(within(disclaimer).getByTestId("pivot-basis").textContent ?? "", /^Weekly pivots from the last completed weekly bar/);
+  const method = within(disclaimer).getByTestId("technicals-method") as HTMLDetailsElement;
   assert.equal(method.open, false);
-  assert.match(root.querySelector("[data-technicals-qualification]")!.textContent ?? "", /mean of the two groups/);
+  assert.match(disclaimer.querySelector("[data-technicals-qualification]")!.textContent ?? "", /mean of the two groups/);
+  // "Oscillators ›" opens the method.
+  fireEvent.click(within(osc).getByRole("link", { name: /Oscillators/ }));
+  assert.equal(method.open, true);
 });
