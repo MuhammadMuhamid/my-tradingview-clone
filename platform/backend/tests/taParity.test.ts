@@ -289,7 +289,8 @@ test("no primitive emits Infinity, on ordinary data or on degenerate data", () =
       ["pvt", core.priceVolumeTrend(s.close, s.volume)],
       ["ad", core.accumulationDistribution(s.high, s.low, s.close, s.volume)],
       ["volOsc", core.volumeOscillator(s.volume, 5, 10)],
-      ["vfi", core.volumeFlowIndicator(s.high, s.low, s.close, s.volume, 130, 0.2, 2.5, 3)],
+      ["vfi", core.volumeFlowIndicator(s.high, s.low, s.close, s.volume, 130, 0.2, 2.5, 5).vfi],
+      ["vfi signal", core.volumeFlowIndicator(s.high, s.low, s.close, s.volume, 130, 0.2, 2.5, 5, true).vfima],
       ["bbw", core.bollingerBandWidth(s.close, 20, 2)],
       ["hv", core.historicalVolatility(s.close, 20, 365)],
       ["keltner up", core.keltner(s.high, s.low, s.close, 20, 2, 10).upper],
@@ -409,7 +410,10 @@ test("the Fisher Transform is TradingView's, not a doubled and unclamped variant
     const m = median[i]!;
     if (Number.isNaN(h) || Number.isNaN(l) || Number.isNaN(m)) continue;
     const raw = h === l ? 0 : (m - l) / (h - l) - 0.5;
-    value = Math.max(-0.999, Math.min(0.999, 0.66 * raw + 0.67 * value));
+    // `round_` as quoted above (R25 COMPAT): beyond ±0.99 BECOMES ±0.999 —
+    // not a clamp at ±0.999, which this reference used to apply.
+    const v = 0.66 * raw + 0.67 * value;
+    value = v > 0.99 ? 0.999 : v < -0.99 ? -0.999 : v;
     fish = 0.5 * Math.log((1 + value) / (1 - value)) + 0.5 * fish;
     reference[i] = fish;
   }
@@ -432,17 +436,20 @@ test("the Fisher Transform is TradingView's, not a doubled and unclamped variant
     `transform is saturating rather than oscillating`);
 });
 
-test("Aroon uses TradingView's length-bar window, so it never reaches zero", () => {
+test("Aroon uses TradingView's length + 1 window, so it spans 0 to 100", () => {
+  /*
+   * R25 COMPAT: TradingView's built-in script (public copies of its source) is
+   * `100 * (ta.highestbars(high, length + 1) + length) / length`. This test
+   * previously pinned a `length`-bar window from a misremembered source.
+   */
   const s = series(400, 33);
   const len = 14;
   const a = core.aroon(s.high, s.low, len);
-
-  // Reference: `100 * (highestbars(high, length) + length) / length`.
   const n = s.high.length;
-  for (let i = len - 1; i < n; i++) {
+  for (let i = len; i < n; i++) {
     let hiIdx = 0;
     let hi = -Infinity;
-    for (let k = 0; k < len; k++) {
+    for (let k = 0; k <= len; k++) {
       if (s.high[i - k]! > hi) { hi = s.high[i - k]!; hiIdx = k; }
     }
     const expected = ((len - hiIdx) / len) * 100;
@@ -450,12 +457,10 @@ test("Aroon uses TradingView's length-bar window, so it never reaches zero", () 
   }
   const up = finiteTail(a.up);
   assert.ok(up.length > 0);
-  assert.ok(Math.min(...up) >= (100 / len) - 1e-9,
-    "the length-bar definition never reaches 0; the length+1 one does");
-  assert.ok(Math.max(...up) <= 100 + 1e-9);
-  // The first value exists at bar `len - 1`, not `len`.
-  assert.ok(Number.isFinite(a.up[len - 1]!));
-  assert.ok(Number.isNaN(a.up[len - 2]!));
+  assert.ok(Math.min(...up) >= -1e-9 && Math.max(...up) <= 100 + 1e-9);
+  // The first value exists at bar `len` (a window of len + 1 bars).
+  assert.ok(Number.isFinite(a.up[len]!));
+  assert.ok(Number.isNaN(a.up[len - 1]!));
 });
 
 test("Stochastic RSI draws nothing until a full window of RSI exists", () => {
@@ -547,11 +552,16 @@ test("TA-02: gaps and float residue do not move Volatility Stop, Connors RSI, SM
 test("VFI caps and normalises against the same volume average", () => {
   const source = readFileSync(join(__dirname, "..", "src", "ta", "core.ts"), "utf8");
   const body = source.slice(source.indexOf("export function volumeFlowIndicator"));
-  const uses = [...body.slice(0, body.indexOf("\n}")).matchAll(/volAvg\[i([^\]]*)\]/g)]
-    .map((m) => m[1]!.trim());
-  assert.ok(uses.length >= 2, "both the cap and the normaliser read the average");
-  assert.ok(uses.every((u) => u === "- 1"),
-    `the cap and the normaliser must use the same index; found ${JSON.stringify(uses)}`);
+  const fn = body.slice(0, body.indexOf("\n}"));
+  // R25 COMPAT: the previous bar's average is read ONCE into `vave`, and both
+  // the cap (`vmax = avg * volumeCoef`) and the normaliser (`div(…, vave[i])`)
+  // read that one series, so they cannot disagree on the index.
+  const uses = [...fn.matchAll(/volAvg\[i([^\]]*)\]/g)].map((m) => m[1]!.trim());
+  assert.ok(uses.length >= 1 && uses.every((u) => u === "- 1"),
+    `the average must be the previous bar's; found ${JSON.stringify(uses)}`);
+  assert.match(fn, /vave\[i\] = avg/, "the cap's average is recorded");
+  assert.match(fn, /const vmax = avg \* volumeCoef/, "the cap reads it");
+  assert.match(fn, /div\(v, vave\[i\]!\)/, "and so does the normaliser");
 });
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -624,14 +634,16 @@ test("PPO is MACD expressed as a percentage of the slow average", () => {
   assert.ok(Math.abs(p.histogram[i]! - (p.line[i]! - p.signal[i]!)) < 1e-9);
 });
 
-test("TRIX is the percentage rate of change of a triple-smoothed average", () => {
+test("TRIX is TradingView's: 10000 × the change of a triple-smoothed log price", () => {
   const s = series(400);
   const trix = core.trix(s.close, 15);
-  const triple = core.ema(core.ema(core.ema(s.close, 15), 15), 15);
+  // R25 COMPAT: TradingView's built-in `10000 * ta.change(ema(ema(ema(log(close)))))`
+  // (was Hutson's percent ROC of the triple EMA of price, ≈ 1/100 of this).
+  const triple = core.ema(core.ema(core.ema(s.close.map(Math.log), 15), 15), 15);
   const i = 350;
   // Triple smoothing is the point: a single EMA's rate of change is noise, and
   // the third pass is what leaves only the direction of the trend itself.
-  const expected = ((triple[i]! - triple[i - 1]!) / triple[i - 1]!) * 100;
+  const expected = (triple[i]! - triple[i - 1]!) * 10000;
   assert.ok(Math.abs(trix[i]! - expected) < 1e-9, `${trix[i]} vs ${expected}`);
 });
 
@@ -735,9 +747,10 @@ test("Bollinger %B is 1 at the upper band and 0 at the lower, and the width is r
   const i = 250;
   const expected = (s.close[i]! - b.lower[i]!) / (b.upper[i]! - b.lower[i]!);
   assert.ok(Math.abs(pb[i]! - expected) < 1e-12);
-  // Width is a FRACTION of the basis, so it is comparable across instruments
-  // priced in the tens and in the tens of thousands.
-  assert.ok(Math.abs(bw[i]! - (b.upper[i]! - b.lower[i]!) / b.middle[i]!) < 1e-12);
+  // Width is relative to the basis, so it is comparable across instruments
+  // priced in the tens and in the tens of thousands — in PERCENT, as
+  // TradingView's "Bollinger BandWidth" plots it (R25 COMPAT).
+  assert.ok(Math.abs(bw[i]! - ((b.upper[i]! - b.lower[i]!) / b.middle[i]!) * 100) < 1e-10);
 });
 
 test("accumulation/distribution and PVT accumulate, so their first value is their first bar", () => {
