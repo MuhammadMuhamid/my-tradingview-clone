@@ -27,11 +27,12 @@
  * limited, no key read). Checked 2026-12-20. Cache: current facts 10 min,
  * series 6 h, a failed refresh serves the last value (≤ 24 h) marked stale.
  */
-import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
+import { parseInstrumentId, underlyingOf, UNDERLYING_IDENTITY_ENTRIES, UNDERLYING_IDENTITY_VERSION } from "../shariah/underlyingIdentity";
 import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./sourceCache";
 import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
 import type { Panel, Unavailable } from "./panels";
+import { BG_SOURCE, bgeometricsEnabled, createBgeometrics } from "./bgeometrics";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
 
@@ -48,6 +49,23 @@ export const CRYPTO_FUNDAMENTAL_SOURCES: Readonly<Record<string, CoinSource>> = 
   SOL: { coingeckoId: "solana", evidence: "CoinGecko /coins/solana: name “Solana”, asset_platform_id null (native coin); DefiLlama chain “Solana” gecko_id solana. Read 2026-12-20." },
 });
 
+/**
+ * R25 (ledger P-43): reference-data venue coverage beyond the Shariah mapping.
+ *
+ * TS_UNDERLYING_IDENTITY_V1 (shariah/underlyingIdentity.ts) covers Binance,
+ * Coinbase and Kraken and is ALSO what the Shariah cross-venue adoption
+ * reads — so it is not widened here. This list admits further venues for the
+ * analysis workspace's REFERENCE data only (facts about the asset, never a
+ * Shariah decision), each by the venue's OWN public metadata naming the
+ * native asset — never by a ticker match. Read 2026-12-21.
+ */
+export const ANALYSIS_VENUE_EXTENSION: ReadonlyArray<{ venueId: string; baseAsset: string; entryId: string; evidence: string }> = Object.freeze([
+  ...(["BTC", "ETH", "SOL"] as const).map((code) => ({ venueId: "GATEIO", baseAsset: code, entryId: code,
+    evidence: `Gate API v4 GET /spot/currencies/${code}: name “${{ BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana" }[code]}”, native chain “${{ BTC: "BTC", ETH: "ETH", SOL: "SOL" }[code]}” with no token contract (other chains listed are deposit networks, not what the spot pair trades). Read 2026-12-21.` })),
+  ...(["BTC", "ETH", "SOL"] as const).map((code) => ({ venueId: "OKX", baseAsset: code, entryId: code,
+    evidence: `OKX GET /api/v5/public/instruments (SPOT ${code}-USDT) baseCcy ${code}; OKX's own ${code}-USDT index (GET /api/v5/market/index-components) is computed from the ${code} spot pairs of Binance, Coinbase and others — OKX itself treats its ${code} as that same asset. Read 2026-12-21.` })),
+]);
+
 export type CryptoIdentity =
   | { ok: true; entryId: string; entryName: string; definition: string; mappingVersion: string;
     venueId: string; baseAsset: string; coingeckoId: string; evidence: string }
@@ -60,12 +78,20 @@ export function resolveCryptoAsset(canonicalId: string): CryptoIdentity {
     return { ok: false, code: "not_spot",
       reason: "Asset facts are shown for spot listings. A contract on the asset is not the asset itself." };
   }
-  const entry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
+  const shariahEntry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
+  const extension = shariahEntry ? null : ANALYSIS_VENUE_EXTENSION.find((x) => x.venueId === parts.venueId && x.baseAsset === parts.baseAsset) ?? null;
+  const entry = shariahEntry ?? (extension ? UNDERLYING_IDENTITY_ENTRIES.find((e) => e.id === extension.entryId) ?? null : null);
   const source = entry ? CRYPTO_FUNDAMENTAL_SOURCES[entry.id] : undefined;
+  if (entry && source && extension) {
+    return { ok: true, entryId: entry.id, entryName: entry.name, definition: entry.definition,
+      mappingVersion: `${UNDERLYING_IDENTITY_VERSION} + analysis venue extension R25`, venueId: parts.venueId, baseAsset: parts.baseAsset,
+      coingeckoId: source.coingeckoId, evidence: `${extension.evidence} ${source.evidence}` };
+  }
   if (!entry || !source) {
+    // User-facing copy: the mapping's internal version id stays in `mappingVersion`, never in the reason.
     return { ok: false, code: "no_verified_identity",
       reason: `No verified asset identity maps ${parts.venueId}'s ${parts.baseAsset} to a native asset with a reference source ` +
-        `(curated mapping ${UNDERLYING_IDENTITY_VERSION}: Bitcoin, Ether, Solana on Binance, Coinbase, Kraken). Facts are never matched by ticker.` };
+        `(the verified mapping covers Bitcoin, Ether and Solana on Binance, Coinbase, Kraken, OKX and Gate). Facts are never matched by ticker.` };
   }
   return { ok: true, entryId: entry.id, entryName: entry.name, definition: entry.definition,
     mappingVersion: UNDERLYING_IDENTITY_VERSION, venueId: parts.venueId, baseAsset: parts.baseAsset,
@@ -283,6 +309,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const fees = new SourceCache<{ chain: string; points: Point[] }>({ ttlMs: 6 * HOUR, maxStaleMs: 24 * HOUR, maxEntries: 8, now });
   const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
   const coinMetrics = createCoinMetrics({ fetcher, now });
+  const bgEnabled = bgeometricsEnabled(deps.env ?? process.env);
+  const bgeometrics = createBgeometrics({ fetcher, now });
   const settle = async <T>(p: Promise<T>): Promise<T | Error> => p.catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
   const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -326,6 +354,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         })),
         readCm(identity.entryId),
       ]);
+      // BGeometrics covers Bitcoin only (three cached requests a day at most).
+      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read() : null;
       const chain = chainOf(chainsAnswer, id);
       const tvlFull: Cached<Point[]> | Error | null = chain ? await tvlHistory(chain.name) : null;
       // The headline series keeps its one-year window (MCP and older readers); the panel gets the full history.
@@ -340,9 +370,16 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         marketCap365: marketCaps instanceof Error ? null : marketCaps.value, maxSupply: coinFacts?.max ?? null,
         tvl: chain && tvlFull && !(tvlFull instanceof Error) ? { chain: chain.name, points: tvlFull.value } : null,
         tvlWhy: !chain ? `DefiLlama lists no single chain whose CoinGecko id is ${id}` : tvlFull instanceof Error ? tvlFull.message : null,
+        bg: bg?.data ?? null,
+        bgWhy: identity.entryId === "BTC" && !bgEnabled ? "BGeometrics is switched off on this server (BGEOMETRICS=off); Coin Metrics publishes it only in its paid tier" : null,
       });
+      const bgErrors = bg?.reads.filter((r): r is Error => r instanceof Error).map((e) => e.message) ?? [];
+      const bgGood = bg?.reads.filter((r) => !(r instanceof Error)) as Array<{ fetchedAt: number; stale: boolean }> | undefined;
+      const bgSrc: AnalysisSource | null = bg ? { id: BG_SOURCE.id, name: BG_SOURCE.name, url: BG_SOURCE.url, attribution: BG_SOURCE.attribution,
+        licence: BG_SOURCE.licence, fetchedAt: bgGood?.length ? new Date(Math.min(...bgGood.map((r) => r.fetchedAt))).toISOString() : null,
+        stale: !!bgGood?.some((r) => r.stale), note: null, error: bgErrors.length ? [...new Set(bgErrors)].join("; ") : null } : null;
       const cmSrc = cmSource(cmRead);
-      return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : [])], panels, unavailable };
+      return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : []), ...(bgSrc ? [bgSrc] : [])], panels, unavailable };
     },
 
     /** R25 Network: activity, transactions, fees and — for proof-of-work chains — mining. */
@@ -377,6 +414,12 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         sources: [cmSource(cmRead)].filter((s): s is AnalysisSource => s !== null) };
     },
 
-    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); },
+    /** The Coin Metrics daily price for context lines on other views (Social), with its source; null when not read. */
+    async priceHistory(entryId: string): Promise<{ points: Point[] | null; source: AnalysisSource | null }> {
+      const r = await readCm(entryId);
+      return { points: r.cm?.value.PriceUSD ?? null, source: r.cm ? cmSource(r) : null };
+    },
+
+    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); bgeometrics.clear(); },
   };
 }

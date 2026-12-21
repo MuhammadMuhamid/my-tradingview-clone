@@ -64,7 +64,7 @@ export function usdNotional(q: { value: number; unit: QuantityUnit; converted?: 
   if (q.converted?.unit === "base") return fromBase(q.converted.value, `venue-stated ${baseAsset} amount`);
   if (q.unit === "base") return fromBase(q.value, `${baseAsset} amount`);
   const d = instrument.derivative;
-  if (d.kind !== "contract" || !(d.contractSize.value > 0)) return { usd: null, how: "contract size unknown" };
+  if (!d || d.kind !== "contract" || !(d.contractSize.value > 0)) return { usd: null, how: "contract size unknown" };
   // The contract size alone is the per-contract amount (as the backtester settles it); some venues'
   // metadata repeats the same figure as `multiplier` (Gate's quanto_multiplier), so it is not applied twice.
   const per = d.contractSize.value;
@@ -127,8 +127,8 @@ function useUnderlying(symbol: string, contract: boolean): { base: string | null
 
 function ContextNote({ label }: { label: string }): ReactNode {
   return (
-    <p className="flex items-center gap-1 text-[12px] text-ink-muted" data-derivatives-notice="">
-      <span className="rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-muted" data-derivatives-notice="">
+      <span className="whitespace-nowrap rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
       Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here
       <InfoTip label="derivatives context">
         Market context only, separate from the spot listing. Contracts are not ownership of {label}; the Shariah screen
@@ -193,7 +193,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
       </section>
 
       <section className="space-y-2">
-        <ViewHeading right={<span className="text-[12px] text-ink-faint">{contract ? "This contract's own venue figures" : `Perpetuals whose venue names ${label} in its own contract metadata`} · live snapshot</span>}>
+        <ViewHeading right={<span className="text-[12px] text-ink-faint">{contract ? "This contract's own venue figures — a cross-venue comparison comes from a verified spot listing, never matched by contract code" : `Perpetuals whose venue names ${label} in its own contract metadata`} · live snapshot</span>}>
           By venue
         </ViewHeading>
         {rows.length === 0 ? <Notice tone="info">No reachable venue lists a perpetual on {label} right now.</Notice> : (
@@ -209,7 +209,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
                   const oi = quote?.openInterest ?? null;
                   const oiUsd = usdNotional(oi, instrument, quote?.prices.mark);
                   const volUsd = usdNotional(quote?.volume24h ?? null, instrument, quote?.prices.mark);
-                  const inverse = instrument.derivative.kind === "contract" && instrument.derivative.settlement === "inverse";
+                  const inverse = instrument.derivative?.kind === "contract" && instrument.derivative.settlement === "inverse";
                   const f = quote?.funding;
                   return (
                     <tr key={id.canonicalId} className="border-b border-border">

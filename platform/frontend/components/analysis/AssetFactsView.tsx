@@ -102,7 +102,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
             <span>· asset-level figures across venues, not this listing&apos;s quote</span>
             <InfoTip label="how this listing maps to the asset">
               {a.identity.definition} This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by the
-              verified mapping {a.identity.mappingVersion}, never by its ticker. {a.identity.evidence}
+              verified asset mapping (each venue's own metadata names the native asset), never by its ticker. {a.identity.evidence}
             </InfoTip>
           </p>
           <SourceChip sources={a.sources.filter((s) => s.id !== "coinmetrics")} label="Summary sources" />

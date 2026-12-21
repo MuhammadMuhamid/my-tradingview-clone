@@ -15,11 +15,12 @@ import { canonicalDisplayParts, canonicalizeLegacySpotSymbol, isCanonicalInstrum
 import { parseResolution, type Resolution } from "@/lib/resolution";
 
 export type AnalysisOrigin = "chart" | "screener" | "watchlist";
-export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives" | "network" | "ownership";
+export type AnalysisSection = "technicals" | "seasonality" | "asset" | "filings" | "derivatives" | "network" | "ownership" | "news" | "social";
 
 export const SECTION_LABEL: Record<AnalysisSection, string> = {
   technicals: "Technicals", seasonality: "Seasonality", asset: "Financials",
   filings: "Financials", derivatives: "Derivatives", network: "Network", ownership: "Ownership",
+  news: "News", social: "Social",
 };
 
 export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
@@ -30,6 +31,8 @@ export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
   derivatives: "Perpetual-contract figures per venue (open interest, funding, basis) — read-only context, separate from spot.",
   network: "On-chain activity of the asset's network — addresses, transactions, fees and, for proof-of-work chains, mining.",
   ownership: "How the supply is held, as far as addresses show it — addresses with a balance and exchange holdings.",
+  news: "Recent coverage and disclosures — headlines link to their publishers; companies' own SEC filings.",
+  social: "Public attention to the asset — page views of its Wikipedia article; not social-media sentiment.",
 };
 
 /**
@@ -41,7 +44,8 @@ export const SECTION_PURPOSE: Record<AnalysisSection, string> = {
  * category out of the menu.
  */
 const ONCHAIN_SECTIONS: Readonly<Record<string, readonly AnalysisSection[]>> = {
-  BTC: ["network", "ownership"], XBT: ["network", "ownership"], ETH: ["network", "ownership"], SOL: ["network"],
+  BTC: ["network", "ownership", "news", "social"], XBT: ["network", "ownership", "news", "social"],
+  ETH: ["network", "ownership", "news", "social"], SOL: ["network", "news", "social"],
 };
 
 function onchainSections(symbol: string): AnalysisSection[] {
@@ -141,7 +145,7 @@ export function analysisSections(symbol: string): AnalysisSection[] {
   switch (marketKind(symbol)) {
     case "crypto_spot": return ["technicals", "seasonality", "asset", ...onchainSections(symbol), "derivatives"];
     case "crypto_derivative": return ["technicals", "seasonality", "derivatives"];
-    case "stock": return ["technicals", "seasonality", "filings"];
+    case "stock": return ["technicals", "seasonality", "filings", "news"];
     default: return ["technicals", "seasonality"];
   }
 }
@@ -264,15 +268,15 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   },
   {
     id: "social", group: "fundamentals", label: "Social",
-    capability: () => no("No social-data provider connected",
+    capability: (_kind, symbol) => analysisSections(symbol).includes("social") ? yes("social") : no("No social-data provider connected",
       "Social rank, contributors, posts, dominance and sentiment history are only available from keyed, paid providers (LunarCrush, Santiment); CoinGecko's free API no longer returns community data. Adding one is an owner decision; nothing is scraped or estimated.", true),
   },
   { id: "technicals", group: "analysis", label: SECTION_LABEL.technicals, capability: () => yes("technicals") },
   { id: "seasonality", group: "analysis", label: SECTION_LABEL.seasonality, capability: () => yes("seasonality") },
   {
     id: "news", group: "analysis", label: "News",
-    capability: () => no("No news feed connected",
-      "No licensed news provider is wired into this installation. Choosing one (licence, cost, display rights) is an owner decision; no headlines are scraped.", true),
+    capability: (_kind, symbol) => analysisSections(symbol).includes("news") ? yes("news") : no("No news source for this market",
+      "News is offered for verified crypto assets (GDELT's open article index) and U.S. stocks (the company's own SEC filings). No licensed news feed covers other markets; choosing one is an owner decision; no headlines are scraped.", true),
   },
   {
     id: "community", group: "analysis", label: "Community",

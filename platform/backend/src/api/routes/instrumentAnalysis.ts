@@ -6,6 +6,8 @@
  *   GET /api/market/v1/analysis/network/:canonicalId  R25 on-chain activity, fees, mining (Coin Metrics, DefiLlama)
  *   GET /api/market/v1/analysis/ownership/:canonicalId R25 addresses with balance, exchange holdings (Coin Metrics)
  *   GET /api/market/v1/analysis/derivatives/:canonicalId R25 OI / funding / liquidation history per venue
+ *   GET /api/market/v1/analysis/news/:canonicalId     R25 crypto: GDELT article index · U.S. stock: SEC filings feed
+ *   GET /api/market/v1/analysis/social/:canonicalId   R25 public attention (Wikimedia page views) for a verified crypto asset
  *
  * Under `/api/market/v1/` so every signed-in account reaches them exactly as
  * it reaches candles (`security/requestUser.ts`), with no new permission.
@@ -18,12 +20,15 @@ import { createCryptoFundamentals, resolveCryptoAsset } from "../../analysis/cry
 import { createSecFilings, FilingsRefusal } from "../../analysis/secFilings";
 import { SourceError, type Fetcher } from "../../analysis/sourceCache";
 import { createDerivativesHistory } from "../../analysis/derivativesHistory";
+import { createNewsSocial } from "../../analysis/newsSocial";
+import { parseStockListing } from "../../analysis/secFilings";
 
 export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => number; edgarUserAgent?: string;
   env?: Record<string, string | undefined> } = {}) {
   return async function register(app: FastifyInstance): Promise<void> {
     const crypto = createCryptoFundamentals(deps);
     const derivatives = createDerivativesHistory(deps);
+    const newsSocial = createNewsSocial(deps);
     /*
      * SEC's fair-access policy asks automated clients to declare a company
      * name and a contact address. The project never invents one: without an
@@ -63,6 +68,36 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
         return reply.code(422).send({ code: "no_history_source", error: `No venue history mapping covers ${identity.entryName}.` });
       }
       return derivatives.read(identity.entryId, identity.entryName);
+    });
+
+    app.get("/api/market/v1/analysis/news/:canonicalId", async (req, reply) => {
+      const { canonicalId } = req.params as { canonicalId: string };
+      try {
+        if (parseStockListing(canonicalId).ok) return { kind: "filings", ...(await filings.recentFilings(canonicalId, 120)) };
+        const identity = resolveCryptoAsset(canonicalId);
+        if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
+        if (!newsSocial.supports(identity.entryId)) return reply.code(422).send({ code: "no_news_subject", error: `No curated news query covers ${identity.entryName}.` });
+        return { kind: "articles", ...(await newsSocial.news(identity.entryId, identity.entryName)) };
+      } catch (error) {
+        if (error instanceof FilingsRefusal) return reply.code(422).send({ code: error.code, error: error.message });
+        if (error instanceof SourceError) return reply.code(502).send({ code: error.code, error: error.message });
+        throw error;
+      }
+    });
+
+    app.get("/api/market/v1/analysis/social/:canonicalId", async (req, reply) => {
+      const { canonicalId } = req.params as { canonicalId: string };
+      const identity = resolveCryptoAsset(canonicalId);
+      if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
+      if (!newsSocial.supports(identity.entryId)) return reply.code(422).send({ code: "no_social_subject", error: `No curated attention source covers ${identity.entryName}.` });
+      try {
+        const price = await crypto.priceHistory(identity.entryId);
+        const answer = await newsSocial.social(canonicalId, identity, price.points);
+        return { ...answer, sources: [...answer.sources, ...(price.source ? [price.source] : [])] };
+      } catch (error) {
+        if (error instanceof SourceError) return reply.code(502).send({ code: error.code, error: error.message });
+        throw error;
+      }
     });
 
     app.get("/api/market/v1/analysis/filings/:canonicalId", async (req, reply) => {

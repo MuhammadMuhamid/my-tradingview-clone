@@ -31,16 +31,17 @@ export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyF
     help: `${s.label} on ${on} (daily).` };
 }
 
-const SUMMARY: Record<"network" | "ownership", Array<[panel: string, series?: string, label?: string]>> = {
+const SUMMARY: Record<"network" | "ownership" | "social", Array<[panel: string, series?: string, label?: string]>> = {
+  social: [["wikipedia_views", "wikipedia_views", "Wikipedia page views per day"]],
   network: [["address_activity", "active_addresses"], ["transactions", "transactions", "Transactions per day"], ["fees", "fees", "Fees per day"],
     ["miner_revenue", "miner_revenue", "Miner revenue per day"], ["hashrate", "hashrate"]],
   ownership: [["addresses_with_balance", "addresses_with_balance"], ["exchange_supply", "exchange_share"], ["exchange_supply", "exchange_supply"]],
 };
 
-export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" | "ownership" }): ReactNode {
+export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" | "ownership" | "social" }): ReactNode {
   const id = analysisInstrumentId(symbol) ?? symbol;
   const [load, retry] = useSectionLoad(`${kind}|${id}`, (signal) => api.analysisOnchain(kind, id, signal));
-  const noun = kind === "network" ? "network data" : "ownership data";
+  const noun = kind === "network" ? "network data" : kind === "ownership" ? "ownership data" : "attention data";
   if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading {noun}…</p>;
   if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
   if (load.status === "error") {
@@ -59,7 +60,8 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" 
           <p className="text-[13px] text-ink-muted">
             <b className="font-medium text-ink">{a.identity.entryName}</b> · {kind === "network"
               ? "on-chain activity of the network, by UTC day"
-              : "how the supply is held, as far as addresses show it — addresses are not owners"}
+              : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners"
+                : "public attention, not social-media activity or sentiment"}
           </p>
           <SourceChip sources={a.sources} />
         </div>
