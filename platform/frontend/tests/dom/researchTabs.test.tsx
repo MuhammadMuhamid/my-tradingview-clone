@@ -897,6 +897,30 @@ test("CMP-01: a walk-forward runs chosen folds with its own budget and the chose
   assert.deepEqual(sent, { treeId: "optimizer1y15m_wf", symbols: ["SOLUSDT"], folds: ["f1", "f3"], workers: "balanced" });
 });
 
+test("R25: a walk-forward may run with a smaller training budget, never more than the recipe's own", async () => {
+  serve();
+  server.routes.set("GET /api/research/optimize/recipes", () => CMP_RECIPES);
+  server.routes.set("GET /api/research/optimize/runs", () => ({ runs: [] }));
+  let sent: Record<string, unknown> | null = null;
+  server.routes.set("POST /api/research/optimize/runs", (body) => {
+    sent = body as Record<string, unknown>;
+    return { run: { id: "bt-20261217T120000Z-0123456789ab", state: "running", startedAt: null }, queued: false, evaluationBudget: 200, workers: null };
+  });
+  await openRecipes();
+  fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "optimizer1y15m_wf" } });
+  await settle(3);
+  const budget = screen.getByRole("combobox", { name: "Training budget" }) as HTMLSelectElement;
+  assert.equal(budget.value, "", "the recipe's own budget by default");
+  assert.deepEqual([...budget.options].map((o) => o.value), ["", "quick", "standard", "thorough"]);
+  fireEvent.change(budget, { target: { value: "standard" } });
+  await settle(2);
+  assert.match(document.querySelector("[data-recipe-review]")?.textContent ?? "",
+    /200 settings per symbol per fold \(smaller than the recipe.s own 25,000\)/);
+  fireEvent.click(screen.getByRole("button", { name: "Run recipe" }));
+  await settle(6);
+  assert.deepEqual(sent, { treeId: "optimizer1y15m_wf", symbols: ["SOLUSDT"], effort: "standard" });
+});
+
 test("CMP-01: a replay re-tests saved settings on Binance pairs only; the market chosen above is not offered", async () => {
   serve();
   const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";

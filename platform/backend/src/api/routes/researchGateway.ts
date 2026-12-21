@@ -706,7 +706,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
 
   /**
    * Run one recipe. Body: `{ treeId, symbols, effort?, workers?, folds?, topN? }`
-   * — `effort` for a search (required), `folds` for a walk-forward, `topN` for
+   * — `effort` for a search (required) or a walk-forward (optional: a smaller training budget), `folds` for a walk-forward, `topN` for
    * a holdout or replay, and `workers` for any: "low" | "balanced" |
    * "maximum" (the controller's own counts) or an exact count, clamped to
    * Maximum. Omitted, the recipe's own default applies.
@@ -819,8 +819,23 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
       if (kind === "search") {
         if (body.effort === undefined) return reply.code(400).send({ error: "Effort must be Quick, Standard or Thorough." });
         control.evaluationBudget = EFFORT[body.effort as Effort];
+      } else if (kind === "walk-forward" && body.effort !== undefined) {
+        /*
+         * R25: a SMALLER training budget per symbol per fold (research
+         * contract.py: a walk-forward's evaluationBudget replaces its
+         * evalsPerCoinPerFold). Bounded by the recipe's own budget: never more.
+         */
+        const own = positive(tree.defaultEvaluationBudget);
+        const wanted = EFFORT[body.effort as Effort];
+        if (own === null) {
+          return reply.code(422).send({ error: "This walk-forward does not state its own budget, so it runs with it; leave Training budget on the recipe's own." });
+        }
+        if (wanted >= own) {
+          return reply.code(422).send({ error: `A smaller training budget must be under the recipe's own ${own.toLocaleString("en-US")} settings per symbol per fold.` });
+        }
+        control.evaluationBudget = wanted;
       } else if (body.effort !== undefined) {
-        return reply.code(422).send({ error: `Effort applies to a search; a ${kind} runs with its own budget.` });
+        return reply.code(422).send({ error: `Effort applies to a search or a walk-forward; a ${kind} runs with its own budget.` });
       }
       if (body.folds !== undefined) {
         const known = kind === "walk-forward" ? tree.algorithmOptions?.folds ?? [] : null;
@@ -867,7 +882,7 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
 
       const name = kind === "search"
         ? `Optimize ${tree.strategy} ${tree.timeframe} · ${body.effort as string}`
-        : `${kind[0]!.toUpperCase()}${kind.slice(1)} ${tree.strategy} ${tree.timeframe}`;
+        : `${kind[0]!.toUpperCase()}${kind.slice(1)} ${tree.strategy} ${tree.timeframe}${body.effort !== undefined ? ` · ${body.effort as string}` : ""}`;
 
       if (hosted) {
         // D1: only what was validated above; a worker share is resolved (and capped) by the computer's own Research service.

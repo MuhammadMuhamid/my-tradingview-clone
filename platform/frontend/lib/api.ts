@@ -2962,6 +2962,7 @@ export interface ResearchRecipeRun {
   computerLastSeenAt?: string | null;
 }
 export interface ResearchRecipeStart {
+  /** `effort`: a search's budget (required), or a walk-forward's smaller training budget (absent: the recipe's own). */
   treeId: string; symbols: string[]; effort?: "quick" | "standard" | "thorough";
   workers?: ResearchComputerUse; folds?: string[]; topN?: number;
   /** RES-02: the account's own finished search a holdout/replay re-tests. */
