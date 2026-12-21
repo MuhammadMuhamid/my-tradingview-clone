@@ -48,7 +48,7 @@ import {
 } from "@/lib/chartLifecycle";
 import { autoPriceDigits, fmtPrice, fmtPriceAt, fmtPriceDelta } from "@/lib/format";
 import { autoAxisDigits } from "@/lib/priceTick";
-import { previousDayClose } from "@/lib/documentTitle";
+import { percentChange, previousDayClose } from "@/lib/changeMetric";
 import { DrawingCanvas } from "@/components/tv/DrawingCanvas";
 import type { MagnetMode } from "@/components/tv/DrawingToolbar";
 import { PineDrawingLayer, PineTables } from "@/components/tv/PineDrawingLayer";
@@ -1770,8 +1770,10 @@ export function CandleChart({
     if (!settings.showStatusLine || !settings.statusDayChange) return null;
     const previous = previousDayClose(candles, interval);
     const last = candles.length ? candles[candles.length - 1]!.close : null;
-    if (previous === null || last === null || !Number.isFinite(last)) return null;
-    return { chg: last - previous, chgPct: ((last - previous) / previous) * 100, last, basis: "1D" as const };
+    // The one definition of a change (lib/changeMetric): null on a zero or non-finite base.
+    const chgPct = percentChange(last, previous);
+    if (previous === null || last === null || chgPct === null) return null;
+    return { chg: last - previous, chgPct, last, basis: "1D" as const };
   }, [dayTickers, symbol, settings.showStatusLine, settings.statusDayChange, candles, interval]);
   const applyScale = useCallback((next: PriceScaleState) => {
     setOwnPriceScale(next);
