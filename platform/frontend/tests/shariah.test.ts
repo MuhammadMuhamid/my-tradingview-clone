@@ -154,7 +154,8 @@ test("the Shariah Mode toggle renders the server's value, never a local one", ()
   // `normalizeShariahMode` widens the response into a total record — it fills
   // an absent field with "not stated" and never with a value. The page still
   // renders exactly what the server sent and holds no authoritative copy.
-  assert.match(page, /const saved = normalizeShariahMode\(await shariahApi\.setMode\(next\)\);/);
+  // R25 audit M-2: the raw answer is kept one line longer, for its `botSync` warning only.
+  assert.match(page, /const response = await shariahApi\.setMode\(next\);\s+const saved = normalizeShariahMode\(response\);/);
   assert.match(page, /setModeState\(saved\)/);
   assert.match(page, /const mode: ShariahMode \| null = modeState\?\.mode \?\? null;/);
   // No localStorage anywhere in the Shariah surface: the mode is backend state,

@@ -250,6 +250,26 @@ test("confirming turns enforcement on, the Bot floor sentence still follows, and
   assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /OFF/);
 });
 
+test("R25 M-2: ON with the Bot unreachable is shown as ON, with the Bot not armed said plainly", async () => {
+  await mount();
+  server.routes.set("PUT /api/shariah/mode", (body) => {
+    mode = (body as { mode: "off" | "enforce" }).mode;
+    return { mode, policyVersion: "TS_SHARIAH_V1", botFloorApplies: true, botSync: "pending", inSync: false,
+      warning: "Your Shariah Mode is ON, and every order this Platform places for your account is checked from now on. "
+        + "The execution Bot could not be armed yet." };
+  });
+  server.routes.set("GET /api/shariah/mode", () => ({ mode, policyVersion: "TS_SHARIAH_V1",
+    botFloorApplies: true, botControlChannel: true, botMode: null, inSync: null }));
+  fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
+  await settle();
+  fireEvent.click(screen.getByRole("button", { name: "Turn on enforcement" }));
+  await settle(3);
+  assert.match(screen.getByText(/^Your Shariah Mode:/).textContent ?? "", /ON/);
+  assert.ok(screen.getByText(/^Shariah Mode is ON\. The execution Bot is not armed yet\./), "the warning headline");
+  assert.ok(screen.getByText(/Bot floor: unknown/), "never 'confirmed' and never 'no control channel'");
+  assertAbsent(screen.queryByText(/did not complete/), "the change did complete on this Platform");
+});
+
 // ── A5: the legend and the empty state use the same words ──────────────────
 
 test("the legend reconciles UNSCREENED/STALE with REVIEW", async () => {

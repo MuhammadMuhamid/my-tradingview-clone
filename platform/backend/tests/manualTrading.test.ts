@@ -105,7 +105,9 @@ test("a refused Shariah mode change states what is true and what to do", async (
   }).catch((e: Error) => e);
 
   assert.ok(failed instanceof Error);
-  assert.match(failed.message, /the change was not applied and Platform Shariah Mode is unchanged/);
+  // R25 audit M-2: the route now stores ON despite a Bot outage (and OFF was always stored
+  // first), so the push itself only states what it knows: the Bot's floor did not move.
+  assert.match(failed.message, /could not be told about this Shariah mode change, so its floor did not move/);
   assert.match(failed.message, /Cause: the execution bot could not be reached/);
   assert.match(failed.message, /Check that the execution bot is running and reachable/);
   assert.doesNotMatch(failed.message, /was not applied: fetch failed/);

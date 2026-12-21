@@ -392,13 +392,18 @@ export default function ShariahPage() {
     setConfirmingOn(false);
     setBusy(true); setError(null); setNotice(null);
     try {
-      const saved = normalizeShariahMode(await shariahApi.setMode(next));
+      const response = await shariahApi.setMode(next);
+      const saved = normalizeShariahMode(response);
       setModeState(saved);
       // OWNER17 SH-01 B1: the Mode is this account's; another account's trades are unaffected.
       setNotice(saved.mode === "enforce"
         ? "Your Shariah Mode is ON. Your new exposure (BUY) is allowed only for assets your account has "
           + "decided ELIGIBLE. Selling or reducing a position is always allowed, and no position was changed."
         : "Your Shariah Mode is OFF. Your trades are not screened; other accounts keep their own Mode.");
+      // R25 audit M-2: ON is stored even when the Bot could not be armed yet; say so, never hide it.
+      if (response.botSync === "pending" && response.warning) {
+        setError({ headline: "Shariah Mode is ON. The execution Bot is not armed yet.", cause: response.warning });
+      }
       // The PUT does not report the Bot's own floor, so ask for it once.
       await rereadMode(saved);
     } catch (e) {
@@ -557,7 +562,7 @@ export default function ShariahPage() {
                   <span className={change.botFloorPushed ? "text-ink-faint" : "text-warn"}>
                     {change.botFloorPushed
                       ? "Bot floor moved"
-                      : "Bot floor NOT moved — no control channel"}
+                      : "Bot floor NOT moved at the change — no control channel, or the Bot could not be reached"}
                   </span>
                 )}
               </li>

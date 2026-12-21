@@ -693,6 +693,13 @@ export interface ShariahModeResponse {
    * every other account it is `false`, and the Bot is not read or pushed.
    */
   botFloorApplies?: boolean;
+  /**
+   * R25 audit M-2: a Mode turned ON while the execution Bot could not be armed.
+   * The Mode IS on for every Platform path; the Platform keeps retrying the
+   * Bot. `warning` is the sentence to show.
+   */
+  botSync?: "pending";
+  warning?: string;
 }
 
 /** The same answer with every field present, so readers never branch on undefined. */

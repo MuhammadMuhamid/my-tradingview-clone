@@ -204,6 +204,10 @@ async function modeApp(over: {
   botApplies?: "off" | "enforce";
   /** Whether a Bot control channel is configured at all (default: yes). */
   channel?: boolean;
+  /** R25 audit M-2: the arming retry interval (tests shorten it). */
+  floorRetryMs?: number;
+  /** R25 audit M-2: what a GET of the Bot floor answers, read at call time (overrides `botReports`). */
+  botRead?: (account?: string) => "off" | "enforce" | "unreachable";
   /** Audit rows this harness saw, for the tests that care that one was written. */
   audit?: {
     fromMode: string; toMode: string; botFloorPushed: boolean;
@@ -213,6 +217,7 @@ async function modeApp(over: {
   let stored: "off" | "enforce" = over.stored ?? "off";
   const app = Fastify();
   await app.register(shariahRoutes, {
+    floorRetryMs: over.floorRetryMs,
     /*
      * Faked for the same reason `mode.set` is: these tests prove the
      * arm-then-store ORDER without a database, and a real audit write would
@@ -234,8 +239,9 @@ async function modeApp(over: {
       controlChannelConfigured: over.channel ?? true,
       request: (async (input: { method: string; body?: { mode?: string }; account?: string }) => {
         if (input.method === "GET") {
-          if (over.botReports === "unreachable") throw new Error("bot unreachable");
-          return { mode: over.botReports ?? "off", policyVersion: null };
+          const reads = over.botRead?.(input.account) ?? over.botReports;
+          if (reads === "unreachable") throw new Error("bot unreachable");
+          return { mode: reads ?? "off", policyVersion: null, ...(input.account ? { source: "account" } : {}) };
         }
         const asked = String(input.body?.mode);
         // OWNER17 ACCT-C: an account's own floor is pushed with `account`; the installation floor without.
@@ -285,19 +291,86 @@ test("turning enforcement OFF stores first, so every intermediate state is the s
     assert.deepEqual(order, ["store:off", "bot:off", "bot:off@account"]);
   });
 
-test("if the bot refuses the arming, the mode is NOT stored and the operator is told", async (t) => {
+/*
+ * R25 audit M-2 (lead decision, replaces "if the bot refuses the arming, the
+ * mode is NOT stored"): a Bot outage used to stop an account turning Shariah
+ * Mode ON at all, leaving every Platform path ungated, including 3Commas and
+ * custom deliveries that never touch the Bot. Storing ON is the stricter
+ * state, so it is stored; the answer says the Bot is not armed yet, and the
+ * arming is retried until the Bot confirms.
+ */
+test("if the bot cannot be armed, the mode IS stored, the answer says the Bot is not armed, and the arming is retried", async (t) => {
   const stores: string[] = [];
+  const pushes: string[] = [];
+  let botUp = false;
+  const floors = { installation: "off" as "off" | "enforce", account: "off" as "off" | "enforce" };
   const { app, read } = await modeApp({
-    push: async () => { throw new Error("bot down"); },
+    floorRetryMs: 20,
+    push: async (m) => {
+      if (!botUp) throw new Error("bot down");
+      pushes.push(m); floors[m.endsWith("@account") ? "account" : "installation"] = "enforce"; return {};
+    },
+    botRead: (account) => (botUp ? floors[account ? "account" : "installation"] : "unreachable"),
     onStore: (m) => stores.push(m),
   });
   t.after(() => app.close());
   const response = await app.inject({ method: "PUT", url: "/api/shariah/mode",
     payload: { mode: "enforce" } });
+  assert.equal(response.statusCode, 200, response.body);
+  const body = JSON.parse(response.body);
+  assert.equal(body.mode, "enforce");
+  assert.equal(body.botSync, "pending");
+  assert.equal(body.inSync, false);
+  assert.equal(body.botFloorPushed, undefined, "never 'no control channel': a channel exists, the Bot is down");
+  assert.match(body.warning, /Shariah Mode is ON/);
+  assert.match(body.warning, /not yet refused by the Bot/);
+  assert.match(body.warning, /Cause: bot down/);
+  assert.deepEqual(stores, ["enforce"]);
+  assert.equal(read(), "enforce", "every Platform path enforces at once");
+
+  // The Bot comes back: the retry arms both of the owner's floors, and stops.
+  botUp = true;
+  for (let i = 0; i < 100 && pushes.length < 2; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(pushes, ["enforce", "enforce@account"]);
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(pushes, ["enforce", "enforce@account"], "an armed floor is not re-armed");
+});
+
+test("the arming retry never pushes once the account turned its Mode OFF, and never pushes OFF", async (t) => {
+  const pushes: string[] = [];
+  let botUp = false;
+  const { app } = await modeApp({
+    floorRetryMs: 20,
+    push: async (m) => { if (!botUp) throw new Error("bot down"); pushes.push(m); return {}; },
+    botRead: () => (botUp ? "off" : "unreachable"),
+  });
+  t.after(() => app.close());
+  const on = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "enforce" } });
+  assert.equal(JSON.parse(on.body).botSync, "pending");
+  botUp = true;
+  const off = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "off" } });
+  assert.equal(off.statusCode, 200, off.body);
+  pushes.length = 0; // the explicit OFF change itself pushed off; only the retry is under test now
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(pushes, [], "a dropped arming must not re-arm an account that turned Shariah Mode off");
+});
+
+test("turning OFF with the Bot unreachable: the Platform is off, the change is audited, the Bot keeps enforcing", async (t) => {
+  const audit: { fromMode: string; toMode: string; botFloorPushed: boolean;
+    changedBy: string; policyVersion: string }[] = [];
+  const { app, read } = await modeApp({
+    stored: "enforce", audit, floorRetryMs: 20,
+    push: async () => { throw new Error("bot down"); },
+  });
+  t.after(() => app.close());
+  const response = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "off" } });
   assert.equal(response.statusCode, 502);
-  assert.equal(JSON.parse(response.body).mode, "off");
-  assert.deepEqual(stores, [], "a half-applied enforce is worse than a refused one");
+  const body = JSON.parse(response.body);
+  assert.equal(body.mode, "off");
+  assert.match(body.error, /now OFF on this Platform/);
+  assert.match(body.error, /keeps enforcing its floor \(the stricter side\)/);
   assert.equal(read(), "off");
+  assert.deepEqual(audit.map((a) => [a.fromMode, a.toMode, a.botFloorPushed]), [["enforce", "off", false]]);
 });
 
 test("the route still refuses a mode that is not off or enforce", async (t) => {
@@ -559,7 +632,7 @@ test("every automated delivery path signs its evidence at the point the gate all
   }
 });
 
-test("the mode route cannot store enforce without having pushed it", () => {
+test("the mode route pushes enforce before it stores it (R25 M-2: a failed push no longer stops the store)", () => {
   const src = read("api/routes/shariah.ts");
   const put = src.slice(src.indexOf('app.put("/api/shariah/mode"'));
   const whole = put.slice(0, put.indexOf("\n  });"));
@@ -624,10 +697,9 @@ test("every mode change is recorded: both modes, and whether the Bot floor moved
   } finally { await app.close(); }
 });
 
-test("a refused arming leaves no audit row, because nothing changed", async () => {
-  // The Bot refused, so the mode was never stored. Recording an attempt as a
-  // change would make the log claim an installation was enforcing when it
-  // never was — worse than having no log.
+test("an arming the Bot could not confirm is audited as a change with the floor NOT moved", async () => {
+  // R25 audit M-2: the Mode now changes even when the Bot is down, so the change
+  // is recorded, truthfully: botFloorPushed false (the floor did not move then).
   const audit: {
     fromMode: string; toMode: string; botFloorPushed: boolean;
     changedBy: string; policyVersion: string;
@@ -638,8 +710,8 @@ test("a refused arming leaves no audit row, because nothing changed", async () =
   });
   try {
     const response = await app.inject({ method: "PUT", url: "/api/shariah/mode", payload: { mode: "enforce" } });
-    assert.notEqual(response.statusCode, 200);
-    assert.deepEqual(audit, []);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.deepEqual(audit.map((a) => [a.fromMode, a.toMode, a.botFloorPushed]), [["off", "enforce", false]]);
   } finally { await app.close(); }
 });
 
