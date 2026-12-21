@@ -2,7 +2,7 @@
  * R25 — Compute Helper lifecycle, end to end, with REAL separate processes.
  *
  *   cd platform/backend
- *   DATABASE_URL=postgres://postgres@127.0.0.1:5433/r25_compute \
+ *   E2E_ALLOW_DB=r25_compute DATABASE_URL=postgres://postgres@127.0.0.1:5433/r25_compute \
  *     node --no-maglev --env-file=tests/test.env --import tsx scripts/compute_helpers_e2e.ts
  *
  * What it does (every helper is its own OS process, started from its OWN copy
@@ -37,7 +37,8 @@
  * correctness over real HTTP between real processes, not network/OS
  * differences between physical computers (docs/COMPUTE_HELPER.md, owner test).
  *
- * Refuses any database that is not on 127.0.0.1:5433, and the preview DB.
+ * Refuses any database that is not on 127.0.0.1:5433, the preview DB, and any whose name does not say
+ * test/e2e unless E2E_ALLOW_DB names it (it rewrites queued runs and revokes computer keys there).
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, appendFileSync, symlinkSync, writeFileSync, openSync, readFileSync } from "node:fs";
@@ -55,8 +56,13 @@ const REPEAT = Math.max(1, Number(process.env.E2E_REPEAT ?? 2));
 const MODE = process.env.E2E_MODE === "local" ? "local" : "devices";
 
 const db = new URL(process.env.DATABASE_URL ?? "");
-if (db.hostname !== "127.0.0.1" || db.port !== "5433" || /preview/i.test(db.pathname)) {
-  throw new Error("compute_helpers_e2e: DATABASE_URL must be a local test database on 127.0.0.1:5433 (never the preview DB)");
+const dbName = db.pathname.replace(/^\//, "");
+// Review M1: it rewrites queued runs and revokes computer keys, so only a database named as a test one, or named
+// again in E2E_ALLOW_DB; and no ?host=/hostaddr= (pg would follow those over the URL's host).
+if (db.hostname !== "127.0.0.1" || db.port !== "5433" || /preview/i.test(dbName) || db.searchParams.has("host")
+  || db.searchParams.has("hostaddr") || !(/(test|e2e)/i.test(dbName) || process.env.E2E_ALLOW_DB === dbName)) {
+  throw new Error("compute_helpers_e2e: DATABASE_URL must be a local TEST database on 127.0.0.1:5433 (name containing "
+    + "test/e2e, or set E2E_ALLOW_DB=<that name>); never the preview DB");
 }
 
 const work = mkdtempSync(join(process.env.E2E_WORKDIR ?? tmpdir(), "ts-compute-e2e-"));
@@ -139,6 +145,10 @@ async function main(): Promise<void> {
   await query("UPDATE backtests SET status = 'done' WHERE status IN ('queued', 'running')");
   await query("UPDATE ai_tokens SET revoked_at = now() WHERE revoked_at IS NULL AND 'compute:device' = ANY(scopes)");
 
+  // Review M2: nothing may already answer on the port (a leftover backend on another database would be used instead).
+  if (await fetch(`${URL_}/api/compute/devices`).then(() => true, () => false)) {
+    throw new Error(`compute_helpers_e2e: something already answers on ${URL_}; stop it or set E2E_PORT`);
+  }
   const serverLog = join(work, "server.log");
   const server = spawn(process.execPath, ["--no-maglev", "--import", "tsx", "src/index.ts"], {
     cwd: BACKEND, stdio: ["ignore", openSync(serverLog, "a"), openSync(serverLog, "a")],
@@ -147,8 +157,15 @@ async function main(): Promise<void> {
   const helpers: Helper[] = [];
   const cleanup = () => { for (const h of helpers) h.proc?.kill("SIGKILL"); server.kill("SIGTERM"); };
   process.on("exit", cleanup);
+  // Review L3: a signal to this script stops what it started too.
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(sig, () => process.exit(130));
+  let serverExited = false;
+  server.on("exit", () => { serverExited = true; });
   try {
-    await waitFor("the backend", async () => (await http("GET", "/api/compute/devices").catch(() => ({ status: 0 }))).status === 200, 90_000, 500);
+    await waitFor("the backend", async () => {
+      if (serverExited) throw new Error(`the backend exited at start; see ${serverLog}`);
+      return (await http("GET", "/api/compute/devices").catch(() => ({ status: 0 }))).status === 200;
+    }, 90_000, 500);
     const list = await http("GET", "/api/compute/devices");
     check(`backend mode is COMPUTE_EXECUTION=${MODE}`, list.json.mode === MODE, `mode=${list.json.mode}`);
 

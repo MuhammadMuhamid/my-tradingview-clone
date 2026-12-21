@@ -121,7 +121,7 @@ Under critical memory pressure (as the OS reports it) the helper keeps reporting
 |---|---|
 | **busy · running N** | reported in the last 45 s and holds N runs now |
 | **idle · online, waiting for research** | reported in the last 45 s, holds nothing (no queued run of yours fits it) |
-| **incompatible — different engine version** | its last claim was refused for its engine; update it (§1) |
+| **incompatible — different engine version** | its last claim was refused for its engine; update it (§1). Set by the last claim, so it clears on the first claim after the update (and a helper still running when the *site* is updated changes state on its next claim) |
 | **offline · last seen …** | no report for more than 45 s (stopped, asleep, network down). Runs it held return to the queue 60 s after its last heartbeat |
 | **never connected yet** | key created, the helper has not called in |
 | **disconnected** | you disconnected it (the key is revoked; it then leaves the list) |
@@ -209,7 +209,7 @@ Record for each step: pass/fail, wall time of step 7 vs step 8, and B's log file
 
 ```sh
 cd platform/backend
-DATABASE_URL=postgres://postgres@127.0.0.1:5433/<your test db> \
+E2E_ALLOW_DB=<your test db> DATABASE_URL=postgres://postgres@127.0.0.1:5433/<your test db> \
   node --no-maglev --env-file=tests/test.env --import tsx scripts/compute_helpers_e2e.ts
 # E2E_PORT (4120), E2E_SETTINGS (16), E2E_BARS (1800), E2E_LANES (1), E2E_WORKDIR
 ```
@@ -218,4 +218,6 @@ It starts a hosted-control-only backend and helpers as separate processes and ch
 claimed once), exact parity over repeated one-/two-helper runs (timed), SIGKILL + restart, SIGTERM while busy, cancel,
 old-engine refusal, Pine-only mismatch and disconnect. `E2E_MODE=local` instead runs the server's own queue too:
 server alone, server + one helper, server + two helpers — split and identical. SYNTHETIC FIXTURE candles only; it refuses
-any database not on 127.0.0.1:5433 and the preview database. Same Mac ≠ separate machines.
+any database not on 127.0.0.1:5433, the preview database, and any whose name does not contain test/e2e unless
+`E2E_ALLOW_DB` repeats it (it rewrites queued runs and revokes computer keys in that database), and stops if
+something already answers on its port. Same Mac ≠ separate machines.
