@@ -163,11 +163,11 @@ async function main(): Promise<void> {
 
     const body = seed.simBacktestBody({ endTime: new Date(END).toISOString() });
     const values = Array.from({ length: SETTINGS }, (_, i) => Math.round((0.6 + i * 0.05) * 1000) / 1000);
-    const search = async (): Promise<string> => {
+    const search = async (vals: number[] = values): Promise<string> => {
       const res = await http("POST", "/api/optimizer/runs", { strategyKey: body.strategyKey, symbol: body.symbol,
         timeframe: body.timeframe, startTime: body.startTime, endTime: body.endTime, baseParams: body.params,
         initialCapital: body.initialCapital, commissionPct: body.commissionPct, slippageTicks: body.slippageTicks,
-        varied: [{ key: "touchAtrMult", values }], budget: SETTINGS });
+        varied: [{ key: "touchAtrMult", values: vals }], budget: vals.length });
       if (res.status !== 201) throw new Error(`search: ${res.status} ${JSON.stringify(res.json).slice(0, 400)}`);
       return res.json.run.id as string;
     };
@@ -189,6 +189,34 @@ async function main(): Promise<void> {
     };
     const same = (a: Awaited<ReturnType<typeof fingerprint>>, b: typeof a) =>
       a.length === b.length && a.every((r, i) => r.v === b[i]?.v && r.h === b[i]?.h && r.status === b[i]?.status);
+
+    // S — what a helper is sent: a key of its own claims one setting; its input holds only the run's own figures
+    // and market data (no credential, key or other account's data), then it hands the run back.
+    if (MODE === "devices") {
+      const { decodeWire } = await import("../src/compute/wire");
+      const probe = await http("POST", "/api/compute/devices", { name: "inspector" });
+      const runId = await search([0.9, 0.95]);
+      const { nativeEngineIdentity } = await import("../src/engine/nativeRun");
+      const claimRes = await waitFor("a claim", async () => {
+        const r = await http("POST", "/api/compute/claim", { engine: nativeEngineIdentity() }, probe.json.token);
+        return r.json?.job ? r : null;
+      }, 60_000, 500);
+      const job = claimRes.json.job;
+      const input = decodeWire(job.input) as Record<string, unknown>;
+      const allowed = new Set(["strategyKey", "row", "feeds", "magnifierInterval", "startMs", "endMs", "tickSize", "qtyStep",
+        "minNotional", "entryQtyStep", "halfSpread", "entryUnit", "minHoldoutBars", "engine", "searchSeed", "trialIndex"]);
+      const extra = Object.keys(input).filter((k) => !allowed.has(k));
+      const rowKeys = Object.keys(input.row as object).sort().join(",");
+      const text = job.input as string;
+      const leaks = [/tsk_[A-Za-z0-9_-]{20,}/, /secret/i, /password/i, /api[_-]?key/i, /DATABASE_URL|postgres:\/\//i]
+        .filter((re) => re.test(text)).map(String);
+      await http("POST", `/api/compute/jobs/${job.id}/release`, { attemptId: job.attemptId }, probe.json.token);
+      await http("POST", `/api/optimizer/runs/${runId}/cancel`);
+      await http("DELETE", `/api/compute/devices/${probe.json.device.id}`);
+      check("S: a helper's job input is the run's own figures and market data only — no key, secret or database address",
+        extra.length === 0 && leaks.length === 0, `top-level ${Object.keys(input).sort().join(",")}; row ${rowKeys}; `
+        + `unexpected ${extra.join(",") || "none"}; matches ${leaks.join(",") || "none"}`);
+    }
 
     const online = (h: Helper) => waitFor(`${h.name} online`, async () =>
       (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === h.id)?.online);
