@@ -167,7 +167,7 @@ import {
 } from "@/lib/indicatorPaneLayout";
 import type { PaneViewport } from "@/lib/workspace";
 import {
-  axisTickFormatter, tickMarkCharacterBudget, chartTimeZoneLabel, crosshairTimeFormatter, fmtChartBarTime, fmtChartClock,
+  axisShowsSeconds, axisTickFormatter, tickMarkCharacterBudget, chartTimeZoneLabel, crosshairTimeFormatter, fmtChartBarTime, fmtChartClock,
 } from "@/lib/chartClock";
 
 /** A resolution's bar length for the crosshair label, or undefined if unknown. */
@@ -2072,9 +2072,12 @@ export function CandleChart({
          */
         tickMarkFormatter: axisTickFormatter(
           settings.dayOfWeekOnLabels, settings.timeFormat24h, settings.timeZone),
-        // R25 §2: grid/label density sized to the labels this axis prints.
+        // R25 §2: grid/label density sized to the labels this axis prints;
+        // seconds only on a sub-minute interval (else every Second mark read `hh:mm`).
+        secondsVisible: axisShowsSeconds(crosshairIntervalMs(heldInterval)),
         tickMarkMaxCharacterLength: tickMarkCharacterBudget(
-          settings.dayOfWeekOnLabels, settings.timeFormat24h, settings.timeZone),
+          settings.dayOfWeekOnLabels, settings.timeFormat24h, settings.timeZone,
+          axisShowsSeconds(crosshairIntervalMs(heldInterval))),
       },
       localization: {
         /*

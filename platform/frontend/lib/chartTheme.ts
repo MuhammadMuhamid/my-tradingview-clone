@@ -515,6 +515,8 @@ export function subscribeChartTheme(chart: IChartApi): () => void {
     if (options.grid?.horzLines) delete options.grid.horzLines.style;
     // …nor the measured axis width (R25 C3) the chart set from its own labels.
     if (options.rightPriceScale) delete options.rightPriceScale.minimumWidth;
+    // …nor the seconds a sub-minute chart turned on for its time axis.
+    if (options.timeScale) delete options.timeScale.secondsVisible;
     chart.applyOptions(options);
   };
   window.addEventListener("trading-scene-theme", apply);
