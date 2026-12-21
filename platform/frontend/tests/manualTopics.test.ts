@@ -1,0 +1,89 @@
+/**
+ * R25 §4: the quick guide quotes real control names. Each quoted label is
+ * read back from the component that renders it, so renaming a control fails
+ * here instead of silently making the manual wrong (as gettingStarted.test.ts
+ * does for the reference).
+ */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { filterTopics, TOPICS, topicSearchText } from "../app/getting-started/topics";
+import { RESEARCH_TABS } from "../components/research/ResearchTabs";
+
+const ROOT = path.join(__dirname, "..");
+const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), "utf8");
+const guide = TOPICS.map(topicSearchText).join(" ");
+
+const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
+  ["components/report/StrategyReport.tsx", ["\"Overview\"", "\"Performance\"", "\"Trades analysis\"", "\"List of trades\"", "\"Properties\""]],
+  ["components/tv/ChartBottomPanel.tsx", ["\"Strategy Tester\"", "\"Pine Editor\"", "\"Positions & Orders\""]],
+  ["components/tv/StrategyTester.tsx", ["Run backtest"]],
+  ["components/tv/PineEditor.tsx", ["Add to chart"]],
+  ["components/tv/TechnicalsPanel.tsx", ["Full analysis"]],
+  ["components/tv/WatchlistDetails.tsx", ["title=\"Analysis\""]],
+  ["components/bot/PersonalControlsCard.tsx", ["Pause my new entries…", "Halt all my automation…", "Resume my entries…",
+    "Resume my automation…", "Dry run · nothing reaches an exchange", "Edit my limits…", "Your risk limits",
+    "\"Max total exposure\"", "\"Max open trades\"", "\"Daily-loss limit\"", "installation value"]],
+  ["app/trading/page.tsx", ["+ New automation", "Paper results", "\"Timeline\""]],
+  ["components/DeploymentForm.tsx", ["Created paused"]],
+  ["components/DeploymentStatus.tsx", ["\"Activate\""]],
+  ["app/stress/page.tsx", ["Find the windows"]],
+  ["components/AccountSecurity.tsx", ["Two-factor sign-in", ">Turn on<", "Download .txt", "I&apos;ve saved them", "New recovery codes", ">Turn off<"]],
+  ["app/profile/ConnectedApps.tsx", ["Connected applications", "\"Look only\"", "\"Look and edit my charts\"", "What it may do", "Your connections"]],
+  ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonality\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
+    "\"Ownership\"", "\"Social\"", "\"News\"", "\"Community\""]],
+  ["lib/navigation.ts", ["label: \"Execution Bot\"", "label: \"Automations\"", "label: \"Shariah screening\"",
+    "label: \"Backtest\"", "label: \"Optimize\"", "label: \"Stress\"", "label: \"Results\"", "label: \"Computers\""]],
+];
+
+test("every control the quick guide quotes is still on screen with that name", () => {
+  const missing: string[] = [];
+  for (const [file, labels] of QUOTED) {
+    const source = read(file);
+    for (const label of labels) {
+      if (!source.includes(label)) missing.push(`${file}: ${label}`);
+      const plain = label.replace(/^(label: )?"|"$/g, "").replace(/^title="|^>|<$/g, "").replace(/&apos;/g, "'")
+        .replace(/"$/, "").toLowerCase();
+      if (!guide.includes(plain)) missing.push(`guide never says: ${plain}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("Research's tabs are the five the guide lists", () => {
+  assert.deepEqual([...RESEARCH_TABS], ["backtest", "optimize", "stress", "results", "computers"]);
+  assert.ok(guide.includes("backtest, optimize, stress, results and computers"));
+});
+
+test("THE GUIDE NEVER CALLS AN ASSET PERMISSIBLE, AND KEEPS THE SAFETY STATEMENTS", () => {
+  // R25 §5: unknown or incomplete evidence is never labelled permissible; the product's word is Eligible.
+  assert.doesNotMatch(guide, /permissible|halal|compliant/);
+  assert.ok(guide.includes("selling is never blocked by shariah mode"));
+  assert.ok(guide.includes("never treated as eligible"));
+  assert.ok(guide.includes("it is not a religious ruling"));
+  assert.ok(guide.includes("paper is not live"));
+  assert.ok(guide.includes("never resubmit"));
+  assert.ok(guide.includes("can never place orders, see exchange keys"));
+  assert.ok(guide.includes("spot only"));
+});
+
+test("every topic has the full progressive-disclosure shape and a unique anchor", () => {
+  const ids = new Set<string>();
+  for (const t of TOPICS) {
+    assert.ok(!ids.has(t.id), `duplicate ${t.id}`);
+    ids.add(t.id);
+    assert.ok(t.what.length > 0 && t.steps.length >= 2 && t.example && t.more.length && t.advanced.length && t.links.length,
+      `${t.id} is missing part of its shape`);
+  }
+  for (const required of ["chart", "indicators", "strategies", "tester", "backtest", "optimize", "stress",
+    "computers", "automations", "bot", "risk", "shariah", "analysis", "profile", "mcp"]) {
+    assert.ok(ids.has(`guide-${required}`), `no ${required} topic`);
+  }
+});
+
+test("search is word-by-word and case-insensitive", () => {
+  assert.equal(filterTopics(TOPICS, "").length, TOPICS.length);
+  assert.deepEqual(filterTopics(TOPICS, "DAILY-LOSS rolling").map((t) => t.id), ["guide-risk"]);
+  assert.equal(filterTopics(TOPICS, "no-such-word-anywhere").length, 0);
+});

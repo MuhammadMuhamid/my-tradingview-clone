@@ -79,7 +79,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     example: "To see whether a coin usually rises in a particular month, open its analysis workspace and choose Seasonality.",
     more: [
       "Technicals summarises many standard indicators into one rating, with standard pivot levels. It is a summary, not a recommendation.",
-      "Seasonality shows how the market moved in each month or season in past years.",
+      "Seasonality shows how the market moved in each calendar month and year in the past. It is history, not a forecast.",
       "Financials, Derivatives, Network, Ownership and Social exist only where a data source covers that market. When one is not available, the view says why instead of showing empty numbers.",
     ],
     advanced: [
