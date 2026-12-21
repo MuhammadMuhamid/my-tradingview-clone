@@ -182,7 +182,9 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>(720);
   const ranges = useMemo(() => {
-    const starts = panel.series.map((s) => s.t0), ends = panel.series.map((s) => s.t0 + (s.values.length - 1) * DAY);
+    // The panel spans its MEASURE's history; a context price line is clipped to it, never widens it.
+    const span = panel.series.some((s) => s.role !== "price") ? panel.series.filter((s) => s.role !== "price") : panel.series;
+    const starts = span.map((s) => s.t0), ends = span.map((s) => s.t0 + (s.values.length - 1) * DAY);
     return { t0: Math.min(...starts), t1: Math.max(...ends) };
   }, [panel]);
   const spanDays = (ranges.t1 - ranges.t0) / DAY + 1;

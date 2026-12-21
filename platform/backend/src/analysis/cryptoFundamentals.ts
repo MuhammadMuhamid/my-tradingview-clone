@@ -32,6 +32,7 @@ import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./
 import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
 import type { Panel, Unavailable } from "./panels";
+import { BG_SOURCE, bgeometricsEnabled, createBgeometrics } from "./bgeometrics";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
 
@@ -308,6 +309,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const fees = new SourceCache<{ chain: string; points: Point[] }>({ ttlMs: 6 * HOUR, maxStaleMs: 24 * HOUR, maxEntries: 8, now });
   const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
   const coinMetrics = createCoinMetrics({ fetcher, now });
+  const bgEnabled = bgeometricsEnabled(deps.env ?? process.env);
+  const bgeometrics = createBgeometrics({ fetcher, now });
   const settle = async <T>(p: Promise<T>): Promise<T | Error> => p.catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
   const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -351,6 +354,8 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         })),
         readCm(identity.entryId),
       ]);
+      // BGeometrics covers Bitcoin only (three cached requests a day at most).
+      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read() : null;
       const chain = chainOf(chainsAnswer, id);
       const tvlFull: Cached<Point[]> | Error | null = chain ? await tvlHistory(chain.name) : null;
       // The headline series keeps its one-year window (MCP and older readers); the panel gets the full history.
@@ -365,9 +370,16 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         marketCap365: marketCaps instanceof Error ? null : marketCaps.value, maxSupply: coinFacts?.max ?? null,
         tvl: chain && tvlFull && !(tvlFull instanceof Error) ? { chain: chain.name, points: tvlFull.value } : null,
         tvlWhy: !chain ? `DefiLlama lists no single chain whose CoinGecko id is ${id}` : tvlFull instanceof Error ? tvlFull.message : null,
+        bg: bg?.data ?? null,
+        bgWhy: identity.entryId === "BTC" && !bgEnabled ? "BGeometrics is switched off on this server (BGEOMETRICS=off); Coin Metrics publishes it only in its paid tier" : null,
       });
+      const bgErrors = bg?.reads.filter((r): r is Error => r instanceof Error).map((e) => e.message) ?? [];
+      const bgGood = bg?.reads.filter((r) => !(r instanceof Error)) as Array<{ fetchedAt: number; stale: boolean }> | undefined;
+      const bgSrc: AnalysisSource | null = bg ? { id: BG_SOURCE.id, name: BG_SOURCE.name, url: BG_SOURCE.url, attribution: BG_SOURCE.attribution,
+        licence: BG_SOURCE.licence, fetchedAt: bgGood?.length ? new Date(Math.min(...bgGood.map((r) => r.fetchedAt))).toISOString() : null,
+        stale: !!bgGood?.some((r) => r.stale), note: null, error: bgErrors.length ? [...new Set(bgErrors)].join("; ") : null } : null;
       const cmSrc = cmSource(cmRead);
-      return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : [])], panels, unavailable };
+      return { ...base, sources: [...base.sources, ...(cmSrc ? [cmSrc] : []), ...(bgSrc ? [bgSrc] : [])], panels, unavailable };
     },
 
     /** R25 Network: activity, transactions, fees and — for proof-of-work chains — mining. */
@@ -408,6 +420,6 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
       return { points: r.cm?.value.PriceUSD ?? null, source: r.cm ? cmSource(r) : null };
     },
 
-    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); },
+    clear(): void { coins.clear(); globals.clear(); chains.clear(); history.clear(); fees.clear(); coinMetrics.clear(); bgeometrics.clear(); },
   };
 }

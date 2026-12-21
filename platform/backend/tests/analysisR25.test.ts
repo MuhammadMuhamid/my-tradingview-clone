@@ -74,7 +74,7 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   const mvrv = panels.find((p) => p.key === "mvrv")!;
   assert.deepEqual(mvrv.series.find((s) => s.key === "realized_price")!.values, [50, 100, 200]);
   assert.deepEqual(panels.find((p) => p.key === "supply")!.refLines, [{ value: 21e6, label: "Maximum supply", axis: "left" }]);
-  assert.ok(unavailable.some((u) => u.key === "nvt" && /paid-tier/.test(u.reason)));
+  assert.ok(unavailable.some((u) => u.key === "nvt" && /paid tier/.test(u.reason)));
   assert.ok(unavailable.some((u) => u.key === "valuation_models" && /not presented as fair value/.test(u.reason)));
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
   const sol = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!, cm: { PriceUSD: days(3, () => 60) }, cmWhy: null,
@@ -233,4 +233,19 @@ test("Wikipedia page views: daily points; social panel is labelled attention, so
   assert.equal(s.panels[0]!.title, "Public attention");
   assert.match(s.panels[0]!.definition, /not social-media activity or sentiment/);
   assert.deepEqual(s.unavailable.map((u) => u.key), ["social_rank", "social_dominance", "sentiment"]);
+});
+
+test("BGeometrics (Bitcoin): supply in profit = BTC in profit ÷ supply the same day; SOPR and NVT as published; parsed from unixTs", async () => {
+  const { parseBgSeries } = await import("../src/analysis/bgeometrics");
+  assert.deepEqual(parseBgSeries([{ d: "2026-12-13", unixTs: 1797120000, sopr: 0.97 }, { d: "x", sopr: "n/a" }], "sopr"), [[1797120000000, 0.97]]);
+  const cm = { PriceUSD: days(3, () => 100), SplyCur: days(3, () => 20e6) };
+  const { panels } = buildFinancialPanels({ entryId: "BTC", entryName: "Bitcoin", symbol: "BTC", cmEntry: CM_ASSETS.BTC!, cm, cmWhy: null,
+    marketCap365: null, maxSupply: 21e6, tvl: null, tvlWhy: null,
+    bg: { supplyProfit: days(3, () => 10e6), sopr: days(3, () => 1.01), nvt: days(3, () => 3) }, bgWhy: null });
+  assert.deepEqual(panels.find((p) => p.key === "supply_in_profit")!.series[0]!.values, [50, 50, 50]);
+  assert.match(panels.find((p) => p.key === "sopr")!.definition, /withholds the latest 7 days/);
+  assert.ok(panels.find((p) => p.key === "nvt"));
+  const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null,
+    marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
+  assert.ok(eth.unavailable.some((u) => u.key === "sopr" && /Bitcoin only/.test(u.reason)));
 });
