@@ -73,6 +73,29 @@ export function toBars(candles: readonly FoldableBar[]): Bars {
   return b;
 }
 
+/*
+ * R26 perf — feeds that are shared, never changed.
+ *
+ * A feed marked here is one many runs read as the same object and none may
+ * change: the prepared-feed cache's entries (`feedCache.ts`) are exactly that
+ * already — every combination of a search is handed the same columns. Only a
+ * marked feed may stay on a kept native thread between runs
+ * (`runNativeInWorker`, `pine/runInWorker.ts`); any other feed is sent with every run, as before.
+ * The id is this process's own and never reused, so it names one object.
+ */
+const sharedFeeds = new WeakMap<Bars, number>();
+let nextSharedFeed = 1;
+
+/** Mark `bars` as shared and never changed (see above); idempotent. */
+export function markSharedFeed(bars: Bars): void {
+  if (!sharedFeeds.has(bars)) sharedFeeds.set(bars, nextSharedFeed++);
+}
+
+/** The shared feed's id, or null for a feed that is not marked. */
+export function sharedFeedId(bars: Bars): number | null {
+  return sharedFeeds.get(bars) ?? null;
+}
+
 /**
  * Pine timeframe string → platform interval.
  * Pine: "" = chart TF, minutes as plain numbers ("1","5","60","240"), "D"/"1D" daily.

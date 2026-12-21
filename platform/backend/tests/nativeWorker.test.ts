@@ -213,6 +213,9 @@ test("THE POINT OF CMP-02: this thread keeps ticking while a native run is in pr
 
 test("two runs on the queue's pool overlap in time (real threads, not interleaved promises)", async () => {
   if (BACKTEST_MAX_CONCURRENT < 2) return; // a one-core box: nothing to overlap
+  // R26: threads are kept between runs, so start both first — otherwise the pair pays a thread start
+  // the solo run (on a kept thread) does not, and the comparison is not like for like.
+  await Promise.all([runNativeInWorker(HEAVY), runNativeInWorker(HEAVY)]);
   const started = performance.now();
   await Promise.all([runNativeInWorker(HEAVY), runNativeInWorker(HEAVY)]);
   const pairMs = performance.now() - started;

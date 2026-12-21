@@ -32,7 +32,7 @@
  * budget is never held.
  */
 import v8 from "node:v8";
-import type { Bars } from "./mtf";
+import { markSharedFeed, type Bars } from "./mtf";
 import type { FeedFingerprint } from "../optimizer/nativeInputs";
 
 /** The default budget, and the most any setting may give it. */
@@ -159,6 +159,8 @@ export class FeedCache {
     this.drop(key);
     const bytes = preparedBytes(feed.bars);
     if (bytes > this.maxBytes) return;
+    // R26 perf: served to every later run as the same object, and never changed (mtf.ts `markSharedFeed`).
+    markSharedFeed(feed.bars);
     this.entries.set(key, { version, feed, bytes });
     this.bytes += bytes;
     this.evictOverBudget();

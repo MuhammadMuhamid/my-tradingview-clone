@@ -17,9 +17,10 @@ import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import {
-  NativeEngineChangedError, packFeeds, type NativeSimulationInput, type NativeSimulationResult,
+  NativeEngineChangedError, packFeeds, type NativeSimulationInput, type NativeSimulationResult, type PackedBars,
 } from "../engine/nativeRun";
-import type { NativeWorkerRequest, NativeWorkerResponse } from "../engine/native.worker";
+import type { NativeFeedRef, NativeThreadRequest, NativeWorkerRequest, NativeWorkerResponse } from "../engine/native.worker";
+import { sharedFeedId } from "../engine/mtf";
 import type { BrokerOptions } from "../engine/broker";
 import type { StrategySettings } from "./strategy";
 import type { Bars } from "../engine/mtf";
@@ -530,6 +531,258 @@ function durationWords(ms: number): string {
   return `${Math.round(ms / 60_000)} minutes`;
 }
 
+/*
+ * ── R26 perf: native threads kept between runs ─────────────────────────────
+ *
+ * Every native run used to start a thread of its own and load the engine's
+ * modules in it: 0.2–2 s per run from TypeScript source (tsx compiles every
+ * module again in each thread), tens of ms from the build — for a settings
+ * search, a cost paid per combination that was often larger than the
+ * simulation itself. A finished thread now waits, idle, for the next run of
+ * the backtest pool (`engine/native.worker.ts`, `persistent`); a run takes
+ * one if there is one and starts one otherwise. Each run still holds one slot
+ * of `backtestPool`, so no more threads compute at once than before.
+ *
+ * Everything that bounded a run still does, per run: the wall clock and a
+ * cancel TERMINATE the thread (it is never handed another run), and so does
+ * any failure of the thread; the heap ceiling is the thread's. To keep a
+ * thread's own history from counting against a later run, it retires — is
+ * not kept — after `NATIVE_THREAD_MAX_RUNS` runs or once its heap after a run
+ * exceeds half the ceiling (kept feeds are at most a quarter of it), and an idle thread ends after
+ * `NATIVE_THREAD_IDLE_MS`. `NATIVE_KEEP_THREADS=0` restores one thread per run.
+ *
+ * Feeds: a run whose caller names a reuse scope (one search, one Stress
+ * analysis: each belongs to one account) sends only the feeds the thread does
+ * not hold already, and only feeds marked shared (`mtf.ts` `markSharedFeed`:
+ * the prepared-feed cache's entries, which every run reads as the same,
+ * unchanged object) are kept. What a thread keeps is decided here, within
+ * `NATIVE_THREAD_KEEP_MB` (LRU), and the thread is told what to drop, so the
+ * two sides agree. A run in another scope, or with none, starts from nothing
+ * on the thread. The result is the same either way: the feeds a run reads
+ * are value-for-value the ones it would have been sent
+ * (`tests/nativeKeptThreads.test.ts`).
+ */
+const NATIVE_KEEP_THREADS = envInt("NATIVE_KEEP_THREADS", 1, 0, 1) === 1;
+const NATIVE_THREAD_MAX_RUNS = envInt("NATIVE_THREAD_MAX_RUNS", 500, 1);
+const NATIVE_THREAD_IDLE_MS = envInt("NATIVE_THREAD_IDLE_MS", 60_000, 0, MAX_TIMER_MS);
+const NATIVE_THREAD_KEEP_BYTES = Math.min(envInt("NATIVE_THREAD_KEEP_MB", 512, 0), Math.floor(NATIVE_HEAP_MB / 4))
+  * 1024 * 1024;
+const NATIVE_THREAD_RETIRE_HEAP = NATIVE_HEAP_MB * 1024 * 1024 / 2;
+
+interface KeptThread {
+  worker: Worker;
+  runs: number;
+  /** The scope the thread's kept feeds belong to. */
+  scope: string | null;
+  /** Kept feed id → its bytes, least recently used first. */
+  kept: Map<number, number>;
+  keptBytes: number;
+  idleTimer: NodeJS.Timeout | null;
+  exited: boolean;
+}
+
+const idleNativeThreads: KeptThread[] = [];
+let nativeThreadsStarted = 0;
+let feedsSent = 0;
+let feedsReused = 0;
+
+/** Test seam: kept native threads started so far and idle now; feeds sent to them, and reused there. */
+export function nativeThreadState(): { started: number; idle: number; feedsSent: number; feedsReused: number } {
+  return { started: nativeThreadsStarted, idle: idleNativeThreads.length, feedsSent, feedsReused };
+}
+
+/** Test seam: end every idle kept thread (its next run starts a fresh one). */
+export async function endIdleNativeThreads(): Promise<void> {
+  const gone = idleNativeThreads.splice(0).map((t) => {
+    if (t.idleTimer) clearTimeout(t.idleTimer);
+    return t.worker.terminate();
+  });
+  await Promise.all(gone);
+}
+
+function startKeptThread(): { thread: KeptThread; loaded: Promise<boolean> } {
+  nativeThreadsStarted += 1;
+  const worker = new Worker(nativeWorkerEntry(), {
+    workerData: { mode: "native", persistent: true },
+    resourceLimits: { maxOldGenerationSizeMb: NATIVE_HEAP_MB, maxYoungGenerationSizeMb: 64 },
+  });
+  const thread: KeptThread = { worker, runs: 0, scope: null, kept: new Map(), keptBytes: 0, idleTimer: null,
+    exited: false };
+  // An idle thread that fails is simply not used again (a busy one's run reports it, below).
+  worker.on("error", (err) => { if (!thread.exited) console.error("[native] kept engine thread failed:", err.message); });
+  worker.once("exit", () => {
+    thread.exited = true;
+    const at = idleNativeThreads.indexOf(thread);
+    if (at >= 0) idleNativeThreads.splice(at, 1);
+  });
+  const loaded = new Promise<boolean>((resolve) => {
+    const onMessage = (msg: { kind?: string }): void => {
+      if (msg?.kind !== "loaded") return;
+      worker.off("message", onMessage);
+      resolve(true);
+    };
+    worker.on("message", onMessage);
+    worker.once("exit", () => resolve(false));
+    worker.once("error", () => resolve(false));
+  });
+  return { thread, loaded };
+}
+
+function parkKeptThread(thread: KeptThread): void {
+  if (thread.exited) return;
+  thread.worker.unref();
+  if (NATIVE_THREAD_IDLE_MS > 0) {
+    thread.idleTimer = setTimeout(() => {
+      const at = idleNativeThreads.indexOf(thread);
+      if (at >= 0) idleNativeThreads.splice(at, 1);
+      void thread.worker.terminate();
+    }, NATIVE_THREAD_IDLE_MS);
+    thread.idleTimer.unref?.();
+  }
+  idleNativeThreads.push(thread);
+}
+
+/** The feeds of one run as the kept thread is sent them, and what it must drop first. */
+function feedRefs(thread: KeptThread, feeds: readonly Bars[], scope: string | null):
+  { refs: NativeFeedRef[]; transfer: ArrayBuffer[]; evict: number[] } {
+  if (scope === null || scope !== thread.scope) {
+    thread.kept.clear();
+    thread.keptBytes = 0;
+    thread.scope = scope;
+  }
+  const refs: NativeFeedRef[] = [];
+  const transfer: ArrayBuffer[] = [];
+  const keep: { id: number; bytes: number }[] = [];
+  const used = new Set<number>();
+  for (const bars of feeds) {
+    const id = scope === null ? null : sharedFeedId(bars);
+    if (id !== null && thread.kept.has(id)) {
+      const bytes = thread.kept.get(id)!;
+      thread.kept.delete(id);
+      thread.kept.set(id, bytes);
+      used.add(id);
+      refs.push({ resident: id });
+      feedsReused += 1;
+      continue;
+    }
+    const one = packFeeds([bars]);
+    transfer.push(...one.transfer);
+    feedsSent += 1;
+    const bytes = bars.length * 7 * 8;
+    const keepIt = id !== null && !used.has(id) && bytes <= NATIVE_THREAD_KEEP_BYTES;
+    if (keepIt) { keep.push({ id: id!, bytes }); used.add(id!); }
+    refs.push({ packed: one.packed[0] as PackedBars, keep: keepIt ? id : null });
+  }
+  // Room for what this run keeps, least recently used out first; never a feed this run reads.
+  const evict: number[] = [];
+  let bytes = thread.keptBytes + keep.reduce((sum, k) => sum + k.bytes, 0);
+  for (const [id, size] of thread.kept) {
+    if (bytes <= NATIVE_THREAD_KEEP_BYTES) break;
+    if (used.has(id)) continue;
+    thread.kept.delete(id);
+    evict.push(id);
+    bytes -= size;
+  }
+  for (const k of keep) thread.kept.set(k.id, k.bytes);
+  thread.keptBytes = bytes;
+  if (bytes > NATIVE_THREAD_KEEP_BYTES) {
+    // Over budget with only this run's own feeds left: keep nothing of it (rare: a huge single run).
+    for (const k of keep) { thread.kept.delete(k.id); evict.push(k.id); thread.keptBytes -= k.bytes; }
+    for (const r of refs) if ("packed" in r && r.keep !== null) r.keep = null;
+    // `evict` names feeds the thread will not hold yet; dropping them there is a no-op.
+  }
+  return { refs, transfer, evict };
+}
+
+/**
+ * One native run on a kept thread (see above), holding one `backtestPool`
+ * slot from start to end. Outcomes are those of `inWorker`.
+ */
+async function inKeptNativeThread(
+  input: NativeSimulationInput, budgetMs: number, signal: AbortSignal | undefined, scope: string | null,
+): Promise<WorkerOutcome> {
+  if (!(await backtestPool.acquire(signal))) return { kind: "aborted" };
+  let releaseWhenGone: Promise<void> | null = null;
+  try {
+    let thread = idleNativeThreads.pop() ?? null;
+    let loaded: Promise<boolean>;
+    if (thread) {
+      if (thread.idleTimer) { clearTimeout(thread.idleTimer); thread.idleTimer = null; }
+      loaded = Promise.resolve(true);
+    } else {
+      ({ thread, loaded } = startKeptThread());
+    }
+    const t = thread;
+    t.worker.ref();
+    return await new Promise<WorkerOutcome>((resolve) => {
+      let settled = false;
+      let failed = false;
+      let isLoaded = false;
+      let keepThread = false;
+      const kill = (): void => {
+        if (t.exited) return;
+        if (isLoaded) { void t.worker.terminate(); return; }
+        // Terminated only once loaded (CMP-02: a thread killed mid-load can take the process down);
+        // until then the slot stays taken, released when the thread has really gone (review L2).
+        releaseWhenGone = new Promise<void>((done) => t.worker.once("exit", () => done()));
+        void loaded.then(() => t.worker.terminate());
+      };
+      const finish = (outcome: WorkerOutcome): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(killer);
+        signal?.removeEventListener("abort", onAbort);
+        t.worker.off("message", onMessage);
+        t.worker.off("error", onError);
+        t.worker.off("exit", onExit);
+        if (keepThread && !t.exited) parkKeptThread(t);
+        else kill();
+        resolve(outcome);
+      };
+      const onAbort = (): void => finish({ kind: "aborted" });
+      const killer = setTimeout(
+        () => finish({ kind: "timeout", budgetMs }),
+        Math.min(budgetMs + TERMINATE_GRACE_MS, MAX_TIMER_MS),
+      );
+      killer.unref?.();
+      const onMessage = (msg: NativeWorkerResponse | { kind: "loaded" }): void => {
+        if (msg.kind === "loaded") return;
+        t.runs += 1;
+        const heap = msg.heapUsed ?? Infinity;
+        delete msg.heapUsed;
+        // A refusal for a changed engine means this thread is stale: never kept.
+        keepThread = !(msg.kind === "native-error" && msg.engineChanged)
+          && t.runs < NATIVE_THREAD_MAX_RUNS && heap <= NATIVE_THREAD_RETIRE_HEAP;
+        finish(msg);
+      };
+      const onError = (err: Error): void => {
+        failed = true;
+        finish(crashOutcome(err, nativeWorkerEntry()));
+      };
+      const onExit = (code: number): void => {
+        if (failed) finish({ kind: "crash", message: "the Pine execution worker failed" });
+        else if (code === 1) finish({ kind: "crash", message: "the script exhausted its memory limit", outOfMemory: true });
+        else finish({ kind: "timeout", budgetMs });
+      };
+      t.worker.on("message", onMessage);
+      t.worker.on("error", onError);
+      t.worker.on("exit", onExit);
+      if (signal?.aborted) { onAbort(); return; }
+      signal?.addEventListener("abort", onAbort, { once: true });
+      void loaded.then((ok) => {
+        isLoaded = ok;
+        if (settled || !ok) return;
+        const { refs, transfer, evict } = feedRefs(t, input.feeds, scope);
+        const request: NativeThreadRequest = { kind: "run", scope, evict, input: { ...input, feeds: refs } };
+        t.worker.postMessage(request, transfer);
+      });
+    });
+  } finally {
+    if (releaseWhenGone) void (releaseWhenGone as Promise<void>).then(() => backtestPool.release());
+    else backtestPool.release();
+  }
+}
+
 /** Thrown when a native run was stopped because its caller cancelled it; nothing is returned. */
 export class NativeRunAborted extends Error {
   constructor() { super("The backtest was cancelled while it was running. Nothing was saved."); }
@@ -545,13 +798,19 @@ export class NativeRunAborted extends Error {
  */
 export async function runNativeInWorker(
   input: NativeSimulationInput, signal?: AbortSignal, budgetMs = NATIVE_TIME_BUDGET_MS,
+  reuse?: { scope: string },
 ): Promise<NativeSimulationResult> {
   // OWNER17:CMP-06: never on a hosted-control-only server; the device runner may.
   assertHeavyWorkAllowed("a native backtest");
   if (signal?.aborted) throw new NativeRunAborted();
-  const { packed, transfer } = packFeeds(input.feeds);
-  const outcome = await inWorker({ mode: "native", input: { ...input, feeds: packed } }, budgetMs, signal,
-    backtestPool, NATIVE_HEAP_MB, transfer);
+  let outcome: WorkerOutcome;
+  if (NATIVE_KEEP_THREADS) {
+    outcome = await inKeptNativeThread(input, budgetMs, signal, reuse?.scope ?? null);
+  } else {
+    const { packed, transfer } = packFeeds(input.feeds);
+    outcome = await inWorker({ mode: "native", input: { ...input, feeds: packed } }, budgetMs, signal,
+      backtestPool, NATIVE_HEAP_MB, transfer);
+  }
   switch (outcome.kind) {
     case "native": return outcome.result;
     case "native-error": throw outcome.engineChanged ? new NativeEngineChangedError() : new Error(outcome.message);

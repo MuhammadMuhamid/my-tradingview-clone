@@ -194,13 +194,32 @@ export function packFeeds(feeds: readonly Bars[]): { packed: PackedBars[]; trans
   return { packed, transfer };
 }
 
+/**
+ * A column back as the plain array the strategies read, value for value.
+ * R26 perf: a counted loop into `new Array(n)` — the same shape `toBars`
+ * builds on the API thread — instead of `Array.from`, which copied a typed
+ * array about 8× slower (≈1.1 s for 7 columns of 1.5M bars).
+ */
+function unpackColumn(column: Float64Array): number[] {
+  const n = column.length;
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) out[i] = column[i]!;
+  return out;
+}
+
+/** One feed back to the plain arrays the strategies read, value for value. */
+export function unpackFeed(p: PackedBars): Bars {
+  return {
+    symbol: p.symbol, interval: p.interval, length: p.length,
+    ...Object.fromEntries(BAR_COLUMNS.map((name) => [name, unpackColumn(p.columns[name])])),
+  } as Bars;
+}
+
 /** Back to the plain arrays the strategies read, value for value. */
 export function unpackFeeds(packed: readonly PackedBars[]): Bars[] {
-  return packed.map((p) => ({
-    symbol: p.symbol, interval: p.interval, length: p.length,
-    ...Object.fromEntries(BAR_COLUMNS.map((name) => [name, Array.from(p.columns[name])])),
-  }) as Bars);
+  return packed.map(unpackFeed);
 }
+
 
 /** The engine identity this thread runs, as `NativeSimulationInput.engine` states it. */
 export function nativeEngineIdentity(): NativeSimulationInput["engine"] {

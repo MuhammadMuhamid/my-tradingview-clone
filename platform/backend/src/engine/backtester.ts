@@ -427,7 +427,12 @@ export async function executeBacktest(
 ): Promise<BacktestOutput> {
   assertHeavyWorkAllowed("a native backtest");
   const { input, envelope } = await prepareNativeRun(row, log, options);
-  const sim = options.inThread ? simulateNative(input) : await runNativeInWorker(input, options.signal);
+  // R26 perf: one search's (or one Stress analysis's) runs may reuse the feeds already on a kept engine
+  // thread; each belongs to one account, so nothing is reused across accounts or across searches.
+  const scope = row.optimizationRunId ? `search:${row.optimizationRunId}`
+    : row.stressRunId ? `stress:${row.stressRunId}` : null;
+  const sim = options.inThread ? simulateNative(input)
+    : await runNativeInWorker(input, options.signal, undefined, scope ? { scope } : undefined);
   for (const line of sim.logs) log(line);
   return assembleNativeOutput(envelope, sim);
 }
