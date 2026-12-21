@@ -163,3 +163,27 @@ test("finish-2 note 7: an unaligned window start does not report a phantom missi
   const holed = rows.filter((_, i) => i !== 4);
   assert.equal(candleCompleteness(holed as never, start, now, step, false, undefined, undefined, now).missingBars, 1, "a real hole still counts");
 });
+
+test("R26-D2: a window opening on a long no-trade stretch takes the last TRADED close, widening the look-back", async () => {
+  const { lastTradedCloseBefore, FILLER_LOOKBACK_BARS } = await import("../src/api/routes/marketCatalog");
+  const M1 = 60_000;
+  const start = at("2015-01-25T00:00:00Z");
+  // Coinbase BTC-USD 1m: last trade closed at 240 more than 50 bars before the window; the fillers carry 250.
+  const history = [bar(start - 200 * M1, 241, 241, 239, 240, 1.5)];
+  for (let t = start - 199 * M1; t < start; t += M1) history.push(filler(t, 250));
+  const reads: Array<[number, number]> = [];
+  const read = async (from: number, to: number) => {
+    reads.push([from, to]);
+    return history.filter((row) => row.openTime >= from && row.openTime <= to) as never;
+  };
+  assert.equal(await lastTradedCloseBefore(start, M1, read), 240, "not the 250 filler price of an all-filler first look-back");
+  assert.deepEqual(reads.map(([from]) => (start - from) / M1), [50, 300], "widened once, stopped at the first traded bar");
+  assert.equal(reads[1]![1], start - 50 * M1 - 1, "the wider read does not re-read the first one");
+  // Nothing traded anywhere in reach: unknown (null), never a filler's price.
+  const quiet = async (from: number, to: number) =>
+    Array.from({ length: Math.floor((to - from) / M1) + 1 }, (_, i) => filler(from + i * M1, 250)) as never;
+  assert.equal(await lastTradedCloseBefore(start, M1, quiet), null);
+  assert.equal(FILLER_LOOKBACK_BARS.at(-1), 1500, "reaches as far back as the engine's warm-up");
+  // A failed read is unknown, not an error.
+  assert.equal(await lastTradedCloseBefore(start, M1, async () => null), null);
+});
