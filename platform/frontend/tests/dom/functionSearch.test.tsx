@@ -54,7 +54,7 @@ test("grouped results, each heading once; partial words, aliases, icons and real
     "the rail's own glyph is drawn");
   assert.match(row.querySelector("kbd")?.textContent ?? "", /H$/, "the keyboard table's cap for Horizontal line");
   await type("zzzz-nothing");
-  assert.match(within(palette()).getByRole("status").textContent ?? "", /Nothing matches/);
+  assert.match(within(palette()).getByRole("status").textContent ?? "", /No tool or function matches/);
 });
 
 test("keyboard: arrows move, Enter runs the chosen tool on the chart, Escape closes and returns focus", async () => {

@@ -1,4 +1,5 @@
 "use client";
+import { CHART_SERIES, withAlpha } from "@/lib/chartTheme";
 /**
  * One chart, with everything a chart in this product can do.
  *
@@ -819,24 +820,31 @@ function ChartPaneImpl(props: ChartPaneProps) {
       fixedRefinementInput),
     [fixedProfileDrawings, visibleCandles, pane.interval, fixedRefinementInput, instrumentDigits]);
 
+  /*
+   * R25 review #5: HLC area speaks the chart's own colours — High in the up
+   * colour, Low in the down colour, the band between in the series colour at
+   * 12% — instead of a fixed #a8a8a8 and the retired accent rgb(79,140,255).
+   */
+  const hlcUp = (pane.chartSettings ?? userDefaultChartSettings()).upColor;
+  const hlcDown = (pane.chartSettings ?? userDefaultChartSettings()).downColor;
   const hlcOverlays = useMemo(() => pane.chartType === "hlcArea" ? [
     {
-      id: `hlc:${paneId}:high`, title: "High", color: "#a8a8a8", width: 1,
+      id: `hlc:${paneId}:high`, title: "High", color: hlcUp, width: 1,
       dashed: true, style: "line" as const, paneId: "price",
       data: visibleCandles.map((c) => ({ time: c.openTime / 1000, value: c.high })),
     },
     {
-      id: `hlc:${paneId}:low`, title: "Low", color: "#a8a8a8", width: 1,
+      id: `hlc:${paneId}:low`, title: "Low", color: hlcDown, width: 1,
       dashed: true, style: "line" as const, paneId: "price",
       data: visibleCandles.map((c) => ({ time: c.openTime / 1000, value: c.low })),
     },
-  ] : [], [pane.chartType, paneId, visibleCandles]);
+  ] : [], [pane.chartType, paneId, visibleCandles, hlcUp, hlcDown]);
 
   const hlcDecorations = useMemo(() => pane.chartType === "hlcArea" ? [{
     kind: "fill" as const, id: `hlc:${paneId}:range`, paneId: "price",
     firstId: `hlc:${paneId}:high`, secondId: `hlc:${paneId}:low`, fillgaps: false,
     data: visibleCandles.map((c) => ({
-      time: c.openTime / 1000, color: "rgba(79, 140, 255, 0.12)",
+      time: c.openTime / 1000, color: withAlpha(CHART_SERIES, 0.12),
     })),
   }] : [], [pane.chartType, paneId, visibleCandles]);
 

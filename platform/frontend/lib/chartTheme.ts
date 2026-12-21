@@ -26,13 +26,12 @@ export const CHART_SURFACE = "#000000";
  * view's second chart and the tester's equity curve all draw this colour in
  * this style (`--ts-chart-grid`; `--ts-chart-black-grid` is now only an alias
  * of it). Before R25 the main chart drew `#141414` dotted 1-on-1-off while the
- * other canvases drew `#181818` solid, and on a retina display the 1/1 dots
- * merged into a 20-grey line that measured as "barely there" beside the
- * reference's crisp 48-grey dots. The grid is now a SPARSE dot — one pixel on,
- * four off — in a mid-dark neutral: the eye reads each dot, the plot keeps
- * its black, and the average ink is no heavier than before.
+ * other canvases drew `#181818` solid. The reference measures 48-grey dots at
+ * 1 on / 3 off (average ink 12); lightweight-charts has no 1/3 pattern, so the
+ * grid is its SparseDotted (1 on / 4 off) at #3b3b3b — the same average ink
+ * (11.8), each dot distinct rather than fused into a dim line.
  */
-export const CHART_GRID = "#363636";
+export const CHART_GRID = "#3b3b3b";
 export const CHART_BORDER = "#222222";
 export const CHART_TEXT = "#b8b8b8";
 export const CHART_TEXT_STRONG = "#dbdbdb";
@@ -273,6 +272,11 @@ export function chartPositive(): string {
 
 export function chartNegative(): string {
   return cachedToken("--ts-negative", CHART_DOWN);
+}
+
+/** Caution on a canvas: an open position's entry, a level that is neither gain nor loss yet. */
+export function chartCaution(): string {
+  return cachedToken("--ts-caution", CHART_CAUTION);
 }
 
 /** The action accent on a canvas: a report's own series (equity, realized P&L). */
