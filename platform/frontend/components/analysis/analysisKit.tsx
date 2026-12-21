@@ -191,6 +191,21 @@ function PanelCard({ panels, sources, wide = false }: { panels: Panel[]; sources
   );
 }
 
+/** A row of the reference's pills (one pressed) — a view's own filter or mode switch, e.g. News "Headlines | SEC filings". */
+export function Pills<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void;
+}): ReactNode {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2" data-pills="">
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)} className="ts-analysis-pill">
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The reference's chart layout: two charts side by side, ~72px apart, ~88px between rows; a chart that tells
  * a long story (valuation vs cost basis, mining, distribution…) takes the full width with a section-size
