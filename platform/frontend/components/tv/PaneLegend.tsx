@@ -251,7 +251,7 @@ export function PaneLegend(props: PaneLegendProps) {
       <div
         data-pane-legend={paneId}
         className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
-          dense ? "flex-none flex-nowrap" : "flex-wrap"}`}
+          dense ? "flex-none flex-nowrap" : "max-w-[calc(100%-28px)] flex-wrap"}`}
       >
         {titleVisible && (<>
         <button
@@ -268,13 +268,7 @@ export function PaneLegend(props: PaneLegendProps) {
           <span className={dense ? "whitespace-nowrap" : undefined}>{dense ? tickerLabel : titleLabel}</span>
         </button>
 
-        {/* R25: in a small pane the type / adjustment chips are the first thing to go — the mark,
-            ticker, interval and status dot keep the line (workstation review). */}
-        {!dense && <DerivativeIdentity symbol={symbol} dense={dense} />}
-        {!dense && <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
-          drawingMismatch={props.drawingSeriesMismatch ?? null}
-          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />}
-        {!dense && <TraditionalIdentity symbol={symbol} dense={dense} />}
+
 
         {/*
           The pane's own timeframe, as ONE control.
@@ -310,6 +304,15 @@ export function PaneLegend(props: PaneLegendProps) {
             &middot; {venueLabel}
           </span>
         )}
+        {/* R25 (finish-1): the name, interval and venue read first; the type / series / feed chips
+            follow them (a long equity chip run pushed "· 30m · Nasdaq" onto a second line). */}
+        {/* R25: in a small pane the type / adjustment chips are the first thing to go — the mark,
+            ticker, interval and status dot keep the line (workstation review). */}
+        {!dense && <DerivativeIdentity symbol={symbol} dense={dense} />}
+        {!dense && <EquityIdentity symbol={symbol} dense={dense} scope={paneId} adjustment={props.equityAdjustment}
+          drawingMismatch={props.drawingSeriesMismatch ?? null}
+          onAdjustment={props.onEquityAdjustment ? (next) => props.onEquityAdjustment?.(paneId, next) : undefined} />}
+        {!dense && <TraditionalIdentity symbol={symbol} dense={dense} />}
         </>)}
 
         {/*
