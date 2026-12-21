@@ -192,7 +192,7 @@ function BotFloorPanel({ state, unreadable, onResend, busy = false }: {
 /** Drift, or a Bot floor that could not be read while a control channel exists. Never for "no channel". */
 function canResendToBot(state: ShariahModeState, level: ShariahSyncLevel): boolean {
   if (state.botFloorApplies === false || state.botControlChannel === false || state.botFloorPushed === false) return false;
-  return level === "drift" || (level === "unknown" && state.mode === "enforce");
+  return level === "drift" || level === "unknown";
 }
 
 /** ISO date-time for the reviewed_at field, defaulted to now but always editable. */
@@ -429,7 +429,8 @@ export default function ShariahPage() {
       // A refusal is exactly when the two sides can disagree — the 502 and the
       // 500 drift error both mean "one side moved and the other did not". Show
       // what the server says now rather than the stale value this page held.
-      await rereadMode(modeState);
+      // A failed change: the last PUT's botFloorPushed is stale, so it must not settle the Bot's state.
+      await rereadMode(modeState && { ...modeState, botFloorPushed: null });
     } finally {
       setBusy(false);
     }
@@ -455,7 +456,8 @@ export default function ShariahPage() {
       await rereadMode(saved);
     } catch (e) {
       setError(failed("The execution Bot could not be told.", e));
-      await rereadMode(modeState);
+      // A failed change: the last PUT's botFloorPushed is stale, so it must not settle the Bot's state.
+      await rereadMode(modeState && { ...modeState, botFloorPushed: null });
     } finally {
       setBusy(false);
     }

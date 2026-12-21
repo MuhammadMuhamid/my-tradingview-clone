@@ -241,7 +241,9 @@ test("a refused or half-applied mode change re-reads instead of showing the stal
   const source = read(PAGE);
   const toggle = source.slice(source.indexOf("const toggleMode"), source.indexOf("const createSnapshot"));
   assert.match(toggle, /await rereadMode\(saved\)/, "the PUT does not report the Bot's own floor");
-  assert.match(toggle, /catch \(e\)[\s\S]*await rereadMode\(modeState\)/,
+  // R25 final review part 5: the re-read drops the stale `botFloorPushed` of the last PUT,
+  // so an earlier successful push can never settle the Bot's state after a failed change.
+  assert.match(toggle, /catch \(e\)[\s\S]*await rereadMode\(modeState && \{ \.\.\.modeState, botFloorPushed: null \}\)/,
     "a 502 or a drift 500 is exactly when the two sides can disagree");
 });
 
@@ -280,4 +282,16 @@ test("every not-in-sync remedy names an action the page offers (Re-send to Bot),
     assert.match(view.detail, /Re-send to Bot/);
     assert.doesNotMatch(view.detail, /re-apply/i);
   }
+});
+
+test("R25 final review part 5: OFF with a control channel and no Bot answer is unknown, not 'not required'", () => {
+  const view = describeShariahSync(state({ mode: "off", botMode: null, inSync: null, botFloorPushed: null }));
+  assert.equal(view.level, "unknown");
+  assert.equal(view.label, "Bot floor: unknown");
+  assert.match(view.detail, /Re-send to Bot/);
+  assert.doesNotMatch(view.detail, /Trading behaviour is unchanged/);
+  // No control channel at all, a confirmed OFF push, or a floor this account does not use: still "off".
+  assert.equal(describeShariahSync(state({ mode: "off", botMode: null, inSync: null, botControlChannel: false })).level, "off");
+  assert.equal(describeShariahSync(state({ mode: "off", botMode: null, inSync: null, botFloorPushed: true })).level, "off");
+  assert.equal(describeShariahSync(state({ mode: "off", botMode: null, inSync: null, botFloorApplies: false })).level, "off");
 });

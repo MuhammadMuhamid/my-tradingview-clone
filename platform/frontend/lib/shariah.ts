@@ -805,6 +805,24 @@ export function describeShariahSync(state: ShariahModeState | null): ShariahSync
     };
   }
 
+  /*
+   * R25 final review part 5: OFF here, a control channel exists, and the Bot
+   * did not answer (e.g. an OFF it could not be told about while it was down).
+   * Whether it still enforces is unknown. A confirmed OFF push
+   * (`botFloorPushed: true`) is the one answer that settles it.
+   */
+  if (state.mode !== "enforce" && state.botMode === null && state.botControlChannel === true
+      && state.botFloorApplies !== false && state.botFloorPushed !== true) {
+    return {
+      level: "unknown",
+      label: "Bot floor: unknown",
+      detail: "Your Shariah Mode is OFF on this Platform. The execution Bot could not be reached, so whether "
+        + "it still enforces its floor (refusing signals sent straight to a Bot webhook) is unknown, not "
+        + "off. Use Re-send to Bot once the Bot is reachable.",
+      botEnforcing: false,
+    };
+  }
+
   if (state.mode !== "enforce") {
     return {
       level: "off",
