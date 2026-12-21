@@ -102,14 +102,14 @@ function toolTitle(tool: string): string {
  * reference's `Weeks`, `Months`, `Ticks` and `Ranges` rows are therefore
  * omitted rather than drawn dead — see the header.
  */
-type VisibilityUnit = "s" | "m" | "h" | "d" | "W" | "M";
+export type VisibilityUnit = "s" | "m" | "h" | "d" | "W" | "M";
 /*
  * R25 (finish-1): Weeks and Months rows, as the reference's Visibility tab has
  * them. Their ids are the calendar resolutions (`1W`…`4W`, `1M` `3M` `6M` `12M`),
  * which the allow-list used to leave out entirely — so any restriction hid a
  * drawing or study on every weekly and monthly chart.
  */
-const VISIBILITY_UNITS: { unit: VisibilityUnit; label: string; max: number }[] = [
+export const VISIBILITY_UNITS: { unit: VisibilityUnit; label: string; max: number }[] = [
   { unit: "s", label: "Seconds", max: 59 },
   { unit: "m", label: "Minutes", max: 1439 },
   { unit: "h", label: "Hours", max: 23 },

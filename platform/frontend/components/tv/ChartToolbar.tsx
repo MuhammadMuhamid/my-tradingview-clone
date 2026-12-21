@@ -1127,10 +1127,11 @@ export function ChartToolbar(props: ChartToolbarProps) {
               prevent. Recorded for the owner in the round-4 report.
             */
             /* R25 review #2: the ticker rests at the toolbar text role (184), ink on hover / focus. */
-            className={`flex h-7 min-w-[44px] shrink items-center rounded-full px-3 text-sm font-semibold text-icon hover:text-ink focus-visible:text-ink sm:shrink-0 ${
+            className={`flex h-7 min-w-[44px] shrink items-center rounded-full px-3 text-sm font-semibold text-icon hover:text-ink focus-visible:text-ink min-[360px]:shrink-0 ${
               props.onInstrumentView ? "pr-1.5" : "bg-state-active"}`}
           >
-            <span className="min-w-0 truncate sm:overflow-visible sm:text-clip">{tickerLabel}</span>
+            {/* R25 (final-1 #6): the whole ticker from a 360px phone up; only below that does it truncate. */}
+            <span className="min-w-0 truncate min-[360px]:overflow-visible min-[360px]:text-clip">{tickerLabel}</span>
           </button>
           {props.onInstrumentView && (
             <div {...ctl("view")} className="flex shrink-0 items-center">
