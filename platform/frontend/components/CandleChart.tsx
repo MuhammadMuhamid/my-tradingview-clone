@@ -166,7 +166,7 @@ import {
 } from "@/lib/indicatorPaneLayout";
 import type { PaneViewport } from "@/lib/workspace";
 import {
-  axisTickFormatter, chartTimeZoneLabel, crosshairTimeFormatter, fmtChartBarTime, fmtChartClock,
+  axisTickFormatter, tickMarkCharacterBudget, chartTimeZoneLabel, crosshairTimeFormatter, fmtChartBarTime, fmtChartClock,
 } from "@/lib/chartClock";
 
 /** A resolution's bar length for the crosshair label, or undefined if unknown. */
@@ -2068,6 +2068,9 @@ export function CandleChart({
          * default being ON) is every chart.
          */
         tickMarkFormatter: axisTickFormatter(
+          settings.dayOfWeekOnLabels, settings.timeFormat24h, settings.timeZone),
+        // R25 §2: grid/label density sized to the labels this axis prints.
+        tickMarkMaxCharacterLength: tickMarkCharacterBudget(
           settings.dayOfWeekOnLabels, settings.timeFormat24h, settings.timeZone),
       },
       localization: {

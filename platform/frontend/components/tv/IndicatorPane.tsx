@@ -16,7 +16,7 @@ import {
   resolveBackgroundGradient, type ChartTimeZone, type DateFormatName, type LineStyleName,
   type ScaleButtonsMode,
 } from "@/lib/chartSettings";
-import { axisTickFormatter, crosshairTimeFormatter } from "@/lib/chartClock";
+import { axisTickFormatter, crosshairTimeFormatter, tickMarkCharacterBudget } from "@/lib/chartClock";
 import { createDisposalGuard, useDetachChartObserver } from "@/lib/chartLifecycle";
 import { clampPaneHeight, MAX_PANE_HEIGHT, MIN_PANE_HEIGHT } from "@/lib/indicatorPaneLayout";
 import { IndicatorLegend } from "@/components/tv/IndicatorLegend";
@@ -423,6 +423,9 @@ export function IndicatorPane({
         visible: showTimeAxisRef.current,
         tickMarkFormatter: axisTickFormatter(
           dayOfWeekRef.current, timeFormatRef.current, timeZoneRef.current),
+        // R25 §2: same mark budget as the price pane, so the grids line up.
+        tickMarkMaxCharacterLength: tickMarkCharacterBudget(
+          dayOfWeekRef.current, timeFormatRef.current, timeZoneRef.current),
       },
     });
     const unsubscribeTheme = subscribeChartTheme(chart);
@@ -668,6 +671,7 @@ export function IndicatorPane({
     chartRef.current?.applyOptions({
       timeScale: {
         tickMarkFormatter: axisTickFormatter(dayOfWeekOnLabels, timeFormat24h, timeZone),
+        tickMarkMaxCharacterLength: tickMarkCharacterBudget(dayOfWeekOnLabels, timeFormat24h, timeZone),
       },
     });
   }, [dayOfWeekOnLabels, timeFormat24h, timeZone, ready]);
