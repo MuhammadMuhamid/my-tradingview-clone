@@ -10,7 +10,7 @@ import * as deploymentRepo from "../../repositories/deployments";
 import * as users from "../../repositories/users";
 import * as alertRepo from "../../repositories/alerts";
 import { compareParity, type ParitySignal } from "../../engine/parityReport";
-import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem } from "../backtestRequest";
+import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownParamsProblem } from "../backtestRequest";
 import { engineDefaultParams, feedBarCosts, feedNeeds } from "../../engine/backtester";
 import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
@@ -223,6 +223,12 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       const sized = sizingProblem(body.params ?? {}, initialCapital, defaults);
       if (sized) return reply.code(400).send({ error: sized });
     }
+
+    // R26 verify: a setting this strategy does not have is refused, not silently ignored —
+    // judged from the engine's own defaults, before any lookup. Only what the request
+    // sends: a saved config's stored keys are not re-judged here.
+    const unknownProblem = unknownParamsProblem(body.params, defaults, `The ${body.strategyKey} strategy`);
+    if (unknownProblem) return reply.code(400).send({ error: unknownProblem });
 
     const strategy = await strategies.getStrategyByKey(body.strategyKey);
     if (!strategy) return reply.code(404).send({ error: "strategy not found" });

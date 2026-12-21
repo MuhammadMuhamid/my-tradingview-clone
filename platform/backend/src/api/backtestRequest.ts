@@ -142,6 +142,27 @@ const PARAM_BOUNDS: Record<string, { min: number; max: number; exclusiveMin?: bo
 };
 
 /** The first problem with a request's strategy parameters, or null. */
+/**
+ * R26 verify: a setting the strategy does not have, as a sentence, or null.
+ *
+ * Every built-in strategy's resolver keeps only the keys of its own defaults,
+ * so `not_a_param` (or a misspelt `rrRatoi`) was dropped without a word and the
+ * run silently used the default instead of what was asked. The known keys are
+ * exactly the engine's defaults (`engineDefaultParams`) — every key the forms,
+ * the chart's Strategy Tester and the optimizer send is one of them. `known`
+ * null (no built-in strategy by that key) is judged elsewhere.
+ */
+export function unknownParamsProblem(
+  params: unknown, known: Record<string, unknown> | null, strategyName: string,
+): string | null {
+  if (!known || params === null || typeof params !== "object" || Array.isArray(params)) return null;
+  const unknown = Object.keys(params as Record<string, unknown>).filter((key) => !Object.hasOwn(known, key));
+  if (unknown.length === 0) return null;
+  const shown = unknown.slice(0, 5).join(", ") + (unknown.length > 5 ? ` and ${unknown.length - 5} more` : "");
+  return `${strategyName} has no setting${unknown.length === 1 ? "" : "s"} named ${shown}. `
+    + "Remove or correct it; an unknown setting would otherwise be ignored and the run would use the default.";
+}
+
 export function paramsProblem(params: unknown): string | null {
   if (params === undefined) return null;
   if (params === null || typeof params !== "object" || Array.isArray(params)) {

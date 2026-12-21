@@ -47,7 +47,7 @@ import { searchActivity } from "../../compute/searchActivity";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
 import { calendarRefusal } from "../../data/resolution";
 import type { StrategyParams } from "../../types/strategy";
-import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId } from "../backtestRequest";
+import { paramsProblem, runSettingsProblem, sizingProblem, isBacktestId, unknownParamsProblem } from "../backtestRequest";
 import * as pineScripts from "../../repositories/pineScripts";
 import { PineBusyError, compilePineInWorker } from "../../pine/runInWorker";
 import { WARMUP_BARS, normaliseTimeframe, pineChartSymbol, pineEngineFingerprint, type PineStrategySettings } from "../../pine/strategyRun";
@@ -212,7 +212,8 @@ export async function validate(body: Body, nowMs = Date.now(), registry: Provide
   if (variedRefusal) return bad(variedRefusal);
   const varied = (body.varied as VariedParam[]).map((v) => ({ key: v.key, values: [...v.values] }));
 
-  const baseProblem = paramsProblem(body.baseParams ?? {});
+  const baseProblem = paramsProblem(body.baseParams ?? {})
+    ?? unknownParamsProblem(body.baseParams ?? {}, defaults, strategy.name);
   if (baseProblem) return bad(baseProblem);
   // Resolved in full: the engine's defaults, then the form's values. Stored
   // like this, a later change to an engine default (or a form default that
