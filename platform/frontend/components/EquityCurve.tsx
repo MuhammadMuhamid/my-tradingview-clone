@@ -31,6 +31,26 @@ export function curveValue(view: EquityView, unit: CurveUnit, raw: number, initi
   return view === "realized" ? (raw / initialCapital) * 100 : (raw / initialCapital - 1) * 100;
 }
 
+/**
+ * R25 review: a stored point's drawdown in money — peak − trough, where the
+ * trough is the point's LOW-marked equity and the peak follows from the
+ * point's own stored % (peak = trough / (1 − dd%)), the same derivation as the
+ * headline amount (`markedDrawdown`). Null without a stored low: the % was
+ * measured from a low that is not on record, so the amount is unknown.
+ */
+export function drawdownAmount(p: EquityPoint & { low?: number }): number | null {
+  if (typeof p.low !== "number" || !Number.isFinite(p.low)) return null;
+  const pct = Math.abs(p.drawdownPct);
+  if (!(pct < 100)) return null;
+  const trough = Math.min(p.equity, p.low);
+  return pct === 0 ? 0 : (trough * pct) / (100 - pct);
+}
+
+/** True when every stored point can say its drawdown in money. */
+export function drawdownHasAmounts(points: readonly EquityPoint[]): boolean {
+  return points.length > 0 && points.every((p) => drawdownAmount(p) !== null);
+}
+
 /** The crosshair's moment, said in UTC: a date for daily bars, the minute otherwise. */
 function readoutTime(ms: number, intraday: boolean): string {
   const iso = new Date(ms).toISOString();
@@ -271,11 +291,13 @@ export function EquityCurve({
         { time: time(points[0]!.t), value: v("equity", initialCapital) },
         { time: time(points[points.length - 1]!.t), value: v("equity", initialCapital) },
       ]);
+      const ddMoney = unit === "money" && drawdownHasAmounts(points);
       dd.applyOptions({
         lineColor: dn, topColor: mixToward(dn, ground, 0.05), bottomColor: mixToward(dn, ground, 0.3),
+        priceFormat: ddMoney ? money : { type: "custom", formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
       });
       const ddData = points.map((p) => ({ time: time(p.t), value: -Math.abs(p.drawdownPct) }));
-      dd.setData(ddData);
+      dd.setData(ddMoney ? points.map((p) => ({ time: time(p.t), value: -(drawdownAmount(p) ?? 0) })) : ddData);
       uw.applyOptions({
         topLineColor: "rgba(0,0,0,0)", topFillColor1: "rgba(0,0,0,0)", topFillColor2: "rgba(0,0,0,0)",
         bottomLineColor: mixToward(dn, ground, 0.75), bottomFillColor1: mixToward(dn, ground, 0.12), bottomFillColor2: mixToward(dn, ground, 0.4),
@@ -334,7 +356,7 @@ export function EquityCurve({
       const name = view === "equity" ? "Equity" : view === "drawdown" ? "Drawdown" : "Cumulative P&L";
       const showUw = underwater && view !== "drawdown";
       readoutLabel.current = (ms, value, ddv) => `${readoutTime(ms, intraday)} · ${name} ${
-        view === "drawdown" || pct ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}${
+        (view === "drawdown" && !ddMoney) || (view !== "drawdown" && pct) ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}${
         showUw && ddv !== null ? ` · Drawdown ${fmtNum(ddv)}%` : ""}`;
       if (readoutRef.current) readoutRef.current.textContent = "";
       for (const s of [area, dd, real]) s.setMarkers(s === shown ? markers : []);

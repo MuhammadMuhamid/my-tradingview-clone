@@ -10,7 +10,7 @@
  * here is the buy-and-hold benchmark's candles, and only when asked for.
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { EquityCurve, curveValue, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
+import { EquityCurve, curveValue, drawdownAmount, drawdownHasAmounts, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
 import { TradeInspectorLine, TradeWorkbench } from "@/components/report/TradeWorkbench";
 import { InfoTip, Notice, Segmented } from "@/components/ui";
 import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
@@ -189,7 +189,10 @@ function lastCurveValue(view: EquityView, unit: CurveUnit, bt: Backtest, model: 
   const curve = bt.equityCurve ?? [];
   if (view === "drawdown") {
     const last = curve.at(-1);
-    return last ? { text: last.drawdownPct > 0 ? `−${fmtNum(last.drawdownPct)}%` : "0%", tone: last.drawdownPct > 0 ? "text-down" : "text-ink" } : null;
+    if (!last) return null;
+    const amt = unit === "money" && drawdownHasAmounts(curve) ? drawdownAmount(last) : null;
+    if (amt !== null) return { text: amt > 0 ? `−${fmtNum(amt)}${cur ? ` ${cur}` : ""}` : `0${cur ? ` ${cur}` : ""}`, tone: amt > 0 ? "text-down" : "text-ink" };
+    return { text: last.drawdownPct > 0 ? `−${fmtNum(last.drawdownPct)}%` : "0%", tone: last.drawdownPct > 0 ? "text-down" : "text-ink" };
   }
   const raw = view === "equity" ? curve.at(-1)?.equity : model.realized.at(-1)?.value ?? 0;
   if (raw === undefined) return null;
@@ -304,11 +307,11 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
               ))}
             </span>
           )}
-          {view !== "drawdown" && (
+          {(view !== "drawdown" || drawdownHasAmounts(curve)) && (
             <Segmented filled label="Units" value={unit} onChange={setUnit}
               options={[
                 { value: "money" as const, label: cur ?? "Amount", title: `Amounts in ${cur ?? "the quote currency"}` },
-                { value: "pct" as const, label: "%", title: "As % of the initial capital" },
+                { value: "pct" as const, label: "%", title: view === "drawdown" ? "As % of the running peak" : "As % of the initial capital" },
               ]} />
           )}
           {!fill && !compact && (
