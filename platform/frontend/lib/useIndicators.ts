@@ -7,6 +7,7 @@
  * bars on screen. Runs are keyed by a monotonic token so a slow response for
  * an old symbol can never overwrite a newer one.
  */
+import { useDebouncedFlush } from "./debouncedFlush";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChartMarker } from "@/components/CandleChart";
 import {
@@ -103,7 +104,8 @@ export function useIndicators(ctx: IndicatorContext) {
 
   /** The server version this pane's Pine half is written against. */
   const version = useRef(0);
-  const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // R25: debounced, but flushed on pagehide / hidden / unmount (lib/debouncedFlush).
+  const schedulePush = useDebouncedFlush();
 
   // Skip the first pass: on mount `list` is still empty while the restore
   // effect is landing, and saving there would wipe the stored studies.
@@ -128,8 +130,7 @@ export function useIndicators(ctx: IndicatorContext) {
      * half belongs to `useNativeStudies`, and a writer that sends a list it
      * does not own deletes it.
      */
-    if (pushTimer.current) clearTimeout(pushTimer.current);
-    pushTimer.current = setTimeout(() => {
+    schedulePush(() => {
       void (async () => {
         const result = await pushPanePine(scope, storable(list), version.current);
         version.current = result.version;
@@ -149,9 +150,8 @@ export function useIndicators(ctx: IndicatorContext) {
         }
       })();
     }, 1_200);
-  }, [list, scope]);
+  }, [list, scope, schedulePush]);
 
-  useEffect(() => () => { if (pushTimer.current) clearTimeout(pushTimer.current); }, []);
 
   /** Replace one instance in place, ignoring stale results for removed rows. */
   const settle = useCallback((next: AppliedIndicator, token: number, version: number) => {
