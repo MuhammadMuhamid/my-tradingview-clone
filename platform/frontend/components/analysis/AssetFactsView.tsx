@@ -145,7 +145,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
           <p className="min-w-0 text-[13px] text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
             <b className="font-medium text-ink">{a.identity.entryName}</b>
-            <span>· asset-level figures across venues, not this listing&apos;s quote</span>
+            <span>· asset-level figures<span className="hidden sm:inline"> across venues, not this listing&apos;s quote</span></span>
             <InfoTip label="how this listing maps to the asset">
               {a.identity.definition} This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by the
               verified asset mapping (each venue's own metadata names the native asset), never by its ticker. {a.identity.evidence}

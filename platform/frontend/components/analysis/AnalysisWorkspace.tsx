@@ -19,10 +19,13 @@ import {
 import { displayTicker } from "@/lib/instrument";
 import { InstrumentAnalysisShell, type AnalysisViewId } from "@/components/analysis/InstrumentViewHost";
 
-/** The view a link opens: its section's view when this listing has it, else Technicals. */
+/**
+ * The view a link opens: the section it names — when this listing does not have it, that view still opens and says
+ * so with its reason (R26 review: a link must never silently show a different view); with no section, Technicals.
+ */
 export function initialAnalysisView(link: AnalysisLink): AnalysisViewId {
   const wanted = link.section ? viewForSection(link.section) : null;
-  if (wanted && wanted !== "chart" && instrumentView(link.symbol, wanted).available) return wanted;
+  if (wanted && wanted !== "chart") return wanted;
   return offeredViews(link.symbol).find((v) => v.id === "technicals") ? "technicals" : "seasonality";
 }
 

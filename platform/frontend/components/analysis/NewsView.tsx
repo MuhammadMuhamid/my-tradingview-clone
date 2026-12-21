@@ -53,7 +53,11 @@ export function HeadlineRow({ n, now }: { n: NewsArticle; now: number }): ReactN
   return (
     <li className="flex items-baseline gap-x-3 py-2.5" data-relevance={n.relevance ?? "headline"}>
       {n.seen
-        ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="w-[64px] shrink-0 tabular text-[12px] text-ink-faint">{ago(n.seen, now)}</time>
+        ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="w-[64px] shrink-0 tabular text-[12px] leading-4 text-ink-faint">
+            {ago(n.seen, now)}
+            {/* R26 N3: a GDELT "first seen" time is not a publish time — said in the row, not only on hover (phones). */}
+            {n.timeKind !== "published" && <span className="block text-[10.5px]" data-time-kind="first-seen">first seen</span>}
+          </time>
         : <span className="w-[64px] shrink-0 text-[12px] text-ink-faint">—</span>}
       <span className="min-w-0 flex-1">
         <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
