@@ -669,9 +669,26 @@ export function DrawingCanvas({
     if (!isCursorMode(tool)) setSelected(null);
   }, [tool]);
 
+  /*
+   * R25 review BLOCKER 1: the geometry callbacks below change whenever the
+   * bars do — every live tick — and they used to be this effect's
+   * dependencies. So the listeners were torn down and re-registered on each
+   * tick, and the gesture state the effect holds (`touchDrawing`, the
+   * double-press memory) was reset mid-stroke: a phone brush stroke under a
+   * live feed was cut short or never committed. The listeners are now
+   * registered once per chart and read the CURRENT callbacks through refs.
+   */
+  const liveRef = useRef({ hitTest, toAnchor, toFreeAnchor, toPx, commit, onOpenSettings });
+  liveRef.current = { hitTest, toAnchor, toFreeAnchor, toPx, commit, onOpenSettings };
+
   // ── pointer handling (capture phase on the chart container) ───────────────
   useEffect(() => {
     if (!container || !chart || !series) return;
+    const hitTest = (p: Pt) => liveRef.current.hitTest(p);
+    const toAnchor = (x: number, y: number) => liveRef.current.toAnchor(x, y);
+    const toFreeAnchor = (x: number, y: number) => liveRef.current.toFreeAnchor(x, y);
+    const toPx = (a: Anchor) => liveRef.current.toPx(a);
+    const commit = (tl: DrawingTool, points: Anchor[]) => liveRef.current.commit(tl, points);
     const rectOf = (e: MouseEvent): Pt => {
       const r = container.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
@@ -978,7 +995,7 @@ export function DrawingCanvas({
         beginTextEditRef.current(target, false);
       } else {
         setSelected(id);
-        onOpenSettings?.(id);
+        liveRef.current.onOpenSettings?.(id);
       }
       // And claim the event, so the chart's own double-click (autoscale reset)
       // does not also fire underneath the dialog that just opened.
@@ -1115,7 +1132,7 @@ export function DrawingCanvas({
       window.removeEventListener("mouseup", onUp, true);
       container.style.cursor = "";
     };
-  }, [container, chart, series, hitTest, toAnchor, toFreeAnchor, toPx, commit, onOpenSettings]);
+  }, [container, chart, series]);
 
   // Escape cancels, Delete removes the selection — in the FOCUSED pane only.
   /*
