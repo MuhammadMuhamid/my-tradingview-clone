@@ -20,6 +20,8 @@ import type { FastifyBaseLogger, FastifyInstance } from "fastify";
 const TICK_MS = 500;
 export const STALL_MS = Number(process.env.STALL_LOG_MS ?? 2_000);
 const GC_LOG_MS = 1_000;
+/** Requests that stay open by design (server-sent streams, live long-polls). */
+const LONG_LIVED = /^\/api\/market\/v1\/(stream|live)\/|\/events\/stream$|\/stream$/;
 
 interface InFlight { method: string; path: string; startedAt: number; endedAt?: number }
 
@@ -72,9 +74,11 @@ export function watchStalls(app: FastifyInstance, log: Pick<FastifyBaseLogger, "
         gcMsDuringStall: Math.round(gcMs - gcAtTick),
         heapUsedMb: Math.round(mem.heapUsed / 1048576), rssMb: Math.round(mem.rss / 1048576),
         // Requests that were running when the stall began (still running, or finished inside it).
+        // Newest first (the one that started the stall began just before it), without the long-lived
+        // streams, which are always open and would push it out of the list (perf review minor).
         inFlight: [...inFlight.values(), ...recent.filter((r) => r.endedAt! >= stalledSince)]
-          .filter((r) => r.startedAt <= stalledSince + TICK_MS)
-          .sort((a, b) => a.startedAt - b.startedAt).slice(0, 30)
+          .filter((r) => r.startedAt <= stalledSince + TICK_MS && !LONG_LIVED.test(r.path))
+          .sort((a, b) => b.startedAt - a.startedAt).slice(0, 30)
           .map((r) => `${r.method} ${r.path} (${Math.round(((r.endedAt ?? now) - r.startedAt) / 1000)} s${r.endedAt ? ", done" : ""})`),
       }, "the API thread was blocked");
     }

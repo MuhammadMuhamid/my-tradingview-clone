@@ -30,6 +30,10 @@ export function loadAlpacaEquityClassifications(file: string): AlpacaEquityClass
   });
 }
 
+const INTERVAL_STEP: Partial<Record<Interval, number>> = {
+  "1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "1d": 86_400_000,
+};
+
 const TIMEFRAME: Record<Interval, string | null> = {
   "1s": null, "1m": "1Min", "3m": null, "5m": "5Min", "15m": "15Min", "30m": null,
   "1h": "1Hour", "2h": null, "4h": null, "6h": null, "8h": null, "12h": null, "1d": "1Day",
@@ -70,6 +74,8 @@ export function createAlpacaHttpDependencies(input: {
   apiSecret: string;
   classifications: readonly AlpacaEquityClassification[];
   fetchImpl?: typeof fetch;
+  /** R25 perf: how many time slices of one long bar read are fetched at once (1 = one sequential page chain). */
+  barSlices?: number;
 }): AlpacaEquityDependencies {
   const fetchImpl = input.fetchImpl ?? fetch;
   const classification = new Map(input.classifications.map((row) => [row.symbol, row]));
@@ -82,6 +88,29 @@ export function createAlpacaHttpDependencies(input: {
     const response = await fetchImpl(url, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!response.ok) throw new Error(`Alpaca ${pathname} failed with HTTP ${response.status}`);
     return response.json() as Promise<unknown>;
+  };
+
+
+  const readBars = async (symbol: string, interval: Interval, timeframe: string, startMs: number, endMs: number,
+    feed: string, signal?: AbortSignal): Promise<Candle[]> => {
+    const result: Candle[] = [];
+    let pageToken = "";
+    do {
+        const payload = object(await request(ALPACA_DATA_ORIGIN, `/v2/stocks/${encodeURIComponent(symbol)}/bars`, {
+          timeframe, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(),
+          adjustment: "raw", feed, limit: "10000", ...(pageToken ? { page_token: pageToken } : {}),
+        }, signal));
+        for (const bar of rows(payload.bars)) {
+          const openTime = Date.parse(String(bar.t ?? ""));
+          const open = number(bar.o), high = number(bar.h), low = number(bar.l), close = number(bar.c), volume = number(bar.v);
+          if (![openTime, open, high, low, close, volume].every((value) => value !== null && Number.isFinite(value))) continue;
+          result.push({ symbol, interval, openTime, closeTime: openTime + ({ "1m": 60_000, "5m": 300_000,
+            "15m": 900_000, "1h": 3_600_000, "1d": 86_400_000 } as Record<string, number>)[interval]! - 1,
+            open: open!, high: high!, low: low!, close: close!, volume: volume! });
+        }
+        pageToken = typeof payload.next_page_token === "string" ? payload.next_page_token : "";
+      } while (pageToken);
+      return result;
   };
 
   return {
@@ -105,24 +134,28 @@ export function createAlpacaHttpDependencies(input: {
     bars: async (symbol, interval, startMs, endMs, feed, signal) => {
       const timeframe = TIMEFRAME[interval];
       if (!timeframe) throw new Error(`Alpaca HTTP mapping does not support ${interval}`);
-      const result: Candle[] = [];
-      let pageToken = "";
-      do {
-        const payload = object(await request(ALPACA_DATA_ORIGIN, `/v2/stocks/${encodeURIComponent(symbol)}/bars`, {
-          timeframe, start: new Date(startMs).toISOString(), end: new Date(endMs).toISOString(),
-          adjustment: "raw", feed, limit: "10000", ...(pageToken ? { page_token: pageToken } : {}),
-        }, signal));
-        for (const bar of rows(payload.bars)) {
-          const openTime = Date.parse(String(bar.t ?? ""));
-          const open = number(bar.o), high = number(bar.h), low = number(bar.l), close = number(bar.c), volume = number(bar.v);
-          if (![openTime, open, high, low, close, volume].every((value) => value !== null && Number.isFinite(value))) continue;
-          result.push({ symbol, interval, openTime, closeTime: openTime + ({ "1m": 60_000, "5m": 300_000,
-            "15m": 900_000, "1h": 3_600_000, "1d": 86_400_000 } as Record<string, number>)[interval]! - 1,
-            open: open!, high: high!, low: low!, close: close!, volume: volume! });
-        }
-        pageToken = typeof payload.next_page_token === "string" ? payload.next_page_token : "";
-      } while (pageToken);
-      return result;
+      /*
+       * R25 perf: a long read was one chain of 10,000-bar pages, each waiting for
+       * the previous page's token (a 10,000-bar 4h stock chart reads ~4.5 years of
+       * 15m bars: ~8 pages back to back). The window is cut into up to `barSlices`
+       * consecutive, non-overlapping time slices [start, next - 1 ms] read at once,
+       * each with its own page chain, and joined in order. A bar is in exactly one
+       * slice (Alpaca selects by its timestamp, start and end inclusive), so the
+       * result is the same bars in the same order.
+       */
+      const stepMs = INTERVAL_STEP[interval] ?? 86_400_000;
+      const pagesWorth = 10_000 * stepMs;
+      const slices = Math.max(1, Math.min(input.barSlices ?? 4, Math.floor((endMs - startMs) / pagesWorth)));
+      if (slices > 1) {
+        const width = Math.ceil((endMs - startMs + 1) / slices);
+        const parts = await Promise.all(Array.from({ length: slices }, (_, k) => {
+          const from = startMs + k * width;
+          const to = k === slices - 1 ? endMs : Math.min(endMs, from + width - 1);
+          return readBars(symbol, interval, timeframe, from, to, feed, signal);
+        }));
+        return parts.flat();
+      }
+      return readBars(symbol, interval, timeframe, startMs, endMs, feed, signal);
     },
     tickers: async (symbols, feed, signal) => {
       const payload = object(await request(ALPACA_DATA_ORIGIN, "/v2/stocks/trades/latest",

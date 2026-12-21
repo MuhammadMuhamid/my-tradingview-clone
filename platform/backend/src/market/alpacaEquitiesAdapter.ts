@@ -163,16 +163,30 @@ export function createAlpacaUsEquityAdapter(deps: AlpacaEquityDependencies,
       // never earlier than New York's, so the window is a superset either way.
       const startDate = equityCalendarDate(startMs);
       const endDate = new Date(endMs).toISOString().slice(0, 10);
-      const days = validateMarketCalendar(await deps.calendar(startDate, endDate, signal));
-      const raw = await deps.bars(item.listing.providerSymbol, interval, startMs, endMs, feed, signal);
-      const selected = filterEquitySessionBars(raw, session, days, interval);
-      const daily = isDailyOrAbove(interval);
       // OWNER17 CH-01: an adjusted chart reads its actions through `adjustThrough` (today), never fewer than the window's.
       const actionsThrough = adjustThrough !== undefined && adjustThrough > endDate ? adjustThrough : endDate;
+      /*
+       * R25 perf: the calendar, the bars and the corporate actions are three
+       * independent provider reads; they were made one after another. They are
+       * made together now, and a failure is still reported in the old order
+       * (calendar, an invalid calendar, bars, actions).
+       */
+      const [calendarRead, barsRead, actionsRead] = await Promise.allSettled([
+        deps.calendar(startDate, endDate, signal),
+        deps.bars(item.listing.providerSymbol, interval, startMs, endMs, feed, signal),
+        adjustment === "raw" ? Promise.resolve([] as EquityCorporateAction[]) : actions(item, startDate, actionsThrough, signal),
+      ]);
+      if (calendarRead.status === "rejected") throw calendarRead.reason;
+      const days = validateMarketCalendar(calendarRead.value);
+      if (barsRead.status === "rejected") throw barsRead.reason;
+      if (actionsRead.status === "rejected") throw actionsRead.reason;
+      const raw = barsRead.value;
+      const selected = filterEquitySessionBars(raw, session, days, interval);
+      const daily = isDailyOrAbove(interval);
       // Recheck R2: an action announced for a later ex-date has not taken effect by the anchor, whatever the
       // provider's date filter keys on — never apply (or refuse on) one before its ex-date.
       const corporateActions = adjustment === "raw" ? []
-        : (await actions(item, startDate, actionsThrough, signal)).filter((action) => action.exDate <= actionsThrough);
+        : actionsRead.value.filter((action) => action.exDate <= actionsThrough);
       /*
        * Review M1: a dividend after this window cannot be priced from this
        * window's bars (its reference is the close before its ex-date). It is

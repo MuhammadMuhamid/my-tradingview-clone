@@ -925,7 +925,6 @@ const SHARED_READS = [
   /^\/api\/chart-state\/panes\/[^/?]+$/,
   /^\/api\/watchlists$/,
   /^\/api\/symbols$/,
-  /^\/api\/shariah\/mode$/,
 ];
 interface SharedRead {
   result: Promise<{ status: number; text: string }>;

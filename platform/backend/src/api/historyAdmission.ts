@@ -45,13 +45,31 @@ export const SERVER_MAX_HISTORY_IN_FLIGHT = 4;
 /** What a refused request is told; `lib/api.ts` waits this long and asks again. */
 const RETRY_AFTER_SECONDS = 2;
 
-export type HistoryAdmission = (
+export type HistoryAdmission = ((
   req: FastifyRequest, reply: FastifyReply,
   /** Source bars the request covers; omitted means the caller already judged it heavy. */
   sourceBars?: number,
-) => { ok: false } | { ok: true; release: () => void };
+) => { ok: false } | { ok: true; release: () => void }) & {
+  /**
+   * R25: the same admission, but a request over the caps WAITS for a slot (in
+   * arrival order) instead of being refused at once — a chart grid opening
+   * four panes no longer gets two 429s and a 2 s retry loop. The caps on work
+   * RUNNING are unchanged; only waiting is added, and it is bounded: at most
+   * `perAccountWaiting` per account and `serverWaiting` in all wait, each for
+   * at most `maxWaitMs`; past either, the same 429 as before. A waiting request
+   * holds no data, and one whose client goes away leaves the queue.
+   */
+  waiting: (req: FastifyRequest, reply: FastifyReply, sourceBars?: number) =>
+    Promise<{ ok: false } | { ok: true; release: () => void }>;
+  /** Requests waiting now (tests, diagnostics). */
+  queued: () => number;
+};
 
 const NOTHING_HELD = { ok: true as const, release: () => {} };
+
+export const ACCOUNT_MAX_HISTORY_WAITING = 8;
+export const SERVER_MAX_HISTORY_WAITING = 32;
+export const HISTORY_MAX_WAIT_MS = 30_000;
 
 /*
  * The caps on heavy history work running at once (the span itself is clamped by
@@ -59,26 +77,45 @@ const NOTHING_HELD = { ok: true as const, release: () => {} };
  * replied 429.
  */
 export function createHistoryAdmission(
-  limits: { perAccount: number; server: number } = {
+  limits: { perAccount: number; server: number; perAccountWaiting?: number; serverWaiting?: number; maxWaitMs?: number } = {
     perAccount: ACCOUNT_MAX_HISTORY_IN_FLIGHT, server: SERVER_MAX_HISTORY_IN_FLIGHT,
   },
 ): HistoryAdmission {
+  const perAccountWaiting = limits.perAccountWaiting ?? ACCOUNT_MAX_HISTORY_WAITING;
+  const serverWaiting = limits.serverWaiting ?? SERVER_MAX_HISTORY_WAITING;
+  const maxWaitMs = limits.maxWaitMs ?? HISTORY_MAX_WAIT_MS;
   const inFlight = new Map<string, number>();
   let total = 0;
-  return (req, reply, sourceBars = Infinity) => {
-    if (sourceBars <= HEAVY_HISTORY_BARS) return NOTHING_HELD;
-    const user = userIdOf(req);
-    const running = inFlight.get(user) ?? 0;
-    if (running >= limits.perAccount || total >= limits.server) {
-      void reply.code(429).header("retry-after", String(RETRY_AFTER_SECONDS)).send({
-        error: running >= limits.perAccount
-          ? `This account already has ${running} history requests loading; ` +
-            "wait for one to finish and try again."
-          : "The server is busy loading history for other accounts; try again shortly.",
-      });
-      return { ok: false };
+  interface Waiter { user: string; admit: () => void }
+  const queue: Waiter[] = [];
+  const waitingBy = new Map<string, number>();
+
+  const canRun = (user: string): boolean => (inFlight.get(user) ?? 0) < limits.perAccount && total < limits.server;
+  const refuse = (reply: FastifyReply, running: number): { ok: false } => {
+    void reply.code(429).header("retry-after", String(RETRY_AFTER_SECONDS)).send({
+      error: running >= limits.perAccount
+        ? `This account already has ${running} history requests loading; ` +
+          "wait for one to finish and try again."
+        : "The server is busy loading history for other accounts; try again shortly.",
+    });
+    return { ok: false };
+  };
+  const leaveQueue = (w: Waiter): void => {
+    const at = queue.indexOf(w);
+    if (at < 0) return;
+    queue.splice(at, 1);
+    const left = (waitingBy.get(w.user) ?? 1) - 1;
+    if (left <= 0) waitingBy.delete(w.user); else waitingBy.set(w.user, left);
+  };
+  /** Start every waiter that may run now, oldest first. */
+  const pump = (): void => {
+    for (let i = 0; i < queue.length && total < limits.server;) {
+      const w = queue[i]!;
+      if (canRun(w.user)) { leaveQueue(w); w.admit(); } else i += 1;
     }
-    inFlight.set(user, running + 1);
+  };
+  const take = (user: string): { ok: true; release: () => void } => {
+    inFlight.set(user, (inFlight.get(user) ?? 0) + 1);
     total += 1;
     let released = false;
     return {
@@ -89,9 +126,50 @@ export function createHistoryAdmission(
         total -= 1;
         const left = (inFlight.get(user) ?? 1) - 1;
         if (left <= 0) inFlight.delete(user); else inFlight.set(user, left);
+        pump();
       },
     };
   };
+
+  const admit = ((req, reply, sourceBars = Infinity) => {
+    if (sourceBars <= HEAVY_HISTORY_BARS) return NOTHING_HELD;
+    const user = userIdOf(req);
+    if (!canRun(user)) return refuse(reply, inFlight.get(user) ?? 0);
+    return take(user);
+  }) as HistoryAdmission;
+
+  admit.waiting = async (req, reply, sourceBars = Infinity) => {
+    if (sourceBars <= HEAVY_HISTORY_BARS) return NOTHING_HELD;
+    const user = userIdOf(req);
+    if (canRun(user) && !queue.some((w) => w.user === user)) return take(user);
+    if ((waitingBy.get(user) ?? 0) >= perAccountWaiting || queue.length >= serverWaiting) {
+      return refuse(reply, inFlight.get(user) ?? 0);
+    }
+    let held: { ok: true; release: () => void } | null = null;
+    const outcome = await new Promise<"admitted" | "timeout" | "gone">((resolve) => {
+      const onClose = (): void => { if (!reply.raw.writableFinished) finish("gone"); };
+      const timer = setTimeout(() => finish("timeout"), maxWaitMs);
+      const w: Waiter = { user, admit: () => { held = take(user); finish("admitted"); } };
+      let done = false;
+      function finish(why: "admitted" | "timeout" | "gone"): void {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        reply.raw.off("close", onClose);
+        leaveQueue(w);
+        resolve(why);
+      }
+      queue.push(w);
+      waitingBy.set(user, (waitingBy.get(user) ?? 0) + 1);
+      reply.raw.once("close", onClose);
+      pump();
+    });
+    if (outcome === "admitted" && held) return held;
+    if (outcome === "gone") return { ok: false };
+    return refuse(reply, inFlight.get(user) ?? 0);
+  };
+  admit.queued = () => queue.length;
+  return admit;
 }
 
 /** The one set of slots every history route shares, so the server-wide cap means what it says. */
