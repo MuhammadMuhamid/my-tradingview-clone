@@ -886,6 +886,15 @@ body {
     min-height: 32px !important;
   }
   /*
+   * R25 (final-2 #2): the toolbar's ticker PILL is a pill — at the 44px phone
+   * minimum it outgrew the toolbar row and the viewport clipped its rounded
+   * top (y = −3). 32px tall and ~110px wide stays an easy target.
+   */
+  [data-toolbar-row] [data-toolbar-control="symbol"] {
+    min-height: 32px !important;
+    align-self: center;
+  }
+  /*
    * R22-03: the chart status line's Sell / Buy. At 44px tall they covered the
    * top of the plot on a phone; 28px keeps them well above the 24px target
    * minimum (WCAG 2.5.8) while 44px wide, and leaves the candles visible.

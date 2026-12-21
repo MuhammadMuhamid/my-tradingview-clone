@@ -215,9 +215,15 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
   }, [props]);
 
   const cancel = useCallback((): void => {
-    if (entry.current) submit(entry.current, true);
+    /*
+     * R25 (final-2 #3): revert only what the visit changed. Every edit (and
+     * Defaults) replaces the draft object, so an untouched draft IS the entry
+     * state — writing it back bumped the chart state for an identical study
+     * list and raced other tabs.
+     */
+    if (entry.current && draft !== entry.current) submit(entry.current, true);
     onClose();
-  }, [onClose, submit]);
+  }, [onClose, submit, draft]);
 
   const ok = useCallback((): void => {
     if (view) submit(view, false);

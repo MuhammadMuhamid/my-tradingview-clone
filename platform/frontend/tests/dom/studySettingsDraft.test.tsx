@@ -171,3 +171,24 @@ test("B-06 — the strategy dialog's draft survives the page re-rendering it", a
   fireEvent.click(screen.getByRole("button", { name: "Ok" }));
   assert.equal(applied[0]?.initialCapital, 5000, "Ok applied the values from before the edit");
 });
+
+test("R25 final-2 #3 — Cancel on an untouched dialog writes nothing", async () => {
+  const writes: string[] = [];
+  render(
+    <NativeStudySettings
+      study={ATR}
+      onClose={() => {}}
+      onParam={() => writes.push("param")}
+      onStyle={() => writes.push("style")}
+      onDisplay={() => writes.push("display")}
+      onReset={() => writes.push("reset")}
+      onVisibleOn={() => writes.push("visibleOn")}
+    />);
+  await settle();
+  const dialog = screen.getByRole("dialog");
+  fireEvent.click(within(dialog).getByRole("tab", { name: "Style" }));
+  await settle();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+  await settle();
+  assert.deepEqual(writes, [], "visiting tabs and cancelling must not write the chart state");
+});
