@@ -18,6 +18,7 @@ Index of the documents in this directory (plus a few that live beside the code).
 - [ANALYSIS_DATA_SOURCES.md](../platform/docs/ANALYSIS_DATA_SOURCES.md) — data sources behind the instrument-analysis views, what was rejected, and open owner decisions.
 - [ACCOUNTS.md](ACCOUNTS.md), [ALERTS.md](ALERTS.md), [WEBHOOK-CONTRACT.md](WEBHOOK-CONTRACT.md) (Platform-to-Bot wire boundary), [STRESS-ANALYSIS.md](STRESS-ANALYSIS.md) — operator workflows and contracts.
 - [SHARIAH-UNIVERSE.md](SHARIAH-UNIVERSE.md) — Shariah screening registry, universe sync and exposure enforcement.
+- [MCP_CLIENTS.md](MCP_CLIENTS.md) — connecting Claude Code, OpenAI Codex CLI or another MCP client to an account (stdio), the smoke test, and what each ability allows.
 - [COMPUTE_HELPER.md](COMPUTE_HELPER.md) — the Computer Helper (Research → Computers); supersedes the 2026-10-11 compute guide.
 
 ## Quality, performance and parity

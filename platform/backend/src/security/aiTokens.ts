@@ -75,7 +75,7 @@ export const AI_EXTRA_SCOPES: Readonly<Record<
   "alerts:write": { label: "Change my alerts",
     help: "Create, change, pause and delete your chart alerts. Alerts that fire send you notifications.", needs: [] },
   "research:read": { label: "See my research results",
-    help: "Read your backtest, optimization and Stress results, and the limits your research runs under.", needs: [] },
+    help: "Read your backtest, optimization and Stress results, the limits your research runs under, and the status of your connected computers.", needs: [] },
   "research:run": { label: "Run research",
     help: "Run your scripts on market data, and start or cancel backtests and optimizations. "
       + "This uses Trading Scene's computing time, with the same limits as the website.", needs: ["research:read"] },
@@ -141,6 +141,9 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/market/v1/analysis/network/:canonicalId", "market:read"],
   ["GET /api/market/v1/analysis/ownership/:canonicalId", "market:read"],
   ["GET /api/market/v1/analysis/derivatives/:canonicalId", "market:read"],
+  // R25 OR-E: the chart's News view (GDELT headlines for a verified crypto asset, SEC filings for a U.S. stock):
+  // the same public reference read the browser makes for any signed-in account. GET only, no new scope.
+  ["GET /api/market/v1/analysis/news/:canonicalId", "market:read"],
   ["GET /api/layouts", "workspace:read"],
   ["GET /api/layouts/:id", "workspace:read"],
   ["GET /api/chart-state/panes", "workspace:read"],
@@ -172,6 +175,9 @@ export const AI_ROUTES: ReadonlyMap<string, AiScope | null> = new Map<string, Ai
   ["GET /api/optimizer/runs/limits", "research:read"],
   ["GET /api/stress/runs", "research:read"],
   ["GET /api/stress/runs/:id", "research:read"],
+  // R25 OR-E: this account's OWN connected computers (listComputers keys on the caller's account): status
+  // only. Connecting (POST) and disconnecting (DELETE) a computer stay browser-only.
+  ["GET /api/compute/devices", "research:read"],
   // R23 S6: the Shariah gate's own answer for the account (status, buy allowed, source). Never the Mode,
   // review, approval or publication routes.
   ["GET /api/shariah/status", "shariah:read"],
