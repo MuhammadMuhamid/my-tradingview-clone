@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * OWNER17:D1 — SAME-MACHINE end-to-end: a hosted-control-only site
  * (COMPUTE_EXECUTION=devices, real API, gates and PostgreSQL), a SEPARATELY

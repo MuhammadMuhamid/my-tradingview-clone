@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * PINE-MKT: a Pine INDICATOR runs on any chart the platform can draw.
  *

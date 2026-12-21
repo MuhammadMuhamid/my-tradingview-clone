@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-02: the native engine on U.S. stocks/ETFs (Alpaca) and OANDA FX.
  *

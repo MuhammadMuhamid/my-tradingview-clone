@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * Owner decision item 6 (R20-08): the AAOIFI SS 21 evaluator and its place in
  * the ONE resolver, without a database.

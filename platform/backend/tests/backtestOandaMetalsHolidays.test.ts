@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-04: OANDA metals stop early, or all day, on U.S. market holidays, and
  * a backtest across one must complete without inventing a bar, while any

@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-03: OANDA gold (XAU/USD, an OANDA `commodity`) runs a native backtest
  * and a Pine strategy on OANDA's metals week, as FX does on its own week:

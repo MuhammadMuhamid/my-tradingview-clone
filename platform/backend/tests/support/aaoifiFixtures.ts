@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * SYNTHETIC AAOIFI SS 21 fact fixtures (R20-08). "Fixture Co" is not a real
  * company; no figure or citation here is research or a classification.

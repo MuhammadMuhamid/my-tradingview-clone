@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RESBT-02 end to end against a real PostgreSQL: a backtest and a 2×2
  * settings search on a U.S. stock (Alpaca) and on OANDA EUR/USD, queued

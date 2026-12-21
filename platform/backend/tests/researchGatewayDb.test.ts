@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * RES-01 — the Research gateway says plainly when the Research service is not
  * running, and relays to the existing controller with only what a recipe

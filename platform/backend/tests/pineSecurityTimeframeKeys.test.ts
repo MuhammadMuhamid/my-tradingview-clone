@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- test/probe code reading untyped JSON bodies and engine outputs */
 /**
  * REVIEW-PINEXS-01 MED-1 (reviewer repro, kept as a permanent test): end-to-end declaration -> loader -> run for another
  * symbol requested at the chart's timeframe SPELLED DIFFERENTLY ("60" on a 1h
