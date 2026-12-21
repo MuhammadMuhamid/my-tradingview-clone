@@ -235,6 +235,8 @@ const STREAM_INTERVALS: Readonly<Record<string, readonly Resolution[]>> = {
 
 /** The REST tail poll: a slow fallback beside a stream, the only source without one (R25 P0). */
 export const STREAM_FALLBACK_POLL_MS = 15_000;
+/** R25: the window drawn first on a cold switch, before the pane's full depth arrives. */
+export const FIRST_PAINT_BARS = 1500;
 export const POLL_ONLY_MS = 5_000;
 
 /** Intervals the server relay folds from provider minutes (backend market/liveRelay.ts). */
@@ -472,6 +474,24 @@ export function useCandleHistory(
     setLoading(true);
     setFailure(null);
     try {
+      /*
+       * R25 re-review #3: first paint from a SHORT window, then the full depth.
+       *
+       * A cold switch asked for the pane's whole depth (10 000 bars) before
+       * drawing anything, and on a venue that pages 300 bars at a time and has
+       * no native interval (Coinbase 4h = 40 000 1h bars, ~134 pages) that was
+       * 12–13 s of server time with an empty or stale plot. The recent bars are
+       * drawn as soon as they arrive; the full window follows in the SAME
+       * request slot (sequential — the account allows two history loads at
+       * once, and a parallel pair would starve the next pane) and replaces
+       * them. Nothing is invented: both are the provider's bars.
+       */
+      if (bars > FIRST_PAINT_BARS && !isTraditionalInstrumentId(symbol)) {
+        const quick = windowOf(symbol, interval, FIRST_PAINT_BARS, adjustment);
+        const first = candleHistory.peek(quick) ?? await candleHistory.load(quick, loadCandleWindow, signal);
+        if (!requestSeq.current.isCurrent(token)) return;
+        if (first.length > 0) setHeld(heldWindow(first, window_));
+      }
       const data = await candleHistory.load(window_, loadCandleWindow, signal);
       // The response is applied ONLY if it is still the one being waited for.
       if (!requestSeq.current.isCurrent(token)) return;
