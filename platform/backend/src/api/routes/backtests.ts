@@ -104,14 +104,35 @@ export async function activeBacktestsProblem(runQuery: typeof query, owner: stri
  * RESFIN-01: only the reader's own runs (a Stress window is its analysis's
  * owner's, ACCT-A) — the same rule as searches.
  */
-async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit = 50) {
+/**
+ * R25 perf: every column of `backtests` but the equity curve, for the list's
+ * summary view. Measured on the preview: 17 runs listed as 1.49 MB of JSON, of
+ * which 1.38 MB were equity curves no list draws, and the Research page
+ * re-reads the list every 2.5 s while a run is pending. Read from the catalogue
+ * once, so a column a later migration adds is listed too.
+ */
+let summaryColumns: Promise<string> | null = null;
+function summarySelect(): Promise<string> {
+  summaryColumns ??= query<{ column_name: string }>(
+    `SELECT column_name FROM information_schema.columns
+      WHERE table_schema = current_schema() AND table_name = 'backtests' AND column_name <> 'equity_curve'
+      ORDER BY ordinal_position`,
+  ).then(({ rows }) => {
+    if (rows.length === 0) throw new Error("backtests has no columns");
+    return `${rows.map((c) => `"${c.column_name.replace(/"/g, '""')}"`).join(", ")}, NULL::jsonb AS equity_curve`;
+  }).catch((error: unknown) => { summaryColumns = null; throw error; });
+  return summaryColumns;
+}
+
+async function listOrdinaryBacktests(req: FastifyRequest, symbol?: string, limit = 50, summary = false) {
   const own = ownedBy(req, 1);
   const params: unknown[] = [...own.params];
   let where = `WHERE optimization_run_id IS NULL AND ${own.sql}`;
   if (symbol) { params.push(symbol); where += ` AND symbol = $${params.length}`; }
   params.push(limit);
+  const columns = summary ? await summarySelect() : "*";
   const { rows } = await query<backtests.DbBacktest>(
-    `SELECT * FROM backtests ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params);
+    `SELECT ${columns} FROM backtests ${where} ORDER BY created_at DESC LIMIT $${params.length}`, params);
   return rows.map(backtests.toBacktestRow);
 }
 
@@ -306,13 +327,17 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
    * the engine that produced it is the one this server runs, and whether this
    * server would accept its settings as a new request. See
    * `api/backtestReadTruth.ts`; nothing is written back.
+   *
+   * `?view=summary` (R25 perf): the same rows with `equityCurve: null`, for
+   * lists that never draw it; one run's curve is `GET /api/backtests/:id`.
    */
   app.get("/api/backtests", async (req) => {
-    const q = req.query as { symbol?: string; limit?: string };
+    const q = req.query as { symbol?: string; limit?: string; view?: string };
     // X-11: a dead worker cannot sweep its own runs, so every read does.
     await sweepStaleRuns();
     const [rows, registered] = await Promise.all([
-      listOrdinaryBacktests(req, q.symbol && /^instrument:v1:/i.test(q.symbol) ? q.symbol : q.symbol?.toUpperCase(), q.limit !== undefined ? Number(q.limit) : undefined),
+      listOrdinaryBacktests(req, q.symbol && /^instrument:v1:/i.test(q.symbol) ? q.symbol : q.symbol?.toUpperCase(),
+        q.limit !== undefined ? Number(q.limit) : undefined, q.view === "summary"),
       strategies.listStrategies(),
     ]);
     const keyOf = new Map(registered.map((s) => [s.id, s.key]));
