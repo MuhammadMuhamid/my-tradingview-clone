@@ -192,6 +192,10 @@ export function compilePine(req: PineCompileWorkerRequest): PineWorkerResponse {
 }
 
 if (parentPort) {
+  // R25 reliability: every module is loaded by now, so from here the parent may terminate this thread
+  // safely (runInWorker.ts). Terminated while still loading, Node 26 can end the WHOLE process
+  // (FATAL v8::ToLocalChecked in cjs_lexer::Parse) — reproduced by scripts/repro_worker_abort.ts.
+  parentPort.postMessage({ kind: "loaded" });
   const data = workerData as PineWorkerRequest | PineCompileWorkerRequest;
   parentPort.postMessage("mode" in data && data.mode === "compile" ? compilePine(data) : executePine(data as PineWorkerRequest));
 }

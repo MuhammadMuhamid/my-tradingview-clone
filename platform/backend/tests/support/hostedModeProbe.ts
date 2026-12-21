@@ -6,6 +6,7 @@
  * and `fetch` by one that records every call, so "refused before touching
  * anything" is observable. SYNTHETIC FIXTURE bars only.
  */
+import { writeSync } from "node:fs";
 import { pool } from "../../src/db/pool";
 import { syntheticInput } from "./nativeSynthetic";
 
@@ -86,11 +87,13 @@ async function main(): Promise<void> {
   // OWNER17:D1: a hosted gateway start queues in the database for the account's computers (never a Research service here).
   out.gatewayQueries = queries.slice(entryPointQueries.length);
   out.fetches = fetches;
-  process.stdout.write(`${JSON.stringify(out)}\n`);
+  // Synchronous: process.exit() drops what an async pipe write has not flushed, and this line can pass
+  // the 64 KiB pipe buffer when the queue worker loops for a while (R25: seen at load ~90).
+  writeSync(1, `${JSON.stringify(out)}\n`);
   process.exit(0);
 }
 
 void main().catch((e) => {
-  process.stdout.write(`${JSON.stringify({ crashed: (e as Error).stack })}\n`);
+  writeSync(1, `${JSON.stringify({ crashed: (e as Error).stack })}\n`);
   process.exit(1);
 });

@@ -35,7 +35,7 @@ import { useAsk } from "@/components/AskDialog";
 import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
-import { InstrumentViewHost } from "@/components/analysis/InstrumentViewHost";
+import dynamic from "next/dynamic";
 import { isInstrumentViewId, type InstrumentViewId } from "@/lib/analysis/workspace";
 import { chartChrome } from "@/lib/analysis/chartChrome";
 import { ProductMenu } from "@/components/tv/ProductMenu";
@@ -170,6 +170,15 @@ import {
 } from "@/lib/manualTradingPolling";
 import { useCanTrade, useIsInstallationOwner } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
+/*
+ * R25 perf: the instrument-analysis views (Technicals, Financials, Seasonality,
+ * Filings, Derivatives, …) render only when a pane leaves the chart view, so
+ * they load on demand instead of riding in the chart's first JavaScript.
+ */
+const InstrumentViewHost = dynamic(
+  () => import("@/components/analysis/InstrumentViewHost").then((m) => m.InstrumentViewHost),
+  { ssr: false },
+);
 
 type Panel = ChartPanel;
 

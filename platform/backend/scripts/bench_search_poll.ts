@@ -53,8 +53,8 @@ async function main(): Promise<void> {
 
   // A real metrics object (shape and size), from one native run on the synthetic fixture.
   const golden = JSON.parse((await import("node:fs")).readFileSync("tests/support/goldenParams.json", "utf8"));
-  const p = maRrV9Module.resolveParams(golden.ma_rr_v9_15m, noCorrections() as never);
-  const feeds = feedsFor(minuteSeries(200 * 1440, 1), maRrV9Module.requiredFeeds(p, "15m", noCorrections() as never).map((n) => n.interval));
+  const p = maRrV9Module.resolveParams(golden.ma_rr_v9_15m);
+  const feeds = feedsFor(minuteSeries(200 * 1440, 1), maRrV9Module.requiredFeeds(p, "15m").map((n) => n.interval));
   const chart = feeds.get(FIXTURE_SYMBOL, "15m");
   const res = maRrV9Module.runBars(feeds, FIXTURE_SYMBOL, "15m", p,
     { initialCapital: 1000, commissionPct: 0.1, slippageTicks: 2, tickSize: 0.01, qtyCash: 100, corrections: noCorrections() } as never,

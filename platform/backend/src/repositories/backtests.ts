@@ -153,14 +153,25 @@ export async function claimNextQueued(): Promise<BacktestRow | null> {
   const { rows } = await query<DbBacktest>(
     `UPDATE backtests SET status = 'running', started_at = now()
      WHERE id = (
-       SELECT q.id FROM backtests q WHERE q.status = 'queued'
+       SELECT q.id FROM backtests q
+         -- R25 perf: each turn key computed ONCE per account / search with queued work, then joined. As a
+         -- correlated subquery it was recomputed for every queued row over all of its search's rows —
+         -- quadratic: 1.8 s per claim with 1,000 combinations waiting, >17 s with 5,000.
+         LEFT JOIN (SELECT s.owner_user_id, max(s.started_at) AS last FROM backtests s
+                     WHERE s.optimization_run_id IS NULL
+                       AND s.owner_user_id IN (SELECT w.owner_user_id FROM backtests w
+                                                WHERE w.status = 'queued' AND w.optimization_run_id IS NULL)
+                     GROUP BY s.owner_user_id) acct
+           ON q.optimization_run_id IS NULL AND acct.owner_user_id = q.owner_user_id
+         LEFT JOIN (SELECT s.optimization_run_id, max(s.started_at) AS last FROM backtests s
+                     WHERE s.optimization_run_id IN (SELECT w.optimization_run_id FROM backtests w
+                                                      WHERE w.status = 'queued' AND w.optimization_run_id IS NOT NULL)
+                     GROUP BY s.optimization_run_id) search
+           ON search.optimization_run_id = q.optimization_run_id
+        WHERE q.status = 'queued'
        ORDER BY (q.optimization_run_id IS NOT NULL) ASC,
                 -- Accounts take turns (ordinary runs, windows included: the account's last start; a search: its own).
-                (CASE WHEN q.optimization_run_id IS NULL THEN
-                   (SELECT max(s.started_at) FROM backtests s
-                     WHERE s.owner_user_id = q.owner_user_id AND s.optimization_run_id IS NULL)
-                 ELSE (SELECT max(s.started_at) FROM backtests s
-                        WHERE s.optimization_run_id = q.optimization_run_id) END) ASC NULLS FIRST,
+                (CASE WHEN q.optimization_run_id IS NULL THEN acct.last ELSE search.last END) ASC NULLS FIRST,
                 -- Within the account's turn: its Stress windows first.
                 (q.stress_run_id IS NULL) ASC,
                 q.created_at ASC, q.optimization_ordinal ASC NULLS LAST, q.id ASC

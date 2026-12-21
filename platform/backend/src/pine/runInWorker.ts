@@ -12,6 +12,7 @@
  * The API process keeps its event loop free throughout: live alert evaluation
  * and webhook dispatch are no longer queued behind an editor run.
  */
+import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
@@ -366,6 +367,22 @@ export function pineSettingFields(run: Record<string, unknown>): Record<string, 
 
 export interface PineCompileResult { meta: PineMeta; errors: PineError[] }
 
+/*
+ * R25 perf: every Pine run — each study on a chart, again on every symbol or
+ * timeframe switch, and each Strategy Tester run — first compiles its script on
+ * a fresh worker thread (about 70–240 ms measured for the owner's scripts).
+ * The declaration pass is a pure function of the source and the inputs: it
+ * reads no market data, clock or randomness. So the last COMPILED_KEEP clean
+ * results are kept, by a digest of source and inputs, and handed out as copies.
+ * A result with any error is never kept: a declaration pass stopped by its
+ * time budget on a busy server must not be remembered as the script's answer.
+ */
+const COMPILED_KEEP = 64;
+const compiledKept = new Map<string, PineCompileResult>();
+function compileKey(source: string, params?: Record<string, number | string | boolean>): string {
+  return createHash("sha256").update(source).update("\0").update(JSON.stringify(params ?? null)).digest("hex");
+}
+
 const EMPTY_META: PineMeta = {
   kind: "indicator", title: "", shortTitle: "", overlay: false,
   format: "inherit", precision: null, inputs: [], warnings: [], securityTimeframes: [],
@@ -386,6 +403,14 @@ export async function compilePineInWorker(
   /** CMP-10 review F3: "research" — a search setting's check; at most one compile slot at a time. */
   lane: "editor" | "research" = "editor",
 ): Promise<PineCompileResult | null> {
+  if (signal?.aborted) return null; // nobody is waiting, kept or not
+  const key = compileKey(source, params);
+  const kept = compiledKept.get(key);
+  if (kept) {
+    compiledKept.delete(key);
+    compiledKept.set(key, kept);
+    return structuredClone(kept);
+  }
   const payload: PineCompileWorkerRequest = { mode: "compile", source, ...(params ? { params } : {}) };
   if (lane === "research" && !(await researchCompileGate.acquire(signal))) return null;
   let outcome: WorkerOutcome;
@@ -394,7 +419,14 @@ export async function compilePineInWorker(
   } finally {
     if (lane === "research") researchCompileGate.release();
   }
-  if (outcome.kind === "compiled") return { meta: outcome.meta, errors: outcome.errors };
+  if (outcome.kind === "compiled") {
+    const result = { meta: outcome.meta, errors: outcome.errors };
+    if (result.errors.length === 0) {
+      compiledKept.set(key, structuredClone(result));
+      if (compiledKept.size > COMPILED_KEEP) compiledKept.delete(compiledKept.keys().next().value!);
+    }
+    return result;
+  }
   if (outcome.kind === "aborted") return null;
   const message = outcome.kind === "timeout"
     ? `checking the script took longer than ${Math.round(outcome.budgetMs / 1000)}s and was stopped`
@@ -428,13 +460,15 @@ async function inWorker(
       let failed = false;
       /*
        * OWNER17:CMP-02: a thread terminated while it is still loading its
-       * modules can take the whole process down (seen once on Node 26 under
-       * the tsx loader: FATAL ERROR in `cjs_lexer::Parse`). The native thread
-       * says when its modules are loaded, and is terminated only from then
-       * on; the caller is answered at once either way. The Pine thread does
-       * not announce, and is terminated as before.
+       * modules can take the whole process down (Node 26: FATAL ERROR
+       * v8::ToLocalChecked in `cjs_lexer::Parse`). Every thread — native, Pine
+       * run and Pine compile (R25: the Pine ones were not guarded, and a chart
+       * aborting its studies on a symbol switch killed the preview backend) —
+       * says when its modules are loaded, and is terminated only from then on;
+       * the caller is answered at once either way, and the pool place is kept
+       * until the thread has really gone.
        */
-      let loaded = !("mode" in payload && payload.mode === "native");
+      let loaded = false;
       let killWhenLoaded = false;
       let exited = false;
       const kill = (): void => {
