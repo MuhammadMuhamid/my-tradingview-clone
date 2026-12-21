@@ -164,7 +164,8 @@ test("a Pine strategy picked for the tester runs only on Run, on the Pine engine
     assert.equal(key in body!, false, `${key}: unchanged properties leave the script's strategy() declaration in force`);
   }
   assertPresent(document.querySelector("[data-tester-report]"), "the shared report");
-  // R24: the report's settings list names what ran (the strategy chip says it in the controls row).
+  // R24: the report's settings list names what ran (R25: on the Properties view; the identity bar's chip says it too).
+  fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
   assert.match(document.querySelector("[data-run-settings-list]")?.textContent ?? "", /Pine: MACD Crossover Strategy/);
   assertPresent(document.querySelector("[data-chart-run]"), "said to be not stored");
   assertAbsent(document.querySelector("[data-open-in-research]"), "no Research link for a run the server does not hold");

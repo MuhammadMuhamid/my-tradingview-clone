@@ -99,6 +99,18 @@ export function dockCap(windowHeight: number): number {
 }
 
 /**
+ * R25: the height MAXIMIZE gives the dock. Maximize is the reader asking for
+ * the report (the owner: "resizable, collapsible, maximizable"): the dock
+ * takes the window and leaves the chart a strip that still shows its status
+ * line and price axis — about the reference's maximized tester. A dragged
+ * height keeps `dockCap` (a dock and a meaningful chart side by side).
+ */
+const MAXIMIZED_CHART_LEFT = 150;
+export function maximizedHeight(windowHeight: number): number {
+  return Math.max(dockCap(windowHeight), windowHeight - MAXIMIZED_CHART_LEFT - CHROME_ALLOWANCE);
+}
+
+/**
  * R24 F: a first open (no height the user dragged to) gives the dock about
  * half the window — the owner read the tester at 380px as a cramped form
  * under the chart — never under the old 380 nor over 600, so the chart keeps
@@ -106,7 +118,8 @@ export function dockCap(windowHeight: number): number {
  */
 function defaultHeight(): number {
   if (typeof window === "undefined") return DEFAULT_HEIGHT;
-  return Math.max(DEFAULT_HEIGHT, Math.min(600, Math.round(window.innerHeight * 0.48)));
+  // R25: ~58% (the tester's headline strip, views and a large curve need the room), 380–640px.
+  return Math.max(DEFAULT_HEIGHT, Math.min(640, Math.round(window.innerHeight * 0.58), dockCap(window.innerHeight)));
 }
 
 function storedHeight(): number {
@@ -143,6 +156,8 @@ export interface ChartBottomPanelProps {
   onOpenTrade: (trade: OpenTrade | null) => void;
   /** R20-03A: scroll the focused pane to a trade (the tester's trade list). */
   onJumpTo?: (timeMs: number) => void;
+  /** R25: the trade inspected in the Strategy Tester (null: none), for the chart to mark. */
+  onInspectTrade?: (trade: Trade | null) => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -321,7 +336,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
     setRestoreHeight((current) => {
       if (current !== null) { setHeight(current); return null; }
       const kept = height;
-      setHeight(dockCap(window.innerHeight));
+      setHeight(maximizedHeight(window.innerHeight));
       return kept;
     });
   }, [height]);
@@ -616,6 +631,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           // R20-03A: a result fills the dragged / maximized height, like the editor.
           height={height}
           {...(props.onJumpTo ? { onJumpTo: props.onJumpTo } : {})}
+          {...(props.onInspectTrade ? { onInspectTrade: props.onInspectTrade } : {})}
         />
       ) : null}
       {pineBody}

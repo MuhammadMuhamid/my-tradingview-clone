@@ -10,8 +10,8 @@
  * here is the buy-and-hold benchmark's candles, and only when asked for.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { EquityCurve, curveValue, type CurveUnit, type EquityView } from "@/components/EquityCurve";
-import { TradeList } from "@/components/TradeList";
+import { EquityCurve, curveValue, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
+import { TradeWorkbench } from "@/components/report/TradeWorkbench";
 import { InfoTip, Notice, Segmented } from "@/components/ui";
 import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
 import {
@@ -21,7 +21,7 @@ import {
   annualizedReturnPct, breakevensAmongLosses, buyAndHold, declinePeriods, defaultPeriod, durationText, entriesOf,
   entryKeysOf, excursionAllowanceOf, excursionSummary, exposure, unreliableExcursionLegs, markedDrawdown, MIN_ANNUALIZE_DAYS,
   MAX_PERIOD_ROWS, openAtEnd, periodCount, periodic, PERIODS, pnlByExitReason, pnlBySide, realizedDrawdown, realizedSeries,
-  reconcile, reportWindow, returnHistogram, runCurrency, streakRuns, streaks, timeBuckets, tradeStats,
+  reconcile, reportWindow, returnHistogram, headlineSummary, runCurrency, streakRuns, streaks, timeBuckets, tradeStats,
   type Benchmark, type DeclineSummary, type Exposure, type GroupRow, type MarkedDrawdown, type OpenAtEnd, type Period,
   type ReconcileCheck, type ReportEntry, type StreakRun,
   type SeriesPoint, type TimeBucket, type TradeStats,
@@ -199,28 +199,49 @@ function lastCurveValue(view: EquityView, unit: CurveUnit, bt: Backtest, model: 
   return { text, tone: tone(delta) };
 }
 
+const MARKS_ON_BY_DEFAULT = 400;
+
+/** R25: zoom presets for the curve, offered only when shorter than the run. */
+const ZOOMS: readonly (readonly [number, string])[] = [[30, "1M"], [91, "3M"], [182, "6M"], [365, "1Y"]];
+
 /**
  * Equity / cumulative realized P&L / drawdown of one stored run in one
  * bordered card: the view switch top-left with the basis one "?" away, the
+ * date range (All / 1Y / 6M / 3M / 1M — wheel and drag zoom and pan too), the
  * unit switch and expand top-right, a legend naming the series and its last
- * value, and buy & hold fetched only when asked for.
+ * value, the drawdown band and the trades on the line (switchable), and buy
+ * & hold fetched only when asked for.
+ *
+ * R25: `fill` makes the card take its container's height (the dock's
+ * Overview), so the curve is the large graphic of the result.
  */
-export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCandles }: {
+export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCandles, fill = false, marks = null, selected = null, onMarkClick }: {
   bt: Backtest;
   model: ReportModel;
   split?: { inSample: SegmentWindow; outOfSample: SegmentWindow; holdout: SegmentWindow } | null;
-  /** The plot's height; expand doubles it. */
+  /** The plot's height; expand doubles it. Ignored with `fill`. */
   plotHeight?: number;
   /** The run's own candles over its window; offered as buy & hold when given. */
   loadCandles?: () => Promise<Candle[]>;
+  fill?: boolean;
+  /** R25: closed entries on the line (`curveMarks`), the selected one, and a click on one. */
+  marks?: readonly CurveMark[] | null;
+  selected?: string | null;
+  onMarkClick?: (key: string) => void;
 }) {
   const [view, setView] = useState<EquityView>("equity");
   /** R23 D6: money in the run's currency, or % of the initial capital. */
   const [unit, setUnit] = useState<CurveUnit>("money");
   const [expanded, setExpanded] = useState(false);
+  const [underwater, setUnderwater] = useState(true);
+  /* R25: past MARKS_ON_BY_DEFAULT entries the dots are off until asked for (a dense run reads as a smear); the selected trade is always drawn. */
+  const [showMarks, setShowMarks] = useState(() => (marks?.length ?? 0) <= MARKS_ON_BY_DEFAULT);
+  const [zoom, setZoom] = useState<{ days: number | null; nonce: number }>({ days: null, nonce: 0 });
   const [bench, setBench] = useState<{ state: "off" | "loading" | "on" | "none" | "failed"; data: Benchmark | null }>({ state: "off", data: null });
   const cur = model.currency;
   const curve = bt.equityCurve ?? [];
+  const spanDays = curve.length > 1 ? (curve[curve.length - 1]!.t - curve[0]!.t) / 86_400_000 : 0;
+  const zooms = ZOOMS.filter(([d]) => d < spanDays * 0.9);
 
   const toggleBench = async (): Promise<void> => {
     if (!loadCandles) return;
@@ -252,14 +273,33 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
   const legend = lastCurveValue(view, unit, bt, model, cur);
   const name = VIEWS.find(([v]) => v === view)![1];
   const height = expanded ? Math.max(plotHeight * 2, 520) : plotHeight;
+  const chip = (on: boolean) => `inline-flex items-center gap-1.5 rounded px-1 ${on ? "text-ink" : "text-ink-faint hover:text-ink"}`;
+  const eye = (on: boolean) => (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+      <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" />
+      {!on && <path d="M2.5 13.5l11-11" />}
+    </svg>
+  );
 
   return (
-    <ReportCard className="space-y-2 p-3" data-report-curves="">
+    <ReportCard className={`p-3 ${fill ? "flex h-full min-h-0 flex-col gap-2" : "space-y-2"}`} data-report-curves="">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented filled label="Curve" value={view} onChange={setView}
           options={VIEWS.map(([value, label]) => ({ value, label }))} />
         <InfoTip label="this curve">{note} The dashed line is the initial capital ({fmtNum(bt.initialCapital, 0)}{cur ? ` ${cur}` : ""}).</InfoTip>
         <div className="ml-auto flex items-center gap-1.5">
+          {zooms.length > 0 && (
+            <span role="group" aria-label="Date range" data-seg="filled" className="inline-flex items-center gap-0.5 rounded-md p-0.5" data-curve-zoom="">
+              {[[null, "All"] as const, ...[...zooms].reverse()].map(([d, label]) => (
+                <button key={label} type="button" aria-pressed={zoom.days === d}
+                  title={d === null ? "The whole run (wheel to zoom, drag to pan)" : `The run's last ${label}`}
+                  onClick={() => setZoom((z) => ({ days: d, nonce: z.nonce + 1 }))}
+                  className={`tvc-control inline-flex h-[28px] items-center rounded px-2 text-xs ${zoom.days === d ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                  {label}
+                </button>
+              ))}
+            </span>
+          )}
           {view !== "drawdown" && (
             <Segmented filled label="Units" value={unit} onChange={setUnit}
               options={[
@@ -267,42 +307,57 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
                 { value: "pct" as const, label: "%", title: "As % of the initial capital" },
               ]} />
           )}
-          <button type="button" aria-pressed={expanded} onClick={() => setExpanded((x) => !x)}
-            aria-label={expanded ? "Shrink the curve" : "Expand the curve"} title={expanded ? "Shrink the curve" : "Expand the curve"}
-            className="tvc-control flex h-[32px] w-[32px] items-center justify-center rounded-md border border-border text-ink-muted hover:text-ink">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
-              {expanded ? <path d="M6 2v4H2M10 14v-4h4" /> : <path d="M2 6V2h4M14 10v4h-4" />}
-            </svg>
-          </button>
+          {!fill && (
+            <button type="button" aria-pressed={expanded} onClick={() => setExpanded((x) => !x)}
+              aria-label={expanded ? "Shrink the curve" : "Expand the curve"} title={expanded ? "Shrink the curve" : "Expand the curve"}
+              className="tvc-control flex h-[32px] w-[32px] items-center justify-center rounded-md border border-border text-ink-muted hover:text-ink">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+                {expanded ? <path d="M6 2v4H2M10 14v-4h4" /> : <path d="M2 6V2h4M14 10v4h-4" />}
+              </svg>
+            </button>
+          )}
         </div>
       </div>
-      {/* The legend: the series and its last value, and the buy & hold switch. */}
+      {/* The legend: the series and its last value, and the layers that can be switched. */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" data-curve-legend="">
         <span className="inline-flex items-center gap-1.5">
           <span aria-hidden="true" className={`h-2 w-2 rounded-full ${view === "drawdown" || legend?.tone === "text-down" ? "bg-down" : "bg-up"}`} />
           <span className="text-ink-muted">{name}</span>
           {legend && <span className={`tabular ${legend.tone}`}>{legend.text}</span>}
         </span>
+        {view !== "drawdown" && (
+          <button type="button" aria-pressed={underwater} onClick={() => setUnderwater((x) => !x)} className={chip(underwater)}
+            title="The drawdown under the line: % below the running peak at each bar's low">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-down/60" />Drawdown band
+            {m && <span className="tabular text-ink-muted">−{fmtNum(m.headlinePct)}% max</span>}
+            {eye(underwater)}
+          </button>
+        )}
+        {marks && marks.length > 0 && view !== "drawdown" && (
+          <button type="button" aria-pressed={showMarks} onClick={() => setShowMarks((x) => !x)} className={chip(showMarks)}
+            title="Each closed entry on the line at its exit: green won, red lost. Click one to inspect it in the list of trades.">
+            <span aria-hidden="true" className="h-2 w-2 rounded-full border border-ink-muted" />Trades
+            <span className="tabular text-ink-muted">{marks.length}</span>
+            {eye(showMarks)}
+          </button>
+        )}
         {loadCandles && view !== "drawdown" && (
           <button type="button" aria-pressed={bench.state === "on"} disabled={bench.state === "loading"}
             title="Compare with buying and holding the same market with the same capital and commission"
-            onClick={() => void toggleBench()}
-            className={`inline-flex items-center gap-1.5 rounded px-1 ${bench.state === "on" ? "text-ink" : "text-ink-faint hover:text-ink"}`}>
+            onClick={() => void toggleBench()} className={chip(bench.state === "on")}>
             <span aria-hidden="true" className="h-2 w-2 rounded-full bg-ink-faint" />
             {bench.state === "loading" ? "Loading…" : "Buy & hold"}
             {bench.state === "on" && bench.data && <span className={`tabular ${signClass(bench.data.netPct)}`}>{fmtPct(bench.data.netPct)}</span>}
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
-              <path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" />
-              {bench.state !== "on" && <path d="M2.5 13.5l11-11" />}
-            </svg>
+            {eye(bench.state === "on")}
           </button>
         )}
       </div>
       {curve.length > 0
-        ? <div style={{ height }}>
+        ? <div style={fill ? undefined : { height }} className={fill ? "min-h-[160px] flex-1" : undefined}>
             <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
               realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-              unit={unit} currency={cur} className="h-full" />
+              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom}
+              marks={showMarks ? marks : selected && marks ? marks.filter((x) => x.key === selected) : null} selected={selected} {...(onMarkClick ? { onMarkClick } : {})} />
           </div>
         : <EmptyNote>No equity data</EmptyNote>}
       {/* The basis, in the DOM for every reader; its exceptions said out loud. */}
@@ -324,62 +379,99 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
   );
 }
 
-// ── Headline cards ──────────────────────────────────────────────────────────
+/** R25: the run's closed entries as curve marks (key = the entry's first leg's trade number). */
+export function curveMarks(model: ReportModel, trades: readonly Trade[]): CurveMark[] {
+  const firstLeg = new Map<string, number>();
+  for (const t of trades) {
+    const k = `${t.direction}|${t.entryTime}`;
+    const n = firstLeg.get(k);
+    if (n === undefined || t.tradeNo < n) firstLeg.set(k, t.tradeNo);
+  }
+  return model.entries.map((e) => {
+    const no = firstLeg.get(`${e.side}|${e.entryTime}`) ?? 0;
+    return { key: String(no), t: e.exitTime, outcome: e.outcome, label: `#${no}` };
+  });
+}
 
-function KeyCard({ label, children, sub, title }: { label: string; children: ReactNode; sub?: string | undefined; title?: string }) {
+// ── Headline strip ──────────────────────────────────────────────────────────
+
+/**
+ * R25: one cell of the headline strip — label, the figure large, one quiet
+ * line under it (the basis or the exception). Cells share one bordered strip
+ * divided by hairlines: the owner read four separate cards as "excessive
+ * separation".
+ */
+function KeyCard({ label, children, sub, title }: {
+  label: string; children: ReactNode; sub?: string | undefined; title?: string;
+}) {
   return (
-    <ReportCard className="min-w-0 px-4 py-3" data-metric-tile="">
-      <div className="text-sm text-ink-muted" title={title}>{label}</div>
-      <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-lg font-medium leading-6 tabular">{children}</div>
-      {sub && <div className="mt-0.5 truncate text-xs text-ink-faint" title={sub}>{sub}</div>}
-    </ReportCard>
+    <div className="min-w-0 px-3.5 py-2" data-metric-tile="">
+      <div className="truncate text-xs text-ink-muted" title={title}>{label}</div>
+      <div className="mt-0.5 flex items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-[17px] font-semibold leading-6 tabular">{children}</div>
+      {sub && <div className="truncate text-[11px] leading-4 text-ink-faint" title={sub}>{sub}</div>}
+    </div>
   );
 }
 
 /**
- * The four headline cards — net P&L, max drawdown, profitable trades,
- * profit factor — read from the run's stored metrics (`tradeFigures`, one
- * population, named), the basis of each one hover away and its exceptions
- * (an open position, breakevens, a small sample) said on the card.
+ * The headline strip — net P&L, max drawdown, total trades, profitable
+ * trades, profit factor, average trade — read from the run's stored metrics
+ * and its rows through `headlineSummary` (one definition, reconciled in
+ * tests/strategyHeadlineR25.test.ts); the basis of each one hover away and
+ * its exceptions (an open position, breakevens, a small sample, an undefined
+ * ratio) said in the cell.
  */
-export function KeyMetricCards({ bt, model, trades }: {
+export function KeyMetricCards({ bt, model, trades, columns }: {
   bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel | null; trades: readonly Trade[];
+  /** R25: the dock measures its own width (a viewport breakpoint does not know the dock's). 5 leaves out Avg trade (Performance has it as Expectancy). */
+  columns?: 2 | 3 | 5 | 6;
 }) {
   const m = bt.metrics;
   const f = tradeFigures(m);
+  const h = headlineSummary(bt, trades, Number.isFinite(bt.commissionPct) ? bt.commissionPct : null);
   const unit = unitOf(f.basis);
   const cur = model?.currency ?? null;
-  const unitText = cur ? <span className="text-xs font-normal text-ink-muted">{cur}</span> : null;
-  const dd = model?.marked ?? null;
-  const ddAmount = dd && !dd.sampled && dd.amount !== null && dd.amount > 0 ? dd.amount : null;
-  const open = m.openTrade ? m.openTrade.unrealizedPnl : model?.openAtEnd?.unrealized ?? null;
   const beRaw = trades.length > 0 && model ? breakevensAmongLosses(m, model.stats) : 0;
   const be = beRaw > 0 && f.basis === "entries" && beRaw <= f.losses ? beRaw : 0;
   const pfTone = profitFactorTone(f);
+  const avgCls = h.avgTrade === null ? "text-ink-muted" : tone(h.avgTrade);
   return (
-    <section aria-label="Headline metrics" className="grid grid-cols-2 gap-2 lg:grid-cols-4" data-key-metrics="">
+    <section aria-label="Headline metrics" data-key-metrics="" data-columns={columns ?? "auto"}
+      className={`grid gap-px overflow-hidden rounded-md border border-border bg-border [&>*]:bg-plot ${
+        columns === 6 ? "grid-cols-6" : columns === 5 ? "grid-cols-5" : columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"}`}>
       <KeyCard label="Net P&L"
         title={`Closed trades, net of commission, slippage and spread, over the initial capital (${fmtNum(bt.initialCapital, 0)}${cur ? ` ${cur}` : ""}). An open position is not included.`}
-        sub={open !== null && open !== 0 ? `open position ${open > 0 ? "+" : ""}${fmtNum(open)}${cur ? ` ${cur}` : ""} not included` : undefined}>
-        <span className={tone(m.netProfit)}>{m.netProfit > 0 ? "+" : ""}{fmtNum(m.netProfit)}</span>{unitText}
-        <span className={tone(m.netProfitPct)}>{fmtPct(m.netProfitPct)}</span>
+        sub={h.openPnl !== null ? `open position ${h.openPnl > 0 ? "+" : ""}${fmtNum(h.openPnl)}${cur ? ` ${cur}` : ""} not included` : `${cur ? `${cur} · ` : ""}on ${fmtNum(bt.initialCapital, 0)} capital`}>
+        <span className={tone(h.net)}>{h.net > 0 ? "+" : ""}{fmtNum(h.net)}</span>
+        <span className={`text-sm font-medium ${tone(h.netPct)}`}>{fmtPct(h.netPct)}</span>
       </KeyCard>
       <KeyCard label="Max drawdown"
         title="Marked equity (open positions at each bar's low), peak to trough, as a share of the peak — every bar, before the stored curve was sampled."
-        sub={m.maxDrawdownPct > 0 ? "equity incl. open" : "none"}>
-        {ddAmount !== null && <><span className="text-ink">{fmtNum(ddAmount)}</span>{unitText}</>}
-        <span className={m.maxDrawdownPct < 20 ? "text-ink" : "text-down"}>{drawdownText(m.maxDrawdownPct, (n) => fmtNum(n))}</span>
+        sub={h.maxDrawdownPct > 0 ? `equity incl. open${cur && h.maxDrawdownAmount ? ` · ${cur}` : ""}` : "none"}>
+        {h.maxDrawdownAmount !== null && h.maxDrawdownAmount > 0 && <span className="text-ink">{fmtNum(h.maxDrawdownAmount)}</span>}
+        <span className={`${h.maxDrawdownAmount !== null && h.maxDrawdownAmount > 0 ? "text-sm font-medium " : ""}${h.maxDrawdownPct < 20 ? "text-ink" : "text-down"}`}>
+          {drawdownText(h.maxDrawdownPct, (n) => fmtNum(n))}
+        </span>
+      </KeyCard>
+      <KeyCard label="Total trades" title={`Closed ${unit}${f.basis === "entries" ? `; ${h.legs} exit legs (a partial take-profit closes one entry in several legs)` : ""}. An open position is not counted.`}
+        sub={f.basis === "entries" ? `${unit} · ${h.legs} exit legs` : unit}>
+        <span className="text-ink">{h.trades.toLocaleString()}</span>
       </KeyCard>
       <KeyCard label="Profitable trades"
         title={`Winning ${unit} over all closed ${unit}${be > 0 ? `; ${be} closed at exactly zero — neither won nor lost, counted in the denominator` : ""}.`}
         sub={f.count === 0 ? "no trades" : be > 0 ? `${f.wins}W / ${f.losses - be}L / ${be}BE ${unit}` : `${f.wins}W / ${f.losses}L ${unit}${f.count < LOW_SAMPLE_RUN ? " · low sample" : ""}`}>
         <span className="text-ink">{winRateText(f)}</span>
-        {f.count > 0 && <span className="text-ink">{f.wins}/{f.count}</span>}
+        {f.count > 0 && <span className="text-sm font-medium text-ink-muted">{f.wins}/{f.count}</span>}
       </KeyCard>
       <KeyCard label="Profit factor" title="Gross profit ÷ gross loss of the closed trades."
-        sub={f.count === 0 ? "no trades" : f.profitFactor === null ? "no losing trades" : undefined}>
+        sub={h.profitFactorWhyNot ?? (f.basis === "entries" ? "per entry" : "per leg")}>
         <span className={pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : "text-ink"}>{profitFactorText(f)}</span>
       </KeyCard>
+      {columns !== 5 && <KeyCard label="Avg trade" title="Mean net P&L per closed entry, and its mean net return on what the entry cost."
+        sub={h.avgTrade === null ? (model && model.recordedTrades > 0 ? "rows loading" : "no trades") : `per entry, net${cur ? ` · ${cur}` : ""}`}>
+        <span className={avgCls}>{h.avgTrade === null ? "—" : `${h.avgTrade > 0 ? "+" : ""}${fmtNum(h.avgTrade)}`}</span>
+        {h.avgTradePct !== null && <span className={`text-sm font-medium ${tone(h.avgTradePct)}`}>{fmtPct(h.avgTradePct)}</span>}
+      </KeyCard>}
     </section>
   );
 }
@@ -390,7 +482,7 @@ type Cell = { value: string; cls?: string; note?: string };
 const blank: Cell = { value: "" };
 const dash: Cell = { value: "—", cls: "text-ink-faint" };
 
-function MetricRow({ label, all, long = blank, short = blank }: { label: string; all: Cell; long?: Cell; short?: Cell }) {
+function MetricRow({ label, all, long = blank, short = blank }: { label: string; all: Cell; long?: Cell; short?: Cell | null }) {
   const td = (c: Cell, first = false) => (
     <td className={`py-2 pl-4 text-right align-top tabular ${c.cls ?? "text-ink"}`}>
       <span className="whitespace-nowrap">{c.value}</span>
@@ -399,16 +491,14 @@ function MetricRow({ label, all, long = blank, short = blank }: { label: string;
   );
   return (
     <tr className="border-b border-border/60 last:border-0">
-      <th scope="row" className="py-2 pr-4 text-left align-top font-normal text-ink">{label}</th>
-      {td(all, true)}{td(long)}{td(short)}
+      <th scope="row" className="whitespace-nowrap py-2 pr-4 text-left align-top font-normal text-ink">{label}</th>
+      {td(all, true)}{td(long)}{short !== null && td(short)}
     </tr>
   );
 }
 
-/** Every figure the run recorded or the report derives, All / Long / Short, one click away. */
-export function AllMetrics({ bt, model, defaultOpen = false }: {
-  bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; defaultOpen?: boolean;
-}) {
+/** Every figure the run recorded or the report derives, All / Long / Short (R25: the table on its own, for the dock's Performance view). */
+export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel }) {
   const m = bt.metrics;
   const s = model.stats;
   const cur = model.currency;
@@ -425,28 +515,23 @@ export function AllMetrics({ bt, model, defaultOpen = false }: {
   const L = sideStats("long");
   const S = sideStats("short");
   const moneyCell = (n: number | null, cls?: string): Cell => ({ value: money(n, cur), cls: n === null ? "text-ink-muted" : cls ?? tone(n) });
+  /* R25: a long-only run has no Short column (no fake shorts); a run with shorts keeps it. */
+  const shorts = S !== null;
   const row = (label: string, all: Cell, f?: (x: TradeStats) => Cell) => (
     <MetricRow key={label} label={label} all={all}
-      long={f ? (L ? f(L) : dash) : blank} short={f ? (S ? f(S) : dash) : blank} />
+      long={f ? (L ? f(L) : dash) : blank} short={!shorts ? null : f ? (S ? f(S) : dash) : blank} />
   );
   return (
-    <details className="group space-y-2" data-all-metrics open={defaultOpen || undefined}>
-      <summary className="mx-auto flex w-max cursor-pointer select-none list-none items-center gap-1 rounded px-2 py-1 text-sm text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
-        All metrics
-        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="transition-transform group-open:rotate-180">
-          <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.3" />
-        </svg>
-      </summary>
-      <ReportCard className="px-4 pb-2 pt-3">
+    <div data-metrics-table="">
         <h4 className="pb-2 text-sm font-semibold text-ink">Metrics</h4>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[560px] text-sm">
+          <table className="w-full min-w-[420px] text-sm">
             <thead>
               <tr className="border-b border-border text-xs text-ink-muted">
                 <th className="py-1.5 text-left font-normal"><span className="sr-only">Metric</span></th>
                 <th className="py-1.5 pl-4 text-right font-normal">All</th>
                 <th className="py-1.5 pl-4 text-right font-normal">Long</th>
-                <th className="py-1.5 pl-4 text-right font-normal">Short</th>
+                {shorts && <th className="py-1.5 pl-4 text-right font-normal">Short</th>}
               </tr>
             </thead>
             <tbody>
@@ -502,8 +587,26 @@ export function AllMetrics({ bt, model, defaultOpen = false }: {
           </table>
         </div>
         <p className="pt-2 text-xs text-ink-faint">
-          Whole window, including the validation window. All: the run&apos;s recorded totals; Long / Short: its closed entries on that side.
+          Whole window, including the validation window. All: the run&apos;s recorded totals; {shorts ? "Long / Short" : "Long"}: its closed entries on that side{shorts ? "" : " (this run took no short entries)"}.
         </p>
+    </div>
+  );
+}
+
+/** The metrics table one click away under the headline (Research's one-page report). */
+export function AllMetrics({ bt, model, defaultOpen = false }: {
+  bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; defaultOpen?: boolean;
+}) {
+  return (
+    <details className="group space-y-2" data-all-metrics open={defaultOpen || undefined}>
+      <summary className="mx-auto flex w-max cursor-pointer select-none list-none items-center gap-1 rounded px-2 py-1 text-sm text-ink-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+        All metrics
+        <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true" className="transition-transform group-open:rotate-180">
+          <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.3" />
+        </svg>
+      </summary>
+      <ReportCard className="px-4 pb-2 pt-3">
+        <MetricsTable bt={bt} model={model} />
       </ReportCard>
     </details>
   );
@@ -1043,10 +1146,10 @@ function Excursions({ model }: { model: ReportModel }) {
         <Legend items={[["bg-up", "Net profit"], ["bg-down", "Net loss"], ["bg-up/25", "Favorable excursion"], ["bg-down/25", "Adverse excursion"]]} />
         {rows.length < x.rows.length && <p className="text-center text-xs text-ink-faint">The last {rows.length} of {x.rows.length} entries, in time order.</p>}
       </figure>
-      <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1 text-sm tabular sm:grid-cols-[auto_auto_auto_auto_auto_auto]">
-        <dt className="text-ink-muted">Winners&apos; avg run-up</dt><dd>{x.avgWinRunUpPct === null ? "—" : `+${fmtNum(x.avgWinRunUpPct)}%`}</dd>
-        <dt className="text-ink-muted">Winners kept</dt><dd title="Mean of net return ÷ run-up over winning entries">{x.winCapturePct === null ? "—" : `${fmtNum(x.winCapturePct, 0)}% of it`}</dd>
-        <dt className="text-ink-muted">Losers&apos; avg adverse</dt><dd>{x.avgLossAdversePct === null ? "—" : `−${fmtNum(x.avgLossAdversePct)}%`}</dd>
+      <dl className="grid grid-cols-3 gap-2 text-sm tabular">
+        <div className="min-w-0"><dt className="truncate text-xs text-ink-muted">Winners&apos; avg run-up</dt><dd>{x.avgWinRunUpPct === null ? "—" : `+${fmtNum(x.avgWinRunUpPct)}%`}</dd></div>
+        <div className="min-w-0"><dt className="truncate text-xs text-ink-muted">Winners kept</dt><dd title="Mean of net return ÷ run-up over winning entries">{x.winCapturePct === null ? "—" : `${fmtNum(x.winCapturePct, 0)}% of it`}</dd></div>
+        <div className="min-w-0"><dt className="truncate text-xs text-ink-muted">Losers&apos; avg adverse</dt><dd>{x.avgLossAdversePct === null ? "—" : `−${fmtNum(x.avgLossAdversePct)}%`}</dd></div>
       </dl>
       {withheld > 0 && unreliable}
       <p className="text-xs text-ink-faint">Bar-based: the best and worst price reached while held, up to the exit fill, % of the entry price. On the exit bar the path is the engine&apos;s own (open → low → high on a rising bar, open → high → low on a falling one).</p>
@@ -1166,9 +1269,8 @@ export function StrategyReportView({ bt, trades, strategies, model, view = "repo
 }) {
   if (view === "trades") {
     return (
-      <div data-report-trades="">
-        <TradeList trades={[...trades]} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
-          excursionAllowance={excursionAllowanceOf(bt)} {...(onJump ? { onJump } : {})} />
+      <div data-report-trades="" className="h-[min(78vh,760px)]">
+        <ReportTradeList bt={bt} trades={trades} currency={model.currency} {...(onJump ? { onJump } : {})} />
       </div>
     );
   }
@@ -1193,5 +1295,234 @@ export function StrategyReportView({ bt, trades, strategies, model, view = "repo
         </ReportCard>
       </section>
     </div>
+  );
+}
+
+// ── R25: the Strategy Tester's workstation views ───────────────────────────
+
+/*
+ * R25 (owner: "a complete analytical workstation, not a form with stats
+ * attached"). The chart's dock reads the same run through the same building
+ * blocks as the one-page report above, arranged as views of a workstation:
+ * a persistent headline strip (the dock draws it), then Overview (the curve,
+ * large, with the result at a glance beside it), Performance (every metric,
+ * P&L by period and by signal, declines, exposure), Trades analysis
+ * (distribution, streaks, time, excursions — side by side), List of trades
+ * (sortable, each one inspectable and found on the chart) and Properties
+ * (what ran). Nothing is computed here that the one-page report does not.
+ */
+export type ReportTab = "overview" | "performance" | "analysis" | "trades" | "assumptions";
+export const REPORT_TABS: readonly (readonly [ReportTab, string, string])[] = [
+  ["overview", "Overview", "Overview"], ["performance", "Performance", "Performance"], ["analysis", "Trades analysis", "Analysis"],
+  ["trades", "List of trades", "Trades"], ["assumptions", "Properties", "Properties"],
+];
+
+/** The workstation's views; `short` labels where the dock is narrow (a phone, a laptop with the watchlist open). */
+export function ReportTabBar({ tab, onChange, tradeCount, short = false }: { tab: ReportTab; onChange: (t: ReportTab) => void; tradeCount: number | null; short?: boolean }) {
+  return (
+    <div role="tablist" aria-label="Report" className="flex min-w-0 items-center gap-0.5 overflow-x-auto" data-report-tabs="">
+      {REPORT_TABS.map(([id, long, brief]) => { const label = short ? brief : long; return (
+        <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onChange(id)} data-report-tab={id}
+          className={`tvc-control inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] ${
+            tab === id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+          {label}
+          {id === "trades" && tradeCount !== null && tradeCount > 0 && (
+            <span className="rounded bg-surface-2 px-1 text-[11px] tabular text-ink-muted">{tradeCount.toLocaleString()}</span>
+          )}
+        </button>
+      ); })}
+    </div>
+  );
+}
+
+/** A titled card of the workstation's views. */
+function Panel({ title, controls, children, className = "", ...rest }: {
+  title: string; controls?: ReactNode; children: ReactNode; className?: string;
+} & Record<`data-${string}`, string | undefined>) {
+  return (
+    <ReportCard className={`min-w-0 p-3 ${className}`} {...rest}>
+      <PanelHead title={title}>{controls}</PanelHead>
+      {children}
+    </ReportCard>
+  );
+}
+
+/** The result at a glance, beside the curve: returns, risk, trades — each figure the report's own. */
+export function GlanceStats({ bt, model }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel }) {
+  const m = bt.metrics;
+  const s = model.stats;
+  const cur = model.currency;
+  const ann = annualizedReturnPct(m.netProfit, bt.initialCapital, model.startMs, model.endMs);
+  const rdd = model.realizedDrawdown;
+  const st = streaks(model.entries);
+  const g = model.declines;
+  const longest = g && g.periods.length ? Math.max(...g.periods.map((p) => (p.recoveredTime ?? model.endMs) - p.peakTime)) : null;
+  const item = (k: string, v: ReactNode, cls = "text-ink", title?: string) => (
+    <div className="flex items-baseline justify-between gap-3 py-[3px]" title={title}>
+      <dt className="truncate text-ink-muted">{k}</dt><dd className={`whitespace-nowrap tabular ${cls}`}>{v}</dd>
+    </div>
+  );
+  const group = (name: string, children: ReactNode) => (
+    <div className="space-y-0.5">
+      <h4 className="pb-0.5 text-[11px] font-semibold uppercase tracking-wide text-ink-faint">{name}</h4>
+      <dl>{children}</dl>
+    </div>
+  );
+  return (
+    <ReportCard className="flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-[13px]" data-glance-stats="">
+      {group("Return", <>
+        {item("Gross profit", money(m.grossProfit, cur))}
+        {item("Gross loss", money(m.grossLoss === 0 ? 0 : -Math.abs(m.grossLoss), cur))}
+        {item("Commission paid", money(m.commissionPaid, cur), "text-ink", `${bt.commissionPct}% per fill`)}
+        {item("Annualized", ann === null ? "—" : fmtPct(ann), ann === null ? "text-ink-muted" : signClass(ann),
+          ann === null ? `Not meaningful under ${MIN_ANNUALIZE_DAYS} days, or the account did not survive` : "Compounded over the window")}
+      </>)}
+      {group("Risk", <>
+        {item("Max drawdown", m.maxDrawdownPct > 0 ? `−${fmtNum(m.maxDrawdownPct)}%` : "none", m.maxDrawdownPct > 0 ? "text-down" : "text-ink", "Marked equity incl. open positions, every bar")}
+        {item("Closed-trade drawdown", rdd.amount !== null && rdd.amount > 0 ? `−${fmtNum(rdd.pct)}%` : "none", "text-ink", "Realized equity only")}
+        {g && item("Below a previous high", `${fmtNum(g.belowHighPct, 1)}% of the time`)}
+        {longest !== null && item("Longest decline", durationText(longest), "text-ink", "High to high (or to the end, if not recovered)")}
+        {model.exposure && item("Time in the market", `${fmtNum(model.exposure.timeInMarketPct, 1)}%`)}
+      </>)}
+      {group("Trades", <>
+        {item("Entries · exit legs", `${s.entries} · ${m.totalTrades}`)}
+        {item("Avg win", s.avgWin === null ? "—" : money(s.avgWin, cur), s.avgWin === null ? "text-ink-muted" : "text-up")}
+        {item("Avg loss", s.avgLoss === null ? "—" : money(s.avgLoss, cur), s.avgLoss === null ? "text-ink-muted" : "text-down")}
+        {item("Avg win ÷ avg loss", s.winLossRatio === null ? "—" : fmtNum(s.winLossRatio))}
+        {item("Largest win", s.largestWin === null ? "—" : money(s.largestWin, cur))}
+        {item("Largest loss", s.largestLoss === null ? "—" : money(s.largestLoss, cur))}
+        {item("Avg holding time", durationText(s.avgHoldMs))}
+        {st && item("Longest losing streak", st.longestLoss ? `${st.longestLoss.count} in a row` : "none")}
+      </>)}
+    </ReportCard>
+  );
+}
+
+/** Performance: every metric beside P&L by period and by signal; then declines and exposure. */
+function PerformanceView({ bt, model, trades, wide }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; trades: readonly Trade[]; wide: boolean }) {
+  return (
+    <div className={`grid gap-3 ${wide ? "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-1"}`} data-performance-analysis="">
+      <ReportCard className="min-w-0 px-4 pb-2 pt-3"><MetricsTable bt={bt} model={model} /></ReportCard>
+      <div className="flex min-w-0 flex-col gap-3">
+        <ReportCard className="min-w-0 p-3"><Periodic model={model} /></ReportCard>
+        <ReportCard className="min-w-0 p-3"><Breakdown model={model} trades={trades} /></ReportCard>
+      </div>
+      <Panel title="Growth and decline" className={wide ? "col-span-2" : ""}><GrowthDecline model={model} /></Panel>
+      <ReportCard className={`min-w-0 p-3 ${wide ? "col-span-2" : ""}`}><ExposureView model={model} /></ReportCard>
+    </div>
+  );
+}
+
+/** Trades analysis: four views side by side, each with its own options. */
+function AnalysisView({ model, wide }: { model: ReportModel; wide: boolean }) {
+  const [side, setSide] = useState<"all" | "long" | "short">("all");
+  const [measure, setMeasure] = useState<"count" | "amount">("count");
+  const [bucket, setBucket] = useState<TimeBucket>("weekday");
+  const [basis, setBasis] = useState<"entry" | "exit">("entry");
+  const n = model.stats.entries;
+  const shorts = model.entries.some((e) => e.side === "short");
+  return (
+    <div className="space-y-2" data-trades-analysis="">
+      {n > 0 && n < LOW_SAMPLE_WINDOW && (
+        <p className="text-xs text-warn" data-low-sample>{n} closed {n === 1 ? "entry" : "entries"} — a handful of outcomes, not a pattern.</p>
+      )}
+      <div className={`grid gap-3 ${wide ? "grid-cols-2" : "grid-cols-1"}`}>
+        <Panel title="Returns distribution" data-analysis="distribution" controls={shorts ? (
+          <Segmented filled label="Side" value={side} onChange={setSide}
+            options={[{ value: "all" as const, label: "All" }, { value: "long" as const, label: "Long" }, { value: "short" as const, label: "Short" }]} />
+        ) : <span className="text-xs text-ink-faint">long entries only</span>}>
+          <Distribution model={model} side={shorts ? side : "all"} />
+        </Panel>
+        <Panel title="Winning and losing streaks" data-analysis="streaks" controls={
+          <Segmented filled label="Streak measure" value={measure} onChange={setMeasure}
+            options={[{ value: "count" as const, label: "Count" }, { value: "amount" as const, label: "Amount" }]} />}>
+          <StreakView model={model} measure={measure} />
+        </Panel>
+        <Panel title="Results by time (UTC)" data-analysis="time" controls={<>
+          <Segmented filled label="Time of" value={basis} onChange={setBasis}
+            options={[{ value: "entry" as const, label: "Entry" }, { value: "exit" as const, label: "Exit" }]} />
+          <Segmented filled label="Bucket" value={bucket} onChange={setBucket}
+            options={(["hour", "weekday", "month"] as const).map((b) => ({ value: b, label: BUCKET_NAME[b] }))} />
+        </>}>
+          <TimePatterns model={model} bucket={bucket} basis={basis} />
+        </Panel>
+        <Panel title="Trade excursions" data-analysis="excursions"><Excursions model={model} /></Panel>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The body of one workstation view. The dock draws the tab bar and the
+ * headline strip; this fills the rest. `width` is the dock's measured width.
+ */
+export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loadCandles, onShowOnChart, selectedTrade, onSelectTrade,
+  notices, windows, settingsNote, tradeActions }: {
+  tab: ReportTab;
+  bt: Backtest & { metrics: BacktestMetrics };
+  trades: readonly Trade[];
+  strategies: readonly Strategy[];
+  model: ReportModel;
+  width: number;
+  loadCandles?: () => Promise<Candle[]>;
+  onShowOnChart?: (t: Trade) => void;
+  selectedTrade: string | null;
+  onSelectTrade: (key: string | null) => void;
+  notices?: ReactNode;
+  windows?: ReactNode;
+  settingsNote?: ReactNode;
+  tradeActions?: ReactNode;
+}) {
+  const marks = useMemo(() => curveMarks(model, trades), [model, trades]);
+  const wide = width >= 1000;
+  if (tab === "overview") {
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-2 p-2" data-report-view="overview">
+        {notices}
+        <ReconcileNotice checks={model.checks} />
+        <OpenPositionStrip bt={bt} currency={model.currency} />
+        <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_264px] gap-2" : "flex flex-col"}`}>
+          <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} fill marks={marks} selected={selectedTrade}
+            onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
+          {wide && <GlanceStats bt={bt} model={model} />}
+        </div>
+      </div>
+    );
+  }
+  if (tab === "trades") {
+    return (
+      <div className="h-full min-h-0 p-2" data-report-view="trades" data-report-trades="">
+        <TradeWorkbench trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
+          currency={model.currency} excursionAllowance={excursionAllowanceOf(bt)} selected={selectedTrade} onSelect={onSelectTrade}
+          wide={width >= 1000} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 p-2" data-report-view={tab}>
+      {tab === "performance" && <PerformanceView key={`perf-${bt.id}`} bt={bt} model={model} trades={trades} wide={width >= 940} />}
+      {tab === "analysis" && <AnalysisView key={`analysis-${bt.id}`} model={model} wide={width >= 900} />}
+      {tab === "assumptions" && (
+        <section aria-label="Settings and assumptions" className="space-y-2" data-run-assumptions-section="">
+          <ReportCard className="space-y-4 p-3">
+            <RunSettingsList bt={bt} strategies={strategies} />
+            {windows}
+            <p className="text-xs text-ink-faint">Cash account, long only, no leverage, margin, funding or borrowing.{settingsNote ? <> {settingsNote}</> : null}</p>
+          </ReportCard>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** The one-page report's list of trades: the workbench with its own selection. */
+function ReportTradeList({ bt, trades, currency, onJump }: {
+  bt: Backtest; trades: readonly Trade[]; currency: string | null; onJump?: (t: Trade) => void;
+}) {
+  const [selected, setSelected] = useState<string | null>(null);
+  return (
+    <TradeWorkbench trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
+      currency={currency} excursionAllowance={excursionAllowanceOf(bt)} selected={selected} onSelect={setSelected}
+      {...(onJump ? { onShowOnChart: onJump } : {})} />
   );
 }

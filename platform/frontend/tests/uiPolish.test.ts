@@ -122,9 +122,9 @@ test("two-state toggles announce their state, not only tint it", () => {
     // live price — and the tester's tabs.
     ["components/tv/ManualTradingPanel.tsx",
       [/aria-pressed=\{side === "SELL"\}/, /aria-pressed=\{side === "BUY"\}/, /role="tab"/]],
-    // R24: the tester's report / trades toggle is the shared Segmented (aria-pressed); the report's
-    // analysis sections are tabs (aria-selected), in the report both the dock and Research render.
-    ["components/tv/StrategyTester.tsx", [/<Segmented filled label="Report view"/]],
+    // R25: the tester's workstation views are the report's tab bar (role="tab", aria-selected);
+    // the report's own switches are the shared Segmented (aria-pressed).
+    ["components/tv/StrategyTester.tsx", [/<ReportTabBar tab=\{tab\}/]],
     ["components/ui.tsx", [/aria-pressed=\{value === o\.value\}/]],
     ["components/report/StrategyReport.tsx", [/role="tab"/, /aria-selected=/]],
     // Drawing lock, which differs in shape as well as tint.
