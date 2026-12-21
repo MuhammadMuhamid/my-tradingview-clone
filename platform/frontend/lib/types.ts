@@ -107,6 +107,11 @@ export interface Candle {
    */
   sourceBarCount?: number;
   expectedSourceBarCount?: number;
+  /**
+   * R25: intervals immediately before this bar in which the venue reported no
+   * trades (served as no bar). Not missing data — `missingSlots` skips them.
+   */
+  noTradeBefore?: number;
 }
 
 export interface Strategy {

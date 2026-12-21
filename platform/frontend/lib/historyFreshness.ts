@@ -282,7 +282,9 @@ export function missingSlots(candles: readonly Candle[], interval: Resolution): 
   if (!(step > 0)) return 0;
   let missing = 0;
   for (let i = 1; i < candles.length; i += 1) {
-    const gap = Math.round((candles[i]!.openTime - candles[i - 1]!.openTime) / step) - 1;
+    // R25: no-trade intervals the server named are not holes.
+    const gap = Math.round((candles[i]!.openTime - candles[i - 1]!.openTime) / step) - 1
+      - (candles[i]!.noTradeBefore ?? 0);
     if (gap > 0) missing += gap;
   }
   return missing;

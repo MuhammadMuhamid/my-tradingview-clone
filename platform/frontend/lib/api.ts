@@ -535,6 +535,8 @@ export interface CompactCandles {
   count: number;
   completeness?: { complete: boolean; missingBars: number; truncated: boolean; limitation?: string; note?: string;
     partialBars?: number };
+  /** R25: open times, inside the window, of intervals the venue reported with no trades (no bar is served). */
+  noTradeOpens?: number[];
   bars: CompactBar[];
   /** Per-bar close times, sent only for a calendar resolution (`1W`, `1M`…). */
   closeTimes?: number[];
@@ -553,7 +555,13 @@ export function expandCompact(payload: CompactCandles): Candle[] {
   const partial = new Map((payload.partialDays ?? []).map(([openTime, present, expected]) =>
     [openTime, { sourceBarCount: present, expectedSourceBarCount: expected }]));
   const { symbol, interval, stepMs } = payload;
-  return payload.bars.map(([openTime, open, high, low, close, volume], index) => ({
+  const noTrade = [...(payload.noTradeOpens ?? [])].sort((a, b) => a - b);
+  let cursor = 0;
+  return payload.bars.map(([openTime, open, high, low, close, volume], index) => {
+    // How many no-trade intervals lie between the previous bar and this one.
+    let before = 0;
+    while (cursor < noTrade.length && noTrade[cursor]! < openTime) { cursor += 1; before += 1; }
+    return {
     symbol,
     interval,
     openTime,
@@ -565,7 +573,9 @@ export function expandCompact(payload: CompactCandles): Candle[] {
     // A calendar period's length varies; its close comes from the server.
     closeTime: payload.closeTimes?.[index] ?? openTime + stepMs - 1,
     ...partial.get(openTime),
-  }));
+    ...(before > 0 ? { noTradeBefore: before } : {}),
+    };
+  });
 }
 
 // ── Operator console ────────────────────────────────────────────────────────
