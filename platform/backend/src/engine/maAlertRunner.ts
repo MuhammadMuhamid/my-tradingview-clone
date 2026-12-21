@@ -45,6 +45,7 @@ import {
 import { buildZones, nearestZones, DEFAULT_SR_OPTIONS } from "./srZones";
 import {
   levelByName, nearestLevel, pivotLevels, type PivotType, type Period,
+  anchorPeriodStart, dailyBarsForAnchor, foldCalendarAnchor, isCalendarPivotAnchor,
 } from "./pivotLevels";
 import { conditionFromRow, type AlertCondition, type Side } from "../alerts/alertConditions";
 import { acceptsIntrabarSample } from "../alerts/alertFrequency";
@@ -212,13 +213,17 @@ const ANCHOR_PERIODS_KEPT = 4;
  * yesterday, so the alert stays shut instead.
  */
 export function anchorPeriodFor(periods: readonly AnchorPeriod[] | undefined, barOpen: number,
-  anchorMs: number, continuous: boolean): Period | undefined {
+  anchor: number | string, continuous: boolean): Period | undefined {
   if (!periods) return undefined;
   let chosen: AnchorPeriod | undefined;
   for (const p of periods) if (p.closeTime < barOpen && (!chosen || p.openTime > chosen.openTime)) chosen = p;
   if (!chosen) return undefined;
-  if (continuous && Number.isFinite(chosen.closeTime)
-      && chosen.closeTime + 1 !== Math.floor(barOpen / anchorMs) * anchorMs) return undefined;
+  // A stored interval's period starts on its epoch grid; a calendar anchor
+  // (R26-D1: "1w", "1M", "3M", "12M") on its UTC calendar edge.
+  const periodStart = typeof anchor === "number"
+    ? Math.floor(barOpen / anchor) * anchor
+    : anchorPeriodStart(barOpen, anchor, isInterval(anchor) ? INTERVAL_MS[anchor] : undefined);
+  if (continuous && Number.isFinite(chosen.closeTime) && chosen.closeTime + 1 !== periodStart) return undefined;
   return chosen;
 }
 
@@ -520,6 +525,10 @@ export class MaAlertRunner {
 
     for (const key of wanted) {
       const [symbol, rawAnchor] = key.split("|") as [string, string];
+      if (isCalendarPivotAnchor(rawAnchor)) {
+        await this.refreshCalendarAnchor(key, symbol, rawAnchor);
+        continue;
+      }
       if (!isInterval(rawAnchor)) {
         this.log.warn({ symbol, anchor: rawAnchor }, "pivot anchor is not a supported interval");
         continue;
@@ -563,6 +572,37 @@ export class MaAlertRunner {
           "pivot anchor period unavailable"
         );
       }
+    }
+  }
+
+  /**
+   * R26-D1: a weekly / monthly / quarterly / yearly anchor, folded from closed
+   * 1d bars (`foldCalendarAnchor`) on the chart's own UTC calendar edges. Only
+   * whole, ended periods are kept; which one applies to a bar is still decided
+   * per evaluated bar by `anchorPeriodFor`.
+   */
+  private async refreshCalendarAnchor(key: string, symbol: string,
+    anchor: Parameters<typeof dailyBarsForAnchor>[0]): Promise<void> {
+    const canonicalId = canonicalAlertId(symbol);
+    const continuous = !canonicalId || canonicalId.split(":")[3] === "spot";
+    const want = dailyBarsForAnchor(anchor);
+    try {
+      let daily: Candle[];
+      const now = this.dependencies.now();
+      if (canonicalId) {
+        ({ bars: daily } = await this.dependencies.readAlertFeed(this.marketRegistry(), canonicalId, "1d",
+          { endMs: now, nowMs: now, bars: want }));
+      } else {
+        const endMs = Date.now();
+        await ensureCandles(symbol, "1d", endMs - INTERVAL_MS["1d"] * (want + 2), endMs);
+        daily = await candleRepo.getCandles(symbol, "1d", { limit: want + 1 });
+      }
+      const periods = foldCalendarAnchor(daily, anchor, { nowMs: now, continuous });
+      if (periods.length === 0) { this.anchorPeriods.delete(key); return; }
+      this.anchorPeriods.set(key, periods);
+    } catch (err) {
+      this.anchorPeriods.delete(key);
+      this.log.warn({ symbol, anchor, err: (err as Error).message }, "pivot anchor period unavailable");
     }
   }
 
@@ -852,13 +892,13 @@ export class MaAlertRunner {
     const pivotFor = (
       type: PivotType, anchor: string, levelName: string
     ): { price: number; label: string } | undefined => {
-      if (!isInterval(anchor)) return undefined;
+      if (!isInterval(anchor) && !isCalendarPivotAnchor(anchor)) return undefined;
       // A 24/7 market (any crypto spot, Binance included) has exactly one
       // applicable period; a session market uses the last one that closed.
       const canonical = canonicalAlertId(symbol);
       const continuous = !canonical || canonical.split(":")[3] === "spot";
       const period = anchorPeriodFor(this.anchorPeriods.get(`${symbol}|${anchor}`), sampleBar.openTime,
-        INTERVAL_MS[anchor], continuous);
+        isInterval(anchor) ? INTERVAL_MS[anchor] : anchor, continuous);
       if (!period) return undefined;
       const levels = pivotLevels(period, type);
       if (levels.length === 0) return undefined;

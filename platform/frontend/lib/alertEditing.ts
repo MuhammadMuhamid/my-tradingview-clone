@@ -78,13 +78,27 @@ export const EDIT_INTERVALS: Interval[] = [
   "1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "12h", "1d",
 ];
 
-/** Pivot anchors the platform stores candles for. Mirrors LevelAlertModal. */
+/**
+ * Pivot periods an alert can watch (the backend's `PIVOT_ALERT_ANCHORS`).
+ * Weekly (ISO week, Monday 00:00 UTC), Monthly, Quarterly and Yearly are folded
+ * by the server from closed daily bars on the chart study's own UTC edges
+ * (R26-D1), so an alert can watch what Pivot Points Standard draws on "Auto".
+ */
 export const PIVOT_ANCHORS: { id: string; label: string }[] = [
   { id: "1d", label: "Daily" },
   { id: "12h", label: "12 hours" },
   { id: "6h", label: "6 hours" },
   { id: "4h", label: "4 hours" },
+  { id: "1w", label: "Weekly" },
+  { id: "1M", label: "Monthly" },
+  { id: "3M", label: "Quarterly" },
+  { id: "12M", label: "Yearly" },
 ];
+
+/** "Monthly" for "1M" — never shown as a bare "1M", which reads as one minute. */
+export function pivotAnchorName(anchor: string | null | undefined): string {
+  return PIVOT_ANCHORS.find((a) => a.id === anchor)?.label ?? anchor ?? "";
+}
 
 export const PIVOT_TYPES: PivotType[] = [
   "Traditional", "Fibonacci", "Classic", "Woodie", "Camarilla",
@@ -109,8 +123,9 @@ export interface PivotAlertSeed {
   anchor: string;
   /**
    * Set when the chart's Pivot Points Standard draws a period alerts cannot
-   * watch (Auto above 15 minutes is Weekly; daily charts and above Monthly):
-   * the alert's levels are then NOT the lines on the chart, and it says so.
+   * watch (none since R26-D1 added the calendar anchors; kept for a study
+   * period outside PIVOT_ANCHORS): the alert's levels are then NOT the lines
+   * on the chart, and it says so.
    */
   notice: string | null;
 }
@@ -141,7 +156,7 @@ export function pivotAlertSeed(
     pivotType,
     anchor: "1d",
     notice: `${which}${choice === "auto" ? " (Pivots timeframe Auto)" : ""}. `
-      + `Alerts can watch Daily, 12-hour, 6-hour or 4-hour pivots, so this alert watches Daily levels — `
+      + `Alerts cannot watch that period, so this alert watches Daily levels — `
       + `not the lines drawn on the chart.`,
   };
 }

@@ -264,7 +264,7 @@ function period(openTime: number, interval: Interval, high: number, low: number,
     open: close, high, low, close, volume: 1 };
 }
 /** A Traditional-P pivot alert: P = (H + L + C) / 3, touched when the bar's range spans it. */
-const pivotRow = (anchor: Interval, over: Partial<MaAlertRow> = {}) => row({
+const pivotRow = (anchor: string, over: Partial<MaAlertRow> = {}) => row({
   id: `pivot-${anchor}`, conditionKind: "pivot_level", pivotType: "Traditional", pivotLevelName: "P",
   pivotAnchor: anchor, mode: "touch", targetPrice: null, priceDirection: null, lastSide: null, ...over,
 });
@@ -389,4 +389,57 @@ test("F1 rule, Binance path too: the newest period closed when the bar opened; a
   const given = [{ open: 1, high: 1, low: 1, close: 5, openTime: -Infinity, closeTime: -Infinity }];
   assert.equal(anchorPeriodFor(given, day, D, true)?.close, 5);
   assert.equal(anchorPeriodFor(undefined, day, D, true), undefined);
+});
+
+// ── R26-D1: weekly / monthly pivot anchors, folded from closed daily bars ──
+
+test("R26-D1 crypto: a weekly pivot alert reads the previous ISO week, folded from 1d bars, never the forming one", async () => {
+  const D = INTERVAL_MS["1d"];
+  const mondayW = Date.UTC(2026, 11, 14); // ISO week W: Mon 14 – Sun 20 Dec 2026
+  const mondayNext = mondayW + 7 * D;     // Mon 21 Dec: the evaluated 1h bar is its first hour
+  // Week W−1: H 130, L 110, C 120 → P 120. Week W: H 110, L 90, C 100 → P 100.
+  // The forming week (21 Dec) has P 200 and must never be read.
+  const day = (openTime: number, high: number, low: number, close: number) => period(openTime, "1d", high, low, close);
+  const daily = [
+    ...Array.from({ length: 7 }, (_, i) => day(mondayW - 7 * D + i * D, i === 2 ? 130 : 115, i === 4 ? 110 : 112, 120)),
+    ...Array.from({ length: 7 }, (_, i) => day(mondayW + i * D, i === 1 ? 110 : 105, i === 5 ? 90 : 95, 100)),
+    day(mondayNext, 210, 190, 200),
+  ];
+  const barClose = mondayNext + H;
+  for (const [lastClose, fires] of [[120, false], [100, true]] as const) {
+    const h = harness([pivotRow("1w")],
+      (read) => read.interval === "1d" ? closedBy(daily, read) : series(barClose, lastClose),
+      { now: barClose + 10_000 });
+    await h.runner.syncFeeds();
+    await h.runner.pollCanonicalFeeds();
+    assert.ok(h.reads.some((r) => r.interval === "1d"), "the weekly anchor is read as daily bars");
+    assert.equal(h.pushes.length, fires ? 1 : 0, fires ? "week W's P (100) is touched" : "week W−1's P (120) is not this week's");
+    if (fires) assert.match(h.pushes[0]!.body, /weekly pivots/);
+    h.runner.stop();
+  }
+});
+
+test("R26-D1 crypto: a week whose Sunday bar has not arrived is not a week — the alert stays shut", async () => {
+  const D = INTERVAL_MS["1d"];
+  const mondayW = Date.UTC(2026, 11, 14);
+  const mondayNext = mondayW + 7 * D;
+  const daily = Array.from({ length: 13 }, (_, i) => period(mondayW - 7 * D + i * D, "1d", 101, 99, 100)); // no Sun 20 Dec
+  const barClose = mondayNext + H;
+  const h = harness([pivotRow("1w")], (read) => read.interval === "1d" ? daily : series(barClose, 100),
+    { now: barClose + 10_000 });
+  await h.runner.syncFeeds();
+  await h.runner.pollCanonicalFeeds();
+  assert.equal(h.pushes.length, 0, "six days of week W, or week W−1, are not week W's pivots");
+  h.runner.stop();
+});
+
+test("R26-D1: anchorPeriodFor on a calendar anchor uses the calendar edge", () => {
+  const D = INTERVAL_MS["1d"];
+  const dec1 = Date.UTC(2026, 11, 1);
+  const nov = { open: 1, high: 1, low: 1, close: 11, openTime: Date.UTC(2026, 10, 1), closeTime: dec1 - 1 };
+  const oct = { open: 1, high: 1, low: 1, close: 10, openTime: Date.UTC(2026, 9, 1), closeTime: Date.UTC(2026, 10, 1) - 1 };
+  assert.equal(anchorPeriodFor([oct, nov], dec1 + 20 * D, "1M", true)?.close, 11);
+  assert.equal(anchorPeriodFor([oct, nov], dec1 - D, "1M", true)?.close, 10, "30 Nov reads October");
+  assert.equal(anchorPeriodFor([oct], dec1 + D, "1M", true), undefined, "October is not December's month");
+  assert.equal(anchorPeriodFor([oct], dec1 + D, "1M", false)?.close, 10, "a session market takes the last closed");
 });

@@ -17,7 +17,7 @@ import {
   type AlertFrequency, type MaAlert, type MaAlertMode, type PivotType, type SrSide,
 } from "@/lib/api";
 import type { Interval } from "@/lib/types";
-import { DEFAULT_PIVOT_ALERT_TYPE, PIVOT_TYPES, type PivotAlertSeed } from "@/lib/alertEditing";
+import { DEFAULT_PIVOT_ALERT_TYPE, PIVOT_ANCHORS, PIVOT_TYPES, type PivotAlertSeed } from "@/lib/alertEditing";
 import { AUTO_FIB_DEFAULTS, AUTO_FIB_LEVELS } from "@/lib/ta/core";
 import type { ObZone } from "@/lib/api";
 
@@ -39,13 +39,8 @@ import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 /** The timeframes the user asked to cover, plus the ones either side. */
 const TIMEFRAMES: Interval[] = ["5m", "15m", "1h", "4h"];
 
-/** Pivot anchors the platform stores candles for. */
-const ANCHORS: { id: Interval; label: string }[] = [
-  { id: "1d", label: "Daily" },
-  { id: "12h", label: "12 hours" },
-  { id: "6h", label: "6 hours" },
-  { id: "4h", label: "4 hours" },
-];
+/** Pivot periods an alert can watch — the one list, `PIVOT_ANCHORS` in lib/alertEditing. */
+const ANCHORS = PIVOT_ANCHORS;
 
 /** Fibonacci defines P and three levels either side — no R4/R5. */
 const FIB_LEVELS = ["any", "P", "R1", "S1", "R2", "S2", "R3", "S3"];
@@ -89,7 +84,7 @@ export function LevelAlertModal({
   const [srSide, setSrSide] = useState<SrSide>("support");
   const [pivotType, setPivotType] = useState<PivotType>(pivotSeed?.pivotType ?? DEFAULT_PIVOT_ALERT_TYPE);
   const [levelName, setLevelName] = useState("any");
-  const [anchor, setAnchor] = useState<Interval>((pivotSeed?.anchor ?? "1d") as Interval);
+  const [anchor, setAnchor] = useState<string>(pivotSeed?.anchor ?? "1d");
   const [mode, setMode] = useState<MaAlertMode>("near_above");
   const [nearMinPct, setNearMinPct] = useState(0.2);
   const [nearMaxPct, setNearMaxPct] = useState(0.5);
@@ -187,7 +182,7 @@ export function LevelAlertModal({
       // R25 COMPAT: a pivot alert starts on the levels the chart's Pivot Points
       // Standard draws (or would draw with its defaults), not on a fixed type.
       setPivotType(pivotSeed?.pivotType ?? DEFAULT_PIVOT_ALERT_TYPE);
-      setAnchor((pivotSeed?.anchor ?? "1d") as Interval);
+      setAnchor(pivotSeed?.anchor ?? "1d");
     }
     // The seed is read when the dialog opens; a re-render must not undo a choice made in it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -458,7 +453,7 @@ export function LevelAlertModal({
               </select>
             </Row>
             <Row label="Pivots from">
-              <select value={anchor} onChange={(e) => setAnchor(e.target.value as Interval)} className={box}>
+              <select value={anchor} onChange={(e) => setAnchor(e.target.value)} className={box}>
                 {ANCHORS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select>
             </Row>

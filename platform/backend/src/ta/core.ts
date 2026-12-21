@@ -2118,6 +2118,33 @@ export interface PivotLevel {
 }
 
 /**
+ * The UTC period containing `t` for a pivot period key — "1d", "1w" (ISO week,
+ * Monday 00:00 UTC), "1M", "3M" (calendar quarter), "12M" (calendar year) — and
+ * the start of the next one. Shared by the chart's Pivot Points Standard and
+ * the pivot alerts' calendar anchors (R26-D1), so both use the same edges.
+ * Any other key is treated as a day.
+ */
+export function pivotPeriodBounds(t: number, period: string): { start: number; end: number } {
+  const DAY = 86_400_000;
+  const d = new Date(t);
+  const y = d.getUTCFullYear();
+  const m = d.getUTCMonth();
+  if (period === "1M") return { start: Date.UTC(y, m, 1), end: Date.UTC(y, m + 1, 1) };
+  if (period === "3M") {
+    const q = Math.floor(m / 3) * 3;
+    return { start: Date.UTC(y, q, 1), end: Date.UTC(y, q + 3, 1) };
+  }
+  if (period === "12M") return { start: Date.UTC(y, 0, 1), end: Date.UTC(y + 1, 0, 1) };
+  if (period === "1w") {
+    const day = (d.getUTCDay() + 6) % 7;
+    const start = Math.floor((t - day * DAY) / DAY) * DAY;
+    return { start, end: start + 7 * DAY };
+  }
+  const start = Math.floor(t / DAY) * DAY;
+  return { start, end: start + DAY };
+}
+
+/**
  * The levels for one completed period, in the order a chart lists them.
  * Levels a type does not define are simply absent.
  */

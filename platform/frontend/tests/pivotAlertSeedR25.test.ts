@@ -4,10 +4,11 @@
  *
  * The study now defaults to Traditional / Auto (TradingView's and the owner's
  * reference script's defaults). The alert path defaulted to Fibonacci / Daily,
- * so a default alert watched R1/S1 levels the chart never drew. Alerts can
- * read Daily, 12h, 6h and 4h periods only; "Auto" above 15 minutes draws
- * Weekly and from 1D up Monthly, which an alert cannot watch — the seed says
- * so in words rather than silently watching Daily.
+ * so a default alert watched R1/S1 levels the chart never drew.
+ *
+ * R26-D1: alerts now also watch Weekly, Monthly, Quarterly and Yearly pivots
+ * (folded from daily bars by the server), so the seed takes the period the
+ * study draws — "Auto" included — with no notice.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -24,27 +25,24 @@ test("the alert's default type is the study's default type, listed first", () =>
 });
 
 test("no study on the chart: the study's defaults, read on this chart", () => {
-  // ≤ 15 minutes: Auto draws Daily pivots, which an alert can watch — no notice.
+  // ≤ 15 minutes: Auto draws Daily pivots.
   assert.deepEqual(pivotAlertSeed(null, 15 * M), { pivotType: "Traditional", anchor: "1d", notice: null });
-  // 4h: Auto draws Weekly; the alert watches Daily and SAYS so.
-  const h4 = pivotAlertSeed(null, 240 * M);
-  assert.equal(h4.pivotType, "Traditional");
-  assert.equal(h4.anchor, "1d");
-  assert.match(h4.notice ?? "", /Weekly pivots/);
-  assert.match(h4.notice ?? "", /watches Daily levels/);
-  // 1D: Auto draws Monthly.
-  assert.match(pivotAlertSeed(null, 1440 * M).notice ?? "", /Monthly pivots/);
+  // 4h: Auto draws Weekly, and the alert now watches Weekly (R26-D1).
+  assert.deepEqual(pivotAlertSeed(null, 240 * M), { pivotType: "Traditional", anchor: "1w", notice: null });
+  // 1D: Auto draws Monthly; 1W / 1M charts Yearly.
+  assert.deepEqual(pivotAlertSeed(null, 1440 * M), { pivotType: "Traditional", anchor: "1M", notice: null });
+  assert.equal(pivotAlertSeed(null, 7 * 1440 * M).anchor, "12M");
 });
 
-test("a study on the chart: its type is copied and the period it draws is used when alerts can read it", () => {
+test("a study on the chart: its type is copied and the period it draws is used", () => {
   assert.deepEqual(pivotAlertSeed({ type: "Fibonacci", anchor: "1d" }, 240 * M),
     { pivotType: "Fibonacci", anchor: "1d", notice: null });
   assert.deepEqual(pivotAlertSeed({ type: "Camarilla", anchor: "auto" }, 5 * M),
     { pivotType: "Camarilla", anchor: "1d", notice: null });
-  const weekly = pivotAlertSeed({ type: "Woodie", anchor: "1w" }, 60 * M);
-  assert.equal(weekly.pivotType, "Woodie");
-  assert.equal(weekly.anchor, "1d");
-  assert.match(weekly.notice ?? "", /on this chart draws Weekly pivots\. /);
+  assert.deepEqual(pivotAlertSeed({ type: "Woodie", anchor: "1w" }, 60 * M),
+    { pivotType: "Woodie", anchor: "1w", notice: null });
+  assert.deepEqual(pivotAlertSeed({ type: "Classic", anchor: "3M" }, 60 * M),
+    { pivotType: "Classic", anchor: "3M", notice: null });
 });
 
 test("a corrupt stored type falls back to the default rather than reaching the server", () => {

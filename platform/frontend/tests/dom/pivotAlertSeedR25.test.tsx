@@ -1,7 +1,7 @@
 /**
  * R25 COMPAT review (MAJOR): the pivot alert dialog opens on the chart study's
- * type and period, defaults to Traditional, and says when the period the chart
- * draws is one an alert cannot watch. Unit logic: tests/pivotAlertSeedR25.test.ts.
+ * type and period and defaults to Traditional. R26-D1: Weekly / Monthly /
+ * Quarterly / Yearly periods are watchable, so "Auto" no longer needs a notice. Unit logic: tests/pivotAlertSeedR25.test.ts.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -36,13 +36,14 @@ test("seeded from a Fibonacci / Daily study: the dialog opens on it", async () =
   assert.equal(valueOf("12 hours"), "1d");
 });
 
-test("the default study on a 4h chart draws Weekly pivots: the dialog says the alert watches Daily", async () => {
+test("the default study on a 4h chart draws Weekly pivots: the dialog opens on Weekly (R26-D1), no notice", async () => {
   render(<LevelAlertModal open onClose={noop} symbol="BTCUSDT" defaultTimeframe={"4h" as Interval}
     initialKind="pivot_level" pivotSeed={pivotAlertSeed({ type: "Traditional", anchor: "auto" }, 4 * 3_600_000)}
     existing={[]} onSaved={noop} />);
   await settle();
   assert.equal(valueOf("Camarilla"), "Traditional");
-  const notice = screen.getByTestId("pivot-alert-period-notice").textContent ?? "";
-  assert.match(notice, /draws Weekly pivots/);
-  assert.match(notice, /watches Daily levels/);
+  assert.equal(valueOf("12 hours"), "1w");
+  const periods = [...selects().find((s) => [...s.options].some((o) => o.text === "12 hours"))!.options].map((o) => o.text);
+  assert.deepEqual(periods, ["Daily", "12 hours", "6 hours", "4 hours", "Weekly", "Monthly", "Quarterly", "Yearly"]);
+  assert.equal(screen.queryByTestId("pivot-alert-period-notice"), null);
 });
