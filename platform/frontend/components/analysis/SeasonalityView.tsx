@@ -629,6 +629,25 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
             return <circle key={v.year} cx={x(l.x)} cy={y(l.pct)} r={4} fill={colourOf(v.year, newest)} />;
           })}
         </g>
+        {/*
+         * R26 review A1: the summary compares the year in progress with the average ON THE SAME DATE; the "Avg yr"
+         * badge at the right is the full-year average. The same-date point is marked on the average line and named.
+         */}
+        {average && years.filter((v) => v.flags.includes("current_year")).map((v) => {
+          const l = v.points[v.points.length - 1]!;
+          const a = average[l.x];
+          if (!a) return null;
+          const tx = x(l.x) - 8;
+          return (
+            <g key={`avg-now-${v.year}`} data-average-to-date="">
+              <circle cx={x(l.x)} cy={y(a.pct)} r={4.5} fill="var(--ts-surface)" stroke="var(--ts-ink)" strokeWidth={2} />
+              <text x={tx} y={y(a.pct) - 8} textAnchor="end" fontSize={11} fontWeight={600} fill="var(--ts-ink)"
+                style={{ paintOrder: "stroke" }} stroke="var(--ts-surface)" strokeWidth={3}>
+                avg to {templateLabel(l.x)} {pct(a.pct)}
+              </text>
+            </g>
+          );
+        })}
         {placed.filter((_, i) => !crowded || i % 2 === 0 || i === placed.length - 1).map((l) => {
           const colour = l.year === "average" ? "var(--ts-ink)" : colourOf(l.year, newest);
           if (!wide) {
@@ -640,13 +659,15 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
             );
           }
           // Reference s110446: each line ends in a badge on the scale — year and its latest change, in its colour.
-          const bx = w - SP.right + SCALE_COL, label = l.year === "average" ? "Avg" : String(l.year);
+          // "Avg yr": the badge sits at the year's end, so it is the FULL-YEAR average (the same-date one is marked on the line).
+          const bx = w - SP.right + SCALE_COL, label = l.year === "average" ? "Avg yr" : String(l.year);
           return (
             <g key={l.year} data-year-badge={l.year}>
               <line x1={x(l.last.x)} x2={bx} y1={y(l.last.pct)} y2={l.ly} stroke={colour} strokeOpacity={0.35} />
               <rect x={bx} y={l.ly - 9} width={40} height={18} rx={3} fill={colour} />
-              <text x={bx + 20} y={l.ly + 4} textAnchor="middle" fontSize={11} fontWeight={600}
-                fill={l.year === "average" ? "var(--ts-surface)" : inkOn(colour)}>{label}</text>
+              <text x={bx + 20} y={l.ly + 4} textAnchor="middle" fontSize={l.year === "average" ? 10 : 11} fontWeight={600}
+                fill={l.year === "average" ? "var(--ts-surface)" : inkOn(colour)}>
+                {l.year === "average" && <title>Full-year average of the complete years</title>}{label}</text>
               <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill="var(--ts-surface)" />
               <rect x={bx + 42} y={l.ly - 9} width={SP.right - SCALE_COL - 44} height={18} rx={3} fill={colour} fillOpacity={0.18}
                 stroke={colour} strokeOpacity={0.6} />
