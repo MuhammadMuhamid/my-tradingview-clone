@@ -21,7 +21,7 @@ import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad, type SectionLoad } from "@/components/analysis/useSectionLoad";
-import { Coverage, Definitions, KeyFigures, NotShown, PanelGrid, SecondaryFigures, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** `symbol` null reads nothing (a contract listing has no asset record of its own). */
 export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAnalysis>, () => void] {
@@ -140,35 +140,22 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
   const { primary, secondary } = financialFigures(a);
   const cgFailed = a.sources.find((s) => s.name === "CoinGecko")?.error;
   return (
-    <div className="space-y-8 pb-6" data-financials="crypto">
-      <section className="space-y-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="min-w-0 text-[13px] text-ink-muted [&>*]:align-middle [&>*+*]:ml-1">
-            <b className="font-medium text-ink">{a.identity.entryName}</b>
-            <span>· asset-level figures<span className="hidden sm:inline"> across venues, not this listing&apos;s quote</span></span>
-            <InfoTip label="how this listing maps to the asset">
-              {a.identity.definition} This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by the
-              verified asset mapping (each venue's own metadata names the native asset), never by its ticker. {a.identity.evidence}
-            </InfoTip>
-          </p>
-          <SourceChip sources={a.sources.filter((s) => s.id !== "coinmetrics")} label="Summary sources" />
-        </div>
-        {cgFailed && <Notice tone="warn">CoinGecko could not be read ({cgFailed}); its figures are missing below, not zero.</Notice>}
-        <KeyFigures size="primary" label={`${a.identity.entryName} key figures`} items={primary} />
-        <SecondaryFigures label={`${a.identity.entryName} more figures`} items={secondary.filter((x) => x.value !== "—" || x.key !== "mcap_tvl" || !!x.missing)} />
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
-          <Definitions items={definitions(a, panels)} />
-          <Coverage panels={panels} notShown={(a.unavailable ?? []).length} />
-        </div>
-      </section>
-      {lead.length > 0 && <PanelGrid panels={lead} sources={a.sources} />}
-      {rest.length > 0 && (
-        <section className="space-y-4" data-financials-more="">
-          <ViewHeading>Size, supply and usage</ViewHeading>
-          <PanelGrid panels={rest} sources={a.sources} />
-        </section>
-      )}
-      <NotShown what={a.identity.entryName} items={a.unavailable ?? []} />
+    <div data-financials="crypto">
+      {cgFailed && <div className="mb-6"><Notice tone="warn">CoinGecko could not be read ({cgFailed}); its figures are missing below, not zero.</Notice></div>}
+      <KeyFigures label={`${a.identity.entryName} key figures`} items={[...primary, ...secondary.filter((x) => x.value !== "—" || x.key !== "mcap_tvl" || !!x.missing)]} />
+      <div className="mt-[84px] space-y-[88px]">
+        {lead.length > 0 && <PanelGrid panels={lead} sources={a.sources} />}
+        {rest.length > 0 && <PanelGrid panels={rest} sources={a.sources} full={["mvrv", "tvl"]} />}
+      </div>
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={a.unavailable ?? []} definitions={definitions(a, panels)}>
+        <p>
+          {a.identity.entryName}: asset-level figures across venues, not this listing&apos;s quote.{" "}
+          <InfoTip label="how this listing maps to the asset">
+            {a.identity.definition} This listing ({a.identity.venueId} {a.identity.baseAsset}) is matched to the asset by the
+            verified asset mapping (each venue's own metadata names the native asset), never by its ticker. {a.identity.evidence}
+          </InfoTip>
+        </p>
+      </ViewFooter>
     </div>
   );
 }

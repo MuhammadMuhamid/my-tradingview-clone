@@ -13,7 +13,12 @@ import type { OnchainAnalysis, Panel } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { formatValue } from "@/components/analysis/AnalyticsChart";
-import { Coverage, KeyFigures, NotShown, PanelGrid, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+
+/** Panels the reference draws full width (a long story or a group switch). */
+const FULL: Record<"network" | "ownership" | "social", string[]> = {
+  network: ["miner_revenue", "puell", "hashprice", "hashrate"], ownership: [], social: ["wikipedia_views"],
+};
 
 /** The newest value of a panel's first metric series, with the change over 30 days. Exported for tests. */
 export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyFigure | null {
@@ -73,31 +78,25 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" 
     return p ? latestFigure(p, sk, label) : null;
   }).filter((f): f is KeyFigure => f !== null)
     // Coin Metrics' exchange figures are preliminary ("flash") for recent days: the card says so, not only the ⓘ.
-    .map((f) => f.key.startsWith("exchange_supply") ? { ...f, sub: <>{f.sub} · <span className="text-warn">preliminary</span></>,
+    .map((f) => f.key.startsWith("exchange_supply") ? { ...f, note: <span className="text-warn">preliminary</span>,
       help: `${f.help ?? ""} Coin Metrics marks recent exchange figures "flash" (preliminary); they can be revised.` } : f);
   return (
-    <div className="space-y-8 pb-6" data-onchain={kind}>
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="text-[13px] text-ink-muted">
-            <b className="font-medium text-ink">{a.identity.entryName}</b> · {kind === "network"
-              ? "on-chain activity of the network, by UTC day"
-              : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners"
-                : "public attention, not social-media activity or sentiment"}
-          </p>
-          <SourceChip sources={a.sources} />
-        </div>
-        {figures.length > 0 && <KeyFigures label={`${a.identity.entryName} ${kind} latest`} items={figures} />}
-        <Coverage panels={a.panels} notShown={a.unavailable.length} />
-      </section>
-      {sections.map((g) => (
-        <section key={g.title} className="space-y-4" data-view-section={g.title}>
-          {sections.length > 1 && <ViewHeading>{g.title}</ViewHeading>}
-          <PanelGrid panels={g.panels} sources={a.sources} />
-        </section>
-      ))}
+    <div data-onchain={kind}>
+      <KeyFigures label={`${a.identity.entryName} ${kind} latest`} items={figures} />
+      <div className={`${figures.length > 0 ? "mt-[84px]" : ""} space-y-[88px]`}>
+        {sections.map((g) => (
+          <section key={g.title} className="space-y-6" data-view-section={g.title}>
+            <PanelGrid panels={g.panels} sources={a.sources} full={FULL[kind]} />
+          </section>
+        ))}
+      </div>
       {/* Social: what is missing IS most of the story (no permissible social-media source) — the reasons start open. */}
-      <NotShown what={a.identity.entryName} items={a.unavailable} defaultOpen={kind === "social"} />
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable} notShownOpen={kind === "social"}>
+        <p>{a.identity.entryName}: {kind === "network"
+          ? "on-chain activity of the network, by UTC day."
+          : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners."
+            : "public attention, not social-media activity or sentiment."}</p>
+      </ViewFooter>
     </div>
   );
 }

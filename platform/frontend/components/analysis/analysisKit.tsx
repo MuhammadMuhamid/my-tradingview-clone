@@ -16,7 +16,7 @@
  */
 import { useState, type ReactNode } from "react";
 import type { AnalysisSource, Panel, Unavailable } from "@/lib/analysis/types";
-import { Disclosure, Notice, PopoverButton, Segmented } from "@/components/ui";
+import { Disclosure, Notice, PopoverButton } from "@/components/ui";
 import { AnalyticsChart } from "@/components/analysis/AnalyticsChart";
 import { httpHref } from "@/lib/externalLink";
 
@@ -24,71 +24,56 @@ export interface KeyFigure {
   key: string;
   label: string;
   value: string;
-  /** One short qualifier under the number ("of 21 M max", "#1 by market cap"). */
+  /** A unit written small after the number ("906.70 B" + "USD"), as the reference sets it. */
+  unit?: string;
+  /** A signed change shown inline after the value ("−1.47%"), coloured by its sign. */
+  change?: { text: string; tone: "up" | "down" | "flat" };
+  /** One short qualifier ("of 21 M max", "#1 by market cap"): in the label's tooltip; written out on a phone (no hover). */
   sub?: ReactNode;
-  /** Why the value is missing (shown in place of the qualifier). */
+  /** Why the value is missing — always written out under the dash. */
   missing?: string | null;
   help?: string;
   tone?: "up" | "down";
-}
-
-/** Up to six figures sit in ONE row on a wide screen; more wrap into rows of four. Literal classes (Tailwind scans them). */
-const WIDE_COLS: Record<number, string> = { 5: "xl:grid-cols-5", 6: "xl:grid-cols-6" };
-
-/**
- * `primary`: the view's headline group — a few large numbers (R26 §2: capitalization, FDV, supply).
- * `default`: the at-a-glance row of Network / Ownership / Derivatives.
- */
-export function KeyFigures({ items, label, size = "default" }: { items: KeyFigure[]; label: string; size?: "default" | "primary" }): ReactNode {
-  const primary = size === "primary";
-  return (
-    <dl aria-label={label} data-key-figures={size}
-      className={primary ? "grid grid-cols-2 gap-x-8 gap-y-5 lg:grid-cols-4"
-        : `grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 ${WIDE_COLS[items.length] ?? ""}`}>
-      {items.map((f) => (
-        <div key={f.key} className="min-w-0" data-fact={f.key}>
-          <dt className="truncate text-[13px] text-ink-muted" title={f.help}>{f.label}</dt>
-          <dd className={`tabular mt-0.5 font-semibold ${primary ? "text-[22px] leading-7 sm:text-[26px] sm:leading-8" : "text-[22px] leading-7"} ${
-            f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
-            {f.value}
-          </dd>
-          {(f.missing || f.sub) && (
-            // One line under the number; the whole qualifier stays in the DOM and in the tooltip.
-            // R26 review A4: a phone has no hover — there the whole qualifier (and a missing value's reason) wraps in view.
-            <dd className="mt-0.5 text-[12px] leading-4 text-ink-faint sm:truncate" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
-              {f.missing ?? f.sub}
-            </dd>
-          )}
-        </div>
-      ))}
-    </dl>
-  );
+  /** A qualifier that must stay visible on every screen (e.g. "preliminary"). */
+  note?: ReactNode;
 }
 
 /**
- * R26 §2: the secondary metrics, organised but quieter than the headline group — label, value and one
- * qualifier in a compact ruled grid. Nothing useful is dropped; it just does not compete with the primary figures.
+ * R26 visual parity: the reference's key figures — a five-column grid (a sixth figure wraps to a second row, as
+ * its Derivatives summary does), a 16px label over an 18px semibold value with its unit set small. No cards,
+ * no rules, no qualifier lines competing with the numbers: a qualifier is the label's tooltip (and written out
+ * on a phone, which has no hover); only a missing value's reason or a `note` is always shown.
  */
-export function SecondaryFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
+export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string; size?: "default" | "primary" }): ReactNode {
   if (items.length === 0) return null;
   return (
-    <dl aria-label={label} data-secondary-figures=""
-      className={`grid grid-cols-2 gap-x-6 gap-y-3 border-y border-border py-3 sm:grid-cols-3 lg:grid-cols-4 ${items.length > 4 ? "xl:grid-cols-6" : ""}`}>
-      {items.map((f) => (
-        <div key={f.key} className="min-w-0" data-fact={f.key}>
-          <dt className="truncate text-[12px] leading-4 text-ink-muted" title={f.help}>{f.label}</dt>
-          <dd className={`tabular mt-0.5 text-[15px] font-semibold leading-5 ${f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
-            {f.value}
-          </dd>
-          {(f.missing || f.sub) && (
-            <dd className="mt-0.5 text-[11.5px] leading-4 text-ink-faint sm:line-clamp-2" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
-              {f.missing ?? f.sub}
+    <dl aria-label={label} data-key-figures=""
+      className="grid grid-cols-2 gap-x-8 gap-y-[26px] sm:grid-cols-3 lg:grid-cols-5">
+      {items.map((f) => {
+        const tip = [typeof f.sub === "string" ? f.sub : null, f.help].filter(Boolean).join(" — ") || undefined;
+        return (
+          <div key={f.key} className="min-w-0" data-fact={f.key}>
+            <dt className={`truncate text-[16px] leading-6 text-ink-muted ${tip ? "cursor-help" : ""}`} title={tip}>{f.label}</dt>
+            <dd className="tabular mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-[18px] font-semibold leading-6">
+              <span className={f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink-muted"}>{f.value}</span>
+              {f.unit && f.value !== "—" && <span className="text-[11px] font-semibold leading-none text-ink-muted">{f.unit}</span>}
+              {f.change && <span className={`text-[16px] font-normal ${f.change.tone === "up" ? "text-up" : f.change.tone === "down" ? "text-down" : "text-ink-faint"}`}>{f.change.text}</span>}
             </dd>
-          )}
-        </div>
-      ))}
+            {f.missing ? (
+              <dd className="mt-0.5 text-[13px] leading-[18px] text-ink-faint">{f.missing}</dd>
+            ) : f.note || f.sub ? (
+              <dd className={`mt-0.5 text-[13px] leading-[18px] text-ink-faint ${f.note ? "" : "sm:hidden"}`}>{f.note ?? f.sub}</dd>
+            ) : null}
+          </div>
+        );
+      })}
     </dl>
   );
+}
+
+/** Kept for callers of the R26 two-tier summary: the secondary figures join the same grid (one presentation). */
+export function SecondaryFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
+  return <KeyFigures items={items} label={label} />;
 }
 
 /** "How these figures are defined" — the definitions that keep similar-sounding figures apart, folded. */
@@ -163,26 +148,27 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
   );
 }
 
-/** The panel's own sources line, under its chart. */
-function PanelSources({ panel, sources }: { panel: Panel; sources: AnalysisSource[] }): ReactNode {
+/** The panel's own sources, for its ⓘ: attribution (linked), licence, and through which day — off the chart itself. */
+export function panelSourceNote(panel: Panel, sources: AnalysisSource[]): ReactNode {
   const mine = panel.sources.map((id) => sources.find((s) => s.id === id)).filter((s): s is AnalysisSource => !!s);
   const last = panel.series.filter((s) => s.role !== "price").map((s) => {
     for (let i = s.values.length - 1; i >= 0; i--) if (s.values[i] !== null) return s.t0 + i * 86_400_000;
     return 0;
   });
   const through = last.length ? new Date(Math.max(...last)).toISOString().slice(0, 10) : null;
+  if (mine.length === 0 && !through) return null;
   return (
-    <p className="mt-1 text-[11.5px] text-ink-faint" data-panel-sources="">
-      {mine.map((s, i) => (
+    <span data-panel-sources="">
+      Source: {mine.map((s, i) => (
         <span key={s.id}>{i > 0 && " · "}
-          <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink-muted">
+          <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
             {s.attribution}{s.licence?.startsWith("CC") ? ` (${s.licence.split(" —")[0]})` : ""}
           </a>
           {s.stale && <span className="text-warn"> · older copy</span>}
         </span>
       ))}
-      {through && <span> · daily, through {through}</span>}
-    </p>
+      {through && <span> · daily, UTC, through {through}</span>}
+    </span>
   );
 }
 
@@ -190,27 +176,42 @@ function PanelCard({ panels, sources, wide = false }: { panels: Panel[]; sources
   const [active, setActive] = useState(panels[0]!.key);
   const panel = panels.find((p) => p.key === active) ?? panels[0]!;
   return (
-    <section className={`min-w-0 ${wide ? "xl:col-span-2" : ""}`} data-panel={panel.key}>
-      <AnalyticsChart key={panel.key} panel={panel}
-        toolbar={panels.length > 1 ? (
-          <Segmented label={`${panel.title}: measure`} value={panel.key} onChange={setActive}
-            options={panels.map((p) => ({ value: p.key, label: p.tab ?? p.title }))} />
+    <section className={`min-w-0 ${wide ? "xl:col-span-2" : ""}`} data-panel={panel.key} data-panel-width={wide ? "full" : "half"}>
+      <AnalyticsChart key={panel.key} panel={panel} size={wide ? "section" : "card"} sourceNote={panelSourceNote(panel, sources)}
+        switcher={panels.length > 1 ? (
+          <span role="group" aria-label={`${panel.title}: measure`} className="flex flex-wrap gap-2">
+            {panels.map((p) => (
+              <button key={p.key} type="button" aria-pressed={p.key === panel.key} onClick={() => setActive(p.key)} className="ts-analysis-pill">
+                {p.tab ?? p.title}
+              </button>
+            ))}
+          </span>
         ) : undefined} />
-      <PanelSources panel={panel} sources={sources} />
     </section>
   );
 }
 
-export function PanelGrid({ panels, sources }: { panels: Panel[]; sources: AnalysisSource[] }): ReactNode {
+/**
+ * The reference's chart layout: two charts side by side, ~72px apart, ~88px between rows; a chart that tells
+ * a long story (valuation vs cost basis, mining, distribution…) takes the full width with a section-size
+ * heading. `full` names those panels; an odd last card spans the row instead of leaving an empty half.
+ */
+export function PanelGrid({ panels, sources, full = [] }: { panels: Panel[]; sources: AnalysisSource[]; full?: readonly string[] }): ReactNode {
   const cards: Panel[][] = [];
   for (const p of panels) {
     const group = p.group ? cards.find((c) => c[0]!.group === p.group) : undefined;
     if (group) group.push(p); else cards.push([p]);
   }
+  // Half-width cards pair up between full-width ones; a half card left without a partner spans the row.
+  const isFull = (c: Panel[]) => c.some((p) => full.includes(p.key));
+  const wide = new Set<number>();
+  let run: number[] = [];
+  const close = () => { if (run.length % 2 === 1) wide.add(run[run.length - 1]!); run = []; };
+  cards.forEach((c, i) => { if (isFull(c)) { close(); wide.add(i); } else run.push(i); });
+  close();
   return (
-    <div className={`grid grid-cols-1 gap-x-10 gap-y-10 ${cards.length > 1 ? "xl:grid-cols-2" : ""}`} data-panel-grid="">
-      {/* An odd last card spans the row instead of leaving an empty half. */}
-      {cards.map((c, i) => <PanelCard key={c[0]!.key} panels={c} sources={sources} wide={cards.length > 1 && cards.length % 2 === 1 && i === cards.length - 1} />)}
+    <div className="grid grid-cols-1 gap-x-[72px] gap-y-[88px] xl:grid-cols-2" data-panel-grid="">
+      {cards.map((c, i) => <PanelCard key={c[0]!.key} panels={c} sources={sources} wide={wide.has(i) && cards.length > 0} />)}
     </div>
   );
 }
@@ -245,20 +246,65 @@ export function Coverage({ panels, notShown }: { panels: Panel[]; notShown: numb
   if (!Number.isFinite(first) && notShown === 0) return null;
   const d = (t: number) => new Date(t).toISOString().slice(0, 10);
   return (
-    <p className="text-[12px] text-ink-faint" data-coverage="">
-      {Number.isFinite(first) && <>{panels.length} chart{panels.length === 1 ? "" : "s"} · daily, UTC · {d(first)} to {d(last)}</>}
-      {notShown > 0 && <>{Number.isFinite(first) ? " · " : ""}{notShown} not shown (reasons at the end)</>}
+    <p className="text-[14px] text-ink-faint" data-coverage="">
+      {Number.isFinite(first) && <>{panels.length} chart{panels.length === 1 ? "" : "s"} · daily values, UTC · {d(first)} to {d(last)}</>}
+      {notShown > 0 && <>{Number.isFinite(first) ? " · " : ""}{notShown} not shown (reasons below)</>}
     </p>
   );
 }
 
-/** A section heading inside a view (Open interest, Funding, …). */
-export function ViewHeading({ children, right }: { children: ReactNode; right?: ReactNode }): ReactNode {
+/** A section heading inside a view (Open interest, Liquidations, …): the reference's 20px title and 18px description. */
+export function ViewHeading({ children, right, description }: { children: ReactNode; right?: ReactNode; description?: ReactNode }): ReactNode {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-      <h2 className="text-[17px] font-semibold text-ink">{children}</h2>
+    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-1" data-view-heading="">
+      <div className="min-w-0">
+        <h2 className="text-[20px] font-semibold leading-7 text-ink-muted">{children}</h2>
+        {description && <p className="mt-1 text-[18px] leading-[26px] text-ink-muted">{description}</p>}
+      </div>
       {right}
     </div>
+  );
+}
+
+/**
+ * R26 visual parity: provenance moves OFF the data and to the end of the view, where the reference puts its
+ * disclaimer — every source with its attribution link, licence and read time (CoinGecko's attribution stays on
+ * the page that shows its figures), the span the charts cover, the definitions, and what is not shown and why.
+ */
+export function ViewFooter({ sources, panels, notShown = [], what, definitions = [], notShownOpen, children }: {
+  sources: AnalysisSource[];
+  panels?: Panel[];
+  notShown?: Unavailable[];
+  /** "Bitcoin" — completes "Not shown for …". */
+  what: string;
+  definitions?: Array<{ term: string; text: ReactNode }>;
+  notShownOpen?: boolean;
+  children?: ReactNode;
+}): ReactNode {
+  return (
+    <footer className="mt-[88px] space-y-3 text-[14px] leading-[22px] text-ink-faint" data-view-footer="">
+      <h2 className="text-[18px] font-semibold leading-7 text-ink-muted">Sources and coverage</h2>
+      {sources.length > 0 && (
+        <ul className="space-y-0.5" data-footer-sources="">
+          {sources.map((s) => (
+            <li key={s.id ?? s.name}>
+              <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">{s.attribution}</a>
+              {s.licence && <span> · {s.licence}</span>}
+              <span> · read {when(s.fetchedAt)}</span>
+              {s.note && <span className="text-warn"> · {s.note}</span>}
+              {s.error && <span className="text-warn"> · not read: {s.error}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {panels && <Coverage panels={panels} notShown={notShown.length} />}
+      {children}
+      <div className="space-y-1">
+        <Definitions items={definitions} />
+        <NotShown what={what} items={notShown} defaultOpen={notShownOpen} />
+      </div>
+      <p>Reference data only — not advice, and not a Shariah decision.</p>
+    </footer>
   );
 }
 
@@ -277,13 +323,13 @@ export function ViewState({ state, what, retry }: {
     // R26 review A6: a cold read can take seconds — the page's shape (figures, then two chart cards) appears at once.
     return (
       <div data-view-state="loading" className="space-y-6 pt-2">
-        <p role="status" className="text-[13px] text-ink-muted">Loading {what}…</p>
-        <div aria-hidden="true" className="grid grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-4">
+        <p role="status" className="text-[16px] text-ink-muted">Loading {what}…</p>
+        <div aria-hidden="true" className="grid grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-5">
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="space-y-2"><div className="h-3 w-24 rounded bg-surface-2" /><div className="h-7 w-32 animate-pulse rounded bg-surface-2" /></div>
           ))}
         </div>
-        <div aria-hidden="true" className="grid grid-cols-1 gap-10 xl:grid-cols-2">
+        <div aria-hidden="true" className="grid grid-cols-1 gap-x-[72px] gap-y-10 pt-14 xl:grid-cols-2">
           {[0, 1].map((i) => <div key={i} className="h-[300px] animate-pulse rounded-md bg-surface-2" />)}
         </div>
       </div>

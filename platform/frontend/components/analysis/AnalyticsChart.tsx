@@ -24,7 +24,7 @@
  */
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { DailySeries, Panel, RangeKey } from "@/lib/analysis/types";
-import { InfoTip, Segmented } from "@/components/ui";
+import { InfoTip } from "@/components/ui";
 import { compact, niceTicks, useWidth } from "@/components/analysis/charts";
 
 const DAY = 86_400_000;
@@ -184,7 +184,7 @@ function scaleFor(ext: [number, number], log: boolean, bars: boolean, refs: numb
   return { lo: l, hi: h, log: false, ticks: niceTicks(l, h, 5) };
 }
 
-const PAD = { top: 12, bottom: 26 };
+const PAD = { top: 12, bottom: 30 };
 
 const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", ratio: "ratio", count: "count", "TH/s": "H/s" };
 /** "Drawdown from high, %" / "Price, USD · log" — what an axis measures, for a two-axis chart's captions. */
@@ -194,39 +194,47 @@ function axisCaption(list: Array<{ s: DailySeries }>, unit: string, log: boolean
 }
 
 /**
- * The one chart-card heading of the analysis views (AnalyticsChart and the
- * filings bar charts): title + ⓘ, and a ONE-line description so cards side by
- * side keep their controls and plots aligned. The full description and the
- * exact definition are in the ⓘ (and the description's tooltip).
+ * The one chart heading of the analysis views (AnalyticsChart and the filings bar charts), in the reference's
+ * type: a card's 16px semibold title over its 16px description; a full-width chart's 20px title over an 18px
+ * description. The exact definition and the sources are behind the ⓘ — off the chart.
  */
-export function ChartHeading({ title, description, definition }: { title: string; description: string; definition?: ReactNode }): ReactNode {
+export function ChartHeading({ title, description, definition, sourceNote, size = "card" }: {
+  title: string; description: string; definition?: ReactNode; sourceNote?: ReactNode; size?: "card" | "section";
+}): ReactNode {
+  const section = size === "section";
   return (
-    /* At least 240px for the title block: on a phone a panel switch wraps BELOW it instead of squeezing it to one word per line. */
     <div className="min-w-[240px] flex-1" data-chart-heading="">
-      <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
+      <h3 className={`flex items-center gap-1.5 font-semibold text-ink-muted ${section ? "text-[20px] leading-7" : "text-[16px] leading-6"}`}>
         {title}
         <InfoTip label={title}>
           <span className="block">{description}</span>
           {definition && <span className="mt-1 block">{definition}</span>}
+          {sourceNote && <span className="mt-1 block">{sourceNote}</span>}
         </InfoTip>
       </h3>
-      {/* Up to two lines (no mid-sentence cut on a laptop); the reserved height keeps side-by-side cards aligned. */}
-      <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-ink-muted" title={description} data-panel-description="">{description}</p>
+      <p className={`text-ink-muted ${section ? "mt-1 text-[18px] leading-[26px]" : "mt-0.5 text-[16px] leading-6"}`} data-panel-description="">{description}</p>
     </div>
   );
 }
 
 // ── component ────────────────────────────────────────────────────────────────
 
-export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
+export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, sourceNote, size = "card" }: {
   panel: Panel;
-  /** Plot height on a laptop/desktop; a phone-width card draws at most 240px. */
+  /** Plot height on a laptop/desktop (card 270, full width 300); a phone-width card draws at most 240px. */
   height?: number;
-  /** Extra controls in the header row (a panel group's switch). */
+  /** Extra controls beside the heading. */
   toolbar?: ReactNode;
+  /** A panel group's measure pills (Puell multiple · Daily revenue · Hashprice), under the description. */
+  switcher?: ReactNode;
+  /** Sources and through-date, shown in the title's ⓘ. */
+  sourceNote?: ReactNode;
+  /** "section": a full-width chart with the larger heading. */
+  size?: "card" | "section";
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>(720);
-  const height = width < 520 ? Math.min(wideHeight, 240) : wideHeight;
+  const base = wideHeight ?? (size === "section" ? 300 : 270);
+  const height = width < 520 ? Math.min(base, 240) : base;
   const ranges = useMemo(() => {
     // The panel spans its MEASURE's history; a context price line is clipped to it, never widens it.
     const span = panel.series.some((s) => s.role !== "price") ? panel.series.filter((s) => s.role !== "price") : panel.series;
@@ -382,25 +390,19 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
 
   return (
     <figure className="min-w-0" data-analytics-chart={panel.key}>
-      <figcaption className="mb-2 flex flex-wrap items-start gap-x-4 gap-y-2">
-        <ChartHeading title={panel.title} description={panel.description} definition={panel.definition} />
+      <figcaption className="flex flex-wrap items-start gap-x-4 gap-y-2">
+        <ChartHeading title={panel.title} description={panel.description} definition={panel.definition} sourceNote={sourceNote} size={size} />
         {toolbar}
       </figcaption>
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-        <Segmented filled label={`${panel.title} time range`} value={range} onChange={(r) => { setRange(r); setHover(null); }}
-          options={offered.map((r) => ({ value: r, label: r, title: r === "All" ? "Full history" : `Last ${r}` }))} />
-        {panel.logAllowed && (
-          <Segmented filled label={`${panel.title} scale`} value={log ? "log" : "linear"} onChange={(v) => setLog(v === "log")}
-            options={[{ value: "linear", label: "Linear" }, { value: "log", label: "Log" }]} />
-        )}
-      </div>
-      {/* Two value axes: each is named over its own side (series, unit, scale), so neither number is read against the wrong axis. */}
+      {switcher && <div className="mt-4">{switcher}</div>}
+      {/* Two value axes: the legend names both series; each axis is described for assistive tech (no captions over the plot). */}
       {left.length > 0 && right.length > 0 && (
-        <div className="flex items-baseline justify-between gap-3 text-[11px] leading-4 text-ink-faint" data-axis-captions="">
-          <span className="min-w-0 truncate" data-axis-caption="left">↑ {axisCaption(left, leftUnit, !!yL?.log)}</span>
-          <span className="min-w-0 truncate text-right" data-axis-caption="right">{axisCaption(right, rightUnit, rightLog)} ↑</span>
-        </div>
+        <p className="sr-only" data-axis-captions="">
+          <span data-axis-caption="left">Left axis: {axisCaption(left, leftUnit, !!yL?.log)}.</span>{" "}
+          <span data-axis-caption="right">Right axis: {axisCaption(right, rightUnit, rightLog)}.</span>
+        </p>
       )}
+      <div className="h-5" aria-hidden="true" />
       <div ref={ref} className="relative w-full">
         <svg ref={svgRef} width={w} height={height} role="img" tabIndex={0}
           aria-label={`${panel.title}, ${firstLastLabel}. ${visible.map((v) => { const l = lastOf(v); return `${v.s.label} latest ${formatValue(l?.value, v.s.unit, true)}`; }).join("; ")}. Use left and right arrow keys to read daily values.`}
@@ -411,22 +413,23 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
           {/* grid + left axis */}
           {yL && yL.ticks.map((v) => { const y = yOf(yL)(v); return (
             <g key={`l${v}`}>
-              <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-chart-grid)" strokeWidth={1} />
-              {clear(y, tagsL) && <text x={padL - 8} y={y + 3.5} textAnchor="end" fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, leftUnit)}</text>}
+              {/* The reference draws no grid: the zero line alone, where the axis crosses zero (a ratio's 1.0 is a ref line). */}
+              {v === 0 && yL.lo < 0 && <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-chart-grid)" strokeWidth={1} />}
+              {clear(y, tagsL) && <text x={padL - 8} y={y + 4} textAnchor="end" fontSize={12} fill="var(--ts-ink)" className="tabular">{formatValue(v, leftUnit)}</text>}
             </g>); })}
           {yR && yR.ticks.filter((v) => clear(yOf(yR)(v), tagsR)).map((v) => (
-            <text key={`r${v}`} x={padL + plotW + 8} y={yOf(yR)(v) + 3.5} fontSize={11} fill="var(--ts-ink-faint)" className="tabular">{formatValue(v, rightUnit)}</text>
+            <text key={`r${v}`} x={padL + plotW + 8} y={yOf(yR)(v) + 4} fontSize={12} fill="var(--ts-ink)" className="tabular">{formatValue(v, rightUnit)}</text>
           ))}
           {ticksX.map((tk) => (
-            <text key={tk.t} x={x(tk.t)} y={height - 8} textAnchor="middle" fontSize={11}
-              fill={tk.major ? "var(--ts-ink-muted)" : "var(--ts-ink-faint)"} fontWeight={tk.major ? 600 : 400}>{tk.label}</text>
+            <text key={tk.t} x={x(tk.t)} y={height - 6} textAnchor="middle" fontSize={12}
+              fill={tk.major ? "var(--ts-ink)" : "var(--ts-ink-muted)"} fontWeight={tk.major ? 600 : 400}>{tk.label}</text>
           ))}
           {/* reference lines */}
           {yL && (panel.refLines ?? []).filter((r) => r.axis === "left" && (!yL.log || r.value > 0)).map((r) => {
             const y = yOf(yL)(r.value);
             return y >= PAD.top && y <= PAD.top + plotH ? (
               <g key={`ref${r.value}`}>
-                <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-ink-faint)" strokeDasharray="4 4" strokeWidth={1} />
+                <line x1={padL} x2={padL + plotW} y1={y} y2={y} stroke="var(--ts-ink-faint)" strokeOpacity={0.7} strokeWidth={1} />
                 {r.label && <text x={padL + 6} y={y - 4} fontSize={10.5} fill="var(--ts-ink-muted)">{r.label}</text>}
               </g>) : null;
           })}
@@ -464,7 +467,8 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
             const { line, area } = pathFor(v, y, sc.log, !sc.log && sc.lo <= 0 && sc.hi >= 0 ? y(0) : PAD.top + plotH);
             return (
               <g key={v.s.key}>
-                {area && <path d={area} fill={v.colour} fillOpacity={0.12} stroke="none" />}
+                {/* Plain lines, as the reference draws them; a loss measure (drawdown) keeps its shaded depth. */}
+                {area && (v.s.tone === "loss" || v.s.tone === "down") && <path d={area} fill={v.colour} fillOpacity={0.16} stroke="none" />}
                 <path d={line} fill="none" stroke={v.colour} strokeWidth={v.s.role === "price" ? 1.25 : 1.75}
                   strokeOpacity={v.s.role === "price" ? 0.85 : 1} strokeLinejoin="round" />
               </g>);
@@ -508,7 +512,7 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
           </div>
         )}
       </div>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1" role="group" aria-label={`${panel.title} series`}>
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1" role="group" aria-label={`${panel.title} series`}>
         {panel.series.map((s, i) => {
           const off = hidden.has(s.key);
           const nonPrice = panel.series.filter((x) => x.role !== "price");
@@ -516,14 +520,27 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
           return (
             <button key={s.key} type="button" aria-pressed={!off} data-legend={s.key}
               onClick={() => setHidden((h) => { const n = new Set(h); if (n.has(s.key)) n.delete(s.key); else n.add(s.key); return n; })}
-              title={off ? `Show ${s.label}` : `Hide ${s.label}`}
+              title={`${off ? "Show" : "Hide"} ${s.label}${s.axis === "right" && panel.series.some((x) => x.axis === "left") ? " (right axis)" : ""}`}
               className={`inline-flex h-6 items-center gap-1.5 rounded px-1 text-[12px] hover:text-ink focus-visible:outline focus-visible:outline-1 focus-visible:outline-ring ${off ? "text-ink-faint line-through" : "text-ink-muted"}`}>
-              <span aria-hidden="true" className="inline-block h-[3px] w-3 rounded-full" style={{ background: off ? "var(--ts-ink-faint)" : colour }} />
-              {s.label}{s.axis === "right" && panel.series.some((x) => x.axis === "left") ? <span className="text-ink-faint"> (right axis)</span> : null}
+              <span aria-hidden="true" className="inline-block h-[7px] w-[7px] rounded-full" style={{ background: off ? "var(--ts-ink-faint)" : colour }} />
+              {s.label}{s.axis === "right" && panel.series.some((x) => x.axis === "left") ? <span className="sr-only"> (right axis)</span> : null}
               {lagging(s) && <span className="text-warn"> · to {lagging(s)}</span>}
             </button>
           );
         })}
+      </div>
+      {/* The reference's range row: plain words under the chart, the current one on a filled chip; Log at its end. */}
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-2" data-chart-ranges="">
+        <span role="group" aria-label={`${panel.title} time range`} className="flex flex-wrap items-center gap-1">
+          {offered.map((r) => (
+            <button key={r} type="button" aria-pressed={r === range} title={r === "All" ? "Full history" : `Last ${r}`}
+              onClick={() => { if (r !== range) { setRange(r); setHover(null); } }} className="ts-analysis-range">{r}</button>
+          ))}
+        </span>
+        {panel.logAllowed && (
+          <button type="button" aria-pressed={log} onClick={() => setLog(!log)} title="Logarithmic scale for the measure's axis"
+            aria-label={`${panel.title}: logarithmic scale`} className="ts-analysis-range">Log</button>
+        )}
       </div>
       {/* Visually hidden table view (screen readers); in its own scroll container like every table. */}
       <div className="sr-only overflow-x-auto"><table id={tableId} className="min-w-[320px]">

@@ -81,7 +81,24 @@ function open(query: string): ReturnType<typeof render> {
     <AppRouterContext.Provider value={ROUTER as never}><AppRoute path="/analysis" query={query}>{children}</AppRoute></AppRouterContext.Provider>);
   return render(<Wrap><AnalysisPage /></Wrap>);
 }
-const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent);
+/*
+ * R26 visual parity: like the reference, the workspace's pills list only the Fundamentals categories (and only on a
+ * Fundamentals view); every view — Technicals, Seasonals, News included — is in the instrument view menu, which on
+ * this page sits beside the title. `tabs()` is what the menu offers (the views of this listing, Chart excluded).
+ */
+const openMenu = () => { fireEvent.click(screen.getByRole("button", { name: /Instrument view/ })); return screen.getByRole("menu"); };
+const tabs = () => {
+  const labels = within(openMenu()).getAllByRole("menuitemradio").map((t) => t.textContent).filter((t) => t !== "Chart");
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  return labels;
+};
+/** Go to a view: its pill when one is shown, else the view menu. */
+const go = (name: string) => {
+  const pill = screen.queryByRole("tab", { name });
+  if (pill) { fireEvent.click(pill); return; }
+  fireEvent.click(within(openMenu()).getByRole("menuitemradio", { name }));
+};
+const activeView = () => screen.getByRole("button", { name: /Instrument view/ }).getAttribute("data-active-view");
 // R25: the static identity check (no upstream read) is how the workspace decides what to offer; it is not a section read.
 const analysisCalls = () => server.calls.filter((c) => /analysis\/(?!identity)|\/compare|corporate-actions/.test(c.path));
 
@@ -90,7 +107,8 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   await settle(10);
   // R25: Bitcoin also has Network, Ownership (Coin Metrics Community), Social (Wikimedia attention) and News (GDELT).
   assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonals", "News"]);
-  assert.equal(screen.getByRole("tab", { name: "Technicals" }).getAttribute("aria-selected"), "true");
+  assert.equal(activeView(), "technicals");
+  assert.equal(screen.queryAllByRole("tab").length, 0, "an Analysis view shows no Fundamentals pills");
   assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
   assert.deepEqual(analysisCalls(), [], "unopened sections read nothing");
@@ -98,8 +116,11 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   const backLink = screen.getByRole("link", { name: "Back to Chart" });
   assert.equal(backLink.getAttribute("href"), "/chart");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Financials" }));
+  go("Financials");
   await settle(8);
+  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Financials", "Network", "Derivatives", "Ownership", "Social"],
+    "a Fundamentals view: its five categories as pills");
+  assert.equal(screen.getByRole("tab", { name: "Financials" }).getAttribute("aria-selected"), "true");
   assert.equal(server.callsTo("/analysis/crypto/").length, 1);
   // R25: big-number summary (one fact per [data-fact]) + the history panels drawn by the shared chart.
   assert.match(document.querySelector('[data-fact="market_cap"]')!.textContent!, /\$935\.32 B/);
@@ -107,7 +128,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   assert.ok(screen.getByRole("link", { name: "Powered by CoinGecko" }));
   assert.ok(screen.getByRole("img", { name: /^Market capitalization, / }));
 
-  fireEvent.click(screen.getByRole("tab", { name: "Derivatives" }));
+  go("Derivatives");
   await settle(8);
   assert.equal(server.callsTo("/compare?base=BTC&type=perpetual").length, 1, "underlying = the verified asset id");
   assert.equal(server.callsTo("/analysis/crypto/").length, 1, "the identity is reused, not re-read");
@@ -118,7 +139,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   assert.match(document.body.textContent!, /Contracts are not ownership of BTC · excluded by the Shariah screen · no trading here/);
   assert.equal(screen.queryAllByRole("button", { name: /buy|sell|order|trade/i }).length, 0, "nothing executable");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Seasonals" }));
+  go("Seasonals");
   await settle(10);
   assert.equal(server.callsTo("interval=1d&limit=3700").length, 1);
   // R25: the seasonal chart is the primary view; the month table is the second mode.
@@ -138,7 +159,7 @@ test("an unmapped crypto listing explains why there are no asset facts", async (
   open(new URLSearchParams({ symbol: DOGE, from: "watchlist", section: "asset" }).toString());
   await settle(8);
   assert.match(screen.getByText(/No verified asset identity/).textContent!, /never matched by ticker/);
-  fireEvent.click(screen.getByRole("tab", { name: "Derivatives" }));
+  go("Derivatives");
   await settle(8);
   assert.match(document.body.textContent!, /Derivative context is shown only for a verified asset/);
   assert.equal(server.callsTo("/compare").length, 0, "no ticker-only comparison for an unverified asset");
@@ -156,7 +177,7 @@ test("a U.S. stock: Financials instead of asset facts; valuation from a compatib
   assert.match(document.querySelector("[data-price-basis]")?.textContent ?? "", /Split-adjusted prices/);
   assert.equal(screen.getByRole("link", { name: "Open chart" }).getAttribute("href"),
     `/chart?source=scanner&symbol=${encodeURIComponent(AAPL)}`);
-  fireEvent.click(screen.getByRole("tab", { name: "Financials" }));
+  go("Financials");
   await settle(12);
   // R25: identity line is compact; the CIK and confirmation sit behind the ⓘ.
   assert.match(document.body.textContent!, /Apple Inc\.\s?· AAPL on Nasdaq/);

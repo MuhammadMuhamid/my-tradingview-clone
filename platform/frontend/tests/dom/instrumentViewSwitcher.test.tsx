@@ -89,17 +89,27 @@ test("a symbol change re-targets the open view; an inapplicable view says why fo
 });
 
 test("the workspace answers 'why is X not here?' from the registry, without offering X", async () => {
-  render(<HostOnly symbol={SOL} v="technicals" />);
+  render(<HostOnly symbol={SOL} v="network" />);
   const host = document.querySelector<HTMLElement>("[data-instrument-view-host]")!;
+  // R26 visual parity: the pills are the Fundamentals categories this listing has (the reference's pattern) …
   assert.deepEqual([...host.querySelectorAll("[data-view-chip]")].map((el) => el.getAttribute("data-view-chip")),
-    ["fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
-  assert.equal(host.querySelector('[data-view-chip="technicals"]')!.getAttribute("aria-selected"), "true");
+    ["fundamentals", "network", "derivatives", "social"]);
+  assert.equal(host.querySelector('[data-view-chip="network"]')!.getAttribute("aria-selected"), "true");
+  assert.match(host.querySelector("[data-analysis-view-title]")!.textContent ?? "", /Fundamentals/);
   fireEvent.click(within(host).getByRole("button", { name: /Views not covered for SOLUSDT \(2\)/ }));
   const note = within(host).getByRole("region", { name: /Views not available for SOLUSDT/ });
   assert.deepEqual([...note.querySelectorAll("[data-coverage-view]")].map((el) => el.getAttribute("data-coverage-view")),
     ["ownership", "community"]);
   assert.match(note.textContent ?? "", /No free holder data for this asset/);
   assert.equal(note.querySelectorAll("button").length, 0, "nothing in the note opens a view");
+});
+
+test("R26 visual parity: an Analysis view has no pills — its title names it and the view menu reaches the others", async () => {
+  render(<HostOnly symbol={SOL} v="technicals" />);
+  const host = document.querySelector<HTMLElement>("[data-instrument-view-host]")!;
+  assert.equal(host.querySelectorAll("[data-view-chip]").length, 0);
+  assert.match(host.querySelector("[data-analysis-view-title]")!.textContent ?? "", /Technicals/);
+  assert.equal(document.activeElement, host.querySelector("[data-analysis-title]"), "focus starts on the view's title, not a ringed tab");
 });
 
 test("review G1-2: when the server does not verify the listing's asset, Financials and Derivatives are not offered", async () => {

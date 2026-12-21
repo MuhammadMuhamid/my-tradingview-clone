@@ -256,6 +256,11 @@
   --ts-sell: #f23645;
   --ts-sell-rgb: 242 54 69;
   --ts-menu-selected-ink: #151515;
+  /* R26 visual parity: the analysis workspace's filled pills and range chips (measured on the reference: rgb 34; active pill rgb 242). */
+  --ts-analysis-chip: #222222;
+  --ts-analysis-chip-hover: #2e2e2e;
+  --ts-analysis-pill-on: #f2f2f2;
+  --ts-analysis-pill-on-ink: #000000;
 }
 
 /*
@@ -342,6 +347,10 @@
   --ts-sell-rgb: 212 47 60;
   --ts-menu-selected-bg: #2d2d2d;
   --ts-menu-selected-ink: #ffffff;
+  --ts-analysis-chip: #f0f0f0;
+  --ts-analysis-chip-hover: #e4e4e4;
+  --ts-analysis-pill-on: #161616;
+  --ts-analysis-pill-on-ink: #ffffff;
 }
 
 /*
@@ -1415,3 +1424,42 @@ select:not([multiple]):not([size]) {
  */
 :where(.ts-page-table) :where(tbody td) { color: var(--ts-ink-muted); }
 :where(.ts-page-table) :where(thead th) { color: var(--ts-ink-faint); }
+
+/*
+ * ── R26 visual parity: the instrument-analysis workspace ──────────────────
+ *
+ * Measured on the reference's Fundamentals / Technicals / Seasonals captures (1920 CSS px wide, dark):
+ * page ground #000; one centred column inset ~5.3% of the workspace (100px at 1870px); the view's
+ * category tabs are FILLED pills 34px tall, 16px text, rgb 34 ground, the current one inverted (rgb 242
+ * on black); a chart's time ranges are plain 16px words on 38px chips, the current one on rgb 34.
+ * Text: headings and values rgb 184 (--ts-ink-muted), axis labels rgb 219 (--ts-ink), the secondary
+ * " • Fundamentals" rgb 140 (--ts-ink-faint). Type: view title 16, card title 16/600, card description
+ * 16, section title 20/600, section description 18, key-figure label 16 and value 18/600, legend 12.
+ * One set of classes, used by the shell and analysisKit — views do not restyle them.
+ */
+.ts-analysis-pill {
+  @apply inline-flex h-[34px] shrink-0 items-center whitespace-nowrap rounded-full px-[13px] text-[16px] leading-none;
+  background-color: var(--ts-analysis-chip);
+  color: var(--ts-ink-muted);
+}
+.ts-analysis-pill:hover:where(:not(:disabled)) { background-color: var(--ts-analysis-chip-hover); color: var(--ts-ink); }
+.ts-analysis-pill:is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]),
+.ts-analysis-pill:is([aria-selected="true"], [aria-pressed="true"], [aria-current="page"]):hover {
+  background-color: var(--ts-analysis-pill-on);
+  color: var(--ts-analysis-pill-on-ink);
+}
+.ts-analysis-pill:focus-visible { outline: 2px solid var(--ts-ring, var(--ts-ink)); outline-offset: 2px; }
+.ts-analysis-range {
+  @apply inline-flex h-[38px] min-w-[44px] shrink-0 items-center justify-center whitespace-nowrap rounded-md px-[13px] text-[16px] leading-none;
+  color: var(--ts-ink-muted);
+}
+.ts-analysis-range:hover:where(:not(:disabled)) { color: var(--ts-ink); background-color: var(--ts-state-hover); }
+.ts-analysis-range:is([aria-pressed="true"], [aria-selected="true"]),
+.ts-analysis-range:is([aria-pressed="true"], [aria-selected="true"]):hover { background-color: var(--ts-analysis-chip); color: var(--ts-ink); }
+.ts-analysis-range:focus-visible { outline: 2px solid var(--ts-ring, var(--ts-ink)); outline-offset: 1px; }
+/* The column: centred, ~5.3% inset (percentage of the workspace, not the window — the watchlist may be open). */
+.ts-analysis-col {
+  @apply mx-auto w-full;
+  max-width: 1880px;
+  padding-inline: max(16px, min(100px, 5.3%));
+}
