@@ -208,7 +208,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     }
     // CMP-11: a job with parts goes as its parts (the columns the computer holds are left out).
     // R25: say when this computer's Pine engine differs, so it can tell its owner it takes native runs only.
-    return { job: job ? sentJob(job) : null, pineEngine: ability.pine };
+    // R26-D5: and which Node major the site runs — not part of the engine fingerprint, so the computer can warn its owner.
+    return { job: job ? sentJob(job) : null, pineEngine: ability.pine, siteNode: process.versions.node.split(".")[0] };
   });
 
   app.post("/api/compute/jobs/:id/heartbeat", async (req, reply) => {
