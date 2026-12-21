@@ -19,7 +19,7 @@
 import { randomBytes } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { ToolError, type PlatformApi } from "./platformApi";
+import { ToolError, remedyForScope, type PlatformApi } from "./platformApi";
 import { RELOAD_NOTE, run, uuidArg, type Journal, type LayoutRow } from "./tools";
 import { INTERVALS, INTERVAL_MS } from "../types/market";
 import type { DrawingState } from "../repositories/chartState";
@@ -89,12 +89,16 @@ interface DrawingObj {
 // ── research ────────────────────────────────────────────────────────────────
 
 interface RunView {
-  id: string; strategyId: number; symbol: string; timeframe: string; startTime: string; endTime: string;
+  id: string; strategyId: number | null; symbol: string; timeframe: string; startTime: string; endTime: string;
   varied: unknown; objectiveText: string; budget: number; total: number; status: string; error: string | null;
   createdAt: string; finishedAt: string | null;
+  pine?: { scriptId?: string | null; revision?: string | null; name?: string | null } | null;
 }
 const runSummary = (r: RunView) => ({
   run_id: r.id, status: r.status, symbol: r.symbol, timeframe: r.timeframe, start: r.startTime, end: r.endTime,
+  // R26-D6: which strategy ran — a built-in one, or the Pine script (and the revision frozen for the run).
+  strategy: r.pine ? { kind: "pine", script_id: r.pine.scriptId ?? null, name: r.pine.name ?? null, revision: r.pine.revision ?? null }
+    : { kind: "built-in", strategy_id: r.strategyId },
   settings_tested: r.total,
   // A varied setting named like a credential is left out, as in `settingsOf` (review LOW).
   varied: Array.isArray(r.varied) ? (r.varied as { key?: unknown }[]).filter((v) => !SECRET_KEY.test(String(v?.key ?? ""))) : r.varied, objective: r.objectiveText, error: r.error,
@@ -177,6 +181,13 @@ export function provenanceOf(b: { inputs?: RunInputs | null; dataset: { fingerpr
 function settingsOf(params: unknown): { params: Record<string, unknown>; params_left_out?: string[] } {
   const { value, dropped } = withoutSecretKeys(params);
   return { params: value, ...(dropped.length ? { params_left_out: dropped } : {}) };
+}
+/** R26-D6: recipe rows carry `inputs` (and fold `rules[].inputs`): a setting named like a credential is left out. */
+function withoutSecretInputs(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(withoutSecretInputs);
+  if (!v || typeof v !== "object") return v;
+  return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) =>
+    [k, k === "inputs" && x && typeof x === "object" && !Array.isArray(x) ? withoutSecretKeys(x).value : withoutSecretInputs(x)]));
 }
 function withoutSecretParams(row: unknown): unknown {
   if (!row || typeof row !== "object" || !("params" in row)) return row;
@@ -540,6 +551,35 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
         rows_total: b.rows.length, rows: b.rows.slice(0, limit).map(withoutSecretParams) };
     }));
 
+    // R26-D6: kept recipe results (Research app recipes: searches, walk-forwards, holdout/replay re-tests). Read only.
+    server.registerTool("recipe_results", {
+      title: "My kept research-recipe results",
+      description: "Results of my own FINISHED research-recipe runs (searches, walk-forward folds, holdout/replay re-tests) that Trading Scene has kept. Without run_id: a list, newest first. With run_id: that run's kept results (each list capped at `max_items`; `truncated` says so). Only results already kept are shown — a run still going, or one never opened on the website, is not here yet. Read only: recipes are started and stopped on the website. Results are simulations, not promises.",
+      inputSchema: z.object({
+        run_id: z.string().regex(/^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/, "a recipe run id (bt-…) from this tool's list").optional(),
+        limit: z.number().int().min(1).max(50).default(20),
+        max_items: z.number().int().min(1).max(100).default(25).describe("with run_id: at most this many search rows, folds and re-tests each"),
+      }),
+      annotations: READ,
+    }, ({ run_id, limit, max_items }) => run(async () => {
+      if (run_id === undefined) {
+        const b = (await api<{ runs: Record<string, unknown>[] }>("GET", `/api/research/optimize/kept?limit=${limit}`)).body;
+        return { total: b.runs.length, runs: b.runs.map((r) => ({ run_id: r.id, kind: r.kind, name: r.name, tree: r.treeId, symbols: r.symbols,
+          state: r.state, kept_at: r.keptAt, partial: r.partial, incomplete: r.incomplete, counts: r.counts })),
+          next: "Pass a run_id to read its results." };
+      }
+      const b = (await api<{ id: string; kind: string; name: string | null; treeId: string; fromRun: string | null; symbols: unknown;
+        state: string; results: { readAt?: string; incomplete?: string | null; partial?: string | null; search?: unknown[]; folds?: unknown[]; retests?: unknown[] } }>(
+        "GET", `/api/research/optimize/kept/${encodeURIComponent(run_id)}`)).body;
+      const r = b.results ?? {};
+      const cap = <T>(v: T[] | undefined) => (Array.isArray(v) ? v.slice(0, max_items).map(withoutSecretInputs) : []);
+      const truncated = ["search", "folds", "retests"].filter((k) => ((r as Record<string, unknown[] | undefined>)[k]?.length ?? 0) > max_items);
+      return { run_id: b.id, kind: b.kind, name: b.name, tree: b.treeId, from_run: b.fromRun, symbols: b.symbols, state: b.state,
+        kept_at: r.readAt ?? null, partial: r.partial ?? null, incomplete: r.incomplete ?? null,
+        search: cap(r.search), folds: cap(r.folds), retests: cap(r.retests), truncated,
+        note: "Ranked by each recipe's own in-sample score; out-of-sample/full/test figures are shown beside it where the recipe wrote them." };
+    }));
+
     server.registerTool("research_limits", {
       title: "My research limits",
       description: "The limits this account's backtests and searches run under (the same numbers the website's forms state and enforce): settings per search, waiting backtests, history and similar.",
@@ -582,7 +622,7 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
 
     server.registerTool("research_strategies", {
       title: "Strategies I can test",
-      description: "The strategies a backtest or search can run, and whether Binance prices reach this server right now (other markets: research_markets).",
+      description: "The built-in strategies a backtest or search can run, and whether Binance prices reach this server right now (other markets: research_markets). My own Pine strategy() scripts can run too: script_list, then research_start with pine_script_id.",
       inputSchema: z.object({}),
       annotations: READ,
     }, () => run(async () => {
@@ -644,9 +684,10 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
   if (canWrite("research:run", "research:read")) {
     server.registerTool("research_start", {
       title: "Start a backtest or search",
-      description: "Queue a simulation on a crypto spot market, a U.S. stock or ETF (Alpaca, regular hours, split-adjusted, no commission) or an OANDA FX pair or metal such as XAU/USD gold (mid prices, each fill pays half the bid/ask spread) — a Binance ticker such as BTCUSDT, or a canonical id from research_markets / market_search: a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades; no margin or leverage is simulated. Futures, perpetuals and indices are refused.",
+      description: "Queue a simulation on a crypto spot market, a U.S. stock or ETF (Alpaca, regular hours, split-adjusted, no commission) or an OANDA FX pair or metal such as XAU/USD gold (mid prices, each fill pays half the bid/ask spread) — a Binance ticker such as BTCUSDT, or a canonical id from research_markets / market_search: a backtest (vary one setting with a single value) or a bounded search over settings (at most 50 here). The strategy is a built-in one (strategy_key) or one of my Pine strategy() scripts (pine_script_id from script_list; vary its inputs by name, see script_compile) — either way the run is stored with my research runs, exactly like one started on the website. The website's limits apply: one running search per account, and the server's queue cap (QUOTA_EXCEEDED). Poll with research_get; stop with research_cancel. Simulation only: nothing trades; no margin or leverage is simulated. Futures, perpetuals and indices are refused (Pine: crypto spot only).",
       inputSchema: z.object({
-        strategy_key: z.string().min(1).max(60).describe("from research_strategies"),
+        strategy_key: z.string().min(1).max(60).optional().describe("a built-in strategy from research_strategies (or give pine_script_id)"),
+        pine_script_id: uuidArg("my Pine strategy script").optional().describe("one of my Pine strategy() scripts from script_list (or give strategy_key)"),
         symbol: z.string().max(200).regex(RESEARCH_SYMBOL_RE)
           .describe("a Binance Spot ticker (BTCUSDT) or a canonical id (instrument:v1:COINBASE:spot:BTC:USD:USD:spot, instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash, instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash); research_markets lists some"),
         timeframe: z.enum(INTERVALS),
@@ -658,9 +699,17 @@ export function registerMoreTools(server: McpServer, api: PlatformApi, { has, ca
         budget: z.number().int().min(1).max(50).default(10).describe("most settings to test"),
       }),
       annotations: WRITE,
-    }, ({ strategy_key, symbol, timeframe, start, end, varied, base_params, budget }) => run(async () => {
+    }, ({ strategy_key, pine_script_id, symbol, timeframe, start, end, varied, base_params, budget }) => run(async () => {
+      if ((strategy_key === undefined) === (pine_script_id === undefined)) {
+        throw new ToolError("INVALID_INPUT", "Give either strategy_key (a built-in strategy) or pine_script_id (one of my Pine scripts).");
+      }
+      if (pine_script_id !== undefined && !has("scripts:read")) {
+        throw new ToolError("PERMISSION_DENIED", "This connection may not read my scripts, so it cannot run one.",
+          remedyForScope("scripts:read"));
+      }
       const res = await api<{ run: RunView; progress: unknown; error?: string }>("POST", "/api/optimizer/runs", {
-        strategyKey: strategy_key, symbol, timeframe, startTime: start, endTime: end, varied, budget,
+        ...(pine_script_id !== undefined ? { pineScriptId: pine_script_id } : { strategyKey: strategy_key }),
+        symbol, timeframe, startTime: start, endTime: end, varied, budget,
         ...(base_params ? { baseParams: base_params } : {}),
       }, { allow: [400, 404, 409, 422, 429] });
       if (res.status === 409 || res.status === 429) {

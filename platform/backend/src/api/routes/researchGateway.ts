@@ -705,6 +705,37 @@ export async function researchGatewayRoutes(app: FastifyInstance): Promise<void>
   });
 
   /**
+   * R26-D6 (D-8 where support is real): this account's KEPT recipe results only — the summaries
+   * RES-02 already stored for its own finished run-scope runs. Reads one table pair, writes nothing,
+   * never asks the Research controller and has no installation-owner branch, so a connection key
+   * (research:read) sees exactly what is its own. Newest first; `kinds`/`limit` bound the list.
+   */
+  app.get("/api/research/optimize/kept", async (req) => {
+    const q = req.query as { limit?: string };
+    const limit = Math.min(50, Math.max(1, Number.parseInt(q.limit ?? "20", 10) || 20));
+    const { rows } = await query<{ run_id: string; kind: string; name: string | null; tree_id: string; symbols: unknown;
+      state: string; read_at: Date; results: RecipeResults }>(
+      `SELECT q.run_id, q.kind, q.name, q.tree_id, q.symbols, r.state, r.read_at, r.results
+         FROM research_recipe_results r JOIN research_recipe_runs q ON q.run_id = r.run_id AND q.owner_user_id = r.owner_user_id
+        WHERE r.owner_user_id = $1 ORDER BY r.read_at DESC, r.run_id LIMIT $2`, [userIdOf(req), limit]);
+    return { runs: rows.map((r) => ({ id: r.run_id, kind: r.kind, name: r.name, treeId: r.tree_id,
+      symbols: Array.isArray(r.symbols) ? r.symbols : [], state: r.state, keptAt: r.read_at.toISOString(),
+      partial: r.results.partial ?? null, incomplete: r.results.incomplete ?? null,
+      counts: { search: r.results.search?.length ?? 0, folds: r.results.folds?.length ?? 0, retests: r.results.retests?.length ?? 0 } })) };
+  });
+
+  app.get("/api/research/optimize/kept/:id", async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!RUN_ID.test(id)) return reply.code(404).send({ error: "optimization run not found" });
+    const { rows: [run] } = await query<{ kind: string; name: string | null; tree_id: string; symbols: unknown; parent_run_id: string | null }>(
+      "SELECT kind, name, tree_id, symbols, parent_run_id FROM research_recipe_runs WHERE run_id = $1 AND owner_user_id = $2", [id, userIdOf(req)]);
+    const kept = run ? await keptResults(id, userIdOf(req)) : null;
+    if (!run || !kept) return reply.code(404).send({ error: "no kept results for this run on this account" });
+    return { id, kind: run.kind, name: run.name, treeId: run.tree_id, fromRun: run.parent_run_id,
+      symbols: Array.isArray(run.symbols) ? run.symbols : [], state: kept.state, results: kept.results };
+  });
+
+  /**
    * Run one recipe. Body: `{ treeId, symbols, effort?, workers?, folds?, topN? }`
    * — `effort` for a search (required) or a walk-forward (optional: a smaller training budget), `folds` for a walk-forward, `topN` for
    * a holdout or replay, and `workers` for any: "low" | "balanced" |
