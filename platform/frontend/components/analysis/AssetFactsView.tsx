@@ -21,7 +21,7 @@ import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad, type SectionLoad } from "@/components/analysis/useSectionLoad";
-import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, resolveLayout, type KeyFigure, type LayoutBlock } from "@/components/analysis/analysisKit";
 
 /** `symbol` null reads nothing (a contract listing has no asset record of its own). */
 export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAnalysis>, () => void] {
@@ -35,7 +35,7 @@ export function fixed2(v: number | null): string {
   if (v === null || !Number.isFinite(v)) return "—";
   const a = Math.abs(v);
   const [d, u] = a >= 1e12 ? [1e12, "T"] : a >= 1e9 ? [1e9, "B"] : a >= 1e6 ? [1e6, "M"] : a >= 1e3 ? [1e3, "K"] : [1, ""];
-  return `${(v / d).toFixed(2)}${u ? ` ${u}` : ""}`;
+  return `${(v / d).toFixed(2)}${u ? `\u2009${u}` : ""}`; // a thin space, set tight as the reference does
 }
 const day = (iso: string) => {
   const d = new Date(iso);
@@ -55,13 +55,19 @@ export function financialFigures(a: CryptoAnalysis): { primary: KeyFigure[]; sec
   const cap = v("market_cap"), fdv = v("fdv"), circ = v("circulating_supply"), total = v("total_supply"), max = v("max_supply");
   const ath = v("ath"), athDate = f("ath")?.note?.match(/\d{4}-\d{2}-\d{2}/)?.[0];
   const dd = v("ath_drawdown"), mcapTvl = v("mcap_tvl"), rank = v("rank"), price = v("price_aggregate");
+  const fdmcAtMax = price !== null && max !== null && max > 0 ? price * max : null;
   const primary: KeyFigure[] = [
     { key: "market_cap", label: "Market capitalization", value: fixed2(cap), unit: "USD", missing: why("market_cap"),
       sub: rank !== null ? `#${rank} by market cap` : undefined, help: "Circulating supply × aggregate price (CoinGecko)." },
-    { key: "fdv", label: "Fully diluted market cap", value: fixed2(fdv), unit: "USD", missing: why("fdv"),
-      sub: cap !== null && fdv && cap / fdv < 0.9995 ? `market cap is ${((cap / fdv) * 100).toFixed(1)}% of it`
-        : price !== null && max !== null ? `at max supply ${usd(price * max)}` : "equal to market cap at the source",
-      help: "Price × total supply, as CoinGecko reports it (CoinGecko's FDV uses total supply; the figure at maximum supply is in the qualifier)." },
+    // R26 review C1 — the reference's definition: price × MAXIMUM supply when the protocol has one (Bitcoin: × 21 M);
+    // without a maximum, CoinGecko's FDV (price × total supply), and the tooltip says which.
+    fdmcAtMax !== null
+      ? { key: "fdv", label: "Fully diluted market cap", value: fixed2(fdmcAtMax), unit: "USD",
+        sub: `price × max supply (${compact(max!)} ${symbol})`,
+        help: `CoinGecko price × maximum supply.${fdv !== null ? ` CoinGecko's own FDV uses total supply instead: ${usd(fdv)}.` : ""}` }
+      : { key: "fdv", label: "Fully diluted market cap", value: fixed2(fdv), unit: "USD", missing: why("fdv"),
+        sub: "price × total supply (no maximum supply)",
+        help: "No maximum supply is reported, so this is CoinGecko's FDV: price × total supply." },
     { key: "circulating_supply", label: "Circulating supply", value: fixed2(circ), unit: symbol, missing: why("circulating_supply"),
       sub: max !== null && circ !== null ? `${((circ / max) * 100).toFixed(1)}% of maximum issued` : total !== null && total !== circ ? `total ${amount(total)}` : undefined },
     { key: "max_supply", label: "Max supply", value: max === null ? "No maximum" : fixed2(max), unit: max === null ? undefined : symbol,
@@ -100,6 +106,18 @@ export function keyFigures(a: CryptoAnalysis): KeyFigure[] {
  */
 export const FINANCIAL_ORDER = ["dominance", "drawdown", "mvrv_z", "mvrv", "supply_in_profit", "sopr", "tvl", "models", "market_cap", "supply"] as const;
 export const FINANCIAL_FULL = ["mvrv_z", "mvrv", "tvl", "models"] as const;
+const BG_ACTION = "a free BGeometrics API key (BGEOMETRICS=on with BGEOMETRICS_API_KEY) — an owner decision";
+/** R26 review M2: the reference's blocks, each drawn or kept in place as a "Not available" slot; extras after. */
+export const FINANCIAL_LAYOUT: readonly LayoutBlock[] = [
+  { keys: ["dominance"], slot: { title: "Market cap dominance", description: "The coin's share of the whole crypto market's value, against its price.", unavailable: ["dominance_history"], action: BG_ACTION } },
+  { keys: ["drawdown"], slot: { title: "Drawdown from all-time high", description: "How far the price sits below its highest daily close so far.", unavailable: ["drawdown"] } },
+  { keys: ["mvrv_z", "mvrv"], full: true, slot: { title: "Valuation vs. holders' cost basis", description: "Market value against the value at which each coin last moved.", unavailable: ["mvrv"] } },
+  { keys: ["supply_in_profit"], slot: { title: "Supply in profit", description: "The share of coins worth more now than when they last moved.", unavailable: ["supply_in_profit"], action: BG_ACTION } },
+  { keys: ["sopr"], slot: { title: "Spent output profit ratio (SOPR)", description: "Whether coins moved each day were sold at a profit or a loss.", unavailable: ["sopr"], action: BG_ACTION } },
+  { keys: ["tvl"], full: true, slot: { title: "Total value locked (TVL)", description: "The value deposited in the DeFi protocols running on the network.", unavailable: ["tvl"] } },
+  { keys: ["nvt"], full: true, slot: { title: "Valuation vs. network activity", description: "NVT and RVT — the valuation against on-chain transfer value.", unavailable: ["nvt"], action: "a Coin Metrics licence (transfer value is paid-tier)" } },
+  { keys: ["models"], full: true, slot: { title: "Stock-to-Flow and Power law models", description: "The price against two popular model curves — not forecasts or fair values.", unavailable: ["valuation_models"] } },
+];
 export function orderFinancialPanels(panels: Panel[]): Panel[] {
   // An older server's drawdown carries no loss tone: it is a loss measure all the same.
   const marked = panels.map((p) => p.key !== "drawdown" ? p
@@ -117,7 +135,7 @@ function definitions(a: CryptoAnalysis, panels: Panel[]): Array<{ term: string; 
     { term: "Market-cap dominance", text: <>This asset's market cap ÷ the market cap of every crypto asset CoinGecko tracks — a share in %, not a size. {has("dominance")
       ? "The dominance chart is BGeometrics' daily series; today's figure in the summary is CoinGecko's (different coin universes)."
       : `Only today's value is shown: no free source this product may use publishes its history${domWhy ? " (the exact reason is under \"Not shown\")" : ""}. The market-cap chart is not a dominance chart.`}</> },
-    { term: "Fully diluted valuation (FDV)", text: `Price × total supply as CoinGecko reports it${f("max_supply")?.value ? "; the qualifier also gives price × maximum supply" : ""}. Coins not yet issued are valued at today's price — an upper bound, not a forecast.` },
+    { term: "Fully diluted market cap", text: `${f("max_supply")?.value ? "CoinGecko price × maximum supply (the coins that will ever exist); CoinGecko's own FDV uses total supply instead and is in the figure's tooltip" : "No maximum supply is reported: CoinGecko's FDV, price × total supply"}. Coins not yet issued are valued at today's price — an upper bound, not a forecast.` },
     { term: "Drawdown vs all-time high", text: "The summary's \"Below all-time high\" compares the live price with CoinGecko's intraday high. The drawdown chart uses daily closes (Coin Metrics' reference rate), so its high is lower and its percentages are smaller in magnitude." },
     { term: "Time windows", text: `Summary figures are live reads (see "read" time); 24h volume is a rolling 24 hours. Charts are UTC daily values; each chart's sources line says through which day. CoinGecko's free history covers the last 365 days only.` },
   ];
@@ -149,6 +167,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
   const a = load.value;
   const panels = a.panels ?? fallbackPanels(a);
   const ordered = orderFinancialPanels(panels);
+  const { slotted } = resolveLayout(ordered, a.unavailable ?? [], FINANCIAL_LAYOUT);
   const { primary, secondary } = financialFigures(a);
   const cgFailed = a.sources.find((s) => s.name === "CoinGecko")?.error;
   return (
@@ -159,8 +178,8 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
       <div className="mt-[26px]">
         <KeyFigures label={`${a.identity.entryName} more figures`} items={secondary.filter((x) => x.key !== "mcap_tvl" || x.value !== "—")} />
       </div>
-      {ordered.length > 0 && <div className="mt-[84px]"><PanelGrid panels={ordered} sources={a.sources} full={FINANCIAL_FULL} /></div>}
-      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={a.unavailable ?? []} definitions={definitions(a, panels)}>
+      <div className="mt-[84px]"><PanelGrid panels={ordered} sources={a.sources} full={FINANCIAL_FULL} layout={FINANCIAL_LAYOUT} unavailable={a.unavailable ?? []} /></div>
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={(a.unavailable ?? []).filter((u) => !slotted.has(u.key))} definitions={definitions(a, panels)}>
         <p>
           {a.identity.entryName}: asset-level figures across venues, not this listing&apos;s quote.{" "}
           <InfoTip label="how this listing maps to the asset">

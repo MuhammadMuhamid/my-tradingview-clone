@@ -22,7 +22,7 @@ import type { OnchainAnalysis, Panel } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { formatValue } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, resolveLayout, type KeyFigure, type LayoutBlock } from "@/components/analysis/analysisKit";
 
 type Kind = "network" | "ownership" | "social";
 
@@ -35,6 +35,31 @@ export const ONCHAIN_ORDER: Record<Kind, string[]> = {
 /** Panels the reference draws full width (a long story or a group switch). */
 export const ONCHAIN_FULL: Record<Kind, string[]> = {
   network: ["miner_revenue", "puell", "hashprice", "hashrate"], ownership: [], social: ["wikipedia_views"],
+};
+
+const CM_PAID = "a Coin Metrics licence (paid-tier metric)";
+const LUNAR = "a LunarCrush plan with an API key (paid) — an owner decision";
+/** R26 review M1/M3: the reference's blocks per view, each drawn or kept in place as a "Not available" slot. */
+export const ONCHAIN_LAYOUT: Record<Kind, readonly LayoutBlock[]> = {
+  network: [
+    { keys: ["address_activity"], slot: { title: "Address activity", description: "How many addresses use the network each day.", unavailable: ["address_activity"] } },
+    { keys: ["fees"], slot: { title: "Network fees", description: "What users pay in network fees each day.", unavailable: ["fees"] } },
+    { keys: ["transactions"], slot: { title: "Transaction count", description: "How many transactions the network confirms each day.", unavailable: ["transactions"] } },
+    { keys: ["large_transactions"], slot: { title: "Large transactions", description: "Transactions over $100K each day, and their volume.", unavailable: ["large_transactions"], action: CM_PAID } },
+    { keys: ["puell", "miner_revenue", "hashprice"], full: true, slot: { title: "Miner revenue", description: "What miners earn, to gauge potential sell pressure.", unavailable: ["miners"] } },
+    { keys: ["hashrate"], full: true },
+  ],
+  ownership: [
+    { keys: ["addresses_with_balance"], slot: { title: "Addresses with balance", description: "How many addresses hold the coin, and how fast that number grows.", unavailable: ["addresses_with_balance"] } },
+    { keys: ["active_supply"], slot: { title: "1-year active supply", description: "The share of supply that moved in the past year.", unavailable: ["active_supply"], action: CM_PAID } },
+    { keys: ["balance_bands"], full: true, slot: { title: "Supply distribution by balance", description: "How supply is split between small holders and whales, by balance size.", unavailable: ["balance_bands"], action: CM_PAID } },
+    { keys: ["concentration"], full: true, slot: { title: "Supply concentration", description: "How much supply sits with the largest addresses.", unavailable: ["concentration"], action: CM_PAID } },
+  ],
+  social: [
+    { keys: ["social_dominance"], full: true, slot: { title: "Social dominance vs. market cap dominance", description: "The coin's share of social-media attention against its share of market cap.", unavailable: ["social_dominance"], action: LUNAR } },
+    { keys: ["sentiment"], full: true, slot: { title: "Engagement and sentiment", description: "Social post interactions, and whether sentiment leans positive or negative.", unavailable: ["sentiment"], action: LUNAR } },
+    { keys: ["wikipedia_views"], full: true },
+  ],
 };
 
 /** The newest value of a panel's first metric series, with the change over 30 days. Exported for tests. */
@@ -82,16 +107,15 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: Kind }): R
   const a: OnchainAnalysis = load.value;
   const panels = referenceOrder(a.panels, ONCHAIN_ORDER[kind]);
   const figures = kind === "social" ? socialFigures(a) : [];
+  const { slotted } = resolveLayout(panels, a.unavailable, ONCHAIN_LAYOUT[kind]);
   return (
     <div data-onchain={kind}>
       <KeyFigures label={`${a.identity.entryName} ${kind} figures`} items={figures} />
-      {panels.length > 0 && (
-        <div className={figures.length > 0 ? "mt-[84px]" : ""}>
-          <PanelGrid panels={panels} sources={a.sources} full={ONCHAIN_FULL[kind]} />
-        </div>
-      )}
+      <div className={figures.length > 0 ? "mt-[84px]" : ""}>
+        <PanelGrid panels={panels} sources={a.sources} full={ONCHAIN_FULL[kind]} layout={ONCHAIN_LAYOUT[kind]} unavailable={a.unavailable} />
+      </div>
       {/* Social: what is missing IS most of the story (no permissible social-media source) — the reasons start open. */}
-      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable} notShownOpen={kind === "social"}>
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable.filter((u) => !slotted.has(u.key))} notShownOpen={kind === "social"}>
         <p>{a.identity.entryName}: {kind === "network"
           ? "on-chain activity of the network, by UTC day."
           : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners. Coin Metrics marks recent exchange figures \"flash\" (preliminary); they can be revised."

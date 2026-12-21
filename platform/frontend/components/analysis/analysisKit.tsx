@@ -56,7 +56,7 @@ export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string
             <dt className={`truncate text-[16px] leading-6 text-ink-muted ${tip ? "cursor-help" : ""}`} title={tip}>{f.label}</dt>
             <dd className="tabular mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-[18px] font-semibold leading-6">
               <span className={f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink-muted"}>{f.value}</span>
-              {f.unit && f.value !== "—" && <span className="text-[11px] font-semibold leading-none text-ink-muted">{f.unit}</span>}
+              {f.unit && f.value !== "—" && <span className="-ml-1 text-[11px] font-semibold leading-none text-ink-muted">{f.unit}</span>}
               {f.change && <span className={`text-[16px] font-normal ${f.change.tone === "up" ? "text-up" : f.change.tone === "down" ? "text-down" : "text-ink-faint"}`}>{f.change.text}</span>}
             </dd>
             {f.missing ? (
@@ -217,11 +217,92 @@ export function referenceOrder(panels: Panel[], order: readonly string[]): Panel
 }
 
 /**
+ * R26 visual parity — one block of a reference page: the panel keys that draw it (several = one card with a pill
+ * switch, in this order), full or half width, and — when none of them came — the slot that keeps the block IN PLACE:
+ * the reference's title and one-line description over a quiet "Not available — <reason>" box (no axes, no data).
+ * The reason is the server's, from the first `unavailable` key it sent; `action` names what would unlock it.
+ */
+export interface LayoutBlock {
+  keys: readonly string[];
+  full?: boolean;
+  slot?: { title: string; description: string; unavailable: readonly string[]; action?: string };
+}
+export type ResolvedBlock =
+  | { kind: "panels"; panels: Panel[]; full: boolean }
+  | { kind: "slot"; block: LayoutBlock; reason: string; full: boolean };
+
+/**
+ * Blocks in the reference's order; a block with neither a panel nor a server reason is skipped (nothing invented).
+ * `slotted` = the unavailable keys a slot already explains (the footer's "Not shown" omits them — no duplication);
+ * `rest` = panels no block names (this product's extras), drawn after the reference's blocks. Exported for tests.
+ */
+export function resolveLayout(panels: readonly Panel[], unavailable: readonly Unavailable[], layout: readonly LayoutBlock[]):
+  { blocks: ResolvedBlock[]; rest: Panel[]; slotted: Set<string> } {
+  const blocks: ResolvedBlock[] = [];
+  const used = new Set<string>(), slotted = new Set<string>();
+  for (const b of layout) {
+    const mine = b.keys.map((k) => panels.find((p) => p.key === k)).filter((p): p is Panel => !!p);
+    if (mine.length > 0) {
+      mine.forEach((p) => used.add(p.key));
+      blocks.push({ kind: "panels", panels: mine, full: !!b.full });
+      continue;
+    }
+    const why = b.slot ? unavailable.find((u) => b.slot!.unavailable.includes(u.key)) : undefined;
+    if (b.slot && why) {
+      slotted.add(why.key);
+      blocks.push({ kind: "slot", block: b, reason: why.reason, full: !!b.full });
+    }
+  }
+  // A half block left without a partner spans the row (an empty half is never left).
+  let run: ResolvedBlock[] = [];
+  const close = () => { if (run.length % 2 === 1) run[run.length - 1]!.full = true; run = []; };
+  for (const b of blocks) { if (b.full) close(); else run.push(b); }
+  close();
+  return { blocks, rest: panels.filter((p) => !used.has(p.key)), slotted };
+}
+
+/** A reference block we cannot draw, in place: its title and description, then why — in a quiet chart-height box. */
+function UnavailableSlot({ block, reason }: { block: LayoutBlock; reason: string }): ReactNode {
+  const s = block.slot!, wide = !!block.full;
+  return (
+    <section className={`min-w-0 ${wide ? "xl:col-span-2" : ""}`} data-unavailable-slot={s.unavailable[0]} data-panel-width={wide ? "full" : "half"}>
+      <h3 className={`font-semibold text-ink-muted ${wide ? "text-[20px] leading-7" : "text-[16px] leading-6"}`}>{s.title}</h3>
+      <p className={`text-ink-muted ${wide ? "mt-1 text-[18px] leading-[26px]" : "mt-0.5 text-[16px] leading-6"}`}>{s.description}</p>
+      <div className={`mt-5 flex ${wide ? "h-[300px]" : "h-[270px]"} items-center justify-center rounded-md border border-dashed border-border px-8`}>
+        <div className="max-w-[640px] space-y-2 text-center text-[14px] leading-[21px] text-ink-faint">
+          <p><span className="font-medium text-ink-muted">Not available</span> — {reason}</p>
+          {s.action && <p className="text-ink-muted">To unlock: {s.action}</p>}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/**
  * The reference's chart layout: two charts side by side, ~72px apart, ~88px between rows; a chart that tells
  * a long story (valuation vs cost basis, mining, distribution…) takes the full width with a section-size
  * heading. `full` names those panels; an odd last card spans the row instead of leaving an empty half.
  */
-export function PanelGrid({ panels, sources, full = [] }: { panels: Panel[]; sources: AnalysisSource[]; full?: readonly string[] }): ReactNode {
+export function PanelGrid({ panels, sources, full = [], layout, unavailable = [] }: {
+  panels: Panel[]; sources: AnalysisSource[]; full?: readonly string[];
+  /** R26: the reference page's blocks, in order — each drawn as its chart, or in place as a "Not available" slot. */
+  layout?: readonly LayoutBlock[];
+  /** The server's reasons, for the slots. */
+  unavailable?: readonly Unavailable[];
+}): ReactNode {
+  if (layout) {
+    const r = resolveLayout(panels, unavailable, layout);
+    return (
+      <div className="space-y-[88px]">
+        <div className="grid grid-cols-1 gap-x-[72px] gap-y-[88px] xl:grid-cols-2" data-panel-grid="" data-layout="reference">
+          {r.blocks.map((b) => b.kind === "panels"
+            ? <PanelCard key={b.panels[0]!.key} panels={b.panels} sources={sources} wide={b.full} />
+            : <UnavailableSlot key={b.block.slot!.title} block={b.block} reason={b.reason} />)}
+        </div>
+        {r.rest.length > 0 && <PanelGrid panels={r.rest} sources={sources} full={full} />}
+      </div>
+    );
+  }
   const cards: Panel[][] = [];
   for (const p of panels) {
     const group = p.group ? cards.find((c) => c[0]!.group === p.group) : undefined;
