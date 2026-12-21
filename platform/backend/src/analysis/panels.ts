@@ -29,7 +29,8 @@ export interface DailySeries {
   /** price: the asset's price drawn for context (always the right axis). */
   role: "metric" | "price";
   /** A semantic colour where the meaning is up/down (long vs short liquidations); else the categorical palette. */
-  tone?: "up" | "down";
+  /** up/down: signed flow in gain/loss colours (down = magnitude drawn below zero); loss: a signed loss measure (drawdown). */
+  tone?: "up" | "down" | "loss";
   /** UTC midnight (epoch ms) of values[0]. */
   t0: number;
   values: Array<number | null>;

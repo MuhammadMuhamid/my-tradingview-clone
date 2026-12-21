@@ -86,7 +86,7 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
 
   // Drawdown from the all-time high (daily closes), with the price.
   if (i.cm?.PriceUSD && price) {
-    const dd = series({ key: "drawdown", label: "Drawdown from high", unit: "%", axis: "left", kind: "area", role: "metric" }, drawdownFromHigh(i.cm.PriceUSD));
+    const dd = series({ key: "drawdown", label: "Drawdown from high", unit: "%", axis: "left", kind: "area", role: "metric", tone: "loss" }, drawdownFromHigh(i.cm.PriceUSD));
     if (dd) panels.push({ key: "drawdown", title: "Drawdown from all-time high", logAllowed: false, scale: "linear", defaultRange: "All",
       description: "How far the price sits below its highest daily close so far, and how long it stayed there.",
       definition: `(price ÷ highest earlier daily price − 1) × 100, over Coin Metrics' daily reference rate (${CM_METRICS.PriceUSD}) since its first priced day. Daily closes: the intraday all-time high in the summary (CoinGecko) can be higher.`,

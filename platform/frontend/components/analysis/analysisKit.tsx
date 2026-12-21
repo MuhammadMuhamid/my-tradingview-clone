@@ -34,13 +34,21 @@ export interface KeyFigure {
 /** Up to six figures sit in ONE row on a wide screen; more wrap into rows of four. Literal classes (Tailwind scans them). */
 const WIDE_COLS: Record<number, string> = { 5: "xl:grid-cols-5", 6: "xl:grid-cols-6" };
 
-export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
+/**
+ * `primary`: the view's headline group — a few large numbers (R26 §2: capitalization, FDV, supply).
+ * `default`: the at-a-glance row of Network / Ownership / Derivatives.
+ */
+export function KeyFigures({ items, label, size = "default" }: { items: KeyFigure[]; label: string; size?: "default" | "primary" }): ReactNode {
+  const primary = size === "primary";
   return (
-    <dl aria-label={label} className={`grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 ${WIDE_COLS[items.length] ?? ""}`} data-key-figures="">
+    <dl aria-label={label} data-key-figures={size}
+      className={primary ? "grid grid-cols-2 gap-x-8 gap-y-5 lg:grid-cols-4"
+        : `grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 ${WIDE_COLS[items.length] ?? ""}`}>
       {items.map((f) => (
         <div key={f.key} className="min-w-0" data-fact={f.key}>
           <dt className="truncate text-[13px] text-ink-muted" title={f.help}>{f.label}</dt>
-          <dd className={`tabular mt-0.5 text-[22px] font-semibold leading-7 ${f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
+          <dd className={`tabular mt-0.5 font-semibold ${primary ? "text-[22px] leading-7 sm:text-[26px] sm:leading-8" : "text-[22px] leading-7"} ${
+            f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
             {f.value}
           </dd>
           {(f.missing || f.sub) && (
@@ -52,6 +60,46 @@ export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string
         </div>
       ))}
     </dl>
+  );
+}
+
+/**
+ * R26 §2: the secondary metrics, organised but quieter than the headline group — label, value and one
+ * qualifier in a compact ruled grid. Nothing useful is dropped; it just does not compete with the primary figures.
+ */
+export function SecondaryFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
+  if (items.length === 0) return null;
+  return (
+    <dl aria-label={label} data-secondary-figures=""
+      className="grid grid-cols-2 gap-x-6 gap-y-3 border-y border-border py-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+      {items.map((f) => (
+        <div key={f.key} className="min-w-0" data-fact={f.key}>
+          <dt className="truncate text-[12px] leading-4 text-ink-muted" title={f.help}>{f.label}</dt>
+          <dd className={`tabular mt-0.5 text-[15px] font-semibold leading-5 ${f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink"}`}>
+            {f.value}
+          </dd>
+          {(f.missing || f.sub) && (
+            <dd className="mt-0.5 line-clamp-2 text-[11.5px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
+              {f.missing ?? f.sub}
+            </dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** "How these figures are defined" — the definitions that keep similar-sounding figures apart, folded. */
+export function Definitions({ items, summary = "How these figures are defined" }: { items: Array<{ term: string; text: ReactNode }>; summary?: string }): ReactNode {
+  if (items.length === 0) return null;
+  return (
+    <Disclosure summary={summary}>
+      <dl className="grid max-w-[1100px] gap-x-8 gap-y-2 pt-1 text-[12.5px] leading-[18px] md:grid-cols-2" data-definitions="">
+        {items.map((d) => (
+          <div key={d.term}><dt className="inline font-medium text-ink">{d.term}. </dt><dd className="inline text-ink-muted">{d.text}</dd></div>
+        ))}
+      </dl>
+    </Disclosure>
   );
 }
 

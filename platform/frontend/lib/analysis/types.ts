@@ -30,7 +30,8 @@ export interface CryptoAnalysis {
 export interface DailySeries {
   key: string; label: string; unit: string;
   axis: "left" | "right"; kind: "line" | "area" | "bar"; role: "metric" | "price";
-  tone?: "up" | "down";
+  /** up/down: a signed flow drawn in gain/loss colours (down = a magnitude drawn below zero); loss: a loss measure (drawdown), signed. */
+  tone?: "up" | "down" | "loss";
   t0: number; values: Array<number | null>;
 }
 export type RangeKey = "1M" | "3M" | "6M" | "1Y" | "5Y" | "All";

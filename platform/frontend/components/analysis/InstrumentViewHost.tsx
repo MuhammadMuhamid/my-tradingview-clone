@@ -38,10 +38,15 @@ export type AnalysisViewId = Exclude<InstrumentViewId, "chart">;
  * R25 owner review 07:13 (A): one compact identity row (mark · ticker · name · venue chip) with the way back
  * as a quiet × at its right end, then ONE grouped navigation row. The old "‹ Chart" button duplicated the
  * view menu's own Chart entry and the × here, so it is gone; the "Not covered (n)" counter became a quiet
- * info button. Content uses the workspace's width (a generous cap only on very wide screens).
+ * info button.
  */
-const SHELL_INSET = "px-4 lg:px-6";
-const SHELL_WIDTH = "w-full max-w-[1920px]";
+/*
+ * R26 §2: a readable measure. Header, tabs and content share ONE column — capped at 1560px and inset with margins
+ * that grow with the screen — so on a wide monitor the workspace reads as a page with breathing room instead of
+ * stretching charts and figures edge to edge; on a laptop beside the watchlist it still uses the available width.
+ */
+const SHELL_INSET = "px-4 sm:px-6 xl:px-10 2xl:px-12";
+const SHELL_WIDTH = "w-full max-w-[1560px]";
 
 function CloseGlyph(): ReactNode {
   return (
