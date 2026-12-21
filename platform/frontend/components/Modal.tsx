@@ -120,6 +120,8 @@ export function Modal({
     const panel = panelRef.current;
     if (!panel) return [];
     return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)]
+      // R25 D: a `tabIndex={-1}` button (a list row the arrow keys own) is not a Tab stop.
+      .filter((el) => el.getAttribute("tabindex") !== "-1")
       // A control inside a collapsed section is in the DOM but cannot be
       // reached, and including it would put an invisible stop in the tab order.
       .filter((el) => el.offsetParent !== null || el === document.activeElement);
@@ -174,16 +176,22 @@ export function Modal({
       if (e.key !== "Tab") return;
       const items = focusables();
       if (items.length === 0) { e.preventDefault(); return; }
-      const first = items[0]!;
-      const last = items[items.length - 1]!;
-      const active = document.activeElement;
-      if (e.shiftKey && (active === first || !panelRef.current?.contains(active))) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && active === last) {
-        e.preventDefault();
-        first.focus();
-      }
+      /*
+       * R25 owner review D: the dialog moves focus itself, every time. Leaving
+       * the middle steps to the browser let Tab out of the command search —
+       * measured: 11 of 12 presses landed behind it, because its focus sat on
+       * a control the list filters out (or outside the panel) and only the
+       * exact first / last element was ever caught. One ordered list, wrapped.
+       */
+      // A code field inside a dialog may claim Tab for indentation; it does so on its own handler.
+      const at = items.indexOf(document.activeElement as HTMLElement);
+      const edge = e.shiftKey ? at === 0 : at === items.length - 1;
+      if ((document.activeElement as HTMLElement | null)?.tagName === "TEXTAREA" && at >= 0 && !edge) return;
+      e.preventDefault();
+      const next = at < 0
+        ? (e.shiftKey ? items.length - 1 : 0)
+        : (at + (e.shiftKey ? -1 : 1) + items.length) % items.length;
+      items[next]!.focus();
     };
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
