@@ -114,6 +114,30 @@ export function OpenPositionStrip({ bt, currency }: { bt: Backtest & { metrics: 
   );
 }
 
+/**
+ * R25: entries the engine could not take — skipped as unaffordable, or below
+ * one whole unit, or a strategy that could take none — said at the top of the
+ * report, not only in the Properties windows table: an all-skipped run read
+ * as "Completed · no trades".
+ */
+export function ExecutionNotice({ bt }: { bt: Backtest }) {
+  const x = bt.executionTruth;
+  if (!x) return null;
+  const n = (v: number): string => v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  const lines: string[] = [];
+  if (x.noEntryReason) lines.push(x.noEntryReason);
+  else if (x.skippedEntries && x.skippedEntries.count > 0) {
+    const s = x.skippedEntries;
+    lines.push(`${s.count} ${s.count === 1 ? "entry was" : "entries were"} skipped: each would have spent ${n(s.cash)} while the account held ${n(s.equity)}. Lower the order size (or raise the capital) in the strategy settings.`);
+  }
+  if (x.belowOneUnit && x.belowOneUnit.count > 0) {
+    const b = x.belowOneUnit;
+    lines.push(`${b.count} ${b.count === 1 ? "entry was" : "entries were"} skipped: ${n(b.orderCash)} buys less than one ${b.unit} (one costs ${n(b.unitCost)} with fees).`);
+  }
+  if (lines.length === 0) return null;
+  return <Notice tone="warn"><span data-execution-notice="">{lines.join(" ")}</span></Notice>;
+}
+
 /** Figures that do not add up are said on the report, not smoothed over. */
 export function ReconcileNotice({ checks }: { checks: readonly ReconcileCheck[] }) {
   const failed = checks.filter((c) => !c.ok);
@@ -1306,6 +1330,7 @@ export function StrategyReportView({ bt, trades, strategies, model, view = "repo
   return (
     <div className="space-y-3" data-strategy-report="">
       {notices}
+      <ExecutionNotice bt={bt} />
       <ReconcileNotice checks={model.checks} />
       <OpenPositionStrip bt={bt} currency={model.currency} />
       <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} split={split} {...(plotHeight ? { plotHeight } : {})}
@@ -1524,6 +1549,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
     return (
       <div className="space-y-2 p-2" data-report-view="overview">
         {notices}
+        <ExecutionNotice bt={bt} />
         <ReconcileNotice checks={model.checks} />
         <OpenPositionStrip bt={bt} currency={model.currency} />
         <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} plotHeight={260} compact marks={marks} selected={selectedMark}
@@ -1537,6 +1563,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
     return (
       <div className="flex h-full min-h-0 flex-col gap-2 p-2" data-report-view="overview">
         {notices}
+        <ExecutionNotice bt={bt} />
         <ReconcileNotice checks={model.checks} />
         <OpenPositionStrip bt={bt} currency={model.currency} />
         <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_264px] gap-2" : "flex flex-col"}`}>
