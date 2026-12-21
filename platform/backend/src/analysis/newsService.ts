@@ -21,9 +21,9 @@
  *  - One GDELT query per subject, OR'd aliases, 30-day window, newest first,
  *    cached raw on disk 3 h so the relevance rules apply without re-asking.
  *  - Publisher RSS adapter (headline + link + pubDate only): feeds are fixed
- *    here, each behind NEWS_RSS_FEEDS; NONE is on by default because no
- *    publisher's current terms clearly permit display in a third-party
- *    product (owner decision, docs/ANALYSIS_DATA_SOURCES.md §News).
+ *    here. OFF by default; NEWS_PERSONAL_USE=1 (owner-approved private personal
+ *    use, R26) enables the feeds whose terms permit that, NEWS_RSS_FEEDS names
+ *    others explicitly (docs/ANALYSIS_DATA_SOURCES.md §4).
  *  - Times: `publishedAt` only when the publisher states it (RSS pubDate);
  *    GDELT's `seendate` is the time GDELT first saw the URL and is sent as
  *    `seenAt`; `retrievedAt` is when this server read the provider.
@@ -204,20 +204,42 @@ export function mergeNews(subject: NewsSubject, rows: RawItem[], cap = 200): New
 
 // ── Publisher RSS / Atom (off unless NEWS_RSS_FEEDS names the feed) ──────────
 
-export interface RssFeed { id: string; name: string; url: string; host: string; terms: string; tag?: boolean }
+export interface RssFeedMeta {
+  name: string; host: string;
+  /** General feed per market (headline must name the asset). */
+  general: Partial<Record<MarketKind, string>>;
+  /** Per-symbol feed (equities): rows still need the asset in the headline. */
+  symbolFeed?: (key: string) => string;
+  terms: string;
+  /**
+   * "personal": terms permit private non-commercial display of the feed's headline + link; on only with NEWS_PERSONAL_USE=1.
+   * "explicit": terms could not be confirmed or are stricter; on only when named in NEWS_RSS_FEEDS.
+   */
+  eligibility: "personal" | "explicit";
+}
 
-/** General feeds per market; per-asset tag feeds come from the subject. Hosts are the only ones ever requested. */
-export const RSS_FEEDS: Readonly<Record<string, { name: string; host: string; general: Partial<Record<MarketKind, string>>; terms: string }>> = Object.freeze({
-  coindesk: { name: "CoinDesk", host: "www.coindesk.com", general: { crypto: "https://www.coindesk.com/arc/outboundfeeds/rss/" },
-    terms: "CoinDesk terms (effective 2026-10-30): personal, non-commercial use; no republishing without written permission — owner decision" },
-  cointelegraph: { name: "Cointelegraph", host: "cointelegraph.com", general: {},
-    terms: "Cointelegraph terms (undated): personal non-commercial use, quoting with attribution; redistribution/pipelines restricted — owner decision" },
-  decrypt: { name: "Decrypt", host: "decrypt.co", general: { crypto: "https://decrypt.co/feed" },
-    terms: "Decrypt terms (2020-10-12): services incl. RSS for non-commercial use; no caching/archiving — owner decision" },
+/** Hosts are the only ones ever requested. Terms read 2026-12-21 (docs/ANALYSIS_DATA_SOURCES.md §4). Memory-only, headline + link + date. */
+export const RSS_FEEDS: Readonly<Record<string, RssFeedMeta>> = Object.freeze({
+  cointelegraph: { name: "Cointelegraph", host: "cointelegraph.com", general: { crypto: "https://cointelegraph.com/rss" }, eligibility: "personal",
+    terms: "Cointelegraph ToS (undated, read 2026-12-21): personal non-commercial use, quoting with clear attribution; no RSS clause; redistribution/scraping/pipelines and storing content restricted — headline + link only, memory cache, no storage" },
+  decrypt: { name: "Decrypt", host: "decrypt.co", general: { crypto: "https://decrypt.co/feed" }, eligibility: "personal",
+    terms: "Decrypt ToS (2020-10-12, read 2026-12-21): RSS feeds are part of the Services, \"used only in a noncommercial manner\"; no caching/archiving of Content — headline + link only, short in-memory TTL" },
+  yahoo: { name: "Yahoo Finance", host: "feeds.finance.yahoo.com", general: {},
+    symbolFeed: (k) => `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(k)}&region=US&lang=en-US`, eligibility: "personal",
+    terms: "Yahoo ToS §2(o) (read 2026-12-21): RSS feed content may be displayed without modification; §2(e) no commercial use — headline + link shown as published, personal use only" },
+  coindesk: { name: "CoinDesk", host: "www.coindesk.com", general: { crypto: "https://www.coindesk.com/arc/outboundfeeds/rss/" }, eligibility: "explicit",
+    terms: "CoinDesk terms (effective 2026-10-30 per R25; not re-readable 2026-12-21 — site answered 429/security checkpoint): personal non-commercial; no republishing without written permission — explicit opt-in only" },
 });
 
+/**
+ * Feeds the server may read. NEWS_PERSONAL_USE=1 (private personal use, default OFF) enables every "personal"-eligible feed;
+ * NEWS_RSS_FEEDS=id,id names more (including "explicit" ones) and works without the flag.
+ */
+export function newsPersonalUse(env: Record<string, string | undefined>): boolean { return /^(1|true|yes|on)$/i.test((env.NEWS_PERSONAL_USE ?? "").trim()); }
 export function enabledRssFeeds(env: Record<string, string | undefined>): string[] {
-  return (env.NEWS_RSS_FEEDS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s in RSS_FEEDS);
+  const named = (env.NEWS_RSS_FEEDS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter((s) => s in RSS_FEEDS);
+  const personal = newsPersonalUse(env) ? Object.keys(RSS_FEEDS).filter((id) => RSS_FEEDS[id]!.eligibility === "personal") : [];
+  return [...new Set([...personal, ...named])];
 }
 
 const tagText = (block: string, tag: string): string | null => {

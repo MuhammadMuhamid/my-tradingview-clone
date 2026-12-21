@@ -25,11 +25,11 @@
  * unavailable: every provider (LunarCrush, Santiment, X, Reddit) needs keys
  * and paid commercial terms.
  */
-import { SourceCache, getJson, patientFetcher, type Fetcher } from "./sourceCache";
+import { SourceCache, SourceError, getJson, patientFetcher, type Fetcher } from "./sourceCache";
 import { DiskCache } from "./diskCache";
 import { DAY_MS, series, type Panel, type Point, type Unavailable } from "./panels";
 import type { AnalysisSource } from "./cryptoFundamentals";
-import { NEWS_SUBJECTS, RSS_FEEDS, enabledRssFeeds, mergeNews, pageOf, parseFeed, readFeed,
+import { NEWS_SUBJECTS, RSS_FEEDS, enabledRssFeeds, newsPersonalUse, mergeNews, pageOf, parseFeed, readFeed,
   type MarketKind, type NewsItem, type NewsPage, type RawItem } from "./newsService";
 
 const HEADERS = { "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)" };
@@ -90,31 +90,82 @@ export interface NewsAnswer {
   scope: "headline" | "all";
   mentions: number;
   /** Per provider: rows it contributed after relevance and dedupe (all pages). */
-  coverage: Array<{ id: string; name: string; rows: number; ok: boolean }>;
+  coverage: Array<{ id: string; name: string; rows: number; ok: boolean; health: SourceHealth }>;
+  /** NEWS_PERSONAL_USE=1: publisher feeds eligible for private personal use are read. */
+  personalUse: boolean;
   /** Set when there is nothing to show because every provider is refusing (with when it will be asked again). */
   notice?: string;
   sources: AnalysisSource[];
 }
+
+/** Per source: when it last answered, when it last failed and why, and when it will be asked again. */
+export interface SourceHealth { lastOkAt: string | null; lastErrorAt: string | null; lastError: string | null; consecutiveFailures: number; nextRetryAt: string | null }
+
+const RETRY_AFTER_MS = 15 * 60_000;
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 const GDELT_SOURCE = { id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project" } as const;
 const GDELT_LICENCE = "GDELT: free and open for any use, with citation; headlines belong to their publishers (linked, not reproduced)";
 const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
 
 export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; minGapMs?: number; cacheDir?: string | null;
-  env?: Record<string, string | undefined> } = {}) {
+  env?: Record<string, string | undefined>; /** min ms between requests to one publisher host (default 3 s) */ hostGapMs?: number;
+  /** backoff before retry n of a transient feed failure (default 1 s, 3 s) */ retryBackoffMs?: number[];
+  sleep?: (ms: number) => Promise<void> } = {}) {
   const fetcher: Fetcher = deps.fetcher ?? ((url, init) => fetch(url, init));
   // GDELT often takes > 10 s to connect/answer (observed 12.8 s): Node's fetch gives up at 10 s, so GDELT goes through the
   // patient fetcher (30 s) unless a fetcher is injected (tests).
   const gdeltFetcher: Fetcher = deps.fetcher ?? patientFetcher;
   const now = deps.now ?? Date.now;
-  const rssOn = enabledRssFeeds(deps.env ?? process.env);
+  const env = deps.env ?? process.env;
+  const rssOn = enabledRssFeeds(env);
+  const personalUse = newsPersonalUse(env);
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const backoff = deps.retryBackoffMs ?? [1_000, 3_000];
+  const hostGap = deps.hostGapMs ?? 3_000;
+  // Source health per upstream request key (feed URL or "gdelt:<subject>"), aggregated per source in the coverage answer.
+  const health = new Map<string, SourceHealth>();
+  const track = async <T>(key: string, load: () => Promise<T>): Promise<T> => {
+    const h = health.get(key) ?? { lastOkAt: null, lastErrorAt: null, lastError: null, consecutiveFailures: 0, nextRetryAt: null };
+    health.set(key, h);
+    try { const v = await load(); h.lastOkAt = iso(now()); h.consecutiveFailures = 0; h.nextRetryAt = null; return v; }
+    catch (e) { h.lastErrorAt = iso(now()); h.lastError = e instanceof Error ? e.message : String(e); h.consecutiveFailures += 1; h.nextRetryAt = iso(now() + RETRY_AFTER_MS); throw e; }
+  };
+  const healthOf = (keys: string[]): SourceHealth => {
+    const hs = keys.map((k) => health.get(k)).filter((h): h is SourceHealth => !!h);
+    const latest = (f: (h: SourceHealth) => string | null) => hs.map(f).filter((x): x is string => !!x).sort().pop() ?? null;
+    const failing = hs.filter((h) => h.consecutiveFailures > 0);
+    const worst = [...failing].sort((a, b) => (a.lastErrorAt ?? "").localeCompare(b.lastErrorAt ?? "")).pop();
+    return { lastOkAt: latest((h) => h.lastOkAt), lastErrorAt: latest((h) => h.lastErrorAt), lastError: worst?.lastError ?? null,
+      consecutiveFailures: Math.max(0, ...hs.map((h) => h.consecutiveFailures)), nextRetryAt: failing.length ? latest((h) => h.nextRetryAt) : null };
+  };
+  // Transient failures (timeout, 5xx) are retried with backoff; 429 / refusal / malformed answers are not (the cache's back-off applies).
+  const withRetry = async <T>(load: () => Promise<T>): Promise<T> => {
+    for (let i = 0; ; i++) {
+      try { return await load(); }
+      catch (e) { if (!(e instanceof SourceError) || e.code !== "unavailable" || i >= backoff.length) throw e; await sleep(backoff[i]!); }
+    }
+  };
+  // One request at a time per publisher host, at least `hostGap` apart.
+  const hostChains = new Map<string, { chain: Promise<unknown>; last: number }>();
+  const perHost = <T>(host: string, task: () => Promise<T>): Promise<T> => {
+    const st = hostChains.get(host) ?? { chain: Promise.resolve(), last: 0 };
+    hostChains.set(host, st);
+    const run = st.chain.then(async () => {
+      const wait = st.last + hostGap - now();
+      if (wait > 0) await sleep(wait);
+      try { return await task(); } finally { st.last = now(); }
+    });
+    st.chain = run.catch(() => undefined);
+    return run;
+  };
   // GDELT's RAW answer per subject on disk (relevance applied on read), refreshed in the background after 3 h
   // (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s. Same file name as before R25 OR-B, on
   // purpose: a last-good copy from the older 7-day query (same Article shape, already headline-filtered) keeps answering
   // through a 429 stretch until the first 30-day read replaces it.
   const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
     dir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : undefined });
-  const feeds = new SourceCache<RawItem[]>({ ttlMs: 30 * 60_000, maxStaleMs: 24 * 3_600_000, maxEntries: 32, retryAfterMs: 15 * 60_000, now });
+  const feeds = new SourceCache<RawItem[]>({ ttlMs: 30 * 60_000, maxStaleMs: 2 * 3_600_000, maxEntries: 32, retryAfterMs: 15 * 60_000, now });
   const views = new SourceCache<Point[]>({ ttlMs: 12 * 3_600_000, maxStaleMs: 72 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
   // GDELT: one request at a time, at least `minGapMs` apart, across the whole server.
   let gdeltChain: Promise<unknown> = Promise.resolve();
@@ -139,8 +190,8 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
     async news(key: string, entryName: string, opts: { offset?: number; limit?: number; scope?: "headline" | "all" } = {}): Promise<NewsAnswer> {
       const subject = NEWS_SUBJECTS[key]!;
       const q = encodeURIComponent(subject.gdeltQuery);
-      const gdeltRead = articles.get(key, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
-        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=30d`, HEADERS, 35_000))))
+      const gdeltRead = articles.get(key, () => track(`gdelt:${key}`, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
+        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=30d`, HEADERS, 35_000)))))
         .catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
       // Enabled publisher feeds: the subject's tag feed (publisher-tagged) and the market's general feed (headline must name it).
       const wanted: Array<{ feed: string; url: string; tagged: boolean }> = [];
@@ -149,9 +200,10 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
         if (tag) wanted.push({ feed: id, url: tag, tagged: true });
         const general = RSS_FEEDS[id]!.general[subject.market];
         if (general) wanted.push({ feed: id, url: general, tagged: false });
+        if (subject.market === "equity" && RSS_FEEDS[id]!.symbolFeed) wanted.push({ feed: id, url: RSS_FEEDS[id]!.symbolFeed!(key), tagged: false });
       }
-      const feedReads = await Promise.all(wanted.map((w) => feeds.get(w.url, async () =>
-        parseFeed(await readFeed(fetcher, RSS_FEEDS[w.feed]!.name, w.url, RSS_FEEDS[w.feed]!.host, HEADERS), w.feed, w.tagged))
+      const feedReads = await Promise.all(wanted.map((w) => feeds.get(w.url, () => track(w.url, () => perHost(RSS_FEEDS[w.feed]!.host, () => withRetry(async () =>
+        parseFeed(await readFeed(fetcher, RSS_FEEDS[w.feed]!.name, w.url, RSS_FEEDS[w.feed]!.host, HEADERS), w.feed, w.tagged)))))
         .then((r) => ({ ...w, read: r as typeof r | Error }), (e: unknown) => ({ ...w, read: e instanceof Error ? e : new Error(String(e)) }))));
       const g = await gdeltRead;
 
@@ -169,7 +221,7 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
         ? { ...GDELT_SOURCE, licence: "GDELT: free and open for any use, with citation", fetchedAt: null, stale: false, note: null, error: g.message }
         : { ...GDELT_SOURCE, licence: GDELT_LICENCE, fetchedAt: new Date(g.fetchedAt).toISOString(), stale: g.stale,
           note: g.stale ? `showing the list read ${stamp(g.fetchedAt)} UTC (refresh failed: ${g.staleReason})` : null, error: null }];
-      const coverage: NewsAnswer["coverage"] = [{ id: "gdelt", name: "GDELT Project", rows: count("gdelt"), ok: !(g instanceof Error) }];
+      const coverage: NewsAnswer["coverage"] = [{ id: "gdelt", name: "GDELT Project", rows: count("gdelt"), ok: !(g instanceof Error), health: healthOf([`gdelt:${key}`]) }];
       for (const id of [...new Set(feedReads.map((f) => f.feed))]) {
         const mine = feedReads.filter((f) => f.feed === id);
         const bad = mine.find((f) => f.read instanceof Error)?.read as Error | undefined;
@@ -178,10 +230,10 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
         sources.push({ id: `rss:${id}`, name: meta.name, url: `https://${meta.host}/`, attribution: `Headlines: ${meta.name} (RSS, linked)`, licence: meta.terms,
           fetchedAt: good.length ? new Date(Math.min(...good.map((r) => r.fetchedAt))).toISOString() : null,
           stale: good.some((r) => r.stale), note: null, error: bad ? bad.message : null });
-        coverage.push({ id: `rss:${id}`, name: meta.name, rows: count(id), ok: !bad });
+        coverage.push({ id: `rss:${id}`, name: meta.name, rows: count(id), ok: !bad, health: healthOf(mine.map((f) => f.url)) });
       }
       const answer: NewsAnswer = { contractVersion: "analysis.v1", subject: { entryId: key, entryName: subject.market === "equity" ? subject.name : entryName, query: subject.gdeltQuery, market: subject.market },
-        articles: items, page, scope: opts.scope === "all" ? "all" : "headline", mentions, coverage, sources };
+        articles: items, page, scope: opts.scope === "all" ? "all" : "headline", mentions, coverage, personalUse, sources };
       // Nothing to show and the providers refusing: an honest empty answer with the next try, not an error page.
       if (merged.length === 0 && coverage.every((c) => !c.ok)) {
         answer.notice = `${g instanceof Error ? `GDELT is not answering this server right now (${g.message}). ` : ""}No headlines are shown rather than old or invented ones.`;

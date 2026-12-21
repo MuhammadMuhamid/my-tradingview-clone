@@ -16,6 +16,7 @@ readable; where they were not, that is said, and the item is an owner decision b
 | DefiLlama API | chain TVL, chain fees (chain chosen by its `gecko_id`) | keyless | free, open API; attribution shown | Owner to confirm (no restrictive term found) |
 | OKX, Gate, Kraken Futures, Hyperliquid, Deribit public market data | per-venue OI, volume, funding history, Gate liquidations | keyless public endpoints; ≤ 1 h caches | each venue's API terms were not reviewed clause by clause in R25 | **Owner decision** before redistributing venue data |
 | SEC EDGAR (data.sec.gov) | company facts (10 FY + 12 quarters), filings feed | keyless; fair-access policy asks for a contact User-Agent | U.S. public-domain filings | Permitted; **D-3** (contact) unlocks all tickers, not only 29 |
+| Publisher RSS (Cointelegraph, Decrypt, Yahoo Finance; CoinDesk opt-in) | headline + link + time | OFF unless `NEWS_PERSONAL_USE=1` (§4) | per-feed terms in §4 | **Not for public/commercial use** |
 | GDELT DOC 2.0 API | news index (headline + link): crypto BTC/ETH/SOL and curated stocks AAPL/MSFT/NVDA/TSLA/AMZN/META (R25 OR-B: OR'd aliases, 30-day window, newest first) | keyless; 1 request / 5 s (server spaces ≥ 6 s; one query per subject, raw answer 3 h on disk; long 429 stretches → honest empty state with next try) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
 | Wikimedia pageviews REST | public attention (Social) | keyless, identifying User-Agent | pageview data CC0 | Permitted |
 
@@ -77,15 +78,35 @@ One normalized service (`backend/src/analysis/newsService.ts`): provider adapter
   When it answered again (12:46 UTC) the new 30-day query returned 250 rows (cap) whose newest was 2026-12-17 10:00 UTC:
   GDELT's index has no Bitcoin articles after that (a ~4-day ingest gap). Freshness cannot come from GDELT this week.
 
-Publisher feeds (`NEWS_RSS_FEEDS=coindesk,cointelegraph,decrypt`, default empty = none enabled). Terms read 2026-12-21:
+### Publisher feeds (R26-B1): private personal use, default OFF
 
-| Feed | URL(s) | Terms (current) | State |
-|---|---|---|---|
-| CoinDesk | coindesk.com/arc/outboundfeeds/rss/ (15 items) | Terms eff. 2026-10-30: "may not use, copy, reproduce, republish … the Content"; personal non-commercial use; no RSS clause | OFF — owner decision |
-| Cointelegraph | cointelegraph.com/rss/tag/{bitcoin,ethereum,solana} (30 each) | Undated ToS: personal non-commercial use; quoting with attribution; "redistribution … creation of independent content pipelines" restricted | OFF — owner decision |
-| Decrypt | decrypt.co/feed (37 items) | ToS 2020-10-12: RSS is part of the Services, "used only in a noncommercial manner"; no caching/archiving | OFF — owner decision |
+`NEWS_PERSONAL_USE=1` (owner-approved for the owner's private local use; **unset in code and in any public/commercial deployment**)
+enables the feeds marked *personal* below. `NEWS_RSS_FEEDS=id,id` names feeds explicitly (including *explicit*-only ones such as
+`coindesk`) and works without the flag. The coverage answer carries `personalUse`.
+What is kept: headline, link, publisher timestamp, provider id — **no body/description text, no images, nothing on disk** (feeds
+live in a 30-min in-memory TTL cache, stale copy ≤ 2 h, marked stale). Every row links to the original, shows its publisher
+(link host) and "Published" time; GDELT rows say "First seen by GDELT". Syndicated copies merge (URL key, then title fingerprint).
 
-Not evaluated as usable: Google News / Yahoo Finance / Nasdaq RSS (personal-use terms), scraping of any site, paywalled
-sources. Measured projection if the three feeds were permitted (same morning, 7-day window): BTC 4 → 42 unique relevant
-headlines, newest 2026-12-17 10:00 → 2026-12-21 10:08 UTC, 4 → 7 publishers; SOL tag feed newest 2026-12-17. Decision needed: written
-permission or a licence from a publisher, or a CryptoPanic/Messari key (§3 item 2).
+| Source | Feed URL(s) used | Terms clause (read 2026-12-21) | Personal use | Attribution / storage / rate | State |
+|---|---|---|---|---|---|
+| Cointelegraph | `/rss` + `/rss/tag/{bitcoin,ethereum,solana}` | ToS §3/§10: "for your own personal non-commercial use"; "quoting … includes clear attribution to Cointelegraph"; no RSS clause; "store (in any medium)", "automated scraping, or creation of independent content pipelines" restricted | yes (display of headline + link) | attribution = publisher shown + link; memory only; ≥ 3 s/host, 30-min TTL | personal |
+| Decrypt | `decrypt.co/feed` | ToS (2020-10-12): RSS is part of the Services, "used only in a noncommercial manner"; no "cache or archive the Content"; no scraping | yes (headline + link) | no attribution clause (shown anyway); memory only, TTL ≤ 30 min, stale ≤ 2 h | personal |
+| Yahoo Finance | `feeds.finance.yahoo.com/rss/2.0/headline?s=<TICKER>` (equities only) | ToS §2(o): RSS "you are only permitted to display the content that is provided in the feed, without modification"; §2(e) no commercial use; §2(d)(ix) automated access to the Services barred (the RSS carve-out applies) | yes (unmodified title + link) | link shown; memory only; 3 s/host | personal |
+| CoinDesk | `coindesk.com/arc/outboundfeeds/rss/` | terms eff. 2026-10-30 (R25 reading): personal non-commercial; "may not use, copy, reproduce, republish … the Content". Not re-readable today: site answers 429 / security checkpoint (not circumvented) | unconfirmed | — | explicit opt-in only (`NEWS_RSS_FEEDS=coindesk`) |
+| The Block | `theblock.co/rss.xml` | ToS §08: feed may not be used "in any application other than an RSS feed reader"; §07 no "systematic or automated data collection" | no | — | not implemented |
+| Bitcoin Magazine | `bitcoinmagazine.com/.rss/full/` | site and terms behind a bot checkpoint (HTTP 403); terms unreadable | unconfirmed | — | not implemented |
+| SEC press releases | `sec.gov/news/pressreleases.rss` | sec.gov policy: public information, may be copied, cite SEC; ≤ 10 req/s; no unclassified bots | yes | cite SEC | not wired: no per-asset headlines (EDGAR filings already shown) |
+| Nasdaq RSS | `nasdaq.com/feed/rssoutbound?symbol=` | no answer from this host | — | — | not implemented |
+
+Reliability: per-source **health** in `coverage[].health` = `{lastOkAt, lastErrorAt, lastError, consecutiveFailures, nextRetryAt}`;
+transient failures (timeout/5xx) retry twice (1 s, 3 s) per feed; 429/403/malformed are not retried and the source is not asked
+again for 15 min; one request at a time per publisher host, ≥ 3 s apart; GDELT unchanged (6 s gap, raw answer 3 h on disk, last good
+copy ≤ 7 d). One failing source never hides the others; all failing → empty list with the plain-words notice, never old or invented rows.
+
+Asset identity (`NEWS_SUBJECTS`): BTC (Bitcoin/BTC), ETH (Ethereum/ETH; "ether" needs a crypto word), SOL (Solana/$SOL; bare "SOL"
+needs a crypto word), AAPL/MSFT/NVDA/TSLA/AMZN/META (ticker or company name; ambiguous names — Apple, Tesla, Amazon, Meta — need a
+market word). A symbol feed's market wraps ("Stock markets firmer …") are not forced relevant. Other tickers show no headlines.
+
+Measured 2026-12-21 15:1x UTC with `NEWS_PERSONAL_USE=1` — see C/R26/REPORTS/news.md. Not used: Google News, scraping of any site,
+paywalled content. Still open for the owner: written permission or a licence from CoinDesk (to enable it with confidence), or a
+CryptoPanic/Messari key (§3 item 2).

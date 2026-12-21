@@ -83,6 +83,10 @@ test("feed guard: only the allow-listed host, no cross-host redirect, size cap, 
   await assert.rejects(readFeed(async () => xml("<html>login</html>"), "X", "https://good.example/feed", "good.example", {}), /no feed/);
   assert.deepEqual(enabledRssFeeds({}), [], "no publisher feed is on by default");
   assert.deepEqual(enabledRssFeeds({ NEWS_RSS_FEEDS: "coindesk, nope" }), ["coindesk"]);
+  assert.deepEqual(enabledRssFeeds({}), [], "default OFF");
+  assert.deepEqual(enabledRssFeeds({ NEWS_PERSONAL_USE: "0" }), []);
+  assert.deepEqual(enabledRssFeeds({ NEWS_PERSONAL_USE: "1" }), ["cointelegraph", "decrypt", "yahoo"], "personal use: eligible feeds only, CoinDesk stays explicit");
+  assert.deepEqual(enabledRssFeeds({ NEWS_PERSONAL_USE: "true", NEWS_RSS_FEEDS: "coindesk" }), ["cointelegraph", "decrypt", "yahoo", "coindesk"]);
 });
 
 test("service: GDELT + an enabled feed merge; a failing feed leaves GDELT rows and is reported; GDELT down + feed up still answers", async () => {
@@ -97,24 +101,25 @@ test("service: GDELT + an enabled feed merge; a failing feed leaves GDELT rows a
     if (feedDown) return new Response("x", { status: 503 });
     return xml(`<rss><item><title>Bitcoin miners capitulate</title><link>https://www.coindesk.com/b</link><pubDate>Mon, 21 Dec 2026 07:00:00 +0000</pubDate></item></rss>`);
   };
-  const ns = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, env: { NEWS_RSS_FEEDS: "coindesk" } });
+  const ns = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, hostGapMs: 0, retryBackoffMs: [0, 0], env: { NEWS_RSS_FEEDS: "coindesk" } });
   const a = await ns.news("BTC", "Bitcoin", { limit: 2, scope: "all" });
   assert.deepEqual(a.articles.map((x) => x.title), ["Bitcoin miners capitulate", "Bitcoin price holds 45K"]);
   assert.deepEqual(a.page, { offset: 0, limit: 2, total: 3, nextOffset: 2 });
   assert.equal((await ns.news("BTC", "Bitcoin", { offset: 2, scope: "all" })).articles[0]!.relevance, "mentions");
   const narrow = await ns.news("BTC", "Bitcoin");
   assert.deepEqual([narrow.page.total, narrow.mentions, narrow.scope], [2, 1, "headline"], "text mentions are opt-in, counted");
-  assert.deepEqual(a.coverage, [{ id: "gdelt", name: "GDELT Project", rows: 2, ok: true }, { id: "rss:coindesk", name: "CoinDesk", rows: 1, ok: true }]);
+  assert.deepEqual(a.coverage.map(({ health: _h, ...c }) => c), [{ id: "gdelt", name: "GDELT Project", rows: 2, ok: true }, { id: "rss:coindesk", name: "CoinDesk", rows: 1, ok: true }]);
+  assert.equal(a.personalUse, false);
 
   feedDown = true;
-  const ns2 = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, env: { NEWS_RSS_FEEDS: "coindesk" } });
+  const ns2 = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, hostGapMs: 0, retryBackoffMs: [0, 0], env: { NEWS_RSS_FEEDS: "coindesk" } });
   const b = await ns2.news("BTC", "Bitcoin");
   assert.equal(b.page.total, 1);
   assert.match(b.sources.find((s) => s.id === "rss:coindesk")!.error ?? "", /HTTP 503/);
   assert.equal(b.notice, undefined);
 
   feedDown = false; gdeltDown = true;
-  const ns3 = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, env: { NEWS_RSS_FEEDS: "coindesk" } });
+  const ns3 = createNewsSocial({ fetcher, now: () => Date.UTC(2026, 11, 21, 8), minGapMs: 0, hostGapMs: 0, retryBackoffMs: [0, 0], env: { NEWS_RSS_FEEDS: "coindesk" } });
   const c = await ns3.news("BTC", "Bitcoin");
   assert.equal(c.page.total, 1);
   assert.match(c.sources[0]!.error ?? "", /rate limit/);
@@ -137,4 +142,74 @@ test("route: stock filings say whether headlines exist; view=headlines answers G
   const none = await app.inject({ url: `/api/market/v1/analysis/news/${encodeURIComponent("instrument:v1:NYSE:stock:KO:USD:USD:cash")}?view=headlines` });
   assert.equal(none.statusCode, 422);
   await app.close();
+});
+
+const item = (t: string, l: string, d: string) => `<item><title>${t}</title><link>${l}</link><pubDate>${d}</pubDate><description>FULL BODY TEXT never stored</description></item>`;
+const NOW = Date.UTC(2026, 11, 21, 16);
+
+test("personal-use mode: eligible feeds read per asset (BTC tag+general, AAPL symbol feed), headline+link+time only, health in coverage", async () => {
+  const seen: string[] = [];
+  const fetcher: Fetcher = async (url) => {
+    seen.push(url);
+    if (url.includes("gdeltproject")) return json({ articles: [] });
+    if (url === "https://cointelegraph.com/rss/tag/bitcoin") return xml(`<rss>${item("Tagged: miners hold", "https://cointelegraph.com/news/a", "Mon, 21 Dec 2026 15:00:00 +0000")}</rss>`);
+    if (url === "https://cointelegraph.com/rss") return xml(`<rss>${item("Bitcoin tops 90K", "https://cointelegraph.com/news/b", "Mon, 21 Dec 2026 14:00:00 +0000")}${item("Altcoin season", "https://cointelegraph.com/news/c", "Mon, 21 Dec 2026 13:00:00 +0000")}</rss>`);
+    if (url === "https://decrypt.co/feed") return xml(`<rss>${item("Bitcoin ETF inflows", "https://decrypt.co/1", "Mon, 21 Dec 2026 12:00:00 +0000")}</rss>`);
+    if (url.startsWith("https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL")) return xml(`<rss>${item("Apple shares rise on iPhone demand", "https://finance.yahoo.com/x?.tsrc=rss", "Mon, 21 Dec 2026 15:30:00 +0000")}${item("Stock markets firmer on AI recovery", "https://finance.yahoo.com/y", "Mon, 21 Dec 2026 15:40:00 +0000")}</rss>`);
+    return new Response("no", { status: 404 });
+  };
+  const env = { NEWS_PERSONAL_USE: "1" };
+  const ns = createNewsSocial({ fetcher, now: () => NOW, minGapMs: 0, hostGapMs: 0, retryBackoffMs: [0, 0], env });
+  const btc = await ns.news("BTC", "Bitcoin");
+  assert.deepEqual(btc.articles.map((a) => a.title), ["Tagged: miners hold", "Bitcoin tops 90K", "Bitcoin ETF inflows"], "off-topic general-feed rows dropped");
+  assert.equal(btc.personalUse, true);
+  assert.deepEqual(btc.coverage.map((c) => [c.id, c.rows, c.ok]), [["gdelt", 0, true], ["rss:cointelegraph", 2, true], ["rss:decrypt", 1, true]]);
+  assert.equal(btc.coverage[1]!.health.lastOkAt, "2026-12-21T16:00:00Z");
+  assert.equal(btc.coverage[1]!.health.nextRetryAt, null);
+  assert.ok(btc.articles.every((a) => a.timeKind === "published" && a.publishedAt && a.domain));
+  assert.ok(!JSON.stringify(btc).includes("FULL BODY"), "no body text kept");
+  assert.ok(!seen.some((u) => u.includes("yahoo")), "equity feed not asked for crypto");
+  const aapl = await ns.news("AAPL", "AAPL");
+  assert.deepEqual(aapl.articles.map((a) => a.title), ["Apple shares rise on iPhone demand"], "market wrap in the symbol feed is not forced relevant");
+  assert.ok(aapl.coverage.some((c) => c.id === "rss:yahoo" && c.rows === 1));
+  assert.ok(!seen.some((u) => u.includes("coindesk")), "CoinDesk needs an explicit opt-in");
+  const n = seen.length; await ns.news("BTC", "Bitcoin"); assert.equal(seen.length, n, "second read is served from the TTL cache");
+});
+
+test("forced failures: transient 503 is retried with backoff, 429 is not; GDELT down + feeds down → honest notice with next retry; fallback keeps rows", async () => {
+  const calls: Record<string, number> = {};
+  let mode: "flaky" | "allDown" | "feedDown" = "flaky";
+  const fetcher: Fetcher = async (url) => {
+    calls[url] = (calls[url] ?? 0) + 1;
+    if (url.includes("gdeltproject")) return mode === "allDown" ? new Response("slow", { status: 429 }) : json({ articles: [{ url: "https://newsbtc.com/a", title: "Bitcoin steadies", seendate: "20261221T061500Z", domain: "newsbtc.com" }] });
+    if (url.includes("decrypt.co")) return mode === "flaky" && calls[url]! < 3 ? new Response("x", { status: 503 }) : mode === "flaky" ? xml(`<rss>${item("Bitcoin ETF inflows", "https://decrypt.co/1", "Mon, 21 Dec 2026 12:00:00 +0000")}</rss>`) : new Response("x", { status: 503 });
+    return new Response("slow", { status: 429 }); // cointelegraph rate limited
+  };
+  const mk = () => createNewsSocial({ fetcher, now: () => NOW, minGapMs: 0, hostGapMs: 0, retryBackoffMs: [0, 0], env: { NEWS_PERSONAL_USE: "1" } });
+  const a = await mk().news("BTC", "Bitcoin");
+  assert.equal(calls["https://decrypt.co/feed"], 3, "two retries then success");
+  assert.equal(calls["https://cointelegraph.com/rss"], 1, "429 is not retried");
+  assert.deepEqual(a.articles.map((x) => x.title).sort(), ["Bitcoin ETF inflows", "Bitcoin steadies"], "GDELT + the healthy feed still answer");
+  const ct = a.coverage.find((c) => c.id === "rss:cointelegraph")!;
+  assert.equal(ct.ok, false);
+  assert.match(ct.health.lastError ?? "", /rate limit/);
+  assert.equal(ct.health.consecutiveFailures, 1);
+  assert.equal(ct.health.nextRetryAt, "2026-12-21T16:15:00Z");
+
+  mode = "allDown";
+  const ns = mk();
+  const b = await ns.news("BTC", "Bitcoin");
+  assert.equal(b.articles.length, 0);
+  assert.match(b.notice ?? "", /No headlines are shown rather than old or invented ones/);
+  assert.ok(b.coverage.every((c) => !c.ok && c.health.nextRetryAt));
+  const again = (calls["https://decrypt.co/feed"] ?? 0); await ns.news("BTC", "Bitcoin");
+  assert.equal(calls["https://decrypt.co/feed"], again, "no new request during the back-off window");
+});
+
+test("per-host rate limit: requests to one publisher host are spaced; different hosts are independent", async () => {
+  const sleeps: number[] = [];
+  const fetcher: Fetcher = async (url) => url.includes("gdeltproject") ? json({ articles: [] }) : xml("<rss></rss>");
+  const ns = createNewsSocial({ fetcher, now: () => NOW, minGapMs: 0, hostGapMs: 4_000, retryBackoffMs: [], sleep: async (ms) => { sleeps.push(ms); }, env: { NEWS_PERSONAL_USE: "1" } });
+  await ns.news("BTC", "Bitcoin"); // cointelegraph: tag + general (same host) → second waits; decrypt first on its host
+  assert.deepEqual(sleeps, [4_000]);
 });
