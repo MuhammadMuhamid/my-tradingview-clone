@@ -350,7 +350,10 @@ export default function TvWorkspace() {
     for (const el of Array.from(chartRegionRef.current?.children ?? [])) {
       if (!el.hasAttribute("data-instrument-view-host")) el.toggleAttribute("inert", chrome.analysis);
     }
-  }, [chrome.analysis]);
+    // The phone keeps no empty band for a chart-tool bar that a view does not draw.
+    const root = chartRegionRef.current?.closest<HTMLElement>(".tv-workstation");
+    if (root) root.style.paddingBottom = chrome.phoneChartNav ? "" : "0px";
+  }, [chrome.analysis, chrome.phoneChartNav]);
 
   /*
    * B-08: each pane's last window, kept BESIDE the workspace state.
@@ -3687,7 +3690,8 @@ export default function TvWorkspace() {
         />
       </div>
       {instrumentView !== "chart" && (
-        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
+        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView}
+          adjustment={activeAdjustment} />
       )}
       </div>
 

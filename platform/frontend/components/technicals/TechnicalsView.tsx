@@ -24,7 +24,11 @@ import {
   PIVOT_PERIOD_LABEL, PIVOT_ROWS, autoPivotPeriod, previousCompletedPeriod, standardPivotTable,
 } from "@/lib/technicals/pivots";
 import { quotedDecimals } from "@/lib/native/shared";
-import { displaySymbol, volumeIsTickCount } from "@/lib/instrument";
+import { displaySymbol, isSessionMarketId, marketCalendarFor, volumeIsTickCount } from "@/lib/instrument";
+import { marketDay } from "@/lib/resolution";
+import { usePriceTick } from "@/lib/instrumentTick";
+import { autoAxisDigits } from "@/lib/priceTick";
+import { EQUITY_ADJUSTMENT_LABEL, type EquityAdjustment } from "@/lib/equityAdjustment";
 import { RatingGauge } from "@/components/technicals/RatingGauge";
 
 export const TECHNICALS_TIMEFRAMES: readonly { id: Resolution; label: string }[] = [
@@ -72,8 +76,10 @@ export function technicalsModel(
   };
 }
 
-export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "panel" }: {
+export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "panel", adjustment }: {
   symbol: string;
+  /** The chart pane's price series for a stock/ETF (R25 review T-1); omitted → split-adjusted. */
+  adjustment?: EquityAdjustment;
   defaultTimeframe?: Resolution | string | null;
   /**
    * "panel": the chart's 360px side panel. "wide": the full chart area or the
@@ -87,18 +93,22 @@ export function TechnicalsView({ symbol, defaultTimeframe, nowMs, variant = "pan
   const [preview, setPreview] = useState(false);
   const ms = parseResolution(timeframe)?.ms ?? 86_400_000;
   const period = autoPivotPeriod(ms);
-  const data = useTechnicals(symbol, timeframe, period);
-  const model = useMemo(
-    () => (data.status === "ready"
-      ? technicalsModel(data.bars, data.pivotBars, timeframe, nowMs ?? Date.now(), preview)
-      : null),
-    [data, timeframe, preview, nowMs]);
+  const data = useTechnicals(symbol, timeframe, period, true, adjustment);
+  const tick = usePriceTick(symbol);
+  const model = useMemo(() => {
+    if (data.status !== "ready") return null;
+    const m = technicalsModel(data.bars, data.pivotBars, timeframe, nowMs ?? Date.now(), preview);
+    // R25 review T-4: prices at the instrument's published tick (US equities: cents), not digits inferred from prints.
+    const last = data.bars.length ? data.bars[data.bars.length - 1]!.close : null;
+    return { ...m, decimals: tick !== null || isSessionMarketId(symbol) ? autoAxisDigits(tick, last, symbol) : m.decimals };
+  }, [data, timeframe, preview, nowMs, tick, symbol]);
   const tickVolume = volumeIsTickCount(symbol);
 
   const wide = variant === "wide";
   if (wide) {
     return (
       <TechnicalsWorkspace symbol={symbol} timeframe={timeframe} onTimeframe={setTimeframe} data={data} model={model}
+        adjustment={data.adjustment}
         preview={preview} onPreview={setPreview} tickVolume={tickVolume} />
     );
   }
@@ -370,6 +380,24 @@ const TF_TITLE: Record<string, string> = {
   "4h": "4 hours", "1d": "1 day", "1W": "1 week", "1M": "1 month",
 };
 
+/** The chip's own label ("1D", not "1d"), everywhere the timeframe is named. */
+function tfLabel(t: Resolution): string {
+  return TECHNICALS_TIMEFRAMES.find((x) => x.id === t)?.label ?? t;
+}
+
+/**
+ * R25 review T-6: a session market's pivot period named by its session ("Fri 18 Dec session",
+ * "week of 14 Dec", "Nov 2026"), not by UTC bar boundaries; crypto keeps the UTC range.
+ */
+function pivotPeriodName(symbol: string, prev: { openTime: number; closeTime: number }, period: Resolution): string {
+  if (!isSessionMarketId(symbol)) return `${formatUtc(prev.openTime)} to ${formatUtc(prev.closeTime + 1)}`;
+  const day = new Date(marketDay(prev.openTime, marketCalendarFor(symbol)) * 86_400_000);
+  const dd = day.getUTCDate(), mon = day.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
+  if (period === "1d") return `${day.toLocaleString("en-GB", { weekday: "short", timeZone: "UTC" })} ${dd} ${mon} session`;
+  if (period === "1W") return `week of ${dd} ${mon}`;
+  return day.toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
 /** "Relative Strength Index (14)" → name and settings, the way the tables show them. */
 export function splitConstituentName(name: string): { label: string; settings: string } {
   const m = /^(.*?) \(([^)]*)\)$/.exec(name);
@@ -401,12 +429,13 @@ export function useBoxWidth(): [React.RefObject<HTMLDivElement>, number] {
   return [ref, width];
 }
 
-function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, preview, onPreview, tickVolume }: {
+function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, preview, onPreview, tickVolume, adjustment }: {
+  adjustment: EquityAdjustment | undefined;
   symbol: string;
   timeframe: Resolution;
   onTimeframe: (t: Resolution) => void;
   data: ReturnType<typeof useTechnicals>;
-  model: ReturnType<typeof technicalsModel> | null;
+  model: (ReturnType<typeof technicalsModel>) | null;
   preview: boolean;
   onPreview: (v: boolean) => void;
   tickVolume: boolean;
@@ -421,7 +450,7 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
           {TECHNICALS_TIMEFRAMES.map((t) => (
             <button key={t.id} type="button" aria-pressed={t.id === timeframe} title={TF_TITLE[t.id]}
               onClick={() => onTimeframe(t.id)}
-              className={`tvc-control flex h-9 min-w-[44px] shrink-0 items-center justify-center rounded-md px-2.5 text-[14px] tabular-nums ${
+              className={`tvc-control flex h-10 min-w-[44px] shrink-0 items-center justify-center rounded-md px-2.5 text-[14px] tabular-nums ${
                 t.id === timeframe ? "bg-state-active font-semibold text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"}`}>
               {t.label}
             </button>
@@ -430,8 +459,11 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
         {model && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-faint" data-testid="technicals-asof">
             <span>
-              <span className="text-ink-muted">{model.ratings.confirmed ? "Closed" : "Forming (preview)"} {timeframe} bar</span>
-              {" "}opened {formatUtc(model.ratings.asOf)} · {model.ratings.bars} bars · {displaySymbol(symbol)}
+              <span className="text-ink-muted">{model.ratings.confirmed ? "Closed" : "Forming (preview)"} {tfLabel(timeframe)} bar</span>
+              {" "}{isSessionMarketId(symbol) && (timeframe === "1d" || timeframe === "1W" || timeframe === "1M") && model.ratings.asOf !== null
+                ? `(${pivotPeriodName(symbol, { openTime: model.ratings.asOf, closeTime: model.ratings.asOf }, timeframe)})`
+                : `opened ${formatUtc(model.ratings.asOf)}`} · {model.ratings.bars} bars · {displaySymbol(symbol)}
+              {adjustment && <span data-price-basis=""> · {EQUITY_ADJUSTMENT_LABEL[adjustment]} prices</span>}
             </span>
             {model.formingExists && (
               <label className="flex cursor-pointer items-center gap-1.5 text-ink-muted">
@@ -449,12 +481,21 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
         </div>
       )}
       {data.status === "error" && (
-        <p role="alert" className="mt-6 text-[14px] text-down" title={data.errorDetail ?? undefined}>
-          Technicals unavailable: {data.error}
-        </p>
+        <div role="alert" className="mt-6 flex flex-wrap items-center gap-3 text-[14px]" title={data.errorDetail ?? undefined}>
+          <span className="text-down">Technicals unavailable: {data.error}</span>
+          <button type="button" onClick={data.retry}
+            className="tvc-control h-9 rounded-md border border-border-strong px-3 text-[13px] text-ink">Try again</button>
+        </div>
       )}
 
-      {model && (
+      {model && model.ratings.bars === 0 && (
+        <div role="status" data-technicals-empty="" className="flex h-[240px] flex-col items-center justify-center gap-2 text-center text-[14px] text-ink-muted">
+          <p>No {tfLabel(timeframe)} bars are available for this listing from its price provider right now.</p>
+          <p className="text-[12px] text-ink-faint">Try a longer timeframe, or come back when the market has traded.</p>
+        </div>
+      )}
+
+      {model && model.ratings.bars > 0 && (
         <>
           <div data-testid="technicals-groups"
             className={`mt-6 grid items-start justify-items-center ${row ? "grid-cols-[1fr_1.25fr_1fr] gap-x-4" : "grid-cols-2 gap-x-3 gap-y-6"}`}>
@@ -473,7 +514,8 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
           </div>
           {model.ratings.bars < MIN_BARS && (
             <p className="mt-4 text-center text-[13px] text-ink-faint">
-              Only {model.ratings.bars} {timeframe} bars exist for this listing; the method needs at least {MIN_BARS}, so the rating is withheld.
+              {model.ratings.bars} {tfLabel(timeframe)} bars are available from this listing&apos;s price provider; the method needs at least {MIN_BARS}, so
+              inputs without enough bars have no value and the summary is withheld.
             </p>
           )}
 
@@ -495,7 +537,7 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
             </div>
           </div>
 
-          <WidePivots model={model} decimals={model.decimals} />
+          <WidePivots model={model} decimals={model.decimals} symbol={symbol} />
         </>
       )}
     </div>
@@ -557,7 +599,7 @@ function WideConstituentTable({ title, ratings, group, decimals, priceDecimals, 
 
 const PIVOT_TITLE: Record<string, string> = { Classic: "Classic", Fibonacci: "Fibonacci", Camarilla: "Camarilla", Woodie: "Woodie", DeMark: "DeMark" };
 
-function WidePivots({ model, decimals }: { model: ReturnType<typeof technicalsModel>; decimals: number }): ReactNode {
+function WidePivots({ model, decimals, symbol }: { model: ReturnType<typeof technicalsModel>; decimals: number; symbol: string }): ReactNode {
   const { pivots, pivotSource, period } = model;
   return (
     <section aria-label="Pivot points" className="mt-10 min-w-0">
@@ -566,7 +608,7 @@ function WidePivots({ model, decimals }: { model: ReturnType<typeof technicalsMo
         {pivots && pivotSource && (
           <p className="text-[12px] text-ink-faint" data-testid="pivot-basis">
             {PIVOT_PERIOD_LABEL[period]} pivots from the last completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} bar
-            ({formatUtc(pivotSource.prev.openTime)} to {formatUtc(pivotSource.prev.closeTime + 1)}){
+            ({pivotPeriodName(symbol, pivotSource.prev, period)}){
             pivotSource.currentOpen !== null ? "; Woodie uses the current period's open" : ""}{partialNote(pivotSource.prev)}. Not part of the rating.
           </p>
         )}
@@ -574,12 +616,15 @@ function WidePivots({ model, decimals }: { model: ReturnType<typeof technicalsMo
       {!pivots || !pivotSource ? (
         <p className="mt-3 text-[14px] text-ink-faint">No completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} period is available yet.</p>
       ) : (
-        <div className="overflow-x-auto">
+        /* Review T-5: on a phone the methods scroll sideways under a sticky Pivot column, with a fade at the edge. */
+        <div className="overflow-x-auto" data-pivots-scroll=""
+          style={{ maskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)",
+            WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)" }}>
           <table className="w-full min-w-[560px] border-collapse text-[14px] tabular-nums">
             <caption className="sr-only">Pivot points</caption>
             <thead>
               <tr className="text-[12px] text-ink-faint">
-                <th scope="col" className="h-9 text-left font-normal">Pivot</th>
+                <th scope="col" className="sticky left-0 h-9 bg-surface text-left font-normal">Pivot</th>
                 {pivots.map((c) => (
                   <th key={c.method} scope="col" className="h-9 pl-3 text-right font-normal" title={c.unavailable}>
                     {PIVOT_TITLE[c.method] ?? c.method}
@@ -590,7 +635,7 @@ function WidePivots({ model, decimals }: { model: ReturnType<typeof technicalsMo
             <tbody>
               {PIVOT_ROWS.map((row) => (
                 <tr key={row} className={`border-t border-border ${row === "P" ? "bg-surface-2" : ""}`}>
-                  <th scope="row" className={`h-10 pl-2 text-left ${row === "P" ? "font-semibold text-ink" : "font-medium text-ink-muted"}`}>{row}</th>
+                  <th scope="row" className={`sticky left-0 h-10 pl-2 pr-3 text-left ${row === "P" ? "bg-surface-2 font-semibold text-ink" : "bg-surface font-medium text-ink-muted"}`}>{row}</th>
                   {pivots.map((c) => {
                     const v = c.levels[row];
                     return (
@@ -639,6 +684,10 @@ function MethodDisclosure(): ReactNode {
             <li>An input without enough bars has no vote; its group and the summary are then withheld, not reweighted.</li>
             <li>Computed from up to {TECHNICALS_BARS} bars of this listing; long averages are seeded from the first bars loaded.
               Exact parity with any other platform is not claimed.</li>
+            <li>Prices: the same series the chart draws — for a stock or ETF its pane&apos;s adjustment (split-adjusted by default),
+              so a split never reads as a crash. Crypto and FX have no adjustment.</li>
+            <li>Pivots use the previous completed period: daily for timeframes up to 15m, weekly for 30m–4h, monthly for 1D and longer.
+              They are not part of the rating.</li>
           </ul>
         </div>
         <p className="text-ink-faint">{METHOD.disclaimer} Informational only — not an alert or execution signal.</p>

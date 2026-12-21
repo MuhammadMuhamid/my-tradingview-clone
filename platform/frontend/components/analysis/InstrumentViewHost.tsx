@@ -30,6 +30,7 @@ import { InstrumentSection } from "@/components/analysis/InstrumentSection";
 import { ViewGlyph } from "@/components/analysis/InstrumentViewSwitcher";
 import { useViewContext } from "@/lib/analysis/useViewContext";
 import type { ViewContext } from "@/lib/analysis/workspace";
+import type { EquityAdjustment } from "@/lib/equityAdjustment";
 
 export type AnalysisViewId = Exclude<InstrumentViewId, "chart">;
 
@@ -103,7 +104,8 @@ function CoverageNote({ symbol, ctx }: { symbol: string; ctx: ViewContext }): Re
   );
 }
 
-export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe, actions }: {
+export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe, actions, adjustment }: {
+  adjustment?: EquityAdjustment;
   symbol: string;
   view: AnalysisViewId;
   onView: (next: AnalysisViewId) => void;
@@ -196,8 +198,8 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
             </div>
           ) : (
             /* Keyed by listing (and the pane's timeframe for Technicals): a new instrument starts a fresh read. */
-            <InstrumentSection key={`${entry.section}|${symbol}|${entry.section === "technicals" ? timeframe ?? "" : ""}`}
-              section={entry.section} symbol={symbol} timeframe={timeframe} />
+            <InstrumentSection key={`${entry.section}|${symbol}|${entry.section === "technicals" ? `${timeframe ?? ""}|${adjustment ?? ""}` : ""}`}
+              section={entry.section} symbol={symbol} timeframe={timeframe} adjustment={adjustment} />
           )}
         </div>
       </div>
@@ -206,7 +208,8 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
 }
 
 /** The chart's in-place analysis workspace: covers the rail, panes and dock region the chart page gives it. */
-export function InstrumentViewHost({ symbol, interval, view, onView }: {
+export function InstrumentViewHost({ symbol, interval, view, onView, adjustment }: {
+  adjustment?: EquityAdjustment;
   symbol: string;
   interval: Resolution;
   view: AnalysisViewId;
@@ -217,7 +220,7 @@ export function InstrumentViewHost({ symbol, interval, view, onView }: {
     <div data-instrument-view-host={view} role="region" aria-label={`${entry.label} — ${displayTicker(symbol)}`}
       className="absolute inset-0 z-30 flex min-h-0 flex-col bg-surface">
       {/* Escape → chart is a window-level handler on the chart page (review G1-8), so it works wherever focus is. */}
-      <InstrumentAnalysisShell symbol={symbol} view={view} onView={onView} timeframe={interval}
+      <InstrumentAnalysisShell symbol={symbol} view={view} onView={onView} timeframe={interval} adjustment={adjustment}
         back={{ label: "Chart", onBack: () => onView("chart") }} />
     </div>
   );

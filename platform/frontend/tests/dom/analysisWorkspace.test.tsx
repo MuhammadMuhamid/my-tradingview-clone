@@ -150,6 +150,10 @@ test("a U.S. stock: Financials instead of asset facts; valuation from a compatib
   await settle(8);
   assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality", "News"], "News = the company's own SEC filings");
   assert.equal(screen.getByRole("link", { name: "Back to Screener" }).getAttribute("href"), "/screener");
+  // R25 review T-1: a stock's Technicals read the split-adjusted series the chart draws, and say so.
+  assert.ok(server.callsTo("adjustment=split").some((c) => /interval=1h|interval=1d/.test(c.path)), "ratings on split-adjusted bars");
+  assert.equal(server.callsTo("adjustment=raw").filter((c) => /candles/.test(c.path)).length, 0, "never the raw series");
+  assert.match(document.querySelector("[data-price-basis]")?.textContent ?? "", /Split-adjusted prices/);
   assert.equal(screen.getByRole("link", { name: "Open chart" }).getAttribute("href"),
     `/chart?source=scanner&symbol=${encodeURIComponent(AAPL)}`);
   fireEvent.click(screen.getByRole("tab", { name: "Financials" }));

@@ -138,6 +138,7 @@ function SeasonalityBody({ model, equity, session }: { model: Seasonality; equit
   const [range, setRange] = useState<[number, number]>(() => [Math.max(first, last - DEFAULT_YEARS + 1), last]);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
   const [showAverage, setShowAverage] = useState(true);
+  const [scale, setScale] = useState<"linear" | "log">("linear");
   const inRange = allYears.filter((y) => y.year >= range[0] && y.year <= range[1]);
   const visible = inRange.filter((y) => !hidden.has(y.year));
   const eligible = averageEligible(allYears, range[0], range[1]);
@@ -169,9 +170,21 @@ function SeasonalityBody({ model, equity, session }: { model: Seasonality; equit
 
       {mode === "chart" ? (
         <>
-          <YearRange first={first} last={last} value={range} onChange={setRange} />
+          <div className="flex flex-wrap items-end gap-x-6 gap-y-2">
+            <div className="min-w-[240px] flex-1"><YearRange first={first} last={last} value={range} onChange={setRange} /></div>
+            <div role="group" aria-label="Scale" className="flex rounded-lg bg-surface-2 p-0.5"
+              title="Log: equal distances are equal multiples, so a +900 % year and a −90 % year read on comparable terms">
+              {(["linear", "log"] as const).map((m) => (
+                <button key={m} type="button" aria-pressed={scale === m} onClick={() => setScale(m)}
+                  className={`tvc-control flex h-8 min-w-[64px] items-center justify-center rounded-md px-3 text-[13px] capitalize ${
+                    scale === m ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                  {m}
+                </button>
+              ))}
+            </div>
+          </div>
           <section aria-label="Seasonal performance" className="rounded-lg border border-border bg-surface p-2 sm:p-3">
-            <SeasonalChart years={visible} newest={last} average={showAverage ? average : null}
+            <SeasonalChart years={visible} newest={last} average={showAverage ? average : null} scale={scale}
               averageLabel={`Average ${eligible.length} yrs`} />
           </section>
           <Legend years={inRange} newest={last} hidden={hidden} onToggle={toggle}
@@ -192,6 +205,8 @@ function SeasonalityBody({ model, equity, session }: { model: Seasonality; equit
           <li>Each year is the cumulative change from the previous year&apos;s last close. A year without that close (the listing&apos;s first year, or a gap across the year end) starts from its own first close and is drawn dashed; so is the year in progress.</li>
           <li>Years share one Jan–Dec axis by calendar date. 29 February is its own day; in other years the value there is 28 February&apos;s close — nothing is interpolated or filled{session ? "; closed market days simply have no bar" : ""}.</li>
           <li>The average uses only COMPLETE calendar years inside the chosen range — never the year in progress or a part-year — and at least two of them; on each date it is the mean of those years&apos; values as of that date.</li>
+          <li>Units are percent change only — price levels are not comparable across years. The Log scale plots the growth
+            factor (1 + change), so equal distances are equal multiples; values and labels stay in percent.</li>
           <li>Months run from one month-end close to the next; a month without both month-end closes is excluded with its reason, and only complete months enter the statistics.
             {missing > 0 && ` ${missing} day${missing === 1 ? "" : "s"} without a bar (not filled).`}
             {excluded > 0 && ` ${excluded} month${excluded === 1 ? "" : "s"} excluded.`}
@@ -319,22 +334,44 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
 const MONTH_STARTS = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335];
 const SP = { left: 8, right: 58, top: 14, bottom: 26 };
 
-function SeasonalChart({ years, newest, average, averageLabel }: {
+/*
+ * Log scale: plots ln(1 + change) — the growth factor — so a year that rose 900 % and one that fell 90 % are
+ * drawn on comparable terms (equal distances = equal multiples). Labels stay in percent; values are unchanged.
+ */
+const LOG_TICKS = [-99, -95, -90, -80, -75, -50, -25, 0, 25, 50, 100, 200, 300, 500, 900, 1900, 4900, 9900];
+const toLog = (v: number) => Math.log(Math.max(1e-4, 1 + v / 100));
+
+function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" }: {
   years: YearPath[]; newest: number; average: { x: number; pct: number }[] | null; averageLabel: string;
+  scale?: "linear" | "log";
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
   const w = Math.max(280, width);
   const height = Math.round(Math.max(280, Math.min(520, w * 0.46)));
-  const values = [...years.flatMap((y) => y.points.map((p) => p.pct)), ...(average ?? []).map((p) => p.pct)];
+  const log = scale === "log";
+  const f = (v: number) => (log ? toLog(v) : v);
+  const values = [...years.flatMap((y) => y.points.map((p) => f(p.pct))), ...(average ?? []).map((p) => f(p.pct))];
   const lo = Math.min(0, ...values), hi = Math.max(0, ...values);
   const span = hi - lo || 1;
   const yMin = lo - span * 0.06, yMax = hi + span * 0.06;
   const plotW = w - SP.left - SP.right, plotH = height - SP.top - SP.bottom;
   const x = (d: number) => SP.left + (d / 365) * plotW;
-  const y = (v: number) => SP.top + (1 - (v - yMin) / (yMax - yMin)) * plotH;
+  /** Screen y for a PERCENT value (either scale). */
+  const y = (v: number) => SP.top + (1 - (f(v) - yMin) / (yMax - yMin)) * plotH;
   const line = (pts: { x: number; pct: number }[]) => pts.map((p, i) => `${i ? "L" : "M"}${x(p.x).toFixed(1)},${y(p.pct).toFixed(1)}`).join("");
-  const ticks = niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 70)));
+  const ticks = log
+    ? (() => {
+      const inside = LOG_TICKS.filter((t) => toLog(t) >= yMin && toLog(t) <= yMax);
+      // Keep labels at least ~28px apart.
+      const kept: number[] = [];
+      // 0 % first (the baseline always carries its label), then outward.
+      for (const t of [...inside].sort((p, q) => Math.abs(toLog(p)) - Math.abs(toLog(q)))) {
+        if (kept.every((k) => Math.abs(y(k) - y(t)) >= 28)) kept.push(t);
+      }
+      return kept;
+    })()
+    : niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 70)));
   /* A year is listed only over the dates it covers: a part-year before its first close, or the year in
      progress after its latest close, has no value there. */
   const covers = (v: YearPath, at: number) =>
