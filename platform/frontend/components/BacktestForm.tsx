@@ -279,7 +279,7 @@ export function BacktestForm({
           how it is checked, with how much and at what cost. The strategy's
           own parameters stay one disclosure away below.
         */}
-        <div className="grid gap-x-3 gap-y-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid gap-x-3 gap-y-3 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Group title="Strategy and market">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 [&>*:first-child]:col-span-2 sm:[&>*:first-child]:col-span-1">
           <Field label="Strategy">

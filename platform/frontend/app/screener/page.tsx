@@ -499,7 +499,7 @@ export default function ScannerPage() {
      */
     if (!shariahStatuses) {
       if (shariahError) return viewSnapshot;
-      return { ...viewSnapshot, rows: viewSnapshot.rows.map((row) => ({ ...row, shariah: null, shariah_reason: null })) };
+      return { ...viewSnapshot, rows: viewSnapshot.rows.map((row) => ({ ...row, shariah: undefined, shariah_reason: null })) };
     }
     const pending = shariahLoadedFor !== shariahIdentities;
     return {
@@ -507,7 +507,7 @@ export default function ScannerPage() {
       rows: viewSnapshot.rows.map((row) => {
         const identity = screenerShariahIdentity(row, viewSnapshot);
         const status = identity ? shariahStatuses.get(identity) : undefined;
-        if (!status && identity && pending) return { ...row, shariah: null, shariah_reason: null };
+        if (!status && identity && pending) return { ...row, shariah: undefined, shariah_reason: null };
         return { ...row, shariah: screenerShariahStatus(status), shariah_reason: status?.buyBlockedReason ?? null };
       }),
     };
