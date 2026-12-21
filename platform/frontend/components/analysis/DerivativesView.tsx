@@ -103,8 +103,8 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
   const n = rows.length;
   const figures: KeyFigure[] = [
     { key: "oi", label: "Open interest", value: oiN ? `$${compact(oi)}` : "—",
-      sub: oiN ? `${oiN} of ${n} contracts` : "no USD-exact figure", help: "USD notional: the sum of the contracts whose open interest converts exactly to USD; the rest are named below the table." },
-    { key: "volume", label: "24h volume", value: volN ? `$${compact(vol)}` : "—", sub: volN ? `${volN} of ${n} contracts` : "not reported" },
+      sub: oiN ? (oiN === n ? `${n} contracts` : `${oiN} of ${n} contracts`) : "no USD-exact figure", help: "USD notional: the sum of the contracts whose open interest converts exactly to USD; the rest are named below the table." },
+    { key: "volume", label: "24h volume", value: volN ? `$${compact(vol)}` : "—", sub: volN ? (volN === n ? `${n} contracts` : `${volN} of ${n} contracts`) : "not reported" },
     { key: "oi_volume", label: "Open interest ÷ volume", value: pairedVol > 0 ? (pairedOi / pairedVol).toFixed(2) : "—",
       sub: "contracts reporting both", help: "Over the contracts that report both, in USD." },
     { key: "funding", label: "Funding, annualised", value: w > 0 ? signedPct(wSum / w, 2) : "—",
@@ -169,11 +169,11 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
     const missing = load.value.errors.map((e) => venueName(e.providerId.replace(/-(derivatives|usdm|coinm|perps)$/, "")));
     return { ...s, figures: s.figures.map((f) => f.key === "oi" || f.key === "volume" ? { ...f,
       // One short line under the number: the venue names are in the sources line above, the unreachable ones in the tooltip and under the table.
-      sub: <>{f.sub}{missing.length > 0 && <span className="text-warn"> · {missing.length} unreachable</span>}</>,
+      sub: <>{f.sub}{missing.length > 0 && <span className="text-warn"> · {missing.length} venue{missing.length === 1 ? "" : "s"} unreachable</span>}</>,
       help: `${f.help ?? ""} Venues: ${venues.join(", ")}.${missing.length > 0 ? ` Not reachable: ${missing.join(", ")} — missing, not zero.` : ""}`.trim() } : f) };
   }, [load]);
 
-  if (underlying.loading) return <p role="status" className="py-8 text-sm text-ink-muted">Checking the asset identity…</p>;
+  if (underlying.loading) return <ViewState state={{ status: "loading" }} what="derivative market data" />;
   if (!contract && !underlying.base) return <Notice tone="info">{underlying.why ?? "No verified underlying for this listing."} Derivative context is shown only for a verified asset.</Notice>;
   if (load.status !== "ready") return <ViewState state={load.status === "refused" ? { status: "error", reason: load.reason } : load} what="derivative market data" retry={retry} />;
   const rows = load.value.rows;

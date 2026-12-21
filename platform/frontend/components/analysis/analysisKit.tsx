@@ -53,7 +53,8 @@ export function KeyFigures({ items, label, size = "default" }: { items: KeyFigur
           </dd>
           {(f.missing || f.sub) && (
             // One line under the number; the whole qualifier stays in the DOM and in the tooltip.
-            <dd className="mt-0.5 truncate text-[12px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
+            // R26 review A4: a phone has no hover — there the whole qualifier (and a missing value's reason) wraps in view.
+            <dd className="mt-0.5 text-[12px] leading-4 text-ink-faint sm:truncate" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
               {f.missing ?? f.sub}
             </dd>
           )}
@@ -79,7 +80,7 @@ export function SecondaryFigures({ items, label }: { items: KeyFigure[]; label: 
             {f.value}
           </dd>
           {(f.missing || f.sub) && (
-            <dd className="mt-0.5 line-clamp-2 text-[11.5px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
+            <dd className="mt-0.5 text-[11.5px] leading-4 text-ink-faint sm:line-clamp-2" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
               {f.missing ?? f.sub}
             </dd>
           )}
@@ -111,36 +112,49 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
   if (sources.length === 0) return null;
   const latest = sources.map((s) => s.fetchedAt).filter((x): x is string => !!x).sort().pop() ?? null;
   const flagged = sources.some((s) => s.stale || s.error);
+  const details = () => (
+    <div className="ts-app w-[min(320px,calc(100vw-32px))] space-y-2 whitespace-normal px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
+      {sources.map((s) => (
+        <div key={s.id ?? s.name}>
+          <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>
+          {s.licence && <div className="text-ink-muted">Licence: {s.licence}</div>}
+          <div className="text-ink-muted">Read {when(s.fetchedAt)}</div>
+          {s.note && <div className="text-warn">{s.note}</div>}
+          {s.error && <div className="text-warn">Not read: {s.error}</div>}
+        </div>
+      ))}
+      <p className="border-t border-border pt-2 text-ink-faint">Reference data only — not advice, and not a Shariah decision.</p>
+    </div>
+  );
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-ink-faint" data-source-chip="">
-      {/* Phone: the first attribution stays visible (CoinGecko's terms ask for it near the data); the rest fold into "+N" — all are in details. */}
-      {sources.map((s, i) => (
-        <span key={s.id ?? s.name} className={`${i > 0 ? "hidden sm:inline-flex" : "inline-flex"} items-center whitespace-nowrap`}>
+      {/*
+       * R26 review A6 — phone: ONE row and ONE 44px target. The first attribution stays visible as the button's text
+       * (CoinGecko's terms ask for it near the data), with the read time; every source's link, licence and state is in
+       * the popover it opens.
+       */}
+      <PopoverButton label={`${label}: ${sources[0]!.attribution}${sources.length > 1 ? ` and ${sources.length - 1} more` : ""} — details`}
+        title="Source details — licence, read time, failures"
+        className={`tvc-control inline-flex items-center rounded px-1 text-left text-[12px] sm:hidden ${flagged ? "text-warn" : "text-ink-muted"}`}
+        popover={details}>
+        <span className="underline underline-offset-2">{sources[0]!.attribution}</span>
+        {sources.length > 1 && <span className="ml-1 text-ink-faint">+{sources.length - 1}</span>}
+        {latest && <span className="ml-2 text-ink-faint">{latest.slice(11, 16)} UTC</span>}
+        <span className="ml-2 text-ink-faint">{flagged ? "· stale or missing" : "· details"}</span>
+      </PopoverButton>
+      {sources.map((s) => (
+        <span key={s.id ?? s.name} className="hidden items-center whitespace-nowrap sm:inline-flex">
           <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
             {s.attribution}
           </a>
         </span>
       ))}
-      {sources.length > 1 && <span className="whitespace-nowrap sm:hidden">+{sources.length - 1} more</span>}
       {/* "read hh:mm UTC" and "details" stay together on one line. */}
-      <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+      <span className="hidden items-center gap-x-1.5 whitespace-nowrap sm:inline-flex">
       {latest && <span>read {latest.slice(11, 16)} UTC</span>}
       <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
         className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
-        popover={() => (
-          <div className="ts-app w-[min(320px,calc(100vw-32px))] space-y-2 whitespace-normal px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
-            {sources.map((s) => (
-              <div key={s.id ?? s.name}>
-                <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>
-                {s.licence && <div className="text-ink-muted">Licence: {s.licence}</div>}
-                <div className="text-ink-muted">Read {when(s.fetchedAt)}</div>
-                {s.note && <div className="text-warn">{s.note}</div>}
-                {s.error && <div className="text-warn">Not read: {s.error}</div>}
-              </div>
-            ))}
-            <p className="border-t border-border pt-2 text-ink-faint">Reference data only — not advice, and not a Shariah decision.</p>
-          </div>
-        )}>
+        popover={details}>
         {flagged ? "stale or missing · details" : "details"}
       </PopoverButton>
       </span>
@@ -258,7 +272,22 @@ export function ViewState({ state, what, retry }: {
   what: string;
   retry?: () => void;
 }): ReactNode {
-  if (state.status === "loading") return <p role="status" className="py-8 text-[13px] text-ink-muted" data-view-state="loading">Loading {what}…</p>;
+  if (state.status === "loading") {
+    // R26 review A6: a cold read can take seconds — the page's shape (figures, then two chart cards) appears at once.
+    return (
+      <div data-view-state="loading" className="space-y-6 pt-2">
+        <p role="status" className="text-[13px] text-ink-muted">Loading {what}…</p>
+        <div aria-hidden="true" className="grid grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="space-y-2"><div className="h-3 w-24 rounded bg-surface-2" /><div className="h-7 w-32 animate-pulse rounded bg-surface-2" /></div>
+          ))}
+        </div>
+        <div aria-hidden="true" className="grid grid-cols-1 gap-10 xl:grid-cols-2">
+          {[0, 1].map((i) => <div key={i} className="h-[300px] animate-pulse rounded-md bg-surface-2" />)}
+        </div>
+      </div>
+    );
+  }
   if (state.status === "refused") return <div data-view-state="refused"><Notice tone="info">{state.reason}</Notice></div>;
   return (
     <div data-view-state="error">
