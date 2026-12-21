@@ -602,7 +602,7 @@ export default function TvWorkspace() {
   /** R25 review: the chart names the strategy whose trades it draws from the tester. */
   const [testerLabel, setTesterLabel] = useState<string | null>(null);
 
-  /** Live SL / TP / entry levels for a still-running position, and the inspected trade's entry / exit. */
+  /** Live SL / TP / entry levels for a still-running position. */
   const priceLines = useMemo<ChartPriceLine[]>(() => {
     const lines: ChartPriceLine[] = [];
     if (openTrade) {
@@ -612,17 +612,13 @@ export default function TvWorkspace() {
       if (openTrade.target !== null) lines.push({ price: openTrade.target, color: chartPositive(), title: "TP" });
       if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: chartNegative(), title: "SL" });
     }
-    if (inspectedTrade) {
-      const t = inspectedTrade;
-      lines.push({ id: "tester-trade-entry", price: t.entryPrice, color: chartInkMuted(), title: `#${t.tradeNo} ENTRY`, dashed: true });
-      if (t.exitPrice !== null) {
-        lines.push({ id: "tester-trade-exit", price: t.exitPrice, color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(),
-          // A script's own exit names can be sentences ("Close entry(s) order MACD Long"): the axis label keeps a word or two.
-          title: `#${t.tradeNo} ${((t.exitReason ?? "EXIT").length > 14 ? "EXIT" : t.exitReason ?? "EXIT").toUpperCase()}`, dashed: true });
-      }
-    }
     return lines;
-  }, [openTrade, inspectedTrade]);
+  }, [openTrade]);
+  /** R25 re-review: the inspected trade as an entry → exit segment (no full-width price lines). */
+  const inspectedSpan = useMemo(() => (inspectedTrade ? {
+    from: inspectedTrade.entryTime, to: inspectedTrade.exitTime, entryPrice: inspectedTrade.entryPrice,
+    exitPrice: inspectedTrade.exitPrice, win: (inspectedTrade.pnl ?? 0) >= 0,
+  } : null), [inspectedTrade]);
   const inspectedMarkers = useMemo<ChartMarker[]>(() => {
     const t = inspectedTrade;
     if (!t) return [];
@@ -3351,6 +3347,7 @@ export default function TvWorkspace() {
         priceLines={decorations?.priceLines ?? NO_PRICE_LINES}
         strategyTrades={decorations?.trades ?? NO_TRADES}
         strategyLabel={(decorations?.trades?.length ?? 0) > 0 ? testerLabel : null}
+        tradeSpan={(decorations?.trades?.length ?? 0) > 0 ? inspectedSpan : null}
         onAnnotationSelect={overlays.select}
         onPriceSelect={pickingLevel && isActive ? pickLevel : undefined}
         onViewportChange={isActive ? overlays.setViewport : undefined}

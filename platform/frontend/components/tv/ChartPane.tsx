@@ -190,6 +190,8 @@ export interface ChartPaneProps {
   strategyTrades: Trade[];
   /** R25 review: names the Strategy Tester strategy whose trades are drawn here (null: none drawn). */
   strategyLabel?: string | null;
+  /** R25: the tester's inspected trade, drawn entry → exit. */
+  tradeSpan?: { from: number; to: number | null; entryPrice: number; exitPrice: number | null; win: boolean } | null;
   onAnnotationSelect?: (id: string) => void;
   /** Set only while the workspace is waiting for a price to be clicked. */
   onPriceSelect?: (price: number) => void;
@@ -1823,7 +1825,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 <span className="pointer-events-none hidden max-w-[220px] shrink-0 items-center gap-1 truncate rounded border border-border px-1.5 text-[11px] text-ink-muted sm:inline-flex"
                   data-tester-legend="" title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}`}>
                   <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
-                  Tester: {props.strategyLabel}
+                  Tester: {props.strategyLabel}{indicators.trades && indicators.trades.length > 0 ? " · study marks hidden" : ""}
                 </span>
               )}
             </>}
@@ -1833,7 +1835,14 @@ function ChartPaneImpl(props: ChartPaneProps) {
             marketClosed={chartMarketClosed(history.liveStatus?.state, marketSession)}
             marketStatus={marketStatus}
             chartType={pane.chartType}
-            trades={indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
+            /*
+             * R25 re-review: while the Strategy Tester draws its run here, the chart marks the TESTER's
+             * trades (named in the status-line chip), not a strategy study's — the study's own marks
+             * replaced the tester's and looked like them. Without a tester run, a study's trades show as before.
+             */
+            trades={!replayActive && props.strategyLabel && props.strategyTrades.length > 0 ? props.strategyTrades
+              : indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
+            tradeSpan={replayActive ? null : props.tradeSpan ?? null}
             marketTrades={tradesThroughHorizon(marketTrades.trades, replay?.horizonCloseTime ?? null)}
             marketTradesError={marketTrades.error}
             priceTick={priceTick}

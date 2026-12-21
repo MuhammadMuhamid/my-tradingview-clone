@@ -892,7 +892,7 @@ export function updateOverlayData(entry: OverlaySeriesEntry, points: ChartPoint[
 }
 
 export function CandleChart({
-  symbol, interval, candles, dataset, trades, marketTrades, marketTradesError, priceTick, priceLines, overlays, decorations, barColors,
+  symbol, interval, candles, dataset, trades, tradeSpan = null, marketTrades, marketTradesError, priceTick, priceLines, overlays, decorations, barColors,
   markers, pineDrawings,
   live = true, fill = false, replaying = false,
   chartType = "candles",
@@ -950,6 +950,11 @@ export function CandleChart({
    */
   dataset?: DatasetIdentity;
   trades?: Trade[];
+  /**
+   * R25: the Strategy Tester's inspected trade, drawn as a segment from its
+   * entry fill to its exit fill (null: none). Times in ms, prices as filled.
+   */
+  tradeSpan?: { from: number; to: number | null; entryPrice: number; exitPrice: number | null; win: boolean } | null;
   /** Ordered public executions used by the range/footprint presentations. */
   marketTrades?: AggregateTrade[];
   marketTradesError?: string | null;
@@ -3739,6 +3744,37 @@ export function CandleChart({
   }, [candles, visibleTrades, visibleMarkers, chartReady, timeAnchored, chartType,
     settings.upColor, settings.downColor,
     settings.showExecutionLabels]);
+
+  /*
+   * R25: the inspected tester trade as an entry→exit segment on the price
+   * scale — one series, created on first use, emptied when nothing is
+   * inspected. An open trade draws from its entry to the last bar.
+   */
+  /* The series AND the chart it was added to: a chart rebuilt (dev StrictMode, a remount) needs its own series. */
+  const tradeSpanRef = useRef<{ chart: IChartApi; line: ISeriesApi<"Line"> } | null>(null);
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    try {
+      if (!tradeSpanRef.current || tradeSpanRef.current.chart !== chart) {
+        tradeSpanRef.current = { chart, line: chart.addLineSeries({
+          lineWidth: 2, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false,
+          crosshairMarkerVisible: false, pointMarkersVisible: true,
+        }) };
+      }
+      const line = tradeSpanRef.current.line;
+      const lastBar = candles[candles.length - 1];
+      if (!tradeSpan || !timeAnchored) { line.setData([]); return; }
+      const endMs = tradeSpan.to ?? (lastBar ? lastBar.openTime : null);
+      const endPrice = tradeSpan.exitPrice ?? (lastBar ? lastBar.close : null);
+      if (endMs === null || endPrice === null || endMs <= tradeSpan.from) { line.setData([]); return; }
+      line.applyOptions({ color: tradeSpan.win ? CHART_UP : CHART_DOWN });
+      line.setData([
+        { time: (tradeSpan.from / 1000) as UTCTimestamp, value: tradeSpan.entryPrice },
+        { time: (endMs / 1000) as UTCTimestamp, value: endPrice },
+      ]);
+    } catch { /* the chart is being disposed */ }
+  }, [tradeSpan, candles, chartReady, timeAnchored]);
 
   // Live stop / target / entry levels for a running position.
   useEffect(() => {
