@@ -269,6 +269,11 @@ export function CommandPalette({
                         ? <Icon name={command.icon} size={22} /> : <KindGlyph kind={command.kind} />}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{command.label}</span>
+                    {/* R25 (theme-3 #6): under Recent / Favourites / Suggested a row still names the group
+                        it is filed under when searched, so "Chart settings" reads the same in both. */}
+                    {query.trim() === "" && (
+                      <span data-command-group className="shrink-0 text-[12px] text-ink-faint">{command.group}</span>
+                    )}
                     {command.shortcut && (
                       <kbd className="shrink-0 font-sans text-[12px] tabular text-ink-faint">
                         {command.shortcut}

@@ -211,8 +211,9 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
       data-trade-mode={mode} data-trade-mode-title={modeTitle}
       className="flex max-w-full items-center whitespace-nowrap">
       {side("SELL")}
-      {/* The spread (or the quote's state) centred in a fixed 48px gap, so the boxes never move. */}
-      <span className="flex min-w-[48px] justify-center px-1">
+      {/* The spread (or the quote's state) centred in a 56px gap — wide enough for a sub-cent
+          spread ("0.00002", DOGE) — so the boxes never move for an ordinary quote. */}
+      <span className="flex min-w-[56px] justify-center px-1">
         {spread && live ? (
           <span data-trade-spread tabIndex={0} data-tooltip="Spread" data-help={quoteTitle(live, now, false)}
             className="pointer-events-auto rounded-sm px-0.5 text-center text-[11px] leading-4 tabular text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"
