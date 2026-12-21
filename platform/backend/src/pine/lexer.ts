@@ -236,7 +236,9 @@ export function tokenize(source: string): Token[] {
       const start = i;
       const startCol = col();
       while (i < text.length && isIdentPart(text[i]!)) i++;
-      const word = text.slice(start, i);
+      // R25 perf: internalized (a property key is), so the interpreter's scope
+      // maps and switches compare a name by identity rather than by its text.
+      const word = Object.keys({ [text.slice(start, i)]: 0 })[0]!;
       push(KEYWORDS.has(word) ? "kw" : "ident", word, startCol);
       continue;
     }

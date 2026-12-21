@@ -368,6 +368,14 @@ interface VarSlot { series: Series; declaredBar: number }
 
 class BreakSignal extends Error {}
 class ContinueSignal extends Error {}
+/*
+ * R25 perf: `break`/`continue` are control flow, thrown on every loop exit. A
+ * fresh Error captures a stack trace each time (measurable in loop-heavy
+ * scripts); one shared instance of each is thrown instead. Catch sites test
+ * only the class, never the instance or its stack.
+ */
+const BREAK = new BreakSignal();
+const CONTINUE = new ContinueSignal();
 
 export class PineRuntimeError extends Error {
   line: number;
@@ -463,9 +471,68 @@ export interface RunOutput {
   };
 }
 
+/*
+ * R25 perf: one run parses its script once per interpreter — the declaration
+ * pass, the run, one pass per higher timeframe, and again on each max_bars_back
+ * re-execution — and a settings search parses it again for every combination.
+ * The parse is a pure function of the text and the interpreter never writes
+ * to the tree (call-site identities live in its own maps), so the last few
+ * programs are kept by source text. A syntax error is not kept: it throws
+ * again, as before.
+ */
+const PARSED_KEEP = 4;
+const parsed = new Map<string, Stmt[]>();
+function parseShared(source: string): Stmt[] {
+  const hit = parsed.get(source);
+  if (hit) {
+    parsed.delete(source);
+    parsed.set(source, hit);
+    return hit;
+  }
+  const program = parse(source);
+  parsed.set(source, program);
+  if (parsed.size > PARSED_KEEP) parsed.delete(parsed.keys().next().value!);
+  return program;
+}
+
+/** The higher-timeframe passes' results, reusable by a re-execution of the same run. */
+interface CapturedHtf {
+  values: Map<string, PineValue[]>;
+  warnings: PineCompatibilityWarning[];
+  loopBudget: number;
+}
+
+/** A literal: evaluating it reads no state and has no effect. */
+function isLiteralExpr(x: Expr | undefined): boolean {
+  if (x === undefined) return true;
+  switch (x.k) {
+    case "num": case "str": case "bool": case "color": case "na": return true;
+    case "un": return x.op === "-" && x.arg.k === "num";
+    default: return false;
+  }
+}
+
+/**
+ * An `input.*` call whose value is the same on every evaluation: its default
+ * and title are literals and nothing makes it a source input (`type=` is v4's
+ * way to say so, and `input(close)` names a series, which is not a literal).
+ */
+function constantInputCall(e: Extract<Expr, { k: "call" }>): boolean {
+  const positional = e.args.filter((a) => !a.name);
+  let defval = positional[0]?.value, title = positional[1]?.value;
+  for (const a of e.args) {
+    if (a.name === "type") return false;
+    if (a.name === "defval") defval = a.value;
+    if (a.name === "title") title = a.value;
+  }
+  return isLiteralExpr(defval) && isLiteralExpr(title);
+}
+
 export class PineInterpreter {
   private program: Stmt[];
   private nodeSeries = new Map<string, Series>();
+  /** Series of nodes evaluated outside any user function, by node (see `seriesOf`). */
+  private topSeries = new Map<object, Series>();
   private scopes: Map<string, VarSlot>[] = [new Map()];
   private funcs = new Map<string, Extract<Stmt, { k: "func" }>>();
   /** user `type` declarations, by name */
@@ -617,7 +684,7 @@ export class PineInterpreter {
     this.source = source;
     // `//@version=N`; Pine v6 semantics (negative array indices) only apply from 6.
     this.pineV6 = Number(/^\s*\/\/\s*@version\s*=\s*(\d+)/m.exec(source)?.[1] ?? 0) >= 6;
-    this.program = parse(source);
+    this.program = parseShared(source);
     for (const st of this.program) {
       if (st.k === "func") {
         if (st.isMethod) this.methods.set(st.name, [...(this.methods.get(st.name) ?? []), st]);
@@ -730,14 +797,23 @@ export class PineInterpreter {
      */
     const hints = new Map<string, Map<number, number>>();
     let deadline: number | undefined;
+    let capture: CapturedHtf | undefined;
     for (let attempt = 0; ; attempt++) {
       const interp = attempt === 0 ? this : new PineInterpreter(this.source);
       interp.historyHints = hints;
+      interp.reuseCapture = capture;
       try {
         return interp.runOnce(opts, deadline);
       } catch (err) {
         if (!(err instanceof HistoryLost)) throw err;
         deadline ??= interp.deadline;
+        /*
+         * R25 perf: a buffer that ran short on the CHART pass changes nothing
+         * the higher-timeframe passes compute (their buffers are sized by their
+         * own scopes' hints), so the next execution takes their captured values,
+         * warnings and loop-budget use as they were instead of running them again.
+         */
+        capture = err.scope === "main" ? interp.lastCapture : undefined;
         const scope = hints.get(err.scope) ?? new Map<number, number>();
         hints.set(err.scope, scope);
         const prev = scope.get(err.ordinal) ?? 2;
@@ -906,6 +982,7 @@ export class PineInterpreter {
   private execBar(): void {
     this.scopes = [this.scopes[0] ?? new Map()];
     this.frameStack = [];
+    this.frameKeyCache = null;
     this.frameFloor = 0;
     try {
       for (const st of this.program) this.execStmt(st);
@@ -1096,8 +1173,8 @@ export class PineInterpreter {
         }
         return NaN;
       }
-      case "break": throw new BreakSignal();
-      case "continue": throw new ContinueSignal();
+      case "break": throw BREAK;
+      case "continue": throw CONTINUE;
       case "expr": return this.evalExpr(st.value);
     }
   }
@@ -1217,7 +1294,36 @@ export class PineInterpreter {
    * and stepping them through a second, coarser series would corrupt the run
    * the user actually asked for.
    */
+  /** What the higher-timeframe passes produced, for a re-execution to reuse (see `run`). */
+  private lastCapture: CapturedHtf | undefined;
+  private reuseCapture: CapturedHtf | undefined;
+
   private captureHtf(): void {
+    const reuse = this.reuseCapture;
+    if (reuse) {
+      for (const [key, values] of reuse.values) this.htfValues.set(key, values);
+      this.meta.warnings.push(...reuse.warnings);
+      this.loopBudget = reuse.loopBudget;
+      this.lastCapture = reuse;
+      return;
+    }
+    const warningsBefore = this.meta.warnings.length;
+    this.captureHtfPasses();
+    // Only plain values can be handed to another execution: an object (a Pine
+    // array, map, UDT) could be changed by the chart pass that read it.
+    const plain = (v: unknown): boolean => v === null || typeof v !== "object"
+      || (Array.isArray(v) && !(v instanceof PineArray) && v.every((x) => x === null || typeof x !== "object"));
+    for (const values of this.htfValues.values()) {
+      for (const v of values) if (!plain(v)) return;
+    }
+    this.lastCapture = {
+      values: new Map(this.htfValues),
+      warnings: this.meta.warnings.slice(warningsBefore),
+      loopBudget: this.loopBudget,
+    };
+  }
+
+  private captureHtfPasses(): void {
     /*
      * PINEXS-01: another symbol's feed is captured the same way, over ITS
      * bars, under its feed key (which holds a "|" and so never equals a
@@ -1278,8 +1384,13 @@ export class PineInterpreter {
 
   /** Identity of the current user-function call-site chain (empty at top level). */
   private frameKey(): string {
-    return this.frameStack.length === 0 ? "" : `${this.frameStack.join(">")}>`;
+    if (this.frameStack.length === 0) return "";
+    // R25 perf: every series/state lookup inside a user function asks for this;
+    // it is rebuilt only when the chain changes (callUser push/pop, execBar).
+    if (this.frameKeyCache === null) this.frameKeyCache = `${this.frameStack.join(">")}>`;
+    return this.frameKeyCache;
   }
+  private frameKeyCache: string | null = null;
 
   /** History-buffer sizes learned by earlier executions, by pass scope then series ordinal. */
   private historyHints = new Map<string, Map<number, number>>();
@@ -1296,6 +1407,16 @@ export class PineInterpreter {
   }
 
   private seriesOf(node: object): Series {
+    // R25 perf: outside a user function (most evaluations) the node itself is
+    // the key; inside one, its call-site chain is part of the identity.
+    if (this.frameStack.length === 0) {
+      let top = this.topSeries.get(node);
+      if (!top) {
+        top = this.newSeries();
+        this.topSeries.set(node, top);
+      }
+      return top;
+    }
     const key = `${this.frameKey()}${this.idOf(node)}`;
     let s = this.nodeSeries.get(key);
     if (!s) {
@@ -1661,9 +1782,7 @@ export class PineInterpreter {
       if (dispatched !== undefined) return this.record(e, dispatched);
     }
 
-    const path = e.callee.k === "ident"
-      ? e.callee.name
-      : e.callee.k === "member" ? memberPath(e.callee) : null;
+    const path = memberPath(e.callee);
     if (!path) throw new PineRuntimeError("unsupported call target", e.line);
 
     const user = this.funcs.get(path);
@@ -1817,6 +1936,7 @@ export class PineInterpreter {
     }
 
     this.frameStack.push(e.id);
+    this.frameKeyCache = null;
     this.scopes.push(scope);
     const prevFloor = this.frameFloor;
     this.frameFloor = this.scopes.length - 1;
@@ -1829,13 +1949,25 @@ export class PineInterpreter {
       this.frameFloor = prevFloor;
       this.scopes.pop();
       this.frameStack.pop();
+      this.frameKeyCache = null;
     }
   }
 
   /** Positional/named argument resolution against a declared signature. */
   private args(e: Extract<Expr, { k: "call" }>, names: string[]): (Expr | undefined)[] {
-    const positional = e.args.filter((a) => !a.name);
-    const named = new Map(e.args.filter((a) => a.name).map((a) => [a.name!, a] as const));
+    const all = e.args;
+    // R25 perf: most calls pass only positional arguments, and every builtin
+    // call resolves its arguments here once per evaluation. Same mapping as the
+    // general path below, without building its arrays and Map.
+    let anyNamed = false;
+    for (let j = 0; j < all.length; j++) if (all[j]!.name) { anyNamed = true; break; }
+    if (!anyNamed) {
+      const out = new Array<Expr | undefined>(names.length);
+      for (let k = 0; k < names.length; k++) out[k] = all[k]?.value;
+      return out;
+    }
+    const positional = all.filter((a) => !a.name);
+    const named = new Map(all.filter((a) => a.name).map((a) => [a.name!, a] as const));
     return names.map((n, k) => named.get(n)?.value ?? positional[k]?.value);
   }
 
@@ -3399,7 +3531,32 @@ export class PineInterpreter {
   }
 
   // ── inputs ───────────────────────────────────────────────────────────────
+  /**
+   * R25 perf: an input call is evaluated on every bar of every pass, and a
+   * real strategy declares hundreds. When its value can only ever be the same
+   * — not a source input (which reads the bar's series), default and title
+   * literals (so neither evaluates anything) — the value of its first
+   * evaluation is returned on later ones. Everything else that first
+   * evaluation does (declaring the input, validating an override, which throws
+   * on that first bar) is a one-time effect, so skipping the repeats changes
+   * no output. Keyed by call site and the variable being declared (the input's
+   * key may be that name).
+   */
+  private inputValues = new Map<object, Map<string | null, PineValue>>();
+
   private declareInput(path: string, e: Extract<Expr, { k: "call" }>): PineValue {
+    const hit = this.inputValues.get(e)?.get(this.declName);
+    if (hit !== undefined) return hit;
+    const value = this.declareInputOnce(path, e);
+    if (path !== "input.source" && !this.declaring && constantInputCall(e)) {
+      let byName = this.inputValues.get(e);
+      if (!byName) { byName = new Map(); this.inputValues.set(e, byName); }
+      byName.set(this.declName, value);
+    }
+    return value;
+  }
+
+  private declareInputOnce(path: string, e: Extract<Expr, { k: "call" }>): PineValue {
     const line = e.line;
     const [defvalE, titleE] = this.args(e, ["defval", "title"]);
     const named = new Map(e.args.filter((a) => a.name).map((a) => [a.name!, a.value] as const));
@@ -3916,12 +4073,26 @@ export function sameSymbol(asked: string, chart: string): boolean {
 }
 
 function memberPath(e: Expr): string | null {
-  if (e.k === "ident") return e.name;
-  if (e.k === "member") {
-    const base = memberPath(e.obj);
-    return base ? `${base}.${e.name}` : null;
+  if (e.k !== "ident" && e.k !== "member") return null;
+  /*
+   * R25 perf: a call's path (`ta.sma`) was rebuilt on every evaluation and
+   * then compared, character by character, against the case labels of
+   * `callBuiltin`'s and `namespaceConstant`'s switches. It is a pure function
+   * of the node, so it is built once per node and stored as an internalized
+   * string (a property key is one), which V8 compares with a label by identity.
+   */
+  let path = memberPaths.get(e);
+  if (path === undefined) {
+    path = e.k === "ident" ? e.name : buildMemberPath(e);
+    if (path !== null) path = Object.keys({ [path]: 0 })[0]!;
+    memberPaths.set(e, path);
   }
-  return null;
+  return path;
+}
+const memberPaths = new WeakMap<Expr, string | null>();
+function buildMemberPath(e: Extract<Expr, { k: "member" }>): string | null {
+  const base = memberPath(e.obj);
+  return base ? `${base}.${e.name}` : null;
 }
 
 /** UTC bucket used by timeframe.change; Binance candle sessions are UTC. */
