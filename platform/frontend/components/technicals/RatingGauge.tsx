@@ -18,8 +18,8 @@ export const GAUGE_SEGMENTS: readonly { category: RatingCategory; from: number; 
   { category: "Strong Sell", from: -1, to: -0.5, tone: "stroke-down" },
   { category: "Sell", from: -0.5, to: -0.1, tone: "stroke-down/60" },
   { category: "Neutral", from: -0.1, to: 0.1, tone: "stroke-ink-faint" },
-  { category: "Buy", from: 0.1, to: 0.5, tone: "stroke-up/60" },
-  { category: "Strong Buy", from: 0.5, to: 1, tone: "stroke-up" },
+  { category: "Buy", from: 0.1, to: 0.5, tone: "stroke-buy/60" },
+  { category: "Strong Buy", from: 0.5, to: 1, tone: "stroke-buy" },
 ];
 
 /** Degrees on the dial for a score in [−1, 1]: 180° at −1 (left), 0° at +1 (right). */

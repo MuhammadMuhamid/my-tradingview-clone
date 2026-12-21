@@ -45,11 +45,11 @@ export function initialTechnicalsTimeframe(chart: Resolution | string | null | u
 
 const CATEGORY_CLASS: Record<RatingCategory, string> = {
   "Strong Sell": "text-down font-semibold", Sell: "text-down",
-  Neutral: "text-ink-muted", Buy: "text-up", "Strong Buy": "text-up font-semibold",
+  Neutral: "text-ink-muted", Buy: "text-buy", "Strong Buy": "text-buy font-semibold",
 };
 
 const VOTE_LABEL: Record<string, string> = { "1": "Buy", "-1": "Sell", "0": "Neutral" };
-const VOTE_CLASS: Record<string, string> = { "1": "text-up", "-1": "text-down", "0": "text-ink-muted" };
+const VOTE_CLASS: Record<string, string> = { "1": "text-buy", "-1": "text-down", "0": "text-ink-muted" };
 
 function formatUtc(ms: number | null): string {
   if (ms === null) return "—";

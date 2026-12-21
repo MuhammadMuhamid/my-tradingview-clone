@@ -196,7 +196,7 @@ function SeasonalityBody({ model, equity, session, inception }: {
   const [mode, setMode] = useState<"chart" | "table">("chart");
   const [range, setRange] = useState<[number, number]>(() => [Math.max(first, last - DEFAULT_YEARS + 1), last]);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(new Set());
-  const [showAverage, setShowAverage] = useState(true);
+  const [showAverage, setShowAverage] = useState(false);
   const [scale, setScale] = useState<"linear" | "log">("linear");
   const inRange = allYears.filter((y) => y.year >= range[0] && y.year <= range[1]);
   const visible = inRange.filter((y) => !hidden.has(y.year));

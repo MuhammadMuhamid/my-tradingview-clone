@@ -86,6 +86,21 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
   }
 }
 
+/**
+ * A latest-value tag: three significant figures for compact magnitudes ("$4.02 B", "57.2 M"), as the reference tags
+ * read — "$4 B" next to "$46.4 K" read as a rounding error. Other units keep their axis format.
+ */
+export function tagValue(v: number, unit: string): string {
+  const a = Math.abs(v), sign = v < 0 ? "−" : "";
+  const units: Array<[number, string]> = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
+  const u = units.find(([floor]) => a >= floor);
+  if ((unit === "USD" || unit === "count") && u && a >= 1e4) {
+    const n = Number((a / u[0]).toPrecision(3)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return `${sign}${unit === "USD" ? "$" : ""}${n} ${u[1]}`;
+  }
+  return formatValue(v, unit);
+}
+
 const MONTH = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const dayLabel = (t: number) => {
   const d = new Date(t);
@@ -146,7 +161,9 @@ export function logTicks(lo: number, hi: number, count = 5): number[] {
 /** Which ranges the data supports (a range longer than the history is just "All"). */
 export function availableRanges(spanDays: number): RangeKey[] {
   const out: RangeKey[] = [];
-  for (const k of ["1M", "3M", "6M", "1Y", "5Y"] as const) if (RANGE_DAYS[k] < spanDays * 0.9) out.push(k);
+  // The reference's presets: 1M · 6M · 1Y · 5Y · All. A short history (under ~10 months) keeps 3M, so it still has a middle step.
+  const keys = spanDays < 300 ? (["1M", "3M", "6M", "1Y", "5Y"] as const) : (["1M", "6M", "1Y", "5Y"] as const);
+  for (const k of keys) if (RANGE_DAYS[k] < spanDays * 0.9) out.push(k);
   out.push("All");
   return out;
 }
@@ -237,7 +254,7 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   size?: "card" | "section";
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>(720);
-  const base = wideHeight ?? (size === "section" ? 300 : 270);
+  const base = wideHeight ?? (size === "section" ? 330 : 310);
   const height = width < 520 ? Math.min(base, 240) : base;
   const ranges = useMemo(() => {
     // The panel spans its MEASURE's history; a context price line is clipped to it, never widens it.
@@ -247,7 +264,8 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   }, [panel]);
   const spanDays = (ranges.t1 - ranges.t0) / DAY + 1;
   const offered = availableRanges(spanDays);
-  const [range, setRange] = useState<RangeKey>(offered.includes(panel.defaultRange) ? panel.defaultRange : "All");
+  const [range, setRange] = useState<RangeKey>(offered.includes(panel.defaultRange) ? panel.defaultRange
+    : panel.defaultRange === "3M" && offered.includes("6M") ? "6M" : "All");
   const [log, setLog] = useState(panel.logAllowed && panel.scale === "log");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
@@ -303,7 +321,7 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   // ≈6.9px per glyph: the axis labels are 12px (an estimate at 6.2 clipped "0.0100%" at the plot's left edge).
   const textW = (t: string) => t.length * 6.9 + 10;
   const layer = (v: Visible) => v.s.kind === "bar" ? 0 : v.s.role === "price" ? 1 : 2;
-  const lastText = (list: Visible[]) => list.map((v) => { for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined) return formatValue(val, v.s.unit); } return ""; });
+  const lastText = (list: Visible[]) => list.map((v) => { for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined) return tagValue(val, v.s.unit); } return ""; });
   const gutter = (ticks: number[] | undefined, unit: string, list: Visible[]) =>
     Math.ceil(Math.max(0, ...(ticks ?? []).map((t) => textW(formatValue(t, unit)) + 2), ...lastText(list).map((t) => textW(t) + 4)));
   const padL = Math.max(48, gutter(yL?.ticks, leftUnit, left));
@@ -531,7 +549,7 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
           })}
           {/* latest-value tags */}
           {[...tagsL, ...tagsR].map(({ v, value, y }) => {
-            const text = formatValue(shown(v.s, value), v.s.unit);
+            const text = tagValue(shown(v.s, value), v.s.unit);
             const tw = text.length * 6.2 + 10;
             const tx = v.s.axis === "left" ? padL - tw - 2 : padL + plotW + 2;
             return (

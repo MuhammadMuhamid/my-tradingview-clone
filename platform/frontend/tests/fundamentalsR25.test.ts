@@ -83,7 +83,7 @@ test("chart formatting and ticks", () => {
   const months = timeTicks(Date.UTC(2026, 0, 1), Date.UTC(2026, 11, 20), 12);
   assert.ok(months.some((t) => t.label === "Jul"));
   assert.deepEqual(availableRanges(181), ["1M", "3M", "All"]);
-  assert.deepEqual(availableRanges(6500), ["1M", "3M", "6M", "1Y", "5Y", "All"]);
+  assert.deepEqual(availableRanges(6500), ["1M", "6M", "1Y", "5Y", "All"], "R26 visual parity: the reference's presets");
 });
 
 test("R26 polish: logTicks thins from the bottom, so the highest decade always survives", () => {

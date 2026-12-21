@@ -48,12 +48,12 @@ export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string
   if (items.length === 0) return null;
   return (
     <dl aria-label={label} data-key-figures=""
-      className="grid grid-cols-2 gap-x-8 gap-y-[26px] sm:grid-cols-3 lg:grid-cols-5">
+      className="grid gap-x-8 gap-y-[26px] [grid-template-columns:repeat(auto-fill,minmax(max(150px,calc((100%-128px)/5)),1fr))] sm:[grid-template-columns:repeat(auto-fill,minmax(max(200px,calc((100%-128px)/5)),1fr))]">
       {items.map((f) => {
         const tip = [typeof f.sub === "string" ? f.sub : null, f.help].filter(Boolean).join(" — ") || undefined;
         return (
           <div key={f.key} className="min-w-0" data-fact={f.key}>
-            <dt className={`truncate text-[16px] leading-6 text-ink-muted ${tip ? "cursor-help" : ""}`} title={tip}>{f.label}</dt>
+            <dt className={`text-[16px] leading-6 text-ink-muted ${tip ? "cursor-help" : ""}`} title={tip}>{f.label}</dt>
             <dd className="tabular mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-[18px] font-semibold leading-6">
               <span className={f.tone === "up" ? "text-up" : f.tone === "down" ? "text-down" : "text-ink-muted"}>{f.value}</span>
               {f.unit && f.value !== "—" && <span className="text-[11px] font-semibold leading-none text-ink-muted">{f.unit}</span>}

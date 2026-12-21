@@ -210,7 +210,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
           {inFundamentals && fundamentals.length > 0 && (
             /* Review G1-7: a scroll-snap row on a narrow screen. */
             <div ref={tabs} role="tablist" aria-label={`Fundamentals of ${displayTicker(symbol)}`} data-analysis-nav="" onKeyDown={onTabKey}
-              className="-mx-1 flex snap-x items-center gap-2 overflow-x-auto px-1 pb-1 pt-[18px] [scrollbar-width:none]">
+              className="-mx-1 flex snap-x items-center gap-2 overflow-x-auto px-1 pb-1 pt-[18px] [mask-image:linear-gradient(to_right,#000_calc(100%-28px),transparent)] [scrollbar-width:none] md:[mask-image:none]">
               {fundamentals.map((v) => {
                 const on = v.id === view;
                 return (

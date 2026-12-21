@@ -109,7 +109,7 @@ function Headlines({ id, first, view, onAll }: { id: string; first: NewsArticles
       </p>
       <div className="mt-3 space-y-2 empty:hidden">
         {/* A stale copy is said quietly here (and in full in the sources at the end), not as a banner over the list. */}
-        {stale.map((s) => <p key={s.id} className="text-[14px] text-warn" data-news-stale="">{s.name}: {s.note}</p>)}
+        {stale.map((s) => <p key={s.id} className="text-[14px] text-ink-faint" data-news-stale="">{s.name}: {s.note}</p>)}
         {failed.length > 0 && rows.length > 0 && (
           <Notice tone="info">Not included right now: {failed.map((s) => `${s.name} (${s.error})`).join("; ")}. The list shows the other sources.</Notice>
         )}
