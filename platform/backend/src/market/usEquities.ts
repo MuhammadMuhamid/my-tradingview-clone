@@ -8,11 +8,56 @@ const ET_DATE = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
-export function equityCalendarDate(epochMs: number): string {
+function formatEtDate(epochMs: number): string {
   const parts = Object.fromEntries(ET_DATE.formatToParts(new Date(epochMs))
     .filter((part) => part.type !== "literal").map((part) => [part.type, part.value]));
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
+
+/*
+ * R25 perf: this ran (Intl formatToParts) for every bar of an equity history,
+ * twice or more per bar. Since 1970 New York's offset from UTC is a whole number
+ * of hours and changes only on an hour boundary, so every instant of one UTC hour has
+ * the same New York date: the date is kept per UTC hour.
+ */
+const HOUR_MS = 3_600_000;
+const etDateByHour = new Map<number, string>();
+export function equityCalendarDate(epochMs: number): string {
+  // Before 1970 is never cached: New York kept local mean time (−4:56:02) until 1883.
+  if (!Number.isFinite(epochMs) || epochMs < 0) return formatEtDate(epochMs);
+  const hour = Math.floor(epochMs / HOUR_MS);
+  let date = etDateByHour.get(hour);
+  if (date === undefined) {
+    if (etDateByHour.size >= 200_000) etDateByHour.clear();
+    date = formatEtDate(epochMs);
+    etDateByHour.set(hour, date);
+  }
+  return date;
+}
+
+/*
+ * R25 perf: every bar looked its trading day up with `days.find` (a scan of up
+ * to ~1,700 days for a 4.5-year chart) and re-parsed that day's open/close
+ * strings: quadratic, and on the API thread. One index per calendar array, the
+ * instants parsed on first use (so an invalid one still throws only when a bar
+ * needs it, as before). An array that changed since it was indexed is re-indexed.
+ */
+interface IndexedDay { day: MarketCalendarDay; open?: number; close?: number }
+const dayIndexes = new WeakMap<readonly MarketCalendarDay[], { length: number; first?: MarketCalendarDay;
+  last?: MarketCalendarDay; byDate: Map<string, IndexedDay> }>();
+function dayOn(days: readonly MarketCalendarDay[], date: string): IndexedDay | undefined {
+  let index = dayIndexes.get(days);
+  if (!index || index.length !== days.length || index.first !== days[0] || index.last !== days[days.length - 1]) {
+    const byDate = new Map<string, IndexedDay>();
+    // `find` returns the FIRST day with that date; keep the first, as it did.
+    for (const day of days) if (!byDate.has(day.date)) byDate.set(day.date, { day });
+    index = { length: days.length, first: days[0], last: days[days.length - 1], byDate };
+    dayIndexes.set(days, index);
+  }
+  return index.byDate.get(date);
+}
+const openOf = (d: IndexedDay): number => d.open ??= instant(d.day.open, "market open");
+const closeOf = (d: IndexedDay): number => d.close ??= instant(d.day.close, "market close");
 
 function instant(value: string, label: string): number {
   const parsed = Date.parse(value);
@@ -43,10 +88,10 @@ export function validateMarketCalendar(days: readonly MarketCalendarDay[]): Mark
  */
 export function equitySessionPhase(epochMs: number,
   days: readonly MarketCalendarDay[]): EquitySessionPhase {
-  const day = days.find((item) => item.date === equityCalendarDate(epochMs));
+  const day = dayOn(days, equityCalendarDate(epochMs));
   if (!day) return "closed";
-  const open = instant(day.open, "market open");
-  const close = instant(day.close, "market close");
+  const open = openOf(day);
+  const close = closeOf(day);
   const preOpen = open - 5.5 * 3_600_000;
   const afterClose = open + 10.5 * 3_600_000;
   if (epochMs >= open && epochMs < close) return "regular";
@@ -94,10 +139,11 @@ export function intradayBarInSession(openTime: number, stepMs: number, mode: Equ
   // Every phase lies inside one New York calendar date (04:00–20:00 ET), and
   // an intraday bucket starts on that date, so only the bar's own day counts.
   const date = equityCalendarDate(openTime);
-  const day = days.find((item) => item.date === date);
+  const day = dayOn(days, date);
   if (!day) return false;
   const end = openTime + stepMs;
-  const ranges = phaseRanges(day);
+  const open = openOf(day), close = closeOf(day);
+  const ranges = { pre: [open - 5.5 * HOUR, open], regular: [open, close], after: [close, open + 10.5 * HOUR] } as const;
   return modePhases(mode).some((phase) => {
     const [from, to] = ranges[phase];
     return openTime < to && end > from;
@@ -142,10 +188,10 @@ export function filterEquitySessionBars(rows: readonly Candle[], mode: EquitySes
  */
 export function regularSessionBucket(epochMs: number, stepMs: number,
   days: readonly MarketCalendarDay[]): { open: number; end: number } | null {
-  const day = days.find((item) => item.date === equityCalendarDate(epochMs));
+  const day = dayOn(days, equityCalendarDate(epochMs));
   if (!day) return null;
-  const open = instant(day.open, "market open");
-  const close = instant(day.close, "market close");
+  const open = openOf(day);
+  const close = closeOf(day);
   if (epochMs < open || epochMs >= close) return null;
   const bucket = open + Math.floor((epochMs - open) / stepMs) * stepMs;
   return { open: bucket, end: Math.min(bucket + stepMs, close) };
