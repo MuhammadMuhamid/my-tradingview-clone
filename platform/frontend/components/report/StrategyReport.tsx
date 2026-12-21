@@ -363,7 +363,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
         ? <div style={fill ? undefined : { height }} className={fill ? "min-h-[160px] flex-1" : undefined}>
             <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
               realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)}
+              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)} holdRange={customRange}
               marks={showMarks ? marks : selected && marks ? marks.filter((x) => x.key === selected) : null} selected={selected} {...(onMarkClick ? { onMarkClick } : {})} />
           </div>
         : <EmptyNote>No equity data</EmptyNote>}

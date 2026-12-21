@@ -124,8 +124,10 @@ function snapTo(times: readonly number[], t: number): number | null {
 export function EquityCurve({
   points, initialCapital, split = null, view = "equity", className = "h-[260px]",
   realized = null, benchmark = null, unit = "money", currency = null,
-  underwater = false, marks = null, selected = null, onMarkClick, zoom = null, onUserRange,
+  underwater = false, marks = null, selected = null, onMarkClick, zoom = null, onUserRange, holdRange = false,
 }: {
+  /** R25: the reader zoomed / panned — data changes do not re-frame the plot. */
+  holdRange?: boolean;
   /** R25 review: the reader zoomed or panned (wheel / drag) — the range buttons stop claiming "All". */
   onUserRange?: () => void;
   /** R23 D6: money or % of the initial capital (equity, realized, buy & hold). */
@@ -188,7 +190,12 @@ export function EquityCurve({
     const chart = createChart(ref.current, {
       ...baseChartOptions(),
       // R25 review: a little room right of the last point, so the right-most time label is not cut at the price scale.
-      timeScale: { ...baseChartOptions().timeScale, rightOffset: 3, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
+      /*
+       * R25 re-review: the library's minimum bar spacing (0.5 px) could not fit a year of
+       * hourly buy & hold bars into the plot, so "All" showed a few months. A curve is
+       * read as a line, not as bars: let it compress as far as it needs to.
+       */
+      timeScale: { ...baseChartOptions().timeScale, rightOffset: 3, minBarSpacing: 0.01, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
       localization: { timeFormatter: (t: Time) => (typeof t === "number" ? readoutTime(t * 1000, true) : String(t)) },
     });
     const unsubscribeTheme = subscribeChartTheme(chart);
@@ -382,7 +389,7 @@ export function EquityCurve({
   const zoomNonce = zoom?.nonce ?? 0;
   useEffect(() => {
     const chart = chartRef.current;
-    if (!chart || points.length === 0) return;
+    if (!chart || points.length === 0 || holdRange) return;
     ownRangeUntil.current = performance.now() + 400;
     try {
       if (zoomDays === null) { chart.timeScale().fitContent(); return; }
@@ -390,7 +397,9 @@ export function EquityCurve({
       const first = Math.max(points[0]!.t, last - zoomDays * 86_400_000);
       chart.timeScale().setVisibleRange({ from: (first / 1000) as UTCTimestamp, to: (last / 1000) as UTCTimestamp });
     } catch { /* not drawn yet: the next paint fits */ }
-  }, [zoomDays, zoomNonce, points, view]);
+    // R25 re-review: any series data change (buy & hold, realized, unit, drawdown band) re-frames too — "All" stayed
+    // pressed while the plot showed a few months once Buy & hold was drawn. A reader's own zoom (holdRange) is kept.
+  }, [zoomDays, zoomNonce, points, view, benchmark, realized, unit, underwater, holdRange]);
 
   return (
     <div className={`relative ${className} w-full`}>
