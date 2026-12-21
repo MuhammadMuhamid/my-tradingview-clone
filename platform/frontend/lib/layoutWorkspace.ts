@@ -42,8 +42,8 @@
  * understand restores what it can and drops the rest. A layout from a newer
  * build must degrade, never throw.
  */
-import { loadStoredNative, nativeStorageKey, saveStoredNative } from "./native/storage";
-import { indicatorStorageKey, loadStored as loadStoredPine, saveStored as saveStoredPine } from "./indicators";
+import { loadStoredNative, saveStoredNative } from "./native/storage";
+import { loadStored as loadStoredPine, saveStored as saveStoredPine } from "./indicators";
 import { notePaneLocalEdit } from "./chartStateSync";
 import { DEFAULT_SYNC, saveSync, type SyncOptions } from "./paneSync";
 import { parseWorkspace, WORKSPACE_STORAGE_KEY, type ChartWorkspace } from "./workspace";

@@ -34,12 +34,6 @@ export interface ClassicalOverlayState {
   setView: (next: PatternView) => void;
 }
 
-function remembered(): boolean {
-  if (typeof window === "undefined") return false;
-  try { return window.localStorage.getItem(CLASSICAL_OVERLAY_KEY) === "1"; }
-  catch { return false; }
-}
-
 interface PaneClassicalSettings {
   enabled: boolean;
   includeDeveloping: boolean;

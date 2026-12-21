@@ -46,8 +46,6 @@ export function niceTicks(min: number, max: number, count = 4): number[] {
   return out;
 }
 
-const PAD = { left: 56, right: 12, top: 10, bottom: 22 };
-
 /**
  * R25: grouped bars per fiscal year (a company's annual figures as filed) —
  * one group per year, one bar per measure, negative values below the zero

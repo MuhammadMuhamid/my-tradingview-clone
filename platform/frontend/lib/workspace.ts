@@ -43,7 +43,7 @@ import type { SyncOptions } from "./paneSync";
 import { displayTicker } from "./instrument";
 import { isResolution, type Resolution } from "./resolution";
 import {
-  isDefaultPriceScale, normalizePriceScale, resetPriceScale, type PriceScaleState,
+  isDefaultPriceScale, normalizePriceScale, type PriceScaleState,
 } from "./priceScale";
 import {
   isDefaultChartSettings, normalizeChartSettings, type ChartSettings, userDefaultChartSettings,
