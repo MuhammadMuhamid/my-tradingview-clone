@@ -450,6 +450,8 @@ export function StrategyTester({
   }, [onInspectTrade]);
   const runId = run?.id ?? null;
   useEffect(() => { setSelectedTrade(null); onInspectTrade?.(null); }, [runId, onInspectTrade]);
+  // Leaving the tester (another dock view, Replay) takes the inspected trade's lines off the chart.
+  useEffect(() => () => { onInspectTrade?.(null); }, [onInspectTrade]);
 
   /** R25: stop a stored run the server is still running (it ends as cancelled, said in the body). */
   const cancel = async (): Promise<void> => {
@@ -524,13 +526,15 @@ export function StrategyTester({
   const shownCapital = run ? run.initialCapital : properties.initialCapital;
   const shownCurrency = run ? runCurrency(run) : null;
   const w = width || 1200;
-  const chip = "tvc-control flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-ink";
+  /* R25 (owner: phones 390/430, tablet 768): under 640px the bars stack — strategy, properties and Run on one line; dates and capital on the next; touch-sized (36px) controls. */
+  const narrow = (width || 1200) < 640;
+  const chip = `tvc-control flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-[13px] text-ink`;
   const hasReport = Boolean(m && run && model);
   const venue = displayVenue(symbol);
   const market = `${displayTicker(symbol)} · ${timeframe}${venue ? ` · ${venue}` : ""}`;
   /** The executed assumptions of the report shown (else the next run's), compact. */
   const assumptions = run && run.status === "done"
-    ? `${fmtNum(run.commissionPct, run.commissionPct < 0.1 ? 3 : 2)}% fee · ${run.slippageTicks} tick${run.slippageTicks === 1 ? "" : "s"} slippage · ${sizingText(run.params)}`
+    ? `${fmtNum(run.commissionPct, run.commissionPct < 0.1 ? 3 : 2)}% fee · ${run.slippageTicks} tick${run.slippageTicks === 1 ? "" : "s"} slippage · ${sizingText(run.params, run.executionTruth?.sizing)}`
     : pineMode && Object.keys(pineOverrides).length === 0 ? "script's strategy() terms"
       : `${properties.commissionPct === DEFAULT_PROPERTIES.commissionPct && legacyTicker === null ? "venue fee" : `${properties.commissionPct}% fee`} · ${properties.slippageTicks} ticks · ${
         properties.qtyType === "percent_of_equity" ? `${properties.qtyValue ?? 100}% equity` : `${compactAmount(properties.qtyValue ?? properties.qtyCash)} cash`}`;
@@ -547,8 +551,8 @@ export function StrategyTester({
   return (
     <div ref={wrapRef} className="flex flex-col bg-plot" style={height ? { height } : undefined} data-strategy-tester="" data-tester-width={w}>
       {/* ── 1. identity bar: what runs, on what terms, and Run ── */}
-      <div className="flex h-11 shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap border-b border-border px-2" data-tester-setup="">
-        <label className={`${chip} relative min-w-0 font-semibold`} style={{ maxWidth: w >= 1100 ? 260 : w >= 820 ? 210 : 160 }} title={`${selectedName} — change strategy`}>
+      <div className={`flex shrink-0 items-center gap-1 whitespace-nowrap border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1.5 py-1.5" : "h-11 overflow-hidden"}`} data-tester-setup="">
+        <label className={`${chip} relative min-w-0 font-semibold ${narrow ? "order-1 flex-1" : ""}`} style={{ maxWidth: narrow ? undefined : w >= 1100 ? 260 : w >= 820 ? 210 : 160 }} title={`${selectedName} — change strategy`}>
           <StrategyGlyph />
           <span className="min-w-0 truncate" data-tester-strategy="">{selectedName}</span>
           <Caret />
@@ -589,18 +593,19 @@ export function StrategyTester({
           onClick={() => onOpenSettings(pineMode ? { name: pineScript.name } : undefined)}
           aria-label="Strategy settings"
           title="Strategy properties: inputs, capital, order size, commission, slippage"
-          className="tvc-control flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:text-ink"
+          className={`tvc-control flex shrink-0 items-center justify-center rounded-md text-ink-muted hover:text-ink ${narrow ? "order-2 h-9 w-9" : "h-8 w-8"}`}
         >
           <GearGlyph />
         </button>
         {w >= 820 && (
           <span className="shrink-0 truncate px-1 text-xs text-ink-muted" data-tester-market="" title={`Tested on the chart's market and timeframe: ${market}`}>{market}</span>
         )}
-        <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />
+        {narrow ? <span aria-hidden="true" className="order-4 h-0 basis-full" /> : <span aria-hidden="true" className="mx-1 h-5 w-px shrink-0 bg-border" />}
+        <div className={narrow ? "order-5 min-w-0" : "contents"}>
         <PopoverButton label="Testing period" title={`Testing period ${start} → ${end} (UTC) — the next run's dates${tested ? `; the report shown covers ${tested}` : ""}`}
           className={chip} popoverClassName="w-[340px] p-1"
           popover={(close) => (
-            <div className="text-sm" data-testing-period="">
+            <div className="whitespace-normal text-sm" data-testing-period="">
               <div className="flex items-center justify-between px-3 pb-1 pt-2">
                 <span className="font-medium text-ink">Testing period</span>
                 <span className="text-xs text-ink-faint">UTC · the next run</span>
@@ -637,16 +642,18 @@ export function StrategyTester({
           <span data-testing-period-text="" className="tabular">{w < 1000 ? `${start} → ${end}` : `${fmtRangeDate(start)} — ${fmtRangeDate(end)}`}</span>
           <Caret />
         </PopoverButton>
+        </div>
+        <div className={narrow ? "order-6" : "contents"}>
         <PopoverButton label="Capital and execution" title="Initial capital, order size, commission and slippage — of the report shown and of the next run"
           className={chip} popoverClassName="w-[340px] p-3"
           popover={(close) => (
-            <div className="space-y-2 text-sm" data-capital-popover="">
+            <div className="space-y-2 whitespace-normal text-sm" data-capital-popover="">
               <div className="font-medium text-ink">Capital and execution</div>
               {run && run.status === "done" && (
                 <dl className="space-y-0.5 text-xs" data-executed-assumptions="">
                   <div className="pb-0.5 text-ink-muted">The report shown ran with</div>
                   <div className="flex justify-between gap-3"><dt className="text-ink-muted">Initial capital</dt><dd className="tabular text-ink">{fmtNum(run.initialCapital, 0)}{shownCurrency ? ` ${shownCurrency}` : ""}</dd></div>
-                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Order size</dt><dd className="tabular text-ink">{sizingText(run.params)}</dd></div>
+                  <div className="flex justify-between gap-3"><dt className="text-ink-muted">Order size</dt><dd className="tabular text-ink">{sizingText(run.params, run.executionTruth?.sizing)}</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-ink-muted">Commission</dt><dd className="tabular text-ink">{run.commissionPct}% per fill</dd></div>
                   <div className="flex justify-between gap-3"><dt className="text-ink-muted">Slippage</dt><dd className="tabular text-ink">{run.slippageTicks} tick{run.slippageTicks === 1 ? "" : "s"}</dd></div>
                   {tested && <div className="flex justify-between gap-3"><dt className="text-ink-muted">Bars covered</dt><dd className="tabular text-ink">{tested} UTC</dd></div>}
@@ -668,11 +675,12 @@ export function StrategyTester({
           {w >= 1300 && <span className="text-xs text-ink-muted" data-tester-assumptions="">· {assumptions}</span>}
           <Caret />
         </PopoverButton>
-        <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+        </div>
+        <div className={`ml-auto flex shrink-0 items-center gap-2 pl-2 ${narrow ? "order-3" : ""}`}>
           {running && run && !pineMode && (run.status === "queued" || run.status === "running") && (
             <button type="button" onClick={() => void cancel()} disabled={cancelling}
               title="Stop this run on the server" data-cancel-run=""
-              className="tvc-control flex h-8 items-center rounded-md border border-border px-2.5 text-[13px] text-ink disabled:opacity-50">
+              className={`tvc-control flex ${narrow ? "h-9" : "h-8"} items-center rounded-md border border-border px-2.5 text-[13px] text-ink disabled:opacity-50`}>
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
@@ -681,7 +689,7 @@ export function StrategyTester({
             disabled={!canRun}
             title={runTitle}
             data-run-state={runState}
-            className="flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40"
+            className={`flex ${narrow ? "h-9" : "h-8"} shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-40`}
           >
             {running && <span aria-hidden="true" className="h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white" />}
             {running ? "Running…" : w >= 820 ? "Run backtest" : "Run"}
@@ -689,11 +697,11 @@ export function StrategyTester({
         </div>
       </div>
       {/* ── 2. report bar: the workstation's views, and where the run lives ── */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-2">
+      <div className={`flex shrink-0 items-center gap-2 border-b border-border px-2 ${narrow ? "flex-wrap gap-y-1 py-1" : "h-10"}`}>
         {hasReport
-          ? <ReportTabBar tab={tab} onChange={setTab} tradeCount={trades.length} short={w < 1000} />
-          : <span className="px-1 text-xs text-ink-faint">{selectedName} · {market}</span>}
-        <div className="ml-auto flex shrink-0 items-center gap-3 whitespace-nowrap">
+          ? <div className={narrow ? "w-full" : "min-w-0"}><ReportTabBar tab={tab} onChange={setTab} tradeCount={trades.length} short={w < 1000} /></div>
+          : <span className="min-w-0 truncate px-1 text-xs text-ink-faint">{selectedName} · {market}</span>}
+        <div className={`flex shrink-0 items-center gap-3 whitespace-nowrap ${narrow ? "w-full px-1 [&>a:first-of-type]:ml-auto" : "ml-auto"}`} data-tester-runbar="">
           {settingsDiffer && (
             <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-settings-differ=""
               title="Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run. Changing the chart's settings never re-runs a stored result.">
@@ -745,7 +753,7 @@ export function StrategyTester({
       ) : (
         <>
           <div className="shrink-0 px-2 pt-2" data-tester-headline="">
-            <KeyMetricCards bt={{ ...run, metrics: m }} model={model} trades={trades} columns={w >= 1000 ? 6 : w >= 720 ? 5 : 3} />
+            <KeyMetricCards bt={{ ...run, metrics: m }} model={model} trades={trades} columns={w >= 1000 ? 6 : w >= 720 ? 5 : narrow ? "scroll" : 3} />
             {series && (
               <div className="flex flex-wrap gap-x-4 px-1 pt-1.5">
                 {/* OWNER17 CH-01: a stock run names the series it read, and says when the chart draws another. */}
@@ -759,7 +767,7 @@ export function StrategyTester({
               </div>
             )}
           </div>
-          <div key={tab} className={`min-h-0 flex-1 ${tab === "overview" || tab === "trades" ? "overflow-hidden" : "overflow-y-auto"}`}
+          <div key={tab} className={`min-h-0 flex-1 ${(tab === "overview" || tab === "trades") && !narrow ? "overflow-hidden" : "overflow-y-auto"}`}
             data-tester-body="" data-tester-report="">
             <ReportWorkspace tab={tab} bt={{ ...run, metrics: m }} trades={trades} strategies={strategies} model={model}
               width={w} selectedTrade={selectedTrade} onSelectTrade={selectTrade}
@@ -803,8 +811,12 @@ function fmtDay(ms: number): string {
   return new Date(ms).toISOString().slice(0, 10);
 }
 
-/** The order size a run recorded, in words ("10% of equity", "1,000 cash"). */
-function sizingText(params: StrategyParams): string {
+/** The order size a run recorded, in words ("10% of equity", "1,000 cash") — the engine's executed sizing first. */
+function sizingText(params: StrategyParams, executed?: { mode?: string; value?: number } | null): string {
+  if (executed && typeof executed.value === "number" && Number.isFinite(executed.value)) {
+    if (executed.mode === "fixed_cash") return `${fmtNum(executed.value, 0)} cash per entry`;
+    if (/pct|percent/.test(executed.mode ?? "")) return `${fmtNum(executed.value, executed.value % 1 === 0 ? 0 : 2)}% of equity`;
+  }
   const pct = Number(params.qty_pct_equity ?? 0);
   if (Number.isFinite(pct) && pct > 0) return `${fmtNum(pct, pct % 1 === 0 ? 0 : 2)}% of equity`;
   const cash = Number(params.qty_cash ?? NaN);
