@@ -93,3 +93,5 @@ async function stress() {
       single: { net: row.metrics?.netProfitPct, trades: row.metrics?.totalTrades }, combination: { net: combo.metrics?.netProfitPct, trades: combo.metrics?.totalTrades } });
   }
 })();
+
+export {}; // R25 lead: module scope (scripts tsconfig compiles all scripts together)

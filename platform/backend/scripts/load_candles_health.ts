@@ -49,3 +49,5 @@ async function main(): Promise<void> {
     candleP50: Math.round(ts[Math.floor(ts.length / 2)]!), candleMax: Math.round(ts[ts.length - 1]!) }));
 }
 void main();
+
+export {}; // R25 lead: module scope (scripts tsconfig compiles all scripts together)
