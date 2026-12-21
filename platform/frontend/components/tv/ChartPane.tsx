@@ -1794,7 +1794,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 onClose={props.onClose}
               />
               {props.strategyLabel && !replayActive && (
-                <span className="pointer-events-none hidden max-w-[260px] shrink-0 items-center gap-1 truncate rounded border border-border px-1.5 text-[11px] text-ink-muted sm:inline-flex"
+                <span className="pointer-events-none hidden max-w-[220px] shrink-0 items-center gap-1 truncate rounded border border-border px-1.5 text-[11px] text-ink-muted sm:inline-flex"
                   data-tester-legend="" title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}`}>
                   <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
                   Tester: {props.strategyLabel}
