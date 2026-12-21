@@ -420,3 +420,22 @@ test("R25 SEC quarters: three-month values only; Q4 = annual − Q1..Q3 only whe
   assert.equal(out[0]!.values.netIncome, undefined, "net income lacks Q1–Q3: no Q4 is derived");
   assert.equal(out[1]!.values.revenue!.value, 80);
 });
+
+test("R25 routes: identity answers from the curated mapping alone — no upstream read", async () => {
+  const seen: string[] = [];
+  const app = Fastify();
+  await app.register(instrumentAnalysisRoutes({ fetcher: stubFetcher({}, seen) }));
+  try {
+    const ok = await app.inject({ method: "GET", url: `/api/market/v1/analysis/identity/${encodeURIComponent(KRAKEN_XBT)}` });
+    assert.equal(ok.statusCode, 200);
+    assert.deepEqual(ok.json().crypto, { ok: true, entryId: "BTC", entryName: ok.json().crypto.entryName });
+    const okx = await app.inject({ method: "GET",
+      url: `/api/market/v1/analysis/identity/${encodeURIComponent("instrument:v1:OKX:spot:BTC:USDT:USDT:spot")}` });
+    assert.equal(okx.statusCode, 200);
+    assert.equal(okx.json().crypto.ok, okx.json().crypto.code === undefined, "a typed answer either way");
+    const stock = await app.inject({ method: "GET",
+      url: `/api/market/v1/analysis/identity/${encodeURIComponent("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash")}` });
+    assert.equal(stock.json().crypto.ok, false);
+    assert.equal(seen.length, 0, "nothing upstream is read");
+  } finally { await app.close(); }
+});

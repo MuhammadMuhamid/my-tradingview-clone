@@ -511,3 +511,12 @@ test("A CHANGE OF TIME BASE REFITS; A CHANGE OF PRESENTATION DOES NOT", () => {
     "the time-base change must reach the refit");
   assert.match(chart, /timeBaseChanged/);
 });
+
+test("R25 review #3: Columns colour each column by direction in the chart's own pair; an override still wins", () => {
+  const palette = { up: "#00ff7f", down: "#ff00aa" };
+  const up = mainSeriesDatum("columns", { ...BAR, open: 1, close: 2 }, null, palette);
+  const down = mainSeriesDatum("columns", { ...BAR, open: 2, close: 1 }, null, palette);
+  assert.equal(up.color, "#00ff7f");
+  assert.equal(down.color, "#ff00aa");
+  assert.equal(mainSeriesDatum("columns", BAR, "#123456", palette).color, "#123456");
+});

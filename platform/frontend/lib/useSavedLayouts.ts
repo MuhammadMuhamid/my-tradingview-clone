@@ -24,6 +24,7 @@
  * the exception to interrupting — the user did not ask for that write and is
  * mid-work — so its failure is reported quietly in the layout menu instead.
  */
+import { analysisViewCovers } from "@/lib/analysis/chartChrome";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import * as layoutStore from "./layouts";
@@ -714,6 +715,7 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
   // ⌘S / Ctrl+S saves the current layout, like TV.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (analysisViewCovers()) return; // R25: not while an analysis view covers the chart
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
         e.preventDefault();
         void saveNow();

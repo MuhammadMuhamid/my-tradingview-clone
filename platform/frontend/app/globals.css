@@ -142,13 +142,15 @@
    */
   /*
    * R25 (3A): ONE grid for every canvas (main chart, indicator panes, split
-   * chart, equity curve), drawn as a SPARSE dot (1 on / 4 off,
-   * `chartGridLineStyle`). #363636 dots average out no heavier than the old
-   * #141414 1/1 dots but each dot reads; measured against the reference's
-   * 48-grey sparse dots. `--ts-chart-black-grid` is an alias kept for old
-   * callers — never a second value.
+   * chart, equity curve), drawn as a SPARSE dot (`chartGridLineStyle`: the
+   * library's SparseDotted, 1 px on / 4 off). Measured reference (s110256,
+   * sRGB): 48-grey dots, 1 on / 3 off — average ink 12. The library offers no
+   * 1/3 pattern, so this is a deliberate own pattern at the SAME average ink:
+   * #3b3b3b × 1/5 = 11.8 (the pre-R25 grid was 20-grey 1-on-1-off, ink 10,
+   * fused into a dim solid line on a 2x display). `--ts-chart-black-grid` is
+   * an alias kept for old callers — never a second value.
    */
-  --ts-chart-grid: #363636;
+  --ts-chart-grid: #3b3b3b;
   --ts-chart-crosshair: #9b9b9b;
   --ts-chart-label: #2d2d2d;
   --ts-chart-muted: #3a3a3a;
@@ -203,8 +205,19 @@
    * calendar) are the overlay at 94% with a hairline edge — modest
    * translucency that keeps rows legible over candles. Dialogs stay opaque.
    */
-  --ts-popover-glass: rgb(16 16 16 / 0.92);
-  --ts-popover-edge: rgb(255 255 255 / 0.07);
+  --ts-popover-glass: rgb(19 19 19 / 0.86);
+  --ts-popover-edge: rgb(255 255 255 / 0.08);
+  /*
+   * R25 (3J): ONE overlay material for dialogs, the command search, menus and
+   * popovers — the overlay neutral at ~86% over a real backdrop blur, so the
+   * chart is felt through it (colour, not detail) without a dimming scrim.
+   * Over black the body lands at ~16, the reference's measured dialog body.
+   * `prefers-reduced-transparency` (and no backdrop-filter support) falls back
+   * to the opaque `--ts-popover`. Tooltips stay solid (tiny type).
+   */
+  --ts-overlay-glass: rgb(19 19 19 / 0.86);
+  --ts-overlay-filter: blur(28px) saturate(1.35);
+  --ts-popover-filter: blur(18px) saturate(1.25);
 
   /* Outlined form controls: 1px, transparent inside. */
   --ts-control-border: #4a4744;
@@ -288,8 +301,9 @@
   --ts-tooltip-bg: #363636;
   --ts-popover: #ffffff;
   --ts-popover-shadow: 0 10px 28px rgb(0 0 0 / 0.12), 0 1px 2px rgb(0 0 0 / 0.08);
-  --ts-popover-glass: rgb(255 255 255 / 0.9);
+  --ts-popover-glass: rgb(255 255 255 / 0.86);
   --ts-popover-edge: rgb(0 0 0 / 0.09);
+  --ts-overlay-glass: rgb(252 252 251 / 0.84);
   --ts-control-border: #b5b3ae;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
   /* R24: TradingView's #F23645 is 3.9:1 on white — light keeps a deeper sell red for legible quote text. */
@@ -544,6 +558,21 @@
 :is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon);
 }
+/*
+ * R25 review #2: the top toolbar's TEXT has the icon roles too. The reference
+ * draws "BTCUSDT", "5m", "Indicators", "Alert", "Replay" and the layout name
+ * at 184 — the same as its icons — and only the chart's status-line title at
+ * 219. Ours rested at 219, so one bar showed two greys for one role. A text
+ * control in a toolbar row rests at `--ts-icon` and comes up to the hover /
+ * active ink exactly as its glyphs do; a child that states its own colour
+ * (`text-accent`, `text-down` …) keeps it.
+ */
+:is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) {
+  color: var(--ts-icon);
+}
+:is(.tv-workstation, .ts-app) [data-toolbar-row] .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible) {
+  color: var(--ts-icon-hover);
+}
 /* R25: the lit roles, named. An inverted chip (an ON switch, the chosen layout cell) keeps its own ink. */
 :is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible):where(:not([data-switch][aria-pressed="true"], [data-layout-cell][aria-checked="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon-hover);
@@ -598,16 +627,16 @@
 :is(.tv-workstation, .ts-app) .tvc-popover,
 .tvc-popover:is(.tv-workstation, .ts-app) {
   background-color: var(--ts-popover-glass);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: var(--ts-popover-filter);
+  backdrop-filter: var(--ts-popover-filter);
   border-radius: var(--ts-workstation-radius);
   box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
 }
 :is(.tv-workstation, .ts-app) .tvc-menu,
 .tvc-menu:is(.tv-workstation, .ts-app) {
   background-color: var(--ts-popover-glass);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: var(--ts-popover-filter);
+  backdrop-filter: var(--ts-popover-filter);
   border-radius: var(--ts-workstation-radius);
   box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
   padding: var(--ts-workstation-popover-padding) 0;
@@ -1205,7 +1234,30 @@ select:not([multiple]):not([size]) {
  * LIST does not survive Tailwind's shadow-colour rewriting (it computed `none`).
  */
 .ts-dialog {
+  background-color: var(--ts-overlay-glass);
+  -webkit-backdrop-filter: var(--ts-overlay-filter);
+  backdrop-filter: var(--ts-overlay-filter);
   box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
+}
+/* R25: a dialog's search field is cleared with Escape / the dialog's own controls, not WebKit's stray glyph. */
+[data-dialog-search]::-webkit-search-cancel-button,
+[data-dialog-search]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+/* R25 (3J): the opaque fallback for the whole overlay family. */
+@media (prefers-reduced-transparency: reduce) {
+  .ts-dialog,
+  :is(.tv-workstation, .ts-app) :is(.tvc-menu, .tvc-popover),
+  :is(.tvc-menu, .tvc-popover):is(.tv-workstation, .ts-app) {
+    background-color: var(--ts-popover);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .ts-dialog,
+  :is(.tv-workstation, .ts-app) :is(.tvc-menu, .tvc-popover),
+  :is(.tvc-menu, .tvc-popover):is(.tv-workstation, .ts-app) {
+    background-color: var(--ts-popover);
+  }
 }
 
 /*

@@ -306,3 +306,14 @@ test("BGeometrics budget: answers kept on disk across restarts; the source's own
   const s = await c.read(["difficulty"]);
   assert.equal((s.reads[0] as { stale: boolean }).stale, true);
 });
+
+test("non-spot refusal names what the listing is: contract → open the spot listing; stock/FX → not a crypto asset (never contract wording)", async () => {
+  const { resolveCryptoAsset } = await import("../src/analysis/cryptoFundamentals");
+  const perp = resolveCryptoAsset("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual");
+  assert.match(!perp.ok ? perp.reason : "", /contract on the asset is not the asset itself/);
+  const stock = resolveCryptoAsset("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash");
+  assert.match(!stock.ok ? stock.reason : "", /this listing is a stock/);
+  assert.doesNotMatch(!stock.ok ? stock.reason : "", /contract/);
+  const fx = resolveCryptoAsset("instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash");
+  assert.match(!fx.ok ? fx.reason : "", /a currency pair/);
+});

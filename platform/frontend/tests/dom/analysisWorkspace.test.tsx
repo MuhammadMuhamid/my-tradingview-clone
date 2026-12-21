@@ -82,7 +82,8 @@ function open(query: string): ReturnType<typeof render> {
   return render(<Wrap><AnalysisPage /></Wrap>);
 }
 const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent);
-const analysisCalls = () => server.calls.filter((c) => /analysis\/|\/compare|corporate-actions/.test(c.path));
+// R25: the static identity check (no upstream read) is how the workspace decides what to offer; it is not a section read.
+const analysisCalls = () => server.calls.filter((c) => /analysis\/(?!identity)|\/compare|corporate-actions/.test(c.path));
 
 test("crypto spot: its sections; only the open one reads; Back returns to the chart", async () => {
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());
@@ -120,10 +121,16 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   fireEvent.click(screen.getByRole("tab", { name: "Seasonality" }));
   await settle(10);
   assert.equal(server.callsTo("interval=1d&limit=3700").length, 1);
+  // R25: the seasonal chart is the primary view; the month table is the second mode.
+  assert.ok(screen.getByRole("img", { name: /^Seasonal performance/ }));
+  assert.ok(screen.getByRole("group", { name: "Years shown" }));
+  assert.ok(screen.getAllByRole("slider").length === 2, "a two-handle year range");
+  assert.equal(screen.queryByRole("region", { name: "Monthly returns" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "table" }));
   const months = screen.getByRole("region", { name: "Monthly returns" });
   assert.equal(within(months).getAllByRole("columnheader").length, 14, "year + 12 months + year total");
   assert.ok(within(months).getByRole("rowheader", { name: "Median" }));
-  assert.ok(screen.getByRole("img", { name: /Annual paths/ }));
+  assert.equal(server.callsTo("interval=1d&limit=3700").length, 1, "switching modes reads nothing");
   assert.equal(new URLSearchParams(window.location.search).get("section"), "seasonality", "the tab is kept in this page's URL only");
 });
 

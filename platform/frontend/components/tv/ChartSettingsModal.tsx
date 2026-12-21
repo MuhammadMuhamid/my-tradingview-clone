@@ -377,6 +377,7 @@ export function ChartSettingsModal(props: {
        */
       footerClassName="!py-4"
       scrollBody={false}
+      sheet
       footer={
         <div className="flex w-full items-center gap-2">
           <TemplateMenu

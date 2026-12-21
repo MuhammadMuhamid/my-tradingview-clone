@@ -210,7 +210,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
             { value: "win" as const, label: `Winners ${wins}` },
             { value: "loss" as const, label: `Losers ${closed - wins}` },
           ]} />
-        <span className="text-xs text-ink-faint">One row per exit leg · click a row to inspect it · ↑ ↓ to step</span>
+        <span className="text-xs text-ink-faint max-sm:hidden">One row per exit leg · click a row to inspect it · ↑ ↓ to step</span>
         <div className="ml-auto flex items-center gap-2">{actions}</div>
       </div>
       <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_280px] gap-2" : "flex flex-col gap-2"}`}>

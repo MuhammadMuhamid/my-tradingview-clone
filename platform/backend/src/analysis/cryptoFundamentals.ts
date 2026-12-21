@@ -75,8 +75,13 @@ export function resolveCryptoAsset(canonicalId: string): CryptoIdentity {
   const parts = parseInstrumentId(canonicalId);
   if (!parts) return { ok: false, code: "not_canonical", reason: "Asset facts need one exact listing (venue and pair)." };
   if (parts.instrumentType !== "spot") {
+    // The copy names what the listing actually is: a contract is not the asset; a stock, fund or currency pair has no crypto asset record.
+    const contract = parts.instrumentType === "perpetual" || parts.instrumentType === "future";
     return { ok: false, code: "not_spot",
-      reason: "Asset facts are shown for spot listings. A contract on the asset is not the asset itself." };
+      reason: contract
+        ? "Crypto asset data is shown for spot listings. A contract on the asset is not the asset itself — open the spot listing."
+        : `Crypto asset data applies to crypto spot listings; this listing is ${{ stock: "a stock", etf: "a fund (ETF)", fx_pair: "a currency pair",
+          commodity: "a commodity", index: "an index", continuous_future: "a futures series" }[parts.instrumentType] ?? `a ${parts.instrumentType.replace(/_/g, " ")} listing`}.` };
   }
   const shariahEntry = underlyingOf(parts.venueId, parts.baseAsset, "spot");
   const extension = shariahEntry ? null : ANALYSIS_VENUE_EXTENSION.find((x) => x.venueId === parts.venueId && x.baseAsset === parts.baseAsset) ?? null;

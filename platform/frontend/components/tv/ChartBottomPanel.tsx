@@ -507,12 +507,15 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           className="h-1.5 cursor-ns-resize bg-transparent transition-colors hover:bg-state-active focus-visible:bg-state-active"
         />
       )}
-      {!collapsed && <div role="tablist" aria-label="Bottom workstation"
-        className="flex items-center gap-1 border-b border-border px-2">
+      {/* R25 (phones): the tabs scroll inside their own strip; maximize / minimize never leave the screen. */}
+      {!collapsed && <div className="flex items-center gap-1 border-b border-border px-2">
+      <div role="tablist" aria-label="Bottom workstation"
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {visibleTabs.map(([id, label]) => (
           <button
             key={id}
             role="tab"
+            aria-label={label}
             /*
              * TVP7: `role="tab"` and `aria-selected`, and the workstation's own
              * selected chip instead of an accent-blue underline. The two INNER
@@ -546,19 +549,20 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
               shown === id && !collapsed ? "text-ink" : "text-ink-muted hover:text-ink"
             }`}
           >
-            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. */}
-            {label}
+            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. R25: a short label on a phone (the full one is the accessible name). */}
+            <TabLabel id={id} label={label} />
             {/* R23 V4: unsaved work in the editor is marked where the user leaves it. */}
             {id === "pine" && pineDirty && (
               <span aria-hidden="true" title="Unsaved changes" className="ml-1.5 h-1.5 w-1.5 rounded-full bg-warn" />
             )}
           </button>
         ))}
-        <div className="ml-auto flex items-center gap-3">
+      </div>
+        <div className="ml-auto flex shrink-0 items-center gap-3">
           {props.indicatorCount > 0 && (
             <button
               onClick={props.onOpenIndicators}
-              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink"
+              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink max-sm:hidden"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
               {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"}<span className="hidden lg:inline"> on this chart</span>

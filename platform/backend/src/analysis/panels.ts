@@ -171,7 +171,7 @@ export function foldShared<T extends { panels: Panel[] }>(answer: T): T & { shar
 
 /** The inverse of `foldShared` (MCP and tests read whole series). */
 export function hydrateShared<T extends { panels: Panel[]; shared?: SharedSeries }>(answer: T): T {
-  if (!answer.shared) return answer;
+  if (!answer.shared || !Array.isArray(answer.panels)) return answer;
   const shared = answer.shared;
   return { ...answer, panels: answer.panels.map((p) => ({ ...p, series: p.series.map((s) => {
     const name = (s as DailySeries & { shared?: string }).shared;

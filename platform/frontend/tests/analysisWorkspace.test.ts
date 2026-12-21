@@ -116,10 +116,25 @@ test("Financials is the label for every market's fundamentals; reasons name the 
 
 test("chart chrome: one decision — every chart-only control hidden in any analysis view, all of it back on the chart", () => {
   assert.deepEqual(chartChrome("chart"),
-    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true, phoneChartNav: true });
+    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true, phoneChartNav: true, railPanels: "all" });
   assert.deepEqual(chartChrome(undefined), chartChrome("chart"));
   for (const id of ALL_IDS.filter((v) => v !== "chart") as Parameters<typeof chartChrome>[0][]) {
     assert.deepEqual(chartChrome(id),
-      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false, phoneChartNav: false }, String(id));
+      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false, phoneChartNav: false,
+        railPanels: ["watchlist", "technicals"] }, String(id));
   }
+});
+
+test("review G1-2: a crypto listing the server does NOT verify gets no Financials/Derivatives entry — they move to Not covered", () => {
+  const OKX = "instrument:v1:OKX:spot:BTC:USDT:USDT:spot";
+  const offered = (ctx: { cryptoVerified: boolean | null }) => offeredViews(OKX, ctx).map((v) => v.id);
+  assert.deepEqual(offered({ cryptoVerified: false }), ["chart", "technicals", "seasonality"]);
+  for (const id of ["fundamentals", "derivatives"] as const) assert.ok(offered({ cryptoVerified: true }).includes(id), id);
+  assert.deepEqual(offered({ cryptoVerified: null }), offered({ cryptoVerified: true }), "unknown: the market type decides");
+  const fin = instrumentView(OKX, "fundamentals", { cryptoVerified: false });
+  assert.equal(fin.available, false);
+  assert.match(fin.detail ?? "", /never matched by ticker/);
+  assert.doesNotMatch(fin.detail ?? "", /TS_UNDERLYING|_V1/, "no internal ids in user copy");
+  // A contract keeps its own venue figures whatever the spot identity says.
+  assert.equal(instrumentView(PERP, "derivatives", { cryptoVerified: false }).available, true);
 });

@@ -387,8 +387,42 @@ export interface CommandSection { group: string; rows: RankedCommand[] }
  * every group in registry order; with a query, the group holding the best
  * match first, each group's rows best first. `limit` bounds the rows drawn.
  */
+/**
+ * R25 (3J): what an EMPTY query shows — a short, quiet list, not the registry.
+ *
+ * The empty palette used to print every group in registry order, so it opened
+ * on eighty rows of drawing tools. Now an empty query shows the user's own
+ * RECENT commands (newest first, at most `RECENT_LIMIT`), then their
+ * FAVOURITES, and only when neither exists yet a handful of SUGGESTED
+ * starting points; everything else is one keystroke away.
+ */
+export const RECENT_LIMIT = 5;
+export const SUGGESTED_COMMANDS: readonly string[] = [
+  "action:indicators", "action:chart-settings", "drawing:trend", "drawing:hline",
+  "action:replay-toggle", "action:shortcuts-sheet",
+];
+export const COMMAND_RECENTS_KEY = "tv.commandRecents.v1";
+
+/** The recent command ids, newest first. */
+export function readCommandRecents(): string[] {
+  try {
+    const raw = window.localStorage.getItem(COMMAND_RECENTS_KEY);
+    const parsed: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string").slice(0, RECENT_LIMIT) : [];
+  } catch { return []; }
+}
+
+/** Record `id` as the most recent command (deduplicated, capped). */
+export function recordCommandRecent(id: string): string[] {
+  const next = [id, ...readCommandRecents().filter((r) => r !== id)].slice(0, RECENT_LIMIT);
+  try { window.localStorage.setItem(COMMAND_RECENTS_KEY, JSON.stringify(next)); }
+  catch { /* private window: still works, forgets */ }
+  return next;
+}
+
 export function sectionCommands(
   ranked: readonly RankedCommand[], query: string, favourites: readonly string[] = [], limit = 80,
+  recents: readonly string[] = [],
 ): CommandSection[] {
   const sections: CommandSection[] = [];
   let budget = limit;
@@ -399,14 +433,19 @@ export function sectionCommands(
     sections.push({ group, rows: kept });
   };
   const blank = query.trim() === "";
-  const favourite = new Set(favourites);
-  if (blank && favourite.size > 0) {
+  if (blank) {
     const byId = new Map(ranked.map((row) => [row.id, row]));
-    take("Favourites", favourites.map((id) => byId.get(id)).filter((row): row is RankedCommand => Boolean(row)));
+    const pick = (ids: readonly string[]) =>
+      ids.map((id) => byId.get(id)).filter((row): row is RankedCommand => Boolean(row));
+    const favouriteSet = new Set(favourites);
+    // A favourite is listed once, under Favourites, even when it was also used recently.
+    take("Recent", pick(recents.filter((id) => !favouriteSet.has(id)).slice(0, RECENT_LIMIT)));
+    take("Favourites", pick(favourites));
+    if (sections.length === 0) take("Suggested", pick(SUGGESTED_COMMANDS));
+    return sections;
   }
   const groups = new Map<string, RankedCommand[]>();
   for (const row of ranked) {
-    if (blank && favourite.has(row.id)) continue;
     const list = groups.get(row.group) ?? [];
     list.push(row);
     groups.set(row.group, list);
@@ -415,11 +454,7 @@ export function sectionCommands(
     group,
     rows: [...rows].sort((a, b) => b.score - a.score || a.order - b.order),
   }));
-  if (!blank) {
-    ordered.sort((a, b) => b.rows[0]!.score - a.rows[0]!.score || a.rows[0]!.order - b.rows[0]!.order);
-  } else {
-    ordered.sort((a, b) => Math.min(...a.rows.map((r) => r.order)) - Math.min(...b.rows.map((r) => r.order)));
-  }
+  ordered.sort((a, b) => b.rows[0]!.score - a.rows[0]!.score || a.rows[0]!.order - b.rows[0]!.order);
   for (const { group, rows } of ordered) take(group, rows);
   return sections;
 }

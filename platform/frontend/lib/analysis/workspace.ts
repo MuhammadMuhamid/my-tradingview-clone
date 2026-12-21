@@ -199,12 +199,25 @@ export type ViewCapability =
     ownerDecision: boolean;
   };
 
+/**
+ * What the server has said about this listing, when it has: whether its crypto asset identity is
+ * VERIFIED by the curated mapping (null = not known yet / not asked — then the market type decides).
+ */
+export interface ViewContext {
+  cryptoVerified: boolean | null;
+}
+export const UNKNOWN_CONTEXT: ViewContext = { cryptoVerified: null };
+
 export interface AnalysisCategory {
   id: InstrumentViewId;
   group: InstrumentViewGroup;
   label: string;
-  capability: (kind: MarketKind, symbol: string) => ViewCapability;
+  capability: (kind: MarketKind, symbol: string, ctx: ViewContext) => ViewCapability;
 }
+
+const UNVERIFIED_REASON = "Asset not in the verified mapping";
+const UNVERIFIED_DETAIL =
+  "This listing's asset is not in Trading Scene's verified asset mapping yet, so no reference figures are shown for it — they are never matched by ticker. Open the same asset on a mapped venue, or see the chart.";
 
 const KIND_NOUN: Record<MarketKind, string> = {
   crypto_spot: "crypto spot listings", crypto_derivative: "crypto contracts", stock: "stocks", etf: "ETFs",
@@ -220,9 +233,10 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   { id: "chart", group: "chart", label: "Chart", capability: () => yes(null) },
   {
     id: "fundamentals", group: "fundamentals", label: "Financials",
-    capability: (kind, symbol) => {
+    capability: (kind, symbol, ctx) => {
       const sections = analysisSections(symbol);
       if (sections.includes("filings")) return yes("filings");
+      if (kind === "crypto_spot" && ctx.cryptoVerified === false) return no(UNVERIFIED_REASON, UNVERIFIED_DETAIL, false);
       if (sections.includes("asset")) return yes("asset");
       if (kind === "crypto_derivative") {
         return no("Open the spot listing for Financials",
@@ -247,7 +261,8 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
   },
   {
     id: "derivatives", group: "fundamentals", label: "Derivatives",
-    capability: (kind, symbol) => {
+    capability: (kind, symbol, ctx) => {
+      if (kind === "crypto_spot" && ctx.cryptoVerified === false) return no(UNVERIFIED_REASON, UNVERIFIED_DETAIL, false);
       if (analysisSections(symbol).includes("derivatives")) return yes("derivatives");
       return kind === "stock" || kind === "etf"
         ? no("No options/futures data source connected",
@@ -298,26 +313,38 @@ export interface InstrumentViewEntry {
   ownerDecision: boolean;
 }
 
-function entryOf(cat: AnalysisCategory, symbol: string): InstrumentViewEntry {
-  const cap = cat.capability(marketKind(symbol), symbol);
+/** Sections that need only the listing's own bars; every other section describes the asset. */
+const BAR_SECTIONS: ReadonlySet<string> = new Set(["technicals", "seasonality"]);
+
+function entryOf(cat: AnalysisCategory, symbol: string, ctx: ViewContext): InstrumentViewEntry {
+  const kind = marketKind(symbol);
+  let cap = cat.capability(kind, symbol, ctx);
+  // Review G1-2: every asset-level view of a crypto spot listing the server does not verify is not offered.
+  if (cap.available && cap.section !== null && !BAR_SECTIONS.has(cap.section) && kind === "crypto_spot" && ctx.cryptoVerified === false) {
+    cap = no(UNVERIFIED_REASON, UNVERIFIED_DETAIL, false);
+  }
   return cap.available
     ? { id: cat.id, group: cat.group, label: cat.label, available: true, section: cap.section, reason: null, detail: null, ownerDecision: false }
     : { id: cat.id, group: cat.group, label: cat.label, available: false, section: null, reason: cap.reason, detail: cap.detail, ownerDecision: cap.ownerDecision };
 }
 
 /** One view for one listing: available (with its section) or the specific reason it is not. */
-export function instrumentView(symbol: string, id: InstrumentViewId): InstrumentViewEntry {
-  return entryOf(ANALYSIS_CATEGORIES.find((c) => c.id === id)!, symbol);
+export function instrumentView(symbol: string, id: InstrumentViewId, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry {
+  return entryOf(ANALYSIS_CATEGORIES.find((c) => c.id === id)!, symbol, ctx);
 }
 
 /** Every category, in registry order, with its availability — the coverage record. */
-export function instrumentViews(symbol: string): InstrumentViewEntry[] {
-  return ANALYSIS_CATEGORIES.map((c) => entryOf(c, symbol));
+export function instrumentViews(symbol: string, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry[] {
+  return ANALYSIS_CATEGORIES.map((c) => entryOf(c, symbol, ctx));
+}
+
+export function isInstrumentViewId(v: string): v is InstrumentViewId {
+  return ANALYSIS_CATEGORIES.some((c) => c.id === v);
 }
 
 /** Only what this listing genuinely has — what menus and the workspace nav offer. */
-export function offeredViews(symbol: string): InstrumentViewEntry[] {
-  return instrumentViews(symbol).filter((v) => v.available);
+export function offeredViews(symbol: string, ctx: ViewContext = UNKNOWN_CONTEXT): InstrumentViewEntry[] {
+  return instrumentViews(symbol, ctx).filter((v) => v.available);
 }
 
 /** The view a section belongs to (the /analysis page's `section=` links use sections). */

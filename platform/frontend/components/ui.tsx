@@ -57,7 +57,7 @@ import { splitAlpha, withAlpha } from "@/lib/colorAlpha";
  * full width, introduced by a heading.
  */
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <div data-panel="" className={`rounded-lg border border-[var(--ts-line-soft)] bg-surface-2 ${className}`}>{children}</div>;
+  return <div data-panel="" className={`rounded-md border border-[var(--ts-line-soft)] bg-surface-2 ${className}`}>{children}</div>;
 }
 
 /*
@@ -701,7 +701,7 @@ export function Segmented<T extends string>({ options, value, onChange, label, d
           className={filled
             ? `tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
               value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`
-            : `${PAGE_TAB} disabled:cursor-not-allowed disabled:opacity-50`}>
+            : "ts-pill min-h-10 sm:min-h-0 disabled:cursor-not-allowed disabled:opacity-50"}>
           {o.label}
         </button>
       ))}

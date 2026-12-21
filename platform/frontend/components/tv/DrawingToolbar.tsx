@@ -1334,7 +1334,8 @@ export function DrawingToolbar({
       data-open={flyout === id ? "true" : undefined}
       className={
         "absolute right-0 top-[2px] flex h-[34px] w-[11px] items-center justify-center "
-        + "group/tip rounded-[4px] text-ink opacity-0 transition-none group-hover:opacity-100 "
+        // R25 review #7: the chevron is a utility glyph — rest at the icon role, ink when hovered / open.
+        + "group/tip rounded-[4px] text-icon hover:text-ink data-[open=true]:text-ink opacity-0 transition-none group-hover:opacity-100 "
         + "focus-visible:opacity-100 data-[open=true]:opacity-100 "
         + "hover:bg-state-hover data-[open=true]:bg-state-hover "
         + COARSE_STRIP
