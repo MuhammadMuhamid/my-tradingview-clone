@@ -24,6 +24,9 @@
  *      E: a helper on a DIFFERENT engine (one engine file edited in its copy,
  *         as an outdated install would be) is refused and exits with code 2;
  *         the Computers list marks it engineMatch=false;
+ *      E2: a helper whose Pine engine alone is older keeps taking native runs
+ *         and logs once that it takes native runs only;
+ *      G: SIGTERM a busy helper — exits 0, run finished or handed back;
  *      F: disconnect (revoke) a running helper — it exits with code 2; the
  *         list shows it disconnected.
  *
@@ -44,6 +47,7 @@ const URL_ = `http://127.0.0.1:${PORT}`;
 const SETTINGS = Number(process.env.E2E_SETTINGS ?? 16);
 const BARS = Number(process.env.E2E_BARS ?? 1800);
 const LANES = Number(process.env.E2E_LANES ?? 1);
+const REPEAT = Math.max(1, Number(process.env.E2E_REPEAT ?? 2));
 
 const db = new URL(process.env.DATABASE_URL ?? "");
 if (db.hostname !== "127.0.0.1" || db.port !== "5433" || /preview/i.test(db.pathname)) {
@@ -70,20 +74,21 @@ async function http(method: string, path: string, body?: unknown, token?: string
 }
 
 /** A helper "install": its own directory with its own copy of the backend source (node_modules linked). */
-function install(name: string, staleEngine = false): string {
+function install(name: string, staleEngine: false | "native" | "pine" = false): string {
   const dir = join(work, name);
   mkdirSync(join(dir, "home"), { recursive: true });
   cpSync(join(BACKEND, "src"), join(dir, "src"), { recursive: true });
   for (const f of ["package.json", "tsconfig.json"]) cpSync(join(BACKEND, f), join(dir, f));
   symlinkSync(join(BACKEND, "node_modules"), join(dir, "node_modules"));
   // An outdated install: one engine source file differs, so its engine fingerprint differs.
-  if (staleEngine) appendFileSync(join(dir, "src/engine/nativeRun.ts"), "\n// an older engine build\n");
+  if (staleEngine === "native") appendFileSync(join(dir, "src/engine/nativeRun.ts"), "\n// an older engine build\n");
+  if (staleEngine === "pine") appendFileSync(join(dir, "src/pine/pineIdentity.ts"), "\n// an older Pine engine build\n");
   return dir;
 }
 
 interface Helper { name: string; dir: string; token: string; id: string; proc?: ChildProcess; exit?: Promise<number | null>; log: string }
 
-async function enroll(name: string, staleEngine = false): Promise<Helper> {
+async function enroll(name: string, staleEngine: false | "native" | "pine" = false): Promise<Helper> {
   const res = await http("POST", "/api/compute/devices", { name });
   if (res.status !== 201) throw new Error(`enrol ${name}: ${res.status} ${JSON.stringify(res.json)}`);
   const dir = install(name, staleEngine);
@@ -167,8 +172,8 @@ async function main(): Promise<void> {
     }, 600_000, 200);
     /** Per setting: a hash of its metrics, equity curve and every trade. */
     const fingerprint = async (id: string) => {
-      const { rows } = await query<{ v: string; status: string; device: string | null; h: string; trades: number }>(
-        `SELECT b.params->>'touchAtrMult' AS v, b.status, b.compute_device_id::text AS device,
+      const { rows } = await query<{ v: string; status: string; device: string | null; h: string; trades: number; attempts: number }>(
+        `SELECT b.params->>'touchAtrMult' AS v, b.status, b.compute_device_id::text AS device, b.compute_attempts AS attempts,
                 md5(coalesce(b.metrics::text, '') || '|' || coalesce(b.equity_curve::text, '') || '|' || coalesce((
                   SELECT string_agg(row_to_json(t)::text, ',' ORDER BY t.trade_no) FROM (
                     SELECT trade_no, direction, entry_time, entry_price, exit_time, exit_price, qty, pnl, pnl_pct, exit_reason, run_up_pct, drawdown_pct, cum_profit FROM backtest_trades WHERE backtest_id = b.id
@@ -180,29 +185,42 @@ async function main(): Promise<void> {
     const same = (a: Awaited<ReturnType<typeof fingerprint>>, b: typeof a) =>
       a.length === b.length && a.every((r, i) => r.v === b[i]?.v && r.h === b[i]?.h && r.status === b[i]?.status);
 
-    // A — the single-worker baseline.
-    start(one);
-    await waitFor("helper-one online", async () => (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === one.id)?.online);
-    let t0 = Date.now();
-    const a = await search();
-    const aView = await finished(a);
-    const tA = Date.now() - t0;
-    const fa = await fingerprint(a);
-    check(`A: one helper ran the ${SETTINGS}-setting search`, aView.run.status === "done" && fa.every((r) => r.status === "done"),
-      `${tA} ms; trades/setting ${fa.map((r) => r.trades).join(",")}`);
+    const online = (h: Helper) => waitFor(`${h.name} online`, async () =>
+      (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === h.id)?.online);
+    const timed = async () => { const t0 = Date.now(); const id = await search(); const view = await finished(id); return { id, view, ms: Date.now() - t0 }; };
 
-    // B — two helpers, same search.
-    start(two);
-    await waitFor("helper-two online", async () => (await http("GET", "/api/compute/devices")).json.devices.find((d: any) => d.id === two.id)?.online);
-    t0 = Date.now();
-    const b = await search();
-    await finished(b);
-    const tB = Date.now() - t0;
-    const fb = await fingerprint(b);
-    const split = { one: fb.filter((r) => r.device === one.id).length, two: fb.filter((r) => r.device === two.id).length };
-    check("B: two helpers — every setting identical to the single-helper run", same(fa, fb), `${tB} ms vs ${tA} ms (x${(tA / tB).toFixed(2)})`);
-    check("B: the work was split across both helpers, each setting once", split.one > 0 && split.two > 0 && split.one + split.two === SETTINGS,
-      `helper-one ${split.one}, helper-two ${split.two}`);
+    // Warm-up + reference: one helper (its first search also warms this server's caches; not timed).
+    start(one);
+    await online(one);
+    const ref = await timed();
+    const fa = await fingerprint(ref.id);
+    check(`A: one helper ran the ${SETTINGS}-setting search`, ref.view.run.status === "done" && fa.every((r) => r.status === "done"),
+      `trades/setting ${fa.map((r) => r.trades).join(",")}`);
+
+    // A/B alternately, REPEAT times: one helper, then two. Every run must equal the reference exactly.
+    const tAs: number[] = []; const tBs: number[] = [];
+    let allSame = true; let onceEach = true; let split = { one: 0, two: 0 }; let graceful = true;
+    for (let r = 0; r < REPEAT; r++) {
+      const a = await timed();
+      tAs.push(a.ms);
+      allSame &&= same(fa, await fingerprint(a.id));
+      start(two);
+      await online(two);
+      const b = await timed();
+      tBs.push(b.ms);
+      const fb = await fingerprint(b.id);
+      allSame &&= same(fa, fb);
+      onceEach &&= fb.every((x) => x.attempts === 1);
+      split = { one: fb.filter((x) => x.device === one.id).length, two: fb.filter((x) => x.device === two.id).length };
+      if (r < REPEAT - 1) { two.proc!.kill("SIGTERM"); graceful &&= (await two.exit) === 0; }
+    }
+    const median = (v: number[]) => [...v].sort((x, y) => x - y)[Math.floor(v.length / 2)]!;
+    const tA = median(tAs); const tB = median(tBs);
+    check("B: one- and two-helper runs — every setting identical to the reference (metrics, equity curve, every trade)", allSame,
+      `one helper ${tAs.join("/")} ms, two helpers ${tBs.join("/")} ms; median x${(tA / tB).toFixed(2)}`);
+    check("B: the work was split across both helpers, each setting claimed exactly once", split.one > 0 && split.two > 0
+      && split.one + split.two === SETTINGS && onceEach, `helper-one ${split.one}, helper-two ${split.two}`);
+    if (REPEAT > 1) check("B: an idle helper stopped with SIGTERM exits 0", graceful);
 
     // C — SIGKILL one helper mid-search, then restart it.
     const c = await search();
@@ -213,7 +231,22 @@ async function main(): Promise<void> {
     start(two);
     await finished(c);
     const fc = await fingerprint(c);
-    check("C: helper killed and restarted mid-search — every setting still identical", same(fa, fc));
+    check("C: helper killed and restarted mid-search — every setting still identical", same(fa, fc),
+      `settings taken again after the kill: ${fc.filter((r) => r.attempts > 1).length}`);
+
+    // G — graceful stop mid-run: SIGTERM a busy helper; it finishes or hands back, exits 0; results identical.
+    const g = await search();
+    await waitFor("G under way", async () => (await fingerprint(g)).some((r) => r.status === "running" && r.device === two.id), 120_000, 20);
+    const logFrom = readFileSync(two.log, "utf8").length;
+    two.proc!.kill("SIGTERM");
+    const gCode = await two.exit;
+    await finished(g);
+    const fg = await fingerprint(g);
+    const gLog = readFileSync(two.log, "utf8").slice(logFrom);
+    check("G: SIGTERM while busy — exits 0, its run finished or handed back, results identical", gCode === 0 && same(fa, fg)
+      && /"computer stopping"/.test(gLog), `exit ${String(gCode)}; ${/run handed back/.test(gLog) ? "its run was handed back" : /result answered/.test(gLog) ? "its run finished within the grace time" : "it held no run"}`);
+    start(two);
+    await online(two);
 
     // D — cancel mid-search.
     const d = await search();
@@ -227,7 +260,7 @@ async function main(): Promise<void> {
       && left[0]?.n === 0, `cancel ${cancel.status}, run ${dView.run.status}, left ${left[0]?.n}, done ${dView.progress?.done}/${dView.progress?.total}`);
 
     // E — a helper on a different engine is refused and exits 2.
-    const stale = await enroll("helper-old-engine", true);
+    const stale = await enroll("helper-old-engine", "native");
     helpers.push(stale);
     start(stale);
     const staleCode = await Promise.race([stale.exit!, sleep(90_000).then(() => "timeout" as const)]);
@@ -242,6 +275,19 @@ async function main(): Promise<void> {
       staleCode === 2 && staleRow?.engineMatch === false && /different version/.test(readFileSync(stale.log, "utf8")),
       `exit ${String(staleCode)}, engineMatch ${String(staleRow?.engineMatch)}`);
 
+    // E2 — same native engine, older Pine engine: it keeps running (native runs only) and says so once.
+    const oldPine = await enroll("helper-old-pine", "pine");
+    helpers.push(oldPine);
+    start(oldPine);
+    await online(oldPine);
+    await waitFor("the Pine notice", async () => /Pine engine differs/.test(readFileSync(oldPine.log, "utf8")), 30_000, 250);
+    const pineRow = (await http("GET", "/api/compute/devices")).json.devices.find((x: any) => x.id === oldPine.id);
+    oldPine.proc!.kill("SIGTERM");
+    const pineCode = await oldPine.exit;
+    check("E2: a helper on an older Pine engine only: stays connected for native runs, logs that it takes native runs only",
+      pineRow?.engineMatch === true && pineCode === 0
+      && (readFileSync(oldPine.log, "utf8").match(/Pine engine differs/g) ?? []).length === 1, `engineMatch ${String(pineRow?.engineMatch)}, exit ${String(pineCode)}`);
+
     // F — disconnect (revoke) a running helper.
     const del = await http("DELETE", `/api/compute/devices/${one.id}`);
     const oneCode = await Promise.race([one.exit!, sleep(30_000).then(() => "timeout" as const)]);
@@ -249,8 +295,9 @@ async function main(): Promise<void> {
     check("F: disconnecting a helper stops it (exit 2); listed disconnected", del.status === 200 && oneCode === 2
       && (oneRow === undefined || oneRow.status === "disconnected"), `delete ${del.status}, exit ${String(oneCode)}, status ${oneRow?.status ?? "(not listed)"}`);
 
-    process.stdout.write(`${JSON.stringify({ settings: SETTINGS, bars: BARS, lanesPerHelper: LANES, singleMs: tA, twoHelpersMs: tB,
-      speedup: Number((tA / tB).toFixed(2)), split })}\n`);
+    process.stdout.write(`${JSON.stringify({ settings: SETTINGS, bars: BARS, lanesPerHelper: LANES, repeat: REPEAT, singleMs: tAs, twoHelpersMs: tBs,
+      loadavg: (await import("node:os")).loadavg().map((x) => Math.round(x * 10) / 10), cpus: (await import("node:os")).cpus().length,
+      medianSpeedup: Number((tA / tB).toFixed(2)), split })}\n`);
   } finally {
     cleanup();
     await closePool();

@@ -117,6 +117,8 @@ test("hosted control with the account's own computers", async (t) => {
   const claim = async (device: { token: string }) => {
     const res = await bearer(device.token, "POST", "/api/compute/claim", { engine: nativeEngineIdentity() });
     assert.equal(res.statusCode, 200, res.body);
+    // R25: a claim that states no Pine engine is told so (the runner then says it takes native runs only).
+    assert.equal((res.json() as { pineEngine?: boolean }).pineEngine, false);
     return (res.json() as { job: Job | null }).job;
   };
   const beat = (device: { token: string }, job: Job, stage?: string) =>
