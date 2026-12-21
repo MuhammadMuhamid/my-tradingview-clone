@@ -423,10 +423,12 @@ test("R25 SEC quarters: three-month values only; Q4 = annual − Q1..Q3 only whe
   assert.equal(out[1]!.values.revenue!.value, 80);
 });
 
-test("R25 routes: identity answers from the curated mapping alone — no upstream read", async () => {
+test("R25 routes: identity answers crypto from the curated mapping alone; a stock adds its SEC registrant name", async () => {
   const seen: string[] = [];
   const app = Fastify();
-  await app.register(instrumentAnalysisRoutes({ fetcher: stubFetcher({}, seen) }));
+  await app.register(instrumentAnalysisRoutes({ fetcher: stubFetcher({
+    "https://data.sec.gov/submissions/CIK0000320193.json": { name: "Apple Inc.", tickers: ["AAPL"], exchanges: ["Nasdaq"], fiscalYearEnd: "0925" },
+  }, seen) }));
   try {
     const ok = await app.inject({ method: "GET", url: `/api/market/v1/analysis/identity/${encodeURIComponent(KRAKEN_XBT)}` });
     assert.equal(ok.statusCode, 200);
@@ -438,6 +440,8 @@ test("R25 routes: identity answers from the curated mapping alone — no upstrea
     const stock = await app.inject({ method: "GET",
       url: `/api/market/v1/analysis/identity/${encodeURIComponent("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash")}` });
     assert.equal(stock.json().crypto.ok, false);
-    assert.equal(seen.length, 0, "nothing upstream is read");
+    assert.deepEqual(stock.json().equity, { ok: true, name: "Apple Inc." }, "review A-9: the issuer's own name");
+    assert.equal(okx.json().equity, null, "no SEC read for a crypto listing");
+    assert.ok(seen.every((u) => u.startsWith("https://data.sec.gov/submissions/")), "crypto reads nothing; a stock reads only its SEC record");
   } finally { await app.close(); }
 });
