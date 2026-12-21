@@ -330,6 +330,31 @@ test("backtest job lifecycle: heartbeat, interrupted, cancel", async (t) => {
     for (const r of runs) assert.equal((await read(r.id)).status, "done");
   });
 
+  /* R25 perf: a run queued by this process starts at once, not at the worker's next poll. */
+  await t.test("a run queued and followed by wakeBacktestWorker() is claimed without waiting for the poll", async () => {
+    await clearQueue();
+    let claimedAt = 0;
+    // A poll a minute away: only the wake can start the run within the bound below.
+    const lanes = worker.startBacktestWorker(QUIET as never, {
+      lanes: 1, pollMs: 60_000, heartbeatMs: 20,
+      execute: async () => { claimedAt = Date.now(); return output; },
+    });
+    try {
+      await new Promise((r) => setTimeout(r, 300)); // the start-up tick finds nothing queued
+      const run = await queue();
+      const queuedAt = Date.now();
+      worker.wakeBacktestWorker();
+      for (let i = 0; i < 100 && claimedAt === 0; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(claimedAt > 0, "the woken worker claimed the run");
+      assert.ok(claimedAt - queuedAt < 1_500, `claimed ${claimedAt - queuedAt} ms after queueing`);
+      for (let i = 0; i < 50 && (await read(run.id)).status !== "done"; i++) await new Promise((r) => setTimeout(r, 20));
+      assert.equal((await read(run.id)).status, "done");
+    } finally {
+      lanes.stop();
+    }
+    worker.wakeBacktestWorker(); // a stopped worker is not woken (no throw, nothing claimed)
+  });
+
   await t.test("cancelling a stress analysis stops its windows and says Cancelled, not 'failed'", async () => {
     await clearQueue();
     const coordinator = await stressRepo.createStressRun({

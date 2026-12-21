@@ -41,7 +41,7 @@ import {
 import { authorizeMutation } from "../../security/aiTokens";
 import { ownedBy } from "../optimizationOwnership";
 import { buildManifest, datasetAgreement, type InputManifest } from "../../optimizer/nativeInputs";
-import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns } from "../../engine/worker";
+import { ENGINE_CHANGED_MESSAGE, requestCancel, sweepStaleRuns, wakeBacktestWorker } from "../../engine/worker";
 import { marketDataReach } from "../../data/marketDataReach";
 import { searchActivity } from "../../compute/searchActivity";
 import { INTERVAL_MS, isInterval, type Interval } from "../../types/market";
@@ -811,8 +811,11 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       ? `The server is busy with other searches (${n(q.waiting)} settings waiting). Try again later.`
       : `The server is busy with other searches (${n(q.waiting)} settings waiting). `
         + `Test at most ${q.room} settings now, or try again later.` });
-    const created = (parent: DbRun) =>
-      reply.code(201).send({ run: runView(parent), progress: progressOf([], v.plan.total), inputs: manifest });
+    // Called only after the queueing transaction committed (both paths below).
+    const created = (parent: DbRun) => {
+      wakeBacktestWorker();
+      return reply.code(201).send({ run: runView(parent), progress: progressOf([], v.plan.total), inputs: manifest });
+    };
     // The one-running-search-per-account index (migration 063).
     const alreadyRunning = (error: unknown) => (error as { code?: string }).code === "23505";
 

@@ -56,7 +56,7 @@ import {
   BacktestMarketError, classifyBacktestMarket, readSpotFeed, resolveSpotMarket, type ResolvedSpotMarket,
 } from "../../engine/marketSource";
 import { checkBacktestMarket } from "../backtestMarket";
-import { jobStates, requestCancel, sweepStaleRuns, withJobState, type JobState } from "../../engine/worker";
+import { jobStates, requestCancel, sweepStaleRuns, wakeBacktestWorker, withJobState, type JobState } from "../../engine/worker";
 import { isHostedControlOnly } from "../../compute/executionMode";
 import { deviceRunCostProblem, noComputerCanHold } from "../../compute/deviceJobs";
 
@@ -445,6 +445,7 @@ async function registerStressRoutes(app: FastifyInstance, registry: ProviderRegi
       }
       const created = await stressRepo.attachStressWindows(coordinator.id, windows, runQuery);
       await client.query("COMMIT");
+      wakeBacktestWorker();
       return reply.code(201).send(created);
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});

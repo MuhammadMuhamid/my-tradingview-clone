@@ -52,6 +52,18 @@ import { feedCacheStats } from "./feedCache";
 import { WAITING_FOR_COMPUTER, assertHeavyWorkAllowed, isHostedControlOnly } from "../compute/executionMode";
 
 const POLL_MS = 3000;
+
+/*
+ * R25 perf: a run queued by this process used to wait for the next poll
+ * (up to POLL_MS, 1.5 s on average) before a free lane claimed it. The routes
+ * that queue runs call `wakeBacktestWorker()` after their COMMIT, which runs
+ * the same tick at once. Claiming is unchanged (FOR UPDATE SKIP LOCKED, at most
+ * `lanes` at a time); another process still finds the row on its own poll.
+ */
+let wake: (() => void) | null = null;
+export function wakeBacktestWorker(): void {
+  wake?.();
+}
 export const HEARTBEAT_MS = 5_000;
 export const STALE_AFTER_MS = 10 * 60_000;
 
@@ -533,6 +545,8 @@ export function startBacktestWorker(
   };
 
   const interval = setInterval(() => void tick(), opts.pollMs ?? POLL_MS);
+  const nudge = (): void => void tick();
+  wake = nudge;
   void sweepAtStartup()
     .then((swept) => {
       if (swept.length > 0) log.warn({ backtestIds: swept }, "backtests marked interrupted (server restarted)");
@@ -543,6 +557,7 @@ export function startBacktestWorker(
     stop: () => {
       stopped = true;
       clearInterval(interval);
+      if (wake === nudge) wake = null;
     },
   };
 }

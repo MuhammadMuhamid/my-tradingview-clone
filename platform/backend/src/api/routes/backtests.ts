@@ -17,7 +17,7 @@ import { providerRegistry } from "../../market/providers";
 import { checkBacktestMarket } from "../backtestMarket";
 import { correctionsFingerprint } from "../../engine/corrections";
 import { deleteRefusal, withReadTruth } from "../backtestReadTruth";
-import { jobStates, requestCancel, sweepStaleRuns, withJobState } from "../../engine/worker";
+import { jobStates, requestCancel, sweepStaleRuns, wakeBacktestWorker, withJobState } from "../../engine/worker";
 import { isHostedControlOnly } from "../../compute/executionMode";
 import { deviceRunCostProblem, noComputerCanHold } from "../../compute/deviceJobs";
 import { backtestVisibleTo, ownedBy } from "../optimizationOwnership";
@@ -313,6 +313,7 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       const created = await backtests.createBacktest(request, runQuery);
       await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [created.id, owner]);
       await client.query("COMMIT");
+      wakeBacktestWorker();
       return reply.code(201).send(created);
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
