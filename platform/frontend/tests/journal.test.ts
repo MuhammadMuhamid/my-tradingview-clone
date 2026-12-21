@@ -66,7 +66,10 @@ test("Journal provides bounded filters, period summaries, provenance, and Timeli
 });
 
 test("Journal layout adapts without making the page a wide desktop table", () => {
-  assert.match(page, /grid-cols-1/);
+  // R25 (intentional, owner addendum 2 §4, checked at 390px): the filter toolbar is two fields per row on
+  // a phone (From/Through, Source/Symbol, Summary/Apply) instead of one field per row, which filled the
+  // whole first screen with filters; three per row from sm, one row from lg.
+  assert.match(page, /grid min-w-0 grid-cols-2 items-end[^"]*sm:grid-cols-3[^"]*lg:grid-cols-/);
   // R24 F (intentional): one dense row per record — named columns from lg up (JournalHead), the
   // same cells wrapping with their labels below it — instead of a card of eight metric tiles per row.
   assert.match(page, /const JOURNAL_COLUMNS = "lg:grid lg:grid-cols-\[/);
