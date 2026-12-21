@@ -62,8 +62,11 @@ test("R6b-01/02 — the content band and the footer are the reference's", async 
     "R6b-01: the rail's first tab sits at the header + 14, not + 30");
   assert.match(body.className, /!pb-\[30px\]/);
 
-  const panel = dialog.querySelector<HTMLElement>('[class*="border-t"][class*="justify-end"]');
+  // R24b: the footer is found by its role in the dialog, not by a rule above
+  // it — the reference draws none, so the shared Modal no longer does.
+  const panel = dialog.querySelector<HTMLElement>("[data-dialog-footer]");
   assert.ok(panel, "the dialog has no footer");
+  assert.doesNotMatch(panel.className, /border-t/, "no separator line above the footer");
   assert.match(panel.className, /!py-4/,
     "R6b-02: 16/16 around a 34px button plus the hairline is the reference's 67");
 });

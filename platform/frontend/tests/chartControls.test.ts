@@ -33,7 +33,7 @@ import {
 import {
   availableRangeShortcuts, loadedWindow, MIN_BARS_IN_RANGE, RANGE_SHORTCUTS,
   rangeShortcut, rangeShortcutAvailable, rangeShortcutChoices, resolveRangeShortcut,
-  sameViewport, startOfYearSec,
+  sameViewport, startOfYearSec, rangeInterval, rangeBarsNeeded, rangeShortfall,
   type LoadedWindow, type RangeShortcutId,
 } from "../lib/rangeShortcuts";
 import {
@@ -632,8 +632,10 @@ test("SHORTCUTS — the row always offers all nine, and disables what it cannot 
   assert.match(CHART, /\{showRanges && \(\s*\n\s*<div role="group" aria-label="Visible range"/);
   assert.match(CHART, /shortcuts\.map\(\(\{ shortcut, enabled \}\) => \(/);
   assert.doesNotMatch(CHART, /disabled=\{!enabled\}/, "a range chip is never disabled");
-  assert.match(CHART, /enabled \? applyRangeShortcut\(shortcut\.id\) : showAllHistory\(shortcut\.id\)/);
-  assert.match(CHART, /const showAllHistory = useCallback[\s\S]*?timeScale\(\)\.fitContent\(\)/);
+  // R24b: every chip goes through the one handler; a range the history cannot
+  // fill shows everything the pane has (`fitContent`) and says so.
+  assert.match(CHART, /onClick=\{\(\) => applyRangeShortcut\(shortcut\.id\)\}/);
+  assert.match(CHART, /const fitRange = [\s\S]*?timeScale\(\)\.fitContent\(\)/);
   assert.doesNotMatch(CHART, /text-ink-faint opacity-40/, "no dimmed chip");
 
   // Renko has no time axis, so it has no ranges. The price scale is a
@@ -721,11 +723,44 @@ test("SHORTCUTS — a degenerate window offers nothing at all", () => {
 test("SHORTCUTS — the bar acts on its own pane and cooperates with range sync", () => {
   // The button sets this pane's visible range; the library's own change event
   // then carries it into the workspace signal like any pan or zoom would.
-  assert.match(CHART, /const applyRangeShortcut = useCallback\(/);
+  assert.match(CHART, /const applyRangeShortcut = \(id: RangeShortcutId\): void => \{/);
   assert.match(CHART, /chart\.timeScale\(\)\.setVisibleRange\(\{\s*from: resolved\.from as UTCTimestamp, to: resolved\.to as UTCTimestamp,/);
-  // It never touches the interval.
+});
+
+/*
+ * R24b (owner round 2, 2026-12-20): on a 5m chart `5Y` left the chart at 5m
+ * showing ten days. The reference's range buttons choose the INTERVAL too and
+ * fit the range on it — this replaces TVP7's "a range never touches the
+ * timeframe" contract, which the owner rejected against TradingView.
+ */
+test("SHORTCUTS — R24b: each range switches to the reference's interval for it", () => {
+  const ms = (i: string) => ({ "1m": 6e4, "3m": 18e4, "5m": 3e5, "15m": 9e5, "30m": 18e5, "1h": 36e5, "2h": 72e5,
+    "4h": 144e5, "1d": 864e5, "1W": 7 * 864e5, "1M": 31 * 864e5 } as Record<string, number>)[i] ?? NaN;
+  assert.deepEqual(RANGE_SHORTCUTS.map((r) => rangeInterval(r.id, ms)),
+    ["1m", "5m", "30m", "1h", "2h", "1d", "1d", "1W", "1M"]);
+  // An interval the pane's catalogue lacks: the nearest offered one, coarser on a tie.
+  assert.equal(rangeInterval("1M", ms, ["15m", "1h", "1d"]), "1h");
+  assert.equal(rangeInterval("6M", ms, ["1h", "4h", "1d"]), "4h");
+  assert.equal(rangeInterval("5Y", ms, ["1d"]), "1d");
+  assert.equal(rangeInterval("1D", ms, ["1m", "5m"]), "1m");
+  // Enough history for the range, with warm-up; `All` asks for whatever there is.
+  const now = Date.UTC(2026, 11, 20) / 1000;
+  assert.equal(rangeBarsNeeded("3M", ms("1h"), now), 90 * 24 + 300);
+  assert.equal(rangeBarsNeeded("ALL", ms("1M"), now), null);
+  assert.ok(rangeBarsNeeded("YTD", ms("1d"), now)! >= 353 + 300);
+  // The honest shortfall: history shorter than the range is named, never padded.
+  const kraken1m = { firstOpenSec: now - 12 * 3600, lastOpenSec: now, intervalMs: 60_000 };
+  assert.deepEqual(rangeShortfall("1D", kraken1m), { fromSec: now - 12 * 3600 });
+  assert.equal(rangeShortfall("1D", { ...kraken1m, firstOpenSec: now - 86_400 }), null);
+  assert.equal(rangeShortfall("ALL", kraken1m), null);
+  // The chart: a pane that owns its interval switches it and fits once those
+  // bars are framed; a standalone chart (research report) only moves the window.
   const fn = CHART.slice(CHART.indexOf("const applyRangeShortcut"));
-  assert.equal(fn.slice(0, fn.indexOf("}, [window_]);")).includes("interval"), false);
+  const body = fn.slice(0, fn.indexOf("\n  };\n"));
+  assert.match(body, /onRangeInterval\(target, rangeBarsNeeded\(/);
+  assert.match(body, /pendingRangeRef\.current = \{ id, interval: target \}/);
+  assert.match(CHART, /if \(pendingRange && pendingRange\.interval === heldInterval && !timeBaseChanged\) \{\s*fitRangeRef\.current\(pendingRange\.id, candles, true\);/);
+  assert.match(read("components/tv/ChartPane.tsx"), /onRangeInterval=\{replayActive \? undefined : /);
 });
 
 // ══ 21–25  INDICATOR PANE ══════════════════════════════════════════════════

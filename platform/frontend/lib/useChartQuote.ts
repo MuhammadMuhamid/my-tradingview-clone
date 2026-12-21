@@ -11,7 +11,7 @@
  * stream the pane already holds, and is handed in as `relay`.
  */
 import { useEffect, useMemo, useState } from "react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import {
   providerQuoteLabel, quoteRoute, validQuote, type ChartQuote,
 } from "./chartQuote";
@@ -110,6 +110,38 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
     /** The newest quote time held, from either source — an older answer never replaces a newer one. */
     let lastQuoteAt = 0;
     const controller = new AbortController();
+    /**
+     * The venue's ticker SNAPSHOT through this app's server, labelled with
+     * the provider that answered. R23 A3 runs it beside a quiet stream; R24b
+     * also runs it for a venue whose quote STREAM is not offered here
+     * (Binance.US: the server refuses the stream, but its REST ticker carries
+     * the venue's own best bid and ask). Its bid/ask carry their own
+     * observation time; a snapshot without both sides, or crossed, changes
+     * nothing — nothing is ever derived from a last price.
+     */
+    const snapshot = async (label: (providerId: string) => string): Promise<boolean> => {
+      if (stopped || Date.now() - lastQuoteAt < SNAPSHOT_AFTER_MS) return false;
+      if (typeof document !== "undefined" && document.hidden) return false;
+      try {
+        const body = await api.marketTickers([instrument], controller.signal);
+        for (const provider of body.providers) {
+          const row = provider.observations.find((item) => item.canonicalInstrumentId === instrument);
+          const pair = row ? validQuote(row.values.bid, row.values.ask) : null;
+          if (!row || !pair || stopped) continue;
+          const at = Math.min(row.quoteObservedAt ?? row.observedAt, Date.now());
+          if (at <= lastQuoteAt) return true;
+          lastQuoteAt = at;
+          set({ quote: { ...pair, at, source: label(provider.providerId) }, reason: null });
+          return true;
+        }
+      } catch { /* the stream's own state still speaks; nothing invented */ }
+      return false;
+    };
+    const startPolling = (label: (providerId: string) => string, onEmpty?: () => void): void => {
+      const tick = (): void => { void snapshot(label).then((ok) => { if (!ok && !stopped) onEmpty?.(); }); };
+      tick();
+      poll = window.setInterval(tick, SNAPSHOT_MS);
+    };
     void api.marketStream(instrument, "ticker", "1m", controller.signal).then((config) => {
       if (stopped) return;
       if (isRelayDescriptor(config)) { set({ quote: null, reason: "This market's quote is not streamed here." }); return; }
@@ -119,28 +151,10 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
        * thin pair (Coinbase SOL/USDT) could sit on "Waiting for the first
        * quote" for minutes while its book was live. An absent trade is not an
        * absent book: once the quote held is `SNAPSHOT_AFTER_MS` old, read the
-       * venue's own ticker snapshot through this app's server (at most one
-       * bounded request per 5 s per pane, only while the quote is shown and
-       * the tab visible). Its bid/ask carry their own observation time; a
-       * snapshot without both sides, or crossed, changes nothing.
+       * venue's own ticker snapshot (at most one bounded request per 5 s per
+       * pane, only while the quote is shown and the tab visible).
        */
-      const snapshot = async (): Promise<void> => {
-        if (stopped || Date.now() - lastQuoteAt < SNAPSHOT_AFTER_MS) return;
-        if (typeof document !== "undefined" && document.hidden) return;
-        try {
-          const body = await api.marketTickers([instrument], controller.signal);
-          const row = body.providers.flatMap((provider) => provider.observations)
-            .find((item) => item.canonicalInstrumentId === instrument);
-          const pair = row ? validQuote(row.values.bid, row.values.ask) : null;
-          if (!row || !pair || stopped) return;
-          const at = Math.min(row.quoteObservedAt ?? row.observedAt, Date.now());
-          if (at <= lastQuoteAt) return;
-          lastQuoteAt = at;
-          set({ quote: { ...pair, at, source: `${source} (book snapshot)` }, reason: null });
-        } catch { /* the stream's own state still speaks; nothing invented */ }
-      };
-      void snapshot();
-      poll = window.setInterval(() => { void snapshot(); }, SNAPSHOT_MS);
+      startPolling(() => `${source} (book snapshot)`);
       release = subscribeCanonicalMarket(config, "ticker", "1m", {
         onState: (stream) => {
           if (stream.status === "reconnecting" || stream.status === "stale") {
@@ -166,9 +180,23 @@ function useCanonicalTickerQuote(instrument: string): ChartQuoteState {
             : { quote: null, reason: `${source}'s stream for this market carries no bid and ask.` });
         },
       });
-    }).catch(() => {
+    }).catch((error: unknown) => {
       if (stopped || controller.signal.aborted) return;
-      set({ quote: null, reason: "This venue offers no quote stream for this market here." });
+      /*
+       * R24b: no stream for this venue. Say the SERVER's reason (it names the
+       * venue and why — "Binance.US live stream is not connected in this
+       * build; quotes refresh by REST") rather than a generic line, and still
+       * read the venue's REST book snapshot: when it carries a valid bid and
+       * ask, that is the quote, labelled as a snapshot; when it does not, the
+       * reason stands.
+       */
+      const said = error instanceof ApiError && error.detail.trim() ? error.detail.trim() : null;
+      const reason = said
+        ? `No quote stream for this market: ${said}`
+        : "This venue offers no quote stream for this market here.";
+      set({ quote: null, reason });
+      startPolling((providerId) => `${providerQuoteLabel(providerId)} (REST snapshot)`,
+        () => set((current) => current.quote ? current : { quote: null, reason }));
     });
     return () => { stopped = true; controller.abort(); release?.(); if (poll !== null) window.clearInterval(poll); };
   }, [instrument]);

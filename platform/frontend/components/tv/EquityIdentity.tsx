@@ -86,7 +86,9 @@ export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment
     <div className="pointer-events-auto relative flex max-w-full items-center gap-1" data-equity-identity={type}
       data-equity-series={adjustment}>
       <button onClick={() => setOpen((value) => !value)} aria-expanded={open}
-        className="flex h-5 shrink-0 items-center rounded bg-accent/15 px-1.5 text-[10px] font-bold tracking-wide text-accent hover:bg-accent/25"
+        /* R24b: the reference's status-chip grammar (its `Closed` chip) — a
+           neutral rounded ground and muted type, not an accent badge. */
+        className="flex h-5 shrink-0 items-center rounded-[4px] bg-state-active px-1.5 text-[10px] font-semibold tracking-wide text-ink-muted hover:text-ink"
         title={`${type} listing, session, feed and adjustment details`}>
         {type}
       </button>
@@ -120,7 +122,7 @@ export function EquityIdentity({ symbol, dense, adjustment = "raw", onAdjustment
       {!dense && error && <span className="text-[10px] text-warn" title={error}>metadata unavailable</span>}
       {open && (
         <section aria-label={`${type} market details`}
-          className="absolute left-0 top-6 z-50 w-[min(430px,calc(100vw-24px))] rounded-md border border-border bg-surface p-3 text-[11px] text-ink shadow-2xl max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:top-28 max-sm:w-auto">
+          className="tvc-popover absolute left-0 top-6 z-50 w-[min(430px,calc(100vw-24px))] p-3 text-[11px] text-ink max-sm:fixed max-sm:left-3 max-sm:right-3 max-sm:top-28 max-sm:w-auto">
           <div className="flex items-start justify-between gap-3">
             <div><p className="font-semibold">{identity.base} · {type} · {identity.venue}</p>
               <p className="mt-0.5 text-ink-faint">USD · primary listing {equity?.primaryListing.mic ?? "MIC pending"}</p></div>

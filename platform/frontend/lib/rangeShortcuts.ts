@@ -215,3 +215,78 @@ export function sameViewport(
   return Math.abs(target.from - actual.from) <= slack
     && Math.abs(target.to - actual.to) <= slack;
 }
+
+// ── R24b (owner round 2): a range button also chooses the INTERVAL ─────────
+//
+// The owner's acceptance, against TradingView: on a 5m chart `5Y` left the
+// chart at 5m showing ten days. On the reference every range button switches
+// the timeframe to one that resolves that range on one screen and then fits
+// the range — 1D→1m, 5D→5m, 1M→30m, 3M→1h, 6M→2h, YTD→1D, 1Y→1D, 5Y→1W,
+// All→1M. The viewport arithmetic above is unchanged and still decides the
+// window once the bars of that interval are on screen; this is only the
+// interval each range asks for, and how many bars it needs to be honoured.
+
+/** The interval each range shows, as the reference pairs them. */
+export const RANGE_INTERVAL: Readonly<Record<RangeShortcutId, string>> = {
+  "1D": "1m", "5D": "5m", "1M": "30m", "3M": "1h", "6M": "2h",
+  YTD: "1d", "1Y": "1d", "5Y": "1W", ALL: "1M",
+};
+
+/**
+ * The interval a range switches to: the reference's pairing, or — when the
+ * pane's catalogue does not offer it — the offered interval nearest to it in
+ * bar length (ties go to the coarser one, which shows MORE of the range).
+ * `durationMs` is the caller's interval-length function, so this module stays
+ * free of the resolution parser.
+ */
+export function rangeInterval(
+  id: RangeShortcutId,
+  durationMs: (interval: string) => number,
+  supported?: readonly string[] | null,
+): string {
+  const wanted = RANGE_INTERVAL[id];
+  if (!supported || supported.length === 0 || supported.includes(wanted)) return wanted;
+  const target = Math.log(durationMs(wanted));
+  let best: string = wanted;
+  let bestDistance = Infinity;
+  for (const candidate of supported) {
+    const ms = durationMs(candidate);
+    if (!Number.isFinite(ms) || ms <= 0) continue;
+    const distance = Math.abs(Math.log(ms) - target);
+    if (distance < bestDistance - 1e-9
+      || (Math.abs(distance - bestDistance) <= 1e-9 && ms > durationMs(best))) {
+      best = candidate; bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/**
+ * How many bars of `intervalMs` the range needs, with a margin for the
+ * indicators' warm-up and for sessions; null for `All`, which wants whatever
+ * the provider has. `nowSec` anchors `YTD` (the calendar year it is in).
+ */
+export function rangeBarsNeeded(id: RangeShortcutId, intervalMs: number, nowSec: number): number | null {
+  const shortcut = rangeShortcut(id);
+  if (!shortcut || id === "ALL" || !(intervalMs > 0)) return null;
+  const span = id === "YTD" ? nowSec - startOfYearSec(nowSec) : shortcut.spanSec ?? 0;
+  if (!(span > 0)) return null;
+  return Math.ceil(span / (intervalMs / 1000)) + 300;
+}
+
+/**
+ * When the loaded history cannot fill the range: the honest sentence the row
+ * shows beside the chips — never a stretched or padded window. Null when the
+ * history covers the range (one bar of slack for a bar still forming).
+ */
+export function rangeShortfall(id: RangeShortcutId, window_: LoadedWindow | null): { fromSec: number } | null {
+  if (!window_ || id === "ALL") return null;
+  const shortcut = rangeShortcut(id);
+  if (!shortcut) return null;
+  const wanted = id === "YTD"
+    ? window_.lastOpenSec - startOfYearSec(window_.lastOpenSec)
+    : shortcut.spanSec ?? 0;
+  const loaded = window_.lastOpenSec - window_.firstOpenSec;
+  const slack = window_.intervalMs / 1000;
+  return loaded + slack < wanted ? { fromSec: window_.firstOpenSec } : null;
+}
