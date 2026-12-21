@@ -250,9 +250,17 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * no keystrokes, so it does not compile on anything.
    */
   const [pineOpened, setPineOpened] = useState(false);
+  /*
+   * R25 C4: the Strategy Tester stays mounted once opened — hidden, not
+   * unmounted, when the dock closes or another view shows — so a chart-only
+   * Pine run, the selected view and trade, and a run being polled survive
+   * closing the dock (the server keeps stored runs either way).
+   */
+  const [testerOpened, setTesterOpened] = useState(false);
   /** The editor holds changes that are not saved (marked on its tab and in the dock). */
   const [pineDirty, setPineDirty] = useState(false);
   useEffect(() => { if (!collapsed && shownTab(tab, props.canTrade) === "pine") setPineOpened(true); }, [collapsed, tab, props.canTrade]);
+  useEffect(() => { if (!collapsed && shownTab(tab, props.canTrade) === "tester") setTesterOpened(true); }, [collapsed, tab, props.canTrade]);
 
   /*
    * The default tab is decided once the first read has an answer. A failure
@@ -451,8 +459,16 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * panel is ONE 28px row — the three views as plain buttons (not tabs: no
    * view is showing) and the chord in their tooltips — and nothing else.
    */
+  /*
+   * R25 C4 (owner: "should not permanently occupy screen space"): a closed
+   * dock takes NO height. Its handle floats over the chart's bottom edge —
+   * the three views and the expand chevron in one small pill, centred, so the
+   * workstation stays one click (or tap) away; ⇧⌥P, the product menu and
+   * the command palette ("Bottom workstation panel") open it too.
+   */
   const dockBar = collapsed && (
-        <div role="toolbar" aria-label="Chart workspace dock" className="flex h-7 items-center gap-0.5 px-2">
+        <div role="toolbar" aria-label="Chart workspace dock" data-dock-handle=""
+          className="absolute bottom-full left-1/2 z-20 mb-1 flex h-7 -translate-x-1/2 items-center gap-0.5 rounded-md border border-border bg-surface/90 px-1 shadow-sm backdrop-blur-sm">
           {visibleTabs.map(([id, label]) => (
             <button key={id} type="button"
               onClick={() => { userChoseTab.current = true; setTab(id); setCollapsed(false); remember(bottomKey(), "0"); }}
@@ -476,7 +492,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * so React never remounts the editor (and its unsaved work) on a toggle.
    */
   return (
-    <div className="shrink-0 border-t border-border bg-surface" data-dock={collapsed ? "collapsed" : "open"}>
+    <div className={`relative shrink-0 bg-surface ${collapsed ? "" : "border-t border-border"}`} data-dock={collapsed ? "collapsed" : "open"}>
       {dockBar}
       {/*
         TVP8: the drag handle, on the panel's own top edge as the reference
@@ -622,7 +638,9 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           className="flex items-center justify-center px-6 text-center text-sm text-ink-muted">
           Strategy Tester is unavailable during Bar Replay. Exit Replay to run a full-range strategy test.
         </div>
-      ) : shown === "tester" ? (
+      ) : null}
+      {hydrated && testerOpened && !props.replayActive && (
+        <div hidden={collapsed || shown !== "tester"} data-tester-body-host="">
         <StrategyTester
           symbol={props.symbol}
           chartAdjustment={props.chartAdjustment}
@@ -645,7 +663,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           {...(props.onRetryStrategies ? { onRetryStrategies: props.onRetryStrategies } : {})}
           {...(props.onTesterLabel ? { onTesterLabel: props.onTesterLabel } : {})}
         />
-      ) : null}
+        </div>
+      )}
       {pineBody}
     </div>
   );

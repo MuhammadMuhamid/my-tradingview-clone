@@ -864,8 +864,19 @@ export function orderSizeHint(params: StrategyParams, capital: number, strategyK
   if (Number.isFinite(pct) && pct > 0) return null;
   const cash = pick("qty_cash");
   if (!Number.isFinite(cash) || !Number.isFinite(capital) || capital <= 0) return null;
-  if (cash > capital || cash < capital * ORDER_SIZE_HINT_SHARE) return null;
   const n = (x: number): string => x.toLocaleString("en-US", { maximumFractionDigits: 2 });
+  /*
+   * R25 (lead: an API run with qty_cash 1000 on 1000 capital skipped every
+   * entry): an order that costs the whole capital or more, before fees, can
+   * never be paid for — every entry is skipped. Said as such, not as "may".
+   */
+  // Above the capital is the form's own refusal (runFormProblem).
+  if (cash > capital) return null;
+  if (cash === capital) {
+    return `Each entry would spend ${n(cash)} — the whole ${n(capital)} initial capital — and the fee comes on top, `
+      + "so the account can pay for no entry: every entry would be skipped. Lower the order size or raise the capital.";
+  }
+  if (cash < capital * ORDER_SIZE_HINT_SHARE) return null;
   return `Each entry spends ${n(cash)} of the ${n(capital)} initial capital `
     + `(${Math.round((cash / capital) * 100)}%). After a loss the account may not afford the next entry; `
     + "skipped entries are counted on the result.";

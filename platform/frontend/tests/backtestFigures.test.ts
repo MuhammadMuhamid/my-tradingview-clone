@@ -343,6 +343,8 @@ test("C-09 an order size at 90 % or more of the capital is hinted, not refused",
   assert.equal(orderSizeHint({ qty_cash: 899 }, 1000, "ma_rr_v9"), null, "below 90 % is no hint");
   assert.notEqual(orderSizeHint({ qty_cash: 900 }, 1000, "ma_rr_v9"), null, "90 % exactly is");
   assert.equal(orderSizeHint({ qty_cash: 1200 }, 1000, "ma_rr_v9"), null, "above the capital is the form's refusal instead");
+  // R25: the whole capital as the order size can never be paid with a fee on top — said as certain, not "may".
+  assert.match(orderSizeHint({ qty_cash: 1000 }, 1000, "ma_rr_v9") ?? "", /every entry would be skipped/);
   assert.equal(orderSizeHint({ qty_pct_equity: 95 }, 1000, "ma_rr_v9"), null, "a share of equity always fits");
   assert.equal(orderSizeHint({}, 5000, "ma_rr_v9"), null);
 });

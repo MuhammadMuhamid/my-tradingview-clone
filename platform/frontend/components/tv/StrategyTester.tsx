@@ -548,6 +548,11 @@ export function StrategyTester({
   const runRefusal = pineMode
     ? (pineSymbol === null ? "The Pine engine cannot address this instrument. Chart studies remain available." : null)
     : backtestNotice;
+  /* R25: a cash order size that the capital cannot pay (fees on top) would skip every entry — said before Run, not after. */
+  const cashSize = !pineMode && properties.qtyType !== "percent_of_equity" ? (properties.qtyValue ?? properties.qtyCash) : null;
+  const sizeWarning = cashSize !== null && cashSize >= properties.initialCapital
+    ? `Each entry would spend ${cashSize.toLocaleString()} of ${properties.initialCapital.toLocaleString()} capital, before fees: the account could pay for no entry. Lower the order size or raise the capital in the strategy settings.`
+    : null;
   const runTitle = runRefusal ?? (pineMode ? "Run this Pine strategy over the dates shown (not stored)" : "Queue a stored run over the dates shown");
   const runState = running ? "running" : run?.status ?? "idle";
   const canRun = !running && (pineMode ? pineSymbol !== null : Boolean(strategy) && backtestTimeframe !== null && backtestSymbol !== null);
@@ -610,6 +615,8 @@ export function StrategyTester({
   const cancelled = run?.status === "error" && (run as Backtest & { endReason?: string | null }).endReason === "cancelled";
   const [statusTone, statusText] = running
     ? ["run", run?.status === "queued" ? "Queued" : "Running"]
+    // R25 re-review: a failed start over a shown report — the report is the PREVIOUS run, said so.
+    : err && run?.status === "done" ? ["muted", "Previous run · completed"]
     : err ? ["bad", "Not started"]
       : cancelled ? ["muted", "Cancelled"]
         : run?.status === "error" ? ["bad", "Failed"]
@@ -814,10 +821,15 @@ export function StrategyTester({
         </div>
       </div>
       {/* A refusal is said where Run is; a failure too while a report is shown (otherwise the body says it). */}
-      {(runRefusal !== null || (err && hasReport)) && (
+      {(runRefusal !== null || sizeWarning !== null || (err && hasReport)) && (
         <div className="flex shrink-0 flex-wrap gap-x-3 border-b border-border px-3 py-1 text-xs">
           {runRefusal !== null && <span role="status" className="text-warn">{runRefusal}</span>}
-          {err && hasReport && <span role="alert" className="text-down" title={err.detail || undefined}>{err.headline}</span>}
+          {sizeWarning !== null && <span role="status" className="text-warn" data-size-warning="">{sizeWarning}</span>}
+          {err && hasReport && (
+            <span role="alert" className="text-down" title={err.detail || undefined} data-start-failed="">
+              The new run was not started: {err.headline} <span className="text-ink-muted">Shown below: the previous completed run.</span>
+            </span>
+          )}
         </div>
       )}
 

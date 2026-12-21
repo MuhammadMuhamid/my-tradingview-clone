@@ -212,17 +212,18 @@ export function EquityCurve({
     });
     chart.priceScale("underwater").applyOptions({ scaleMargins: { top: 0.8, bottom: 0.02 }, visible: false });
     // R24: gain/loss tokens, not literals (repainted on a theme flip below).
-    areaRef.current = chart.addBaselineSeries({ lineWidth: 2 });
+    // R25 re-review: no last-value badge on the axis (it covered an axis label); the legend says the last value.
+    areaRef.current = chart.addBaselineSeries({ lineWidth: 2, lastValueVisible: false });
     baseRef.current = chart.addLineSeries({
       lineWidth: 1, lineStyle: LineStyle.Dashed, crosshairMarkerVisible: false,
       priceLineVisible: false, lastValueVisible: false,
     });
     ddRef.current = chart.addAreaSeries({
-      lineWidth: 2, visible: false,
+      lineWidth: 2, visible: false, lastValueVisible: false,
       priceFormat: { type: "custom", formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
     });
     realizedRef.current = chart.addBaselineSeries({
-      lineWidth: 2, visible: false, lineType: LineType.WithSteps, baseValue: { type: "price", price: 0 },
+      lineWidth: 2, visible: false, lineType: LineType.WithSteps, baseValue: { type: "price", price: 0 }, lastValueVisible: false,
     });
     benchRef.current = chart.addLineSeries({
       lineWidth: 1, visible: false, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false,
