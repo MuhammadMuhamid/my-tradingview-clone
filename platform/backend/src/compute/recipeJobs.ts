@@ -47,7 +47,6 @@ export const RECIPES_OPEN_CAP = 10;
 /** A result upload: the run's own result previews (each at most 1 MB from the Research service). */
 export const RECIPE_RESULT_BODY_LIMIT = 32 * 1024 * 1024;
 
-const RUN_ID = /^bt-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}$/;
 const TREE_ID = /^[a-z0-9][a-z0-9_-]{0,79}$/;
 const SYMBOL = /^[A-Za-z0-9._:-]{1,120}$/;
 const KINDS = new Set(["search", "walk-forward", "holdout", "replay"]);
@@ -140,10 +139,12 @@ export function parseRecipeCatalog(raw: unknown): { trees: Record<string, unknow
   const out: Record<string, unknown>[] = [];
   for (const t of trees.slice(0, 200)) {
     if (!t || typeof t !== "object") continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
     const r = t as Record<string, any>;
     if (typeof r.id !== "string" || !TREE_ID.test(r.id) || !KINDS.has(r.kind)) continue;
     const strategy = short(r.strategy, 80); const timeframe = short(r.timeframe, 16); const label = short(r.label, 200);
     if (!strategy || !timeframe || !label) continue;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
     const window = (r.configuredDateWindow && typeof r.configuredDateWindow === "object" ? r.configuredDateWindow : {}) as Record<string, any>;
     const dates = (o: unknown, keys: string[]) => {
       if (!o || typeof o !== "object") return undefined;
@@ -399,8 +400,10 @@ export type RecipeResultOutcome =
 const HEX = /^[0-9a-f]{7,64}$/;
 /** The Research service's own statement of what ran (commits and fingerprints), bounded. */
 function researchProvenance(raw: unknown): Record<string, unknown> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
   const hex = (v: unknown) => (typeof v === "string" && HEX.test(v) ? v : null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
   const repo = (v: any) => ({ commit: hex(v?.commit), dirty: typeof v?.dirty === "boolean" ? v.dirty : null });
   return {
     research: repo(r.research), platform: repo(r.platform),

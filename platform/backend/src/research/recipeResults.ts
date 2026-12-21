@@ -174,8 +174,10 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
     for (const path of files) {
       const [fold, file] = path.slice(`${OUT}folds/`.length).split("/") as [string, string];
       const symbol = file.slice(0, -".json".length);
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
       const rec = read(path)?.content as Record<string, any> | undefined;
       if (!SYMBOL.test(symbol) || !rec || typeof rec !== "object") continue;
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
       const rules = rec.rules && typeof rec.rules === "object" ? Object.entries(rec.rules as Record<string, any>) : [];
       out.folds.push({
         fold: str(rec.fold) ?? fold, symbol, skipped: str(rec.skipped),
@@ -226,6 +228,7 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
       if (e.truncated) gaps.push(`${symbol}: only the first ${rows.length} re-tested settings could be read`);
       for (const raw of rows) {
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
         const row = raw as Record<string, any>;
         e.retested += 1;
         const rank = num(row.rank);

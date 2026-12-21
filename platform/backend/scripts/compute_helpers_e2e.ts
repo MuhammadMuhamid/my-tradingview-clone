@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- end-to-end script over untrusted HTTP JSON; assertions check every field it uses */
 /**
  * R25 — Compute Helper lifecycle, end to end, with REAL separate processes.
  *

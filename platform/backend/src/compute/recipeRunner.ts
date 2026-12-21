@@ -245,6 +245,7 @@ export async function runRecipeLane(deps: RecipeLaneDeps): Promise<void> {
       }
     };
     const fail = (message: string) => upload({ kind: "error", message });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any -- untrusted JSON; every field is checked at runtime before use
     let manifest: Record<string, any>;
     try {
       let status: { state: string } | null = null;

@@ -8,6 +8,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { SignalMemo, memoSignals, withSignalMemo } from "../src/engine/signalMemo";
 import { FeedStore, type Bars } from "../src/engine/mtf";
 import { syntheticInput } from "./support/nativeSynthetic";
@@ -204,8 +206,6 @@ for (const s of SEARCHES) {
 }
 
 test("review F6: the memo's byte count is at least the heap its entries really retain (every strategy)", () => {
-  const v8 = require("node:v8") as typeof import("node:v8");
-  const vm = require("node:vm") as typeof import("node:vm");
   v8.setFlagsFromString("--expose-gc");
   const gc = vm.runInNewContext("gc") as () => void;
   for (const s of SEARCHES) {
