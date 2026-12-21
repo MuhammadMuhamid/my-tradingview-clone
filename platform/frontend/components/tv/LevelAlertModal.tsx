@@ -17,6 +17,7 @@ import {
   type AlertFrequency, type MaAlert, type MaAlertMode, type PivotType, type SrSide,
 } from "@/lib/api";
 import type { Interval } from "@/lib/types";
+import { DEFAULT_PIVOT_ALERT_TYPE, PIVOT_TYPES, type PivotAlertSeed } from "@/lib/alertEditing";
 import { AUTO_FIB_DEFAULTS, AUTO_FIB_LEVELS } from "@/lib/ta/core";
 import type { ObZone } from "@/lib/api";
 
@@ -64,7 +65,7 @@ export function createLabel(count: number): string {
 
 export function LevelAlertModal({
   open, onClose, symbol, defaultTimeframe, resolutionNotice = null,
-  initialKind = "sr_zone", existing = [], onSaved,
+  initialKind = "sr_zone", pivotSeed = null, existing = [], onSaved,
 }: {
   open: boolean;
   onClose: () => void;
@@ -74,6 +75,11 @@ export function LevelAlertModal({
   resolutionNotice?: string | null;
   /** Which level family to open on, when the caller already knows. */
   initialKind?: LevelKind;
+  /**
+   * The chart's Pivot Points Standard, read as a pivot alert (type, and the
+   * period it draws) — `pivotAlertSeed`. Absent: the study's defaults.
+   */
+  pivotSeed?: PivotAlertSeed | null;
   /** The alerts already on this symbol, so Save cannot silently re-arm one. */
   existing?: readonly MaAlert[];
   onSaved: (message: string) => void;
@@ -81,9 +87,9 @@ export function LevelAlertModal({
   const [kind, setKind] = useState<LevelKind>(initialKind);
   const [timeframes, setTimeframes] = useState<Interval[]>([defaultTimeframe]);
   const [srSide, setSrSide] = useState<SrSide>("support");
-  const [pivotType, setPivotType] = useState<PivotType>("Fibonacci");
+  const [pivotType, setPivotType] = useState<PivotType>(pivotSeed?.pivotType ?? DEFAULT_PIVOT_ALERT_TYPE);
   const [levelName, setLevelName] = useState("any");
-  const [anchor, setAnchor] = useState<Interval>("1d");
+  const [anchor, setAnchor] = useState<Interval>((pivotSeed?.anchor ?? "1d") as Interval);
   const [mode, setMode] = useState<MaAlertMode>("near_above");
   const [nearMinPct, setNearMinPct] = useState(0.2);
   const [nearMaxPct, setNearMaxPct] = useState(0.5);
@@ -178,7 +184,13 @@ export function LevelAlertModal({
       setErr(null);
       setScope(thisCoinOnly());
       setProgress(null);
+      // R25 COMPAT: a pivot alert starts on the levels the chart's Pivot Points
+      // Standard draws (or would draw with its defaults), not on a fixed type.
+      setPivotType(pivotSeed?.pivotType ?? DEFAULT_PIVOT_ALERT_TYPE);
+      setAnchor((pivotSeed?.anchor ?? "1d") as Interval);
     }
+    // The seed is read when the dialog opens; a re-render must not undo a choice made in it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultTimeframe, initialKind, thisCoinOnly]);
 
   // "Alert me when price reaches the 0.618" is a touch. Chosen when the fib
@@ -431,7 +443,7 @@ export function LevelAlertModal({
           <>
             <Row label="Type">
               <select value={pivotType} onChange={(e) => setPivotType(e.target.value as PivotType)} className={box}>
-                {["Fibonacci", "Traditional", "Classic", "Woodie", "Camarilla"].map((t) => (
+                {PIVOT_TYPES.map((t) => (
                   <option key={t} value={t}>{t}</option>
                 ))}
               </select>
@@ -450,6 +462,9 @@ export function LevelAlertModal({
                 {ANCHORS.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
               </select>
             </Row>
+            {pivotSeed?.notice && anchor === pivotSeed.anchor ? (
+              <p className="text-xs text-ink-muted" data-testid="pivot-alert-period-notice">{pivotSeed.notice}</p>
+            ) : null}
           </>
         )}
 

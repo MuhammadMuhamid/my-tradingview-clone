@@ -66,7 +66,7 @@ export const bbPercentBStudy: NativeStudyDef = {
 export const bbWidthStudy: NativeStudyDef = {
   id: "bbwidth",
   name: "Bollinger BandWidth",
-  aliases: ["BBW", "band width", "squeeze", "bollinger bandwidth"],
+  aliases: ["BBW", "band width", "squeeze", "bollinger bandwidth", "bollinger band width"],
   category: "volatility",
   overlay: false,
   description: "Band width as a percentage of the basis — a squeeze reads as a trough.",
@@ -244,7 +244,7 @@ export const cmfStudy: NativeStudyDef = {
 export const adStudy: NativeStudyDef = {
   id: "ad",
   name: "Accumulation/Distribution",
-  aliases: ["A/D", "accumulation", "distribution", "accumulation distribution", "ADL", "accumulation/distribution line"],
+  aliases: ["A/D", "accumulation", "distribution", "accumulation distribution", "accumulation / distribution", "ADL", "accumulation/distribution line"],
   category: "volume",
   overlay: false,
   description: "The money-flow multiplier, accumulated bar by bar.",
