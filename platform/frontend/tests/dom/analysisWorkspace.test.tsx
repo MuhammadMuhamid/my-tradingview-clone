@@ -82,12 +82,14 @@ function open(query: string): ReturnType<typeof render> {
   return render(<Wrap><AnalysisPage /></Wrap>);
 }
 const tabs = () => screen.getAllByRole("tab").map((t) => t.textContent);
-const analysisCalls = () => server.calls.filter((c) => /analysis\/|\/compare|corporate-actions/.test(c.path));
+// R25: the static identity check (no upstream read) is how the workspace decides what to offer; it is not a section read.
+const analysisCalls = () => server.calls.filter((c) => /analysis\/(?!identity)|\/compare|corporate-actions/.test(c.path));
 
-test("crypto spot: its four sections; only the open one reads; Back returns to the chart", async () => {
+test("crypto spot: its sections; only the open one reads; Back returns to the chart", async () => {
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());
   await settle(10);
-  assert.deepEqual(tabs(), ["Financials", "Derivatives", "Technicals", "Seasonality"]);
+  // R25: Bitcoin also has Network, Ownership (Coin Metrics Community), Social (Wikimedia attention) and News (GDELT).
+  assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonality", "News"]);
   assert.equal(screen.getByRole("tab", { name: "Technicals" }).getAttribute("aria-selected"), "true");
   assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
@@ -99,10 +101,11 @@ test("crypto spot: its four sections; only the open one reads; Back returns to t
   fireEvent.click(screen.getByRole("tab", { name: "Financials" }));
   await settle(8);
   assert.equal(server.callsTo("/analysis/crypto/").length, 1);
-  assert.match(screen.getByText("Market capitalization").closest("[data-fact]")!.textContent!, /\$935\.32 B/);
-  assert.match(screen.getByText("Market-cap dominance").closest("[data-fact]")!.textContent!, /rate limit/);
+  // R25: big-number summary (one fact per [data-fact]) + the history panels drawn by the shared chart.
+  assert.match(document.querySelector('[data-fact="market_cap"]')!.textContent!, /\$935\.32 B/);
+  assert.match(document.querySelector('[data-fact="dominance"]')!.textContent!, /rate limit/);
   assert.ok(screen.getByRole("link", { name: "Powered by CoinGecko" }));
-  assert.ok(screen.getByRole("img", { name: /Market capitalization in USD/ }));
+  assert.ok(screen.getByRole("img", { name: /^Market capitalization, / }));
 
   fireEvent.click(screen.getByRole("tab", { name: "Derivatives" }));
   await settle(8);
@@ -112,16 +115,22 @@ test("crypto spot: its four sections; only the open one reads; Back returns to t
   assert.match(row.textContent!, /\+0\.0100% \/ 1h/);
   assert.match(row.textContent!, /1\.23 K BTC/);
   assert.match(screen.getByText(/Not reachable from this server/).textContent!, /binance_usdm/);
-  assert.match(document.body.textContent!, /separate from the spot listing/);
+  assert.match(document.body.textContent!, /Contracts are not ownership of BTC · excluded by the Shariah screen · no trading here/);
   assert.equal(screen.queryAllByRole("button", { name: /buy|sell|order|trade/i }).length, 0, "nothing executable");
 
   fireEvent.click(screen.getByRole("tab", { name: "Seasonality" }));
   await settle(10);
   assert.equal(server.callsTo("interval=1d&limit=3700").length, 1);
+  // R25: the seasonal chart is the primary view; the month table is the second mode.
+  assert.ok(screen.getByRole("img", { name: /^Seasonal performance/ }));
+  assert.ok(screen.getByRole("group", { name: "Years shown" }));
+  assert.ok(screen.getAllByRole("slider").length === 2, "a two-handle year range");
+  assert.equal(screen.queryByRole("region", { name: "Monthly returns" }), null);
+  fireEvent.click(screen.getByRole("button", { name: "table" }));
   const months = screen.getByRole("region", { name: "Monthly returns" });
   assert.equal(within(months).getAllByRole("columnheader").length, 14, "year + 12 months + year total");
   assert.ok(within(months).getByRole("rowheader", { name: "Median" }));
-  assert.ok(screen.getByRole("img", { name: /Annual paths/ }));
+  assert.equal(server.callsTo("interval=1d&limit=3700").length, 1, "switching modes reads nothing");
   assert.equal(new URLSearchParams(window.location.search).get("section"), "seasonality", "the tab is kept in this page's URL only");
 });
 
@@ -139,19 +148,22 @@ test("an unmapped crypto listing explains why there are no asset facts", async (
 test("a U.S. stock: Financials instead of asset facts; valuation from a compatible price; Back to the Screener", async () => {
   open(new URLSearchParams({ symbol: AAPL, from: "screener" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality"]);
+  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality", "News"], "News = the company's own SEC filings");
   assert.equal(screen.getByRole("link", { name: "Back to Screener" }).getAttribute("href"), "/screener");
   assert.equal(screen.getByRole("link", { name: "Open chart" }).getAttribute("href"),
     `/chart?source=scanner&symbol=${encodeURIComponent(AAPL)}`);
   fireEvent.click(screen.getByRole("tab", { name: "Financials" }));
   await settle(12);
-  assert.match(document.body.textContent!, /Apple Inc\. · SEC CIK 0000320193 · AAPL on Nasdaq/);
+  // R25: identity line is compact; the CIK and confirmation sit behind the ⓘ.
+  assert.match(document.body.textContent!, /Apple Inc\.\s?· AAPL on Nasdaq/);
+  fireEvent.click(screen.getByRole("button", { name: "About how the company is identified" }));
+  assert.match(document.body.textContent!, /SEC CIK 0000320193/);
   const revenue = screen.getByRole("rowheader", { name: "Revenue" }).closest("tr")!;
   assert.match(revenue.textContent!, /\$478\.83 B/);
   assert.match(within(revenue).getByText(/478\.83/).getAttribute("title")!, /10-K filed 2026-11-03/);
   assert.ok(screen.getByLabelText("revised"), "the amended figure is marked");
   assert.equal(server.callsTo("corporate-actions").length, 1, "split check before valuation");
-  const pe = screen.getByText("P/E (latest fiscal year)").parentElement!;
+  const pe = screen.getByText("P/E").parentElement!;
   assert.match(pe.textContent!, /\d+\.\d/);
   assert.doesNotMatch(document.body.textContent!, /Withheld: A split/);
 });

@@ -93,7 +93,7 @@ for (const g of GENERATIONS) {
     const out = normalizeChartSettings(JSON.parse(JSON.stringify(blob)));
     for (const key of ["upColor", "borderUpColor", "wickUpColor", "bidColor"] as const) assert.equal(out[key], "#089981", `${g.name} ${key}`);
     for (const key of ["downColor", "borderDownColor", "wickDownColor", "askColor"] as const) assert.equal(out[key], "#f23645", `${g.name} ${key}`);
-    assert.equal(out.appearanceVersion, 4);
+    assert.equal(out.appearanceVersion, APPEARANCE_VERSION);
     assert.equal(out.volume, false, "volume was never chosen in this blob");
     // A second read is stable.
     assert.deepEqual(normalizeChartSettings(JSON.parse(JSON.stringify(out))), out);
@@ -159,4 +159,13 @@ test("R25 grid adapter: a dotted GRID is the sparse dot; solid and dashed are th
   assert.equal(chartGridLineStyle("dashed"), LineStyle.Dashed);
   assert.equal(CHART_GRID_STYLE, chartGridLineStyle(DEFAULT_CHART_SETTINGS.gridVertStyle));
   assert.equal(CHART_BLACK_GRID, CHART_GRID, "one grid colour");
+});
+
+test("R25 v5: the warm last-value grey of v4 becomes the neutral one, silently; a chosen grey is kept", () => {
+  const v4 = normalizeChartSettings({ appearanceVersion: 4, lastValueLineColor: "#8b8883", highLowColor: "#8b8883", upColor: "#089981" });
+  assert.equal(v4.lastValueLineColor, NEUTRAL_LINE);
+  assert.equal(v4.highLowColor, NEUTRAL_LINE);
+  assert.equal(v4.appearanceBackup, undefined, "a previous release's own default is not offered back as a 'restore'");
+  assert.equal(normalizeChartSettings({ appearanceVersion: 4, lastValueLineColor: "#777777" }).lastValueLineColor, "#777777");
+  assert.equal(NEUTRAL_LINE, "#8c8c8c");
 });

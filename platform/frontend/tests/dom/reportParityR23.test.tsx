@@ -103,20 +103,26 @@ function stubDownload(): void {
   (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => {};
 }
 
-function read(): Omit<Reading, "rows" | "csv"> {
-  // R24: the shared report (`StrategyReportView`) — its settings list says what ran, its four cards the headline.
-  const report = document.querySelector<HTMLElement>("[data-strategy-report]");
-  assert.ok(report, "the shared report is rendered");
-  const identity = [...report.querySelectorAll("[data-run-settings-list] > div")]
+/*
+ * R24: the shared report components — the settings list says what ran, the
+ * headline strip the result. R25: the dock shows them as workstation views
+ * (the headline always, the settings list on Properties); the figures are the
+ * same components over the same run.
+ */
+function readIdentity(): string {
+  return [...document.querySelectorAll("[data-run-settings-list] > div")]
     .map((d) => `${d.querySelector("dt")?.textContent} ${d.querySelector("dd")?.textContent}`).join(" · ");
-  const tiles = [...within(report).getByRole("region", { name: "Headline metrics" }).querySelectorAll("[data-metric-tile]")]
+}
+function readTiles(): string[] {
+  return [...screen.getByRole("region", { name: "Headline metrics" }).querySelectorAll("[data-metric-tile]")]
     .flatMap((el) => [...el.children].map((c) => (c.textContent ?? "").trim()));
-  const basis = document.querySelector("[data-curve-basis]")?.textContent ?? "";
-  return { identity, tiles, basis };
+}
+function read(): Omit<Reading, "rows" | "csv"> {
+  assert.ok(document.querySelector("[data-strategy-report]"), "the shared report is rendered");
+  return { identity: readIdentity(), tiles: readTiles(), basis: document.querySelector("[data-curve-basis]")?.textContent ?? "" };
 }
 
-const tradeRows = (): number => [...document.querySelectorAll("table")]
-  .find((t) => /Entry time/.test(t.querySelector("thead")?.textContent ?? ""))?.querySelectorAll("tbody tr").length ?? -1;
+const tradeRows = (): number => document.querySelectorAll("[data-trade-table] tbody tr[data-trade-row]").length;
 
 async function readResearch(): Promise<Reading> {
   render(<Route><BacktestDetail /></Route>);
@@ -136,12 +142,17 @@ async function readTester(): Promise<Reading> {
       params={{}} requestedRange={null} onTrades={() => {}} onOpenTrade={() => {}} height={520} />,
   );
   await settle(8);
-  const r = read();
-  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
+  // Overview: the headline strip and the curve; Properties: what ran; List of trades: the rows and the export.
+  const tiles = readTiles();
+  const basis = document.querySelector("[data-curve-basis]")?.textContent ?? "";
+  fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
+  await settle(1);
+  const identity = readIdentity();
+  fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
   await settle(2);
   const rows = tradeRows();
-  const csv = await exportCsv(screen.getByRole("button", { name: "Export trades (CSV)" }));
-  return { ...r, rows, csv };
+  const csv = await exportCsv(screen.getByRole("button", { name: "Export CSV" }));
+  return { identity, tiles, basis, rows, csv };
 }
 
 test("the same stored run reads the same in the chart's tester and on the Research page, and neither re-runs it", async () => {

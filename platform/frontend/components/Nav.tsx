@@ -6,6 +6,7 @@ import { allNavLinks, isTabCurrent, MENU_PAGE_TITLES, primaryFor, sectionTabsFor
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { TOOL_ICON_BUTTON } from "@/components/tv/toolbarChrome";
+import { replaceSearch, useLocationSearch } from "@/lib/locationSearch";
 
 /**
  * The top bar of every page that is not the chart: the chart's own row 1.
@@ -35,6 +36,7 @@ export const BARE_ROUTES = new Set(["/chart", "/login", "/signup", "/verify-emai
 export function Nav() {
   const path = usePathname() ?? "";
   const activeTab = useRef<HTMLAnchorElement>(null);
+  const search = useLocationSearch();
   /*
    * The strip scrolls sideways on a phone, with its scrollbar hidden — so a
    * tab past the edge was simply cut off, and at 390px the page's OWN tab read
@@ -42,7 +44,7 @@ export function Nav() {
    */
   useEffect(() => {
     activeTab.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [path]);
+  }, [path, search]);
   if (BARE_ROUTES.has(path)) return null;
 
   const primary = primaryFor(path);
@@ -83,12 +85,27 @@ export function Nav() {
           <>
             <span aria-hidden="true" className="my-2 hidden w-px shrink-0 bg-[var(--ts-rail-separator)] sm:block" />
             {tabs.map((t) => {
-              const active = isTabCurrent(t, path);
+              const active = isTabCurrent(t, path, search, tabs);
+              /*
+               * R25: a tab that is a `?tab=` view of the page already open
+               * (Research → Optimize while on /research) switches the view in
+               * place — the page keeps its forms — instead of navigating.
+               */
+              const [base, query] = t.href.split("?");
+              const inPlace = base === path;
               return (
                 <Link
                   key={t.href}
                   ref={active ? activeTab : undefined}
                   href={t.href}
+                  onClick={inPlace ? (e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    const next = new URLSearchParams(window.location.search);
+                    const want = new URLSearchParams(query ?? "").get("tab");
+                    if (want) next.set("tab", want); else next.delete("tab");
+                    replaceSearch(next);
+                  } : undefined}
                   aria-current={active ? "page" : undefined}
                   aria-pressed={active}
                   data-help={t.help}

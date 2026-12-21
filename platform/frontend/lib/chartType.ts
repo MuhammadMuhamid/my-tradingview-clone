@@ -329,13 +329,6 @@ export interface TransformSettings {
   kagiReversalPercent?: number;
   pnfBoxPercent?: number;
   pnfReversalBoxes?: number;
-  /**
-   * R25 (P-18): Kagi's yang/yin tones — the chart's up/down colours as the
-   * user set them. Absent → the default up/down tokens. Only a Kagi chart
-   * carries these, so a colour edit rebuilds no other transform.
-   */
-  kagiYang?: string;
-  kagiYin?: string;
 }
 
 export function renkoParams(type: ChartType, settings?: TransformSettings): RenkoParams | null {
@@ -475,8 +468,12 @@ export interface MainSeriesDatum {
  */
 export function mainSeriesDatum(
   type: ChartType, bar: OhlcBar, color?: string | null,
-  /** Kagi's tones from the chart settings (`TransformSettings.kagiYang/kagiYin`). */
-  tones?: Pick<TransformSettings, "kagiYang" | "kagiYin"> | null,
+  /**
+   * R25: the chart's own up/down pair (Chart settings). Columns colour each
+   * column by direction and Kagi its yang/yin tones from it, so a recoloured
+   * chart means one thing by up and down in every type. Absent = the default pair.
+   */
+  palette?: { up: string; down: string } | null,
 ): MainSeriesDatum {
   const time = bar.openTime / 1000;
   const kind = renderKind(type);
@@ -491,8 +488,12 @@ export function mainSeriesDatum(
     if (type === "kagi" && bar.kagiTone) {
       return {
         time, value: bar.close,
-        color: bar.kagiTone === "yang" ? tones?.kagiYang ?? KAGI_YANG : tones?.kagiYin ?? KAGI_YIN,
+        color: bar.kagiTone === "yang" ? palette?.up ?? KAGI_YANG : palette?.down ?? KAGI_YIN,
       };
+    }
+    if (type === "columns" && (color || palette)) {
+      // A Pine `barcolor()` override still wins; otherwise the bar's direction in the chart's pair.
+      return { time, value: bar.close, color: color || (bar.close >= bar.open ? palette!.up : palette!.down) };
     }
     return { time, value: bar.close };
   }

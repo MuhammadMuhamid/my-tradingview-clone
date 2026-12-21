@@ -23,6 +23,7 @@
 import { useRef } from "react";
 import Link from "next/link";
 import { rememberAnalysisOrigin } from "@/lib/analysis/workspace";
+import { AssetMark } from "@/components/tv/AssetMark";
 import type { WatchlistTicker } from "@/lib/useWatchlistTickers";
 import { formatQuote } from "@/lib/format";
 import { PERFORMANCE_PERIODS, type PerformancePeriod } from "@/lib/instrumentStats";
@@ -46,28 +47,8 @@ import { PERFORMANCE_PERIODS, type PerformancePeriod } from "@/lib/instrumentSta
  * It is `aria-hidden` and, in a row, placed by grid rather than by DOM order,
  * so a screen reader and `textContent` both still read the ticker first.
  */
-export function AssetMark({ asset, size, className = "" }: {
-  asset: string; size: number; className?: string;
-}) {
-  const key = asset.toUpperCase();
-  let hue = 0;
-  for (const c of key) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  return (
-    <span
-      aria-hidden="true"
-      className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none ${className}`}
-      style={{
-        width: size, height: size, fontSize: Math.round(size * 0.4),
-        // Data-derived, not a palette entry: the hue IS the identity, which is
-        // why it is computed rather than chosen from the product's tokens.
-        backgroundColor: `hsl(${hue} 42% 30%)`,
-        color: `hsl(${hue} 78% 84%)`,
-      }}
-    >
-      {key.slice(0, 2)}
-    </span>
-  );
-}
+/** R25: the shared disc (`components/tv/AssetMark`), re-exported for this module's existing importers. */
+export { AssetMark };
 
 export interface MarketLine {
   label: string;
@@ -107,6 +88,8 @@ export interface WatchlistDetailsProps {
   onMenu: (at: { x: number; y: number }) => void;
   /** R23 §4: the read-only analysis workspace for this listing. */
   analysisHref?: string;
+  /** R25: inside the chart, open the in-place analysis workspace instead of navigating to /analysis. */
+  onOpenAnalysis?: () => void;
 }
 
 const POSITIVE_STRONG = "var(--ts-positive-strong)";
@@ -125,7 +108,7 @@ function metric(value: number): string {
 
 export function WatchlistDetails({
   qualifiedName, longName, ticker_, base, quote, venue, typeLabel, classLabel,
-  quote24h, market, priceTick, daily, onEdit, onMenu, analysisHref,
+  quote24h, market, priceTick, daily, onEdit, onMenu, analysisHref, onOpenAnalysis,
 }: WatchlistDetailsProps) {
   const statsRef = useRef<HTMLHeadingElement>(null);
   const formatPrice = (value: number): string => formatQuote(value, priceTick);
@@ -180,7 +163,10 @@ export function WatchlistDetails({
         </button>
         {analysisHref && (
           <Link href={analysisHref} aria-label={`Analysis for ${ticker_}`} title="Analysis" data-open-analysis
-            onClick={() => rememberAnalysisOrigin("watchlist")}
+            onClick={(e) => {
+              if (onOpenAnalysis && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) { e.preventDefault(); onOpenAnalysis(); return; }
+              rememberAnalysisOrigin("watchlist");
+            }}
             className="tvc-control flex h-7 w-7 items-center justify-center text-ink">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
               <path d="M4 19h16" /><path d="M6 16V11" /><path d="M10.5 16V7" /><path d="M15 16v-4" /><path d="M19.5 16V5" />

@@ -99,6 +99,18 @@ export function dockCap(windowHeight: number): number {
 }
 
 /**
+ * R25: the height MAXIMIZE gives the dock. Maximize is the reader asking for
+ * the report (the owner: "resizable, collapsible, maximizable"): the dock
+ * takes the window and leaves the chart a strip that still shows its status
+ * line and price axis — about the reference's maximized tester. A dragged
+ * height keeps `dockCap` (a dock and a meaningful chart side by side).
+ */
+const MAXIMIZED_CHART_LEFT = 150;
+export function maximizedHeight(windowHeight: number): number {
+  return Math.max(dockCap(windowHeight), windowHeight - MAXIMIZED_CHART_LEFT - CHROME_ALLOWANCE);
+}
+
+/**
  * R24 F: a first open (no height the user dragged to) gives the dock about
  * half the window — the owner read the tester at 380px as a cramped form
  * under the chart — never under the old 380 nor over 600, so the chart keeps
@@ -106,7 +118,8 @@ export function dockCap(windowHeight: number): number {
  */
 function defaultHeight(): number {
   if (typeof window === "undefined") return DEFAULT_HEIGHT;
-  return Math.max(DEFAULT_HEIGHT, Math.min(600, Math.round(window.innerHeight * 0.48)));
+  // R25: ~58% (the tester's headline strip, views and a large curve need the room), 380–640px.
+  return Math.max(DEFAULT_HEIGHT, Math.min(640, Math.round(window.innerHeight * 0.58), dockCap(window.innerHeight)));
 }
 
 function storedHeight(): number {
@@ -143,6 +156,8 @@ export interface ChartBottomPanelProps {
   onOpenTrade: (trade: OpenTrade | null) => void;
   /** R20-03A: scroll the focused pane to a trade (the tester's trade list). */
   onJumpTo?: (timeMs: number) => void;
+  /** R25: the trade inspected in the Strategy Tester (null: none), for the chart to mark. */
+  onInspectTrade?: (trade: Trade | null) => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -321,7 +336,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
     setRestoreHeight((current) => {
       if (current !== null) { setHeight(current); return null; }
       const kept = height;
-      setHeight(dockCap(window.innerHeight));
+      setHeight(maximizedHeight(window.innerHeight));
       return kept;
     });
   }, [height]);
@@ -492,12 +507,15 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           className="h-1.5 cursor-ns-resize bg-transparent transition-colors hover:bg-state-active focus-visible:bg-state-active"
         />
       )}
-      {!collapsed && <div role="tablist" aria-label="Bottom workstation"
-        className="flex items-center gap-1 border-b border-border px-2">
+      {/* R25 (phones): the tabs scroll inside their own strip; maximize / minimize never leave the screen. */}
+      {!collapsed && <div className="flex items-center gap-1 border-b border-border px-2">
+      <div role="tablist" aria-label="Bottom workstation"
+        className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
         {visibleTabs.map(([id, label]) => (
           <button
             key={id}
             role="tab"
+            aria-label={label}
             /*
              * TVP7: `role="tab"` and `aria-selected`, and the workstation's own
              * selected chip instead of an accent-blue underline. The two INNER
@@ -531,19 +549,20 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
               shown === id && !collapsed ? "text-ink" : "text-ink-muted hover:text-ink"
             }`}
           >
-            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. */}
-            {label}
+            {/* R24 F: never wraps to two lines (`whitespace-nowrap`); the strip scrolls if it must. R25: a short label on a phone (the full one is the accessible name). */}
+            <TabLabel id={id} label={label} />
             {/* R23 V4: unsaved work in the editor is marked where the user leaves it. */}
             {id === "pine" && pineDirty && (
               <span aria-hidden="true" title="Unsaved changes" className="ml-1.5 h-1.5 w-1.5 rounded-full bg-warn" />
             )}
           </button>
         ))}
-        <div className="ml-auto flex items-center gap-3">
+      </div>
+        <div className="ml-auto flex shrink-0 items-center gap-3">
           {props.indicatorCount > 0 && (
             <button
               onClick={props.onOpenIndicators}
-              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink"
+              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink max-sm:hidden"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
               {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"}<span className="hidden lg:inline"> on this chart</span>
@@ -616,6 +635,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           // R20-03A: a result fills the dragged / maximized height, like the editor.
           height={height}
           {...(props.onJumpTo ? { onJumpTo: props.onJumpTo } : {})}
+          {...(props.onInspectTrade ? { onInspectTrade: props.onInspectTrade } : {})}
         />
       ) : null}
       {pineBody}

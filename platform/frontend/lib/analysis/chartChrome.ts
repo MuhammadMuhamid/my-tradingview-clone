@@ -9,7 +9,8 @@
  * Seasonality, …) the chart-only controls are gone: timeframe, chart type,
  * indicators, compare, alerts, replay, undo/redo, layout, sync, fullscreen,
  * snapshot, the More strip, the manual-order button, the drawing rail, the
- * date-range bar and the lower dock (Positions, Strategy Tester, Pine). What
+ * date-range bar, the lower dock (Positions, Strategy Tester, Pine) and the
+ * phone's chart-tool bar. What
  * stays is the instrument (the symbol pill and its view switcher), the
  * account entry, the right rail, the view's own controls and Back to chart.
  *
@@ -32,16 +33,38 @@ export interface ChartChrome {
   bottomDock: boolean;
   /** The chart's keyboard layer (drawing tools, timeframe typing, replay keys, …). */
   chartShortcuts: boolean;
+  /** The phone's bottom bar (Draw, Watchlist, MAs, Studies, Automate, More) — chart tools. */
+  phoneChartNav: boolean;
+  /**
+   * The right rail's entries this view keeps. In an analysis view: the
+   * watchlist (choosing the instrument) and Technicals (which switches the
+   * view in place) — never Indicators, Moving averages, Object tree,
+   * Correlation, Automations or Manual order.
+   */
+  railPanels: "all" | readonly ("watchlist" | "technicals")[];
 }
 
 const CHART: ChartChrome = {
-  analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true,
+  analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true, phoneChartNav: true,
+  railPanels: "all",
 };
 
 const ANALYSIS: ChartChrome = {
-  analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false,
+  analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false, phoneChartNav: false,
+  railPanels: ["watchlist", "technicals"],
 };
 
 export function chartChrome(view: InstrumentViewId | null | undefined): ChartChrome {
   return !view || view === "chart" ? CHART : ANALYSIS;
+}
+
+/**
+ * True while an instrument-analysis view covers the chart. For the chart's
+ * own WINDOW-level key listeners (drawing Delete/Backspace/Escape, ⌘S layout
+ * save), which `inert` cannot stop and which live outside the page's
+ * shortcut layer: each returns early when this is true, so a key pressed in
+ * Technicals never edits the hidden chart (R25 review G1-1).
+ */
+export function analysisViewCovers(): boolean {
+  return typeof document !== "undefined" && document.querySelector("[data-instrument-view-host]") !== null;
 }

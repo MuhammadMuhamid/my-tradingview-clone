@@ -26,13 +26,14 @@ import { rangeChanged, snapToBarIndexBy } from "@/lib/paneSync";
 import { marketFeed, WS_SILENCE_TIMEOUT_MS, type FeedState, type KlineTick } from "@/lib/marketFeed";
 import { describeStreamState } from "@/lib/marketStream";
 import {
-  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, instrumentMark,
+  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, markAsset,
   isCanonicalInstrumentId,
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useChartQuote } from "@/lib/useChartQuote";
 import { QUOTE_STALE_MS, quoteRoute, quoteSupported } from "@/lib/chartQuote";
 import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/components/tv/ChartQuoteTrade";
+import { AssetMark } from "@/components/tv/AssetMark";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
@@ -1443,6 +1444,9 @@ export function CandleChart({
    * frame, and nothing renders from it.
    */
   const mainHeadRef = useRef<number | null>(null);
+  /** R25: the chart's up/down pair for the per-point series (Columns, Kagi); read by the live path too. */
+  const directionRef = useRef<{ up: string; down: string }>({ up: CHART_UP, down: CHART_DOWN });
+  const paletteKeyRef = useRef<string | null>(null);
   const [themeTick, setThemeTick] = useState(0);
   useEffect(() => {
     const onTheme = (): void => {
@@ -1483,6 +1487,7 @@ export function CandleChart({
    * have drifted again the moment a field was added.
    */
   const settings = chartSettings ?? DEFAULT_CHART_SETTINGS;
+  directionRef.current = { up: settings.upColor, down: settings.downColor };
   /*
    * R24c: the bottom volume is TradingView's `Volume` indicator — drawn only
    * once the user has added it (`settings.volume`) and while its legend eye is
@@ -1575,11 +1580,8 @@ export function CandleChart({
     kagiReversalPercent: settings.kagiReversalPercent,
     pnfBoxPercent: settings.pnfBoxPercent,
     pnfReversalBoxes: settings.pnfReversalBoxes,
-    // R25 (P-18): Kagi draws its yang/yin in the chart's up/down colours as
-    // set, not the default pair; only a Kagi chart carries them.
-    ...(chartType === "kagi" ? { kagiYang: settings.upColor, kagiYin: settings.downColor } : {}),
   }), [settings.renkoAtrPeriod, settings.lineBreakLines, settings.kagiReversalPercent,
-    settings.pnfBoxPercent, settings.pnfReversalBoxes, chartType, settings.upColor, settings.downColor]);
+    settings.pnfBoxPercent, settings.pnfReversalBoxes]);
   /*
    * TVP8: the live path reads these through a ref.
    *
@@ -1755,9 +1757,67 @@ export function CandleChart({
    * what has actually been applied, so the data effect can re-anchor when the
    * dataset changes and skip the call when it has not.
    */
+  /** R25 (3B): the share of a NARROW pane's height the status column covers, in percent (0 when wide). */
+  const legendColumnRef = useRef<HTMLDivElement | null>(null);
+  const [legendReservePct, setLegendReservePct] = useState(0);
+  useEffect(() => {
+    const column = legendColumnRef.current;
+    const host = containerRef.current;
+    if (!column || !host || typeof ResizeObserver === "undefined") return;
+    const measure = (): void => {
+      const height = host.clientHeight;
+      const narrow = host.clientWidth > 0 && host.clientWidth < 640;
+      const next = !narrow || height <= 0 ? 0
+        : Math.min(40, Math.ceil(((column.offsetTop + column.offsetHeight + 8) / height) * 100));
+      setLegendReservePct((prev) => (prev === next ? prev : next));
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(column);
+    observer.observe(host);
+    measure();
+    return () => observer.disconnect();
+  }, [chartReady]);
   const baselineRef = useRef(0);
   baselineRef.current = candles[0]?.close ?? baselineRef.current;
   const baselineAppliedRef = useRef<number | null>(null);
+  /*
+   * R25 review #4: the baseline sits at the middle of the price range IN VIEW.
+   *
+   * It was the first loaded close — on a 10,000-bar load a price from weeks
+   * before anything on screen, so the whole visible chart was one colour.
+   * The reference's default puts the base at 50% of the price scale; the
+   * midpoint of the visible bars' high/low is that, without depending on the
+   * scale margins, and it follows a scroll or zoom (`visibleLogicalRange`).
+   */
+  const rebaseBaselineRef = useRef<() => void>(() => {});
+  rebaseBaselineRef.current = () => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const bars = candlesRef.current;
+    if (!chart || !series || bars.length === 0 || renderKind(mainKindRef.current) !== "baseline") return;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    const from = Math.max(0, Math.floor(range?.from ?? bars.length - 150));
+    const to = Math.min(bars.length - 1, Math.ceil(range?.to ?? bars.length - 1));
+    let low = Infinity, high = -Infinity;
+    for (let i = from; i <= to; i++) { low = Math.min(low, bars[i]!.low); high = Math.max(high, bars[i]!.high); }
+    if (!Number.isFinite(low) || !Number.isFinite(high)) return;
+    const reference = (low + high) / 2;
+    if (baselineAppliedRef.current !== null && Math.abs(baselineAppliedRef.current - reference) <= (high - low) * 0.002) return;
+    baselineAppliedRef.current = reference;
+    try {
+      (series as ISeriesApi<"Baseline">).applyOptions({ baseValue: { type: "price", price: reference } });
+    } catch { /* the series went away */ }
+  };
+  useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart || renderKind(chartType) !== "baseline") return;
+    const onRange = (): void => rebaseBaselineRef.current();
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onRange);
+    onRange();
+    return () => {
+      try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(onRange); } catch { /* chart disposed */ }
+    };
+  }, [chartReady, chartType]);
 
   const scaleRef = useRef(scale);
   scaleRef.current = scale;
@@ -2124,14 +2184,20 @@ export function CandleChart({
      * `applyOptions` calls were skipped, so BOTH controls became inert with no
      * message, which is the one thing the settings contract forbids outright.
      */
-    const margins = scaleMarginsFor(settings.marginTopPct, settings.marginBottomPct);
+    /*
+     * R25 (3B, phone): on a narrow pane the status column (title, values,
+     * quote row) covers a quarter of the plot, and the newest candles ran
+     * under the Sell box. There the top margin grows to clear the column;
+     * a wider pane keeps the user's own margin (the column is a small corner).
+     */
+    const margins = scaleMarginsFor(Math.max(settings.marginTopPct, legendReservePct), settings.marginBottomPct);
     try {
       // The margins belong to the axis the series is on, for the same reason.
       chart.priceScale(settings.scalePlacement === "left" ? "left" : "right")
         .applyOptions({ scaleMargins: margins });
       chart.priceScale("left").applyOptions({ scaleMargins: margins });
     } catch { /* the chart went away between render and effect */ }
-  }, [settings.marginTopPct, settings.marginBottomPct, settings.scalePlacement, chartReady]);
+  }, [settings.marginTopPct, settings.marginBottomPct, settings.scalePlacement, chartReady, legendReservePct]);
 
   /** Auto-fit both axes and return the scale to its default. */
   const resetView = useCallback(() => {
@@ -3215,7 +3281,12 @@ export function CandleChart({
     // A freshly created series holds nothing, so it must be filled from
     // scratch — but that is not a reason to refit the time scale, which is
     // what makes a presentation change viewport-preserving.
-    const forced = mainSeriesDirtyRef.current || datasetKeyRef.current !== datasetKey;
+    /* R25: a new up/down pair repaints the types that bake it into each point (Columns, Kagi). */
+    const paletteKey = `${settings.upColor}|${settings.downColor}`;
+    const paletteChanged = paletteKeyRef.current !== paletteKey;
+    paletteKeyRef.current = paletteKey;
+    const forced = mainSeriesDirtyRef.current || datasetKeyRef.current !== datasetKey
+      || (paletteChanged && (mainKindRef.current === "columns" || mainKindRef.current === "kagi"));
     // B-03: where the reader was, read BEFORE these bars replace the old ones —
     // an interval change keeps this right edge (see `frameDataset`).
     const leaving = framedKeyRef.current !== null && framedKeyRef.current !== datasetKey
@@ -3236,17 +3307,6 @@ export function CandleChart({
      * `applyOptions` rather than a recreate, so re-anchoring costs nothing and
      * cannot disturb the viewport.
      */
-    if (renderKind(mainKindRef.current) === "baseline" && candles.length > 0) {
-      const reference = candles[0]!.close;
-      if (baselineAppliedRef.current !== reference) {
-        baselineAppliedRef.current = reference;
-        try {
-          (series as ISeriesApi<"Baseline">).applyOptions({
-            baseValue: { type: "price", price: reference },
-          });
-        } catch { /* the series went away between render and effect */ }
-      }
-    }
     const canonicalPlan =
       planColoredCandleMutation(candlesRef.current, candles, barColorRef.current, nextColors);
     const mutation = forced ? "replace" : canonicalPlan;
@@ -3254,13 +3314,16 @@ export function CandleChart({
     candlesKeyRef.current = `${heldSymbol}|${heldInterval}`;
     barColorRef.current = nextColors;
     timeIndexRef.current = new Map(candles.map((c, i) => [c.openTime / 1000, i]));
+    // R25 review #4: the baseline re-anchors on the NEW bars — the visible range's mid-price
+    // (`rebaseBaselineRef`), not the first of 10,000 loaded closes.
+    if (renderKind(mainKindRef.current) === "baseline" && candles.length > 0) rebaseBaselineRef.current();
     const kind = mainKindRef.current;
     const transform = chartTransform(kind);
     const tick = Number.isFinite(priceTick) && (priceTick ?? 0) > 0 ? priceTick! : null;
     // A volume candle's series body stays transparent: its colour, own or
     // Pine's, is painted by `VolumeCandlePrimitive` from `barColorRef`.
     const candleDatum = (c: Candle) =>
-      mainSeriesDatum(kind, c, isVolumeCandle(kind) ? null : nextColors.get(c.openTime / 1000) ?? null);
+      mainSeriesDatum(kind, c, isVolumeCandle(kind) ? null : nextColors.get(c.openTime / 1000) ?? null, directionRef.current);
     const volumeDatum = (c: Candle, i: number) => ({
       time: (c.openTime / 1000) as UTCTimestamp,
       value: c.volume,
@@ -3421,7 +3484,7 @@ export function CandleChart({
       // a Renko brick is not a bar and does not inherit one.
       const transformedDatum = (b: OhlcBar) => mainSeriesDatum(
         kind, b, transform === "heikinAshi" ? nextColors.get(b.openTime / 1000) ?? null : null,
-        transformSettings,
+        directionRef.current,
       );
       const plan = forced ? "replace" : planOhlcMutation(displayRef.current, display);
       if (plan === "replace") {
@@ -4231,7 +4294,7 @@ export function CandleChart({
           low: tick.low, close: tick.close,
         };
         const liveDatum = (c: Candle) => kind === "columns"
-          ? { time: c.openTime / 1000, value: c.close }
+          ? mainSeriesDatum(kind, c, barColorRef.current.get(c.openTime / 1000) ?? null, directionRef.current)
           : kind === "footprint"
             ? {
                 ...mainSeriesDatum(kind, c), color: FOOTPRINT_GHOST,
@@ -4251,7 +4314,7 @@ export function CandleChart({
          * believes it holds.
          */
         updateMainSeries(series, kind, kind === "columns"
-          ? { time: timeSec, value: tick.close }
+          ? mainSeriesDatum(kind, liveOhlc, override, directionRef.current)
           : mainSeriesDatum(kind, liveOhlc, isVolumeCandle(kind) ? null : override), mainHeadRef,
           () => setMainSeriesData(series, kind, list.map(liveDatum), mainHeadRef));
       } else if (transform !== null) {
@@ -4266,7 +4329,7 @@ export function CandleChart({
         const transformedDatum = (b: OhlcBar) => mainSeriesDatum(
           kind, b,
           transform === "heikinAshi" ? barColorRef.current.get(b.openTime / 1000) ?? null : null,
-          transformSettingsRef.current,
+          directionRef.current,
         );
         // A retrace that un-completes a Renko brick, or a bar that completes
         // two at once, cannot be expressed as one `update()`; both fail the
@@ -5243,7 +5306,7 @@ export function CandleChart({
         reference does wrap its values under the title in a genuinely narrow
         pane, as a group; the row below does the same.
       */}
-      <div data-legend-column="" className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
+      <div ref={legendColumnRef} data-legend-column="" className="pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-96px)] flex-col items-start gap-0.5">
       {/*
         The pane's identity and its own controls, when a pane supplied them.
 
@@ -5459,7 +5522,10 @@ export function CandleChart({
         missing, stale or arriving quote never moves what is below it.
       */}
       {quoteRow && (
-        <div data-quote-row="" className="flex h-[36px] max-w-full items-center">
+        /* R25 (3B): a second row with its own air — 6px under the identity
+           line — at a fixed height, so a quote arriving, going stale or
+           missing never moves the legends below. */
+        <div data-quote-row="" className="mt-1.5 flex h-8 max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
@@ -6145,16 +6211,10 @@ export function tradeMarkerCount(
  * be reading the decoration twice.
  */
 function InstrumentLogo({ symbol }: { symbol: string }) {
-  const mark = instrumentMark(symbol);
+  /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
-    <span
-      data-status-logo=""
-      aria-hidden="true"
-      title={displayName(symbol)}
-      className={`flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full
-        text-[12px] font-semibold ${mark.className}`}
-    >
-      {mark.initial}
+    <span data-status-logo="" className="flex shrink-0 self-center">
+      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} />
     </span>
   );
 }

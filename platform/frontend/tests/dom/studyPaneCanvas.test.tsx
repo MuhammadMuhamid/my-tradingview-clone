@@ -161,3 +161,25 @@ test("R6b-18 — a gradient on the theme's own colours is a visible gradient", a
     "6% of accent blue over transparent measured three points of luminance — "
     + "a dropdown option that moved nothing");
 });
+
+test("R25 review #1 — a live theme switch keeps the pane's OWN background and grid colours", async () => {
+  const { act } = await import("@testing-library/react");
+  const pane = await mountPane({ backgroundColor: "#102030", gridVertColor: "#7a2bd6", gridHorzColor: "#7a2bd6" });
+  const read = () => {
+    const o = pane.options() as unknown as {
+      layout: { background: { color?: string } };
+      grid: { vertLines: { color: string }; horzLines: { color: string } };
+    };
+    return [o.layout.background.color, o.grid.vertLines.color, o.grid.horzLines.color];
+  };
+  assert.deepEqual(read(), ["#102030", "#7a2bd6", "#7a2bd6"]);
+  for (const theme of ["light", "dark"] as const) {
+    await act(async () => {
+      document.documentElement.dataset.theme = theme;
+      window.dispatchEvent(new window.CustomEvent("trading-scene-theme", { detail: theme }));
+    });
+    await settle();
+    assert.deepEqual(read(), ["#102030", "#7a2bd6", "#7a2bd6"], `still the user's colours after switching to ${theme}`);
+  }
+  delete document.documentElement.dataset.theme;
+});

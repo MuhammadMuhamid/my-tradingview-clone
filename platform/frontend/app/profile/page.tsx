@@ -148,7 +148,7 @@ export default function ProfilePage() {
         description={<>{user.displayName}{user.email ? ` · ${user.email}` : ""}</>}
         actions={<Button variant="ghost" className="text-down hover:bg-down/10" onClick={() => void signOut()}>Sign out</Button>}
         tabs={
-      <nav className="no-scrollbar flex gap-2 overflow-x-auto" aria-label="Profile sections">
+      <nav className="no-scrollbar flex gap-6 overflow-x-auto border-b border-border" aria-label="Profile sections">
         {SECTIONS.map((s) => (
           <button key={s.id} type="button" onClick={() => setSection(s.id)}
             aria-current={section === s.id ? "page" : undefined}

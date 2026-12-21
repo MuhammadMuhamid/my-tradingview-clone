@@ -188,18 +188,26 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
   );
   await settle(6);
   assertPresent(screen.queryByText("Net P&L"), "the compact headline");
+  fireEvent.click(screen.getByRole("tab", { name: "Properties" }));
   assert.match(document.querySelector("[data-run-settings-list]")?.textContent ?? "", /Initial capital.*Commission.*Slippage/,
     "the run's own capital, sizing, fees and slippage");
+  fireEvent.click(screen.getByRole("tab", { name: "Overview" }));
   assertPresent(document.querySelector("[data-settings-differ]"), "rrRatio 3 on the chart, 2 on the run: said, not re-run");
   assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing was queued");
 
-  // R24 (owner round 2): one scrolling report, as Research's; the list of trades is the table view.
-  assertPresent(screen.queryByRole("tablist", { name: "Trades analysis" }), "the same analysis as Research");
-  assertPresent(screen.queryByRole("tablist", { name: "Performance analysis" }), "and its performance analysis");
+  // R25: the workstation — Performance, Trades analysis, List of trades and Properties are views of the same run.
+  fireEvent.click(screen.getByRole("tab", { name: "Performance" }));
+  assertPresent(document.querySelector("[data-performance-analysis]"), "its performance analysis");
+  assertPresent(document.querySelector("[data-metrics-table]"), "every metric");
+  fireEvent.click(screen.getByRole("tab", { name: "Trades analysis" }));
+  assertPresent(document.querySelector("[data-trades-analysis]"), "the same analysis as Research");
+  assertPresent(document.querySelector('[data-analysis="distribution"]'), "distribution, streaks, time and excursions side by side");
 
-  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
   assertAbsent(screen.queryByRole("columnheader", { name: "Side" }), "a long-only run carries no side column");
-  fireEvent.click(screen.getByRole("button", { name: "Show trade 2 on the chart" }));
+  fireEvent.click(document.querySelector('[data-trade-row="2"]')!);
+  assertPresent(document.querySelector('[data-trade-inspector="2"]'), "a selected trade is inspected");
+  fireEvent.click(screen.getByRole("button", { name: "Show on chart" }));
   assert.deepEqual(jumps, [TRADES[1]!.entryTime]);
 });
 
@@ -235,5 +243,5 @@ test("REVIEW M2: a stored curve without lows claims no drawdown amount", async (
   const withLow = curve.map((p, i) => (i === 4 ? { ...p, low: 1004 * (1 - 0.003) } : p));
   resetBrowser();
   await openPage(run({ equityCurve: withLow as never }), TRADES);
-  assert.match(screen.getByText("Max drawdown").parentElement!.textContent ?? "", /3\.01\s*USDT/, "with the low stored, the exact amount");
+  assert.match(screen.getByText("Max drawdown").parentElement!.textContent ?? "", /3\.01.*USDT/, "with the low stored, the exact amount");
 });

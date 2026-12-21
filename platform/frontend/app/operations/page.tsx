@@ -15,7 +15,7 @@ import {
   FEATURE_SUPPORT_NOTE, buildOperationsOverview, featureSupport, formatDuration, type HealthTone, type ProviderEvidence,
   type ResearchEvidence, type ScannerEvidence,
 } from "@/lib/operationsHealth";
-import { Button, Card, CardHeader, Empty, ErrorNotice, Field, Loading, TextInput, PageShell, PageHeader, Notice } from "@/components/ui";
+import { Button, Card, CardHeader, Empty, ErrorNotice, Field, Loading, TextInput, PageShell, PageHeader, Notice, Section } from "@/components/ui";
 
 /**
  * The operator console.
@@ -85,7 +85,7 @@ const HEALTH_STYLE: Record<HealthTone, string> = {
 
 function HealthBadge({ tone, children }: { tone: HealthTone; children: string }) {
   return (
-    <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${HEALTH_STYLE[tone]}`}>
+    <span className={`inline-flex h-6 shrink-0 items-center rounded-full border px-2.5 text-[12.5px] font-semibold ${HEALTH_STYLE[tone]}`}>
       {children}
     </span>
   );
@@ -842,35 +842,45 @@ const PERSONAL_OPERATIONS_DESCRIPTION =
 function FeatureSupportCard({ providers, scanner }: { providers: ProviderEvidence; scanner: ScannerEvidence }) {
   const rows = featureSupport(providers.value, scanner);
   return (
-    <section data-feature-support aria-labelledby="feature-support-title"><Card className="overflow-hidden">
-      <div className="border-b border-border px-4 py-3">
-        <h2 id="feature-support-title" className="text-sm font-semibold text-ink">What works for which market</h2>
-        <p className="mt-0.5 text-xs text-ink-muted">{FEATURE_SUPPORT_NOTE}</p>
+    /*
+     * R25: capability at a glance — how many features work here, partly, or not at all — then one row per
+     * feature with its status at the right edge and its live sources one click away. A Section on the page's
+     * ground (no box); the evidence stays on demand.
+     */
+    <div data-feature-support>
+      <Section title="What works for which market" flush
+        description={FEATURE_SUPPORT_NOTE}
+        actions={<div className="flex flex-wrap gap-1.5" aria-label="Features by status">
+          {(["positive", "warning", "critical", "neutral"] as const).map((tone) => {
+            const n = rows.filter((r) => r.tone === tone).length;
+            return n > 0 ? <HealthBadge key={tone} tone={tone}>{`${n} ${tone === "positive" ? "work here" : tone === "warning" ? "partial" : tone === "critical" ? "unavailable" : "other"}`}</HealthBadge> : null;
+          })}
+        </div>}>
         {providers.error && (
-          <p className="mt-1 text-xs text-ink-faint">The market-data registry could not be read: {shortReason(providers.error)}</p>
+          <p className="py-2 text-[13px] text-ink-faint">The market-data registry could not be read: {shortReason(providers.error)}</p>
         )}
-      </div>
-      <div className="divide-y divide-border/70">
-        {rows.map((row) => (
-          <div key={row.id} data-feature={row.id}
-            className="grid gap-2 px-4 py-2.5 md:grid-cols-[150px_minmax(0,1fr)_auto] md:items-start">
-            <div className="flex items-center justify-between gap-2 md:block">
-              <h3 className="text-sm font-medium text-ink">{row.feature}</h3>
-              <span className="md:hidden"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
+        <div className="divide-y divide-border/70 border-b border-border/70">
+          {rows.map((row) => (
+            <div key={row.id} data-feature={row.id}
+              className="grid gap-2 px-1 py-3 md:grid-cols-[180px_minmax(0,1fr)_auto] md:items-start">
+              <div className="flex items-center justify-between gap-2 md:block">
+                <h3 className="text-[14px] font-semibold text-ink">{row.feature}</h3>
+                <span className="md:hidden"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
+              </div>
+              <div className="min-w-0">
+                <p className="text-[14px] text-ink-muted">{row.supports}</p>
+                {/* R23 D3: which sources answer right now is the drill-down, not a second paragraph per row. */}
+                <details className="mt-1 text-[13px] text-ink-faint" data-feature-now={row.id}>
+                  <summary className="w-fit cursor-pointer rounded text-ink-muted hover:text-ink">Sources right now</summary>
+                  <p className="mt-1">{row.now}</p>
+                </details>
+              </div>
+              <span className="hidden md:block"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
             </div>
-            <div className="min-w-0">
-              <p className="text-sm text-ink">{row.supports}</p>
-              {/* R23 D3: which sources answer right now is the drill-down, not a second paragraph per row. */}
-              <details className="mt-0.5 text-xs text-ink-faint" data-feature-now={row.id}>
-                <summary className="w-fit cursor-pointer rounded text-ink-muted hover:text-ink">Sources right now</summary>
-                <p className="mt-1">{row.now}</p>
-              </details>
-            </div>
-            <span className="hidden md:block"><HealthBadge tone={row.tone}>{row.status}</HealthBadge></span>
-          </div>
-        ))}
-      </div>
-    </Card></section>
+          ))}
+        </div>
+      </Section>
+    </div>
   );
 }
 
