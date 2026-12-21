@@ -115,7 +115,7 @@ export function SearchesList({ strategies, onOpen }: { strategies: Strategy[]; o
                     <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`}>{r.progress.done} of {r.progress.total}</td>
                     {/* R25: the outcome — rank-1 setting, "so far" while the search still runs; — when none is ranked. */}
                     <td className={`whitespace-nowrap px-2 py-2 text-right text-ink ${STACK.cell}`} title={r.status === "running" ? "Best so far" : undefined}>
-                      {r.best ? (r.best.infinite ? "∞" : r.best.score === null ? "—" : fmtNum(r.best.score, 2)) : "—"}</td>
+                      {r.best ? (r.best.infinite ? "∞" : r.best.score === null ? "not scored" : fmtNum(r.best.score, 2)) : r.status === "done" ? "not scored" : "—"}</td>
                     <td className={`whitespace-nowrap px-2 py-2 text-right ${r.best?.inSample.netPct != null ? signClass(r.best.inSample.netPct) : ""} ${STACK.cell}`}>
                       {r.best?.inSample.netPct != null ? fmtPct(r.best.inSample.netPct) : "—"}</td>
                     <td className={`whitespace-nowrap px-2 py-2 text-right ${r.best?.outOfSample.netPct != null ? signClass(r.best.outOfSample.netPct) : ""} ${STACK.cell}`}>

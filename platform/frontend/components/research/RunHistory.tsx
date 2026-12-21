@@ -248,7 +248,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
           )}
         </div>
         <div className="relative overflow-x-auto">
-          <table className={`ts-page-table w-full min-w-[1080px] tabular ${STACK.table}`} aria-label="Run history">
+          <table className={`ts-page-table w-full min-w-[960px] tabular ${STACK.table}`} aria-label="Run history">
             <thead className={STACK.head}>
               <tr className="border-b border-border text-left">
                 <th className="px-2 py-2 pl-1">Kind</th>
@@ -276,7 +276,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                 return (
                   <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className={`border-b border-border/50 hover:bg-state-hover ${STACK.row}`}>
                     <td className={`whitespace-nowrap px-2 py-2 pl-1 text-ink-muted ${STACK.cell}`}>{kindWords(r)}</td>
-                    <td className={`min-w-[200px] max-w-[340px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="block truncate" title={whatRan(r)}>{whatRan(r)}</span></td>
+                    <td className={`min-w-[180px] max-w-[260px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="block truncate" title={whatRan(r)}>{whatRan(r)}</span></td>
                     <td className={`whitespace-nowrap px-2 py-2 font-medium text-ink ${STACK.cell}`} title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
                     <td className={`px-2 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe ?? "—"}</td>
                     <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell}`}>
@@ -288,7 +288,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                         {progress && <span className="whitespace-nowrap text-[12.5px] text-ink-faint">{progress}</span>}
                       </span>
                       {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
-                        <div className="mt-0.5 max-w-[260px] truncate text-[12px] text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
+                        <div className="mt-0.5 max-w-[180px] truncate text-[12px] text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
                       )}
                     </td>
                     <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`} data-run-outcome>
@@ -296,7 +296,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                         const o = runOutcome(r, sources);
                         return <>
                           <span className={o.net === null ? "text-ink-faint" : signClass(o.net)}>{o.net === null ? "—" : fmtPct(o.net)}</span>
-                          {o.detail && <span className="block text-[12px] text-ink-faint">{o.detail}</span>}
+                          {o.detail && <span className="block max-w-[170px] whitespace-normal text-[12px] leading-snug text-ink-faint">{o.detail}</span>}
                         </>;
                       })()}
                     </td>
@@ -305,7 +305,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                       {/* OWNER17:CMP-08: a run that should be moving and has not changed for a while says so. */}
                       {isQuiet(r, Date.now()) && <div data-run-quiet className="text-xs text-warn">no update for a while</div>}
                     </td>
-                    <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell} ${STACK.hide}`}>{whereWords(r)}</td>
+                    <td className={`max-w-[140px] px-2 py-2 text-[12.5px] leading-snug text-ink-muted ${STACK.cell} ${STACK.hide}`}>{whereWords(r)}</td>
                     <td className={`px-2 py-2 text-right ${STACK.cell} ${STACK.end}`}>
                       {r.kind === "search" && onOpenSearch ? (
                         /* accent-is-meaning: a link-styled control that reopens this run, not a selection */

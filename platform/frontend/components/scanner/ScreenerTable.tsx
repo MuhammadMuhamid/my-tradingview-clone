@@ -66,7 +66,12 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 /** R25 mobile: the purpose views' phone columns. */
-const PHONE_COLUMNS: ReadonlySet<string> = new Set(["symbol", "price", "change_24h", "shariah"]);
+const PHONE_COLUMNS: Readonly<Record<string, ReadonlySet<string>>> = {
+  // R25 re-review: each purpose view keeps ITS question's columns on a phone; Symbol and Shariah always.
+  overview: new Set(["symbol", "price", "change_24h", "shariah"]),
+  performance: new Set(["symbol", "change_24h", "change_7d", "change_30d", "shariah"]),
+  technicals: new Set(["symbol", "mtf_bias", "rsi_state_1h", "st_1h", "shariah"]),
+};
 
 export function ScreenerTable({
   snapshot,
@@ -97,7 +102,7 @@ export function ScreenerTable({
     [columnSet, hiddenGroups, showExtras, singleVenue],
   );
   /** R25 mobile: in the purpose views a phone keeps the columns that answer "what, how much, may I": the rest drop. */
-  const phoneLow = useCallback((id: string) => !grid && !PHONE_COLUMNS.has(id), [grid]);
+  const phoneLow = useCallback((id: string) => !grid && !(PHONE_COLUMNS[columnSet]?.has(id) ?? true), [grid, columnSet]);
 
   /** Which timeframe each single-timeframe indicator's values came from. */
   const tfByIndicator = useMemo(() => {

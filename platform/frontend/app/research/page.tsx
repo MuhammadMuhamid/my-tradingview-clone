@@ -317,7 +317,7 @@ function BacktestsView() {
                         {failure && <div data-run-failure className={`mt-1 line-clamp-3 max-w-[260px] text-xs ${r.endReason === "cancelled" ? "text-ink-muted" : "text-down"}`}
                           title={[failure.detail, failureLineage(r, r.error)].filter(Boolean).join(" — ")}>{failure.headline}</div>}
                       </td>
-                      <td className={`px-3 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"} ${STACK.cell}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
+                      <td className={`px-3 py-2 text-right ${m && f && f.count > 0 ? signClass(m.netProfitPct) : "text-ink-faint"} ${STACK.cell}`}>{m ? (f && f.count === 0 ? "no trades" : fmtPct(m.netProfitPct)) : "—"}</td>
                       <td className={`px-3 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""} ${STACK.cell}`}>
                         {f ? profitFactorText(f) : "—"}
                       </td>
