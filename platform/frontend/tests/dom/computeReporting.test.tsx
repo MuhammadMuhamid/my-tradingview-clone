@@ -163,7 +163,7 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   // R25: a computer refused for its engine reads "incompatible", not merely offline.
   assert.match(old.querySelector("[data-computer-status]")!.textContent ?? "", /^incompatible — different engine version/);
   assert.equal(old.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "incompatible");
-  assert.match(old.textContent ?? "", /refused: it runs a different engine version than this site/);
+  assert.match(old.textContent ?? "", /engine differs from this site's/);
   assert.equal(old.querySelector("[data-computer-sample]"), null);
   assert.match(document.querySelector("[data-computers-engine]")!.textContent ?? "", /Engine on this site: native:0123456789ab · pine:0123456789ab/);
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /This site does not run research itself/);

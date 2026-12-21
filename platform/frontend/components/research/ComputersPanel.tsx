@@ -230,7 +230,7 @@ export function ComputersPanel() {
                 <p className="mt-1 text-[12.5px] text-ink-faint">
                   {c.running > 0 ? `running ${c.running} now` : "running nothing now"}
                   {` · ${c.finished} finished`}
-                  {c.engineMatch === false && <span className="text-down"> · refused: it runs a different engine version than this site — update Trading Scene on it</span>}
+                  {c.engineMatch === false && <span className="text-down"> · engine differs from this site&apos;s</span>}
                   {c.engineMatch === true && " · engine matches"}
                   {c.runner && ` · ${c.runner}`}
                   {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
