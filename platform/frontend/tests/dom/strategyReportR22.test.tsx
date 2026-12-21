@@ -97,7 +97,9 @@ test("a Pine run: named by its script, its open-at-end position said, not report
   assert.doesNotMatch(document.body.textContent ?? "", /Strategy #null/);
   assertAbsent(document.querySelector("[data-reconcile-failed]"), "realized P&L reconciles; the rest is the open position");
   assert.match(metricRow("Open position at the end (unrealized)"), /26\.20 USD/);
-  assert.match(tile("Net P&L"), /-6\.00\s*USD/);
+  // R25: one strip; the currency sits under the figure (the dock is narrow), with the capital.
+  assert.match(tile("Net P&L"), /-6\.00/);
+  assert.match(tile("Net P&L"), /USD/);
   assert.match(tile("Net P&L"), /open position \+26\.20 USD not included/, "the open position is said on the card");
   assert.match(tile("Max drawdown"), /equity incl\. open/, "the basis is on the tile");
   assert.match(document.querySelector("[data-curve-basis]")!.textContent ?? "",
@@ -150,11 +152,12 @@ test("the tester's list of trades exports the same CSV as Research", async () =>
     );
     await settle(6);
     assertPresent(document.querySelector("[data-tester-report]"), "setup: the run's report is shown");
-    // R24 (owner round 2): one scrolling report — All metrics is part of it; the list of trades is the table view.
-    assertPresent(document.querySelector("[data-all-metrics]"), "the run's full figures");
+    // R25: the workstation's Performance view holds every metric; List of trades the rows and the export.
+    fireEvent.click(screen.getByRole("tab", { name: "Performance" }));
+    assertPresent(document.querySelector("[data-metrics-table]"), "the run's full figures");
     assert.deepEqual(reactErrors.filter((e) => /same key/.test(e)), [], "no two siblings share a key");
-    fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Export trades (CSV)" }));
+    fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     await settle();
     assert.equal(saved.length, 1, "one file is handed over");
     assert.match(saved[0]!.name, /-1h-trades-tester-.*\.csv$/);

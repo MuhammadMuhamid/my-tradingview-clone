@@ -981,3 +981,70 @@ export function excursionSummary(entries: readonly ReportEntry[], withheld: Read
     winCapturePct: mean(wins.filter((r) => r.runUpPct > 0).map((r) => (r.returnPct / r.runUpPct) * 100)),
   };
 }
+
+// ── R25: the tester's headline strip ────────────────────────────────────────
+
+/**
+ * The figures the Strategy Tester's summary strip prints, in one place, so a
+ * test can hold them against an independent recomputation from the trade
+ * rows and the stored curve (tests/strategyHeadlineR25.test.ts). Everything
+ * is the run's own record (`tradeFigures` over the stored metrics, the
+ * marked drawdown of the stored curve) or `tradeStats` over its rows; a
+ * figure that is not defined is null WITH the reason the strip prints.
+ */
+export interface HeadlineSummary {
+  net: number;
+  netPct: number;
+  /** Headline (every bar) marked drawdown, % of the running peak. */
+  maxDrawdownPct: number;
+  /** Its amount in currency, only where the stored curve says it exactly. */
+  maxDrawdownAmount: number | null;
+  /** The trade population the counts are in: entries, or exit legs on older rows. */
+  basis: "entries" | "legs";
+  trades: number;
+  legs: number;
+  wins: number;
+  losses: number;
+  winRatePct: number | null;
+  winRateWhyNot: string | null;
+  profitFactor: number | null;
+  profitFactorWhyNot: string | null;
+  /** Mean net P&L per closed entry (from the rows); null without rows. */
+  avgTrade: number | null;
+  avgTradePct: number | null;
+  /** Unrealized P&L of a position open at the end; never inside `net`. */
+  openPnl: number | null;
+}
+
+export function headlineSummary(
+  bt: Pick<Backtest, "initialCapital" | "equityCurve"> & { metrics: BacktestMetrics },
+  trades: readonly Trade[],
+  commissionPct: number | null,
+): HeadlineSummary {
+  const m = bt.metrics;
+  const f = tradeFigures(m);
+  const marked = markedDrawdown(bt.equityCurve, m.maxDrawdownPct);
+  const stats = trades.length > 0 ? tradeStats(entriesOf(trades, commissionPct)) : null;
+  const open = m.openTrade ? m.openTrade.unrealizedPnl : openAtEnd(bt, trades)?.unrealized ?? null;
+  return {
+    net: m.netProfit,
+    netPct: m.netProfitPct,
+    maxDrawdownPct: m.maxDrawdownPct,
+    maxDrawdownAmount: marked && !marked.sampled && marked.amount !== null ? marked.amount : null,
+    basis: f.basis,
+    trades: f.count,
+    legs: f.legs,
+    wins: f.wins,
+    losses: f.losses,
+    winRatePct: f.count > 0 ? f.winRatePct : null,
+    winRateWhyNot: f.count > 0 ? null : "no closed trades",
+    profitFactor: f.count > 0 && f.profitFactor !== null && Number.isFinite(f.profitFactor) ? f.profitFactor : null,
+    profitFactorWhyNot: f.count === 0 ? "no closed trades" : f.profitFactor === null || !Number.isFinite(f.profitFactor)
+      ? (f.wins > 0 ? "no losing trades — undefined" : "no gross profit or loss") : null,
+    avgTrade: stats?.expectancy ?? null,
+    avgTradePct: stats && stats.entries > 0
+      ? (() => { const xs = entriesOf(trades, commissionPct).map((e) => e.returnPct).filter(finite); return xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null; })()
+      : null,
+    openPnl: open !== null && open !== 0 ? open : null,
+  };
+}
