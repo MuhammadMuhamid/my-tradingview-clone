@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, computersApi, type Computer, type ComputerEnrolled } from "@/lib/api";
-import { Button, Card, CardHeader, Disclosure, TextInput } from "@/components/ui";
+import { Button, Card, CardHeader, Disclosure, Section, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { Code } from "@/app/profile/ConnectedApps";
 import { ago, pressureSource, sampleWords } from "@/components/research/SearchActivityPanel";
@@ -137,22 +137,16 @@ export function ComputersPanel() {
   };
 
   const full = list ? list.devices.filter((d) => d.authorized).length >= list.limit : false;
+  /*
+   * R25: the account's computers are the subject (a Section, left); connecting one is the side
+   * panel's job (right), not a form stacked above an empty "Connected" line.
+   */
   return (
-    <Card>
-      <CardHeader title="Your computers"
-        description="They run your backtests, searches and Stress analyses only — never orders, exchange keys or anyone else's work." />
-      <div className="p-4" data-computers-panel>
-        {/* R24 F: the full rule is reference, one click away; the card's own line says the gist. */}
-        <Disclosure summary="How a connected computer works">
-          <p className="text-[13px] text-ink-muted">
-            Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
-            your account — they call this site, open no port, and can only run your research: never place orders, see
-            exchange keys or another person&apos;s work.
-          </p>
-        </Disclosure>
+    <div className="space-y-4" data-computers-panel>
+      <div className="max-w-[110ch] space-y-1.5 text-[13.5px] text-ink-muted">
         {/* R22-05: where research recipes run depends on this server's mode (COMPUTE_EXECUTION), read from the list. */}
         {list && (
-          <p className="mt-2 text-[13px] text-ink-muted" data-computers-mode={list.mode}>
+          <p data-computers-mode={list.mode}>
             {list.mode === "devices"
               ? "This site does not run research itself. Research recipes also run on your own connected computers, on the "
                 + "Research service there and with that computer's own saved prices. Until one of your computers is online, "
@@ -161,11 +155,72 @@ export function ComputersPanel() {
                 + "your backtests, searches and Stress analyses; research recipes run on the installation computer."}
           </p>
         )}
+        {/* R24 F: the full rule is reference, one click away. */}
+        <Disclosure summary="How a connected computer works">
+          <p className="text-[13px] text-ink-muted">
+            Backtests, settings searches (built-in strategies and Pine) and Stress analyses run on computers you connect to
+            your account — they call this site, open no port, and can only run your research: never place orders, see
+            exchange keys or another person&apos;s work.
+          </p>
+        </Disclosure>
+      </div>
+      <div className="grid items-start gap-x-8 gap-y-5 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <Section title="Your computers" flush count={list ? `${list.devices.length} of ${list.limit}` : undefined}
+          description="They run your backtests, searches and Stress analyses only — never orders, exchange keys or anyone else's work.">
 
+        {loadErr ? (
+          <p role="alert" className="py-3 text-[13px] text-down">Could not read your computers: {loadErr}</p>
+        ) : list === null ? (
+          <p className="py-3 text-[13px] text-ink-faint">Loading…</p>
+        ) : list.devices.length === 0 ? (
+          <div className="py-6">
+            <p className="text-[15px] font-semibold text-ink">No computer is connected.</p>
+            <p className="mt-1 max-w-[60ch] text-[13.5px] text-ink-muted">Name one on the right and connect it: it takes your queued backtests, searches and Stress analyses while it is online.</p>
+          </div>
+        ) : (
+          <ul className="divide-y divide-border border-b border-border">
+            {list.devices.map((c) => (
+              <li key={c.id} className="px-1 py-3 text-[14px]" data-computer={c.name}>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-medium">{c.name}</span>
+                  <span data-computer-status className={c.online ? "text-up" : "text-ink-faint"}>{computerStatus(c, nowMs)}</span>
+                  <span className="flex-1" />
+                  {confirmRemove === c.id ? (
+                    <>
+                      <Button variant="danger" disabled={busy} onClick={() => void remove(c.id)}>Disconnect now</Button>
+                      <Button onClick={() => setConfirmRemove(null)}>Keep</Button>
+                    </>
+                  ) : (
+                    <button type="button" className="text-down underline" onClick={() => setConfirmRemove(c.id)}
+                      aria-label={`Disconnect ${c.name}`}>Disconnect</button>
+                  )}
+                </div>
+                <p className="mt-1 text-[12.5px] text-ink-faint">
+                  {c.running > 0 ? `running ${c.running} now` : "running nothing now"}
+                  {` · ${c.finished} finished`}
+                  {c.engineMatch === false && <span className="text-down"> · refused: it runs a different engine version than this site — update Trading Scene on it</span>}
+                  {c.engineMatch === true && " · engine matches"}
+                  {c.runner && ` · ${c.runner}`}
+                  {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
+                </p>
+                {c.online && c.sample && c.reportedAt && (
+                  <p className="mt-0.5 text-[12.5px] text-ink-faint" data-computer-sample title={pressureSource(c.sample)}>
+                    {sampleWords(c.sample)} · measured {ago(c.reportedAt, nowMs)}
+                    {c.sample.memPressure === "critical" && <span className="text-down"> · taking no new runs until its memory pressure eases</span>}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        </Section>
+        <Card>
+          <CardHeader title={created ? "Finish connecting" : "Connect a computer"} />
+          <div className="p-4">
         {created ? (
           <Enrolled created={created} onDone={() => setCreated(null)} />
         ) : (
-          <form className="mt-4 max-w-md" onSubmit={(e) => { e.preventDefault(); void enroll(); }}>
+          <form className="" onSubmit={(e) => { e.preventDefault(); void enroll(); }}>
             <label className="block text-[13px] text-ink-muted" htmlFor="computer-name">Name of the computer</label>
             <TextInput id="computer-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} className="mt-1.5 block w-full" />
             {askWith === "code" && (
@@ -198,50 +253,9 @@ export function ComputersPanel() {
           <p role={message.ok ? "status" : "alert"} className={`mt-3 text-[13px] ${message.ok ? "text-up" : "text-down"}`}>{message.text}</p>
         )}
 
-        <h3 className="mt-6 text-[13px] font-medium">Connected</h3>
-        {loadErr ? (
-          <p role="alert" className="mt-2 text-[13px] text-down">Could not read your computers: {loadErr}</p>
-        ) : list === null ? (
-          <p className="mt-2 text-[13px] text-ink-faint">Loading…</p>
-        ) : list.devices.length === 0 ? (
-          <p className="mt-2 text-[13px] text-ink-faint">No computer is connected.</p>
-        ) : (
-          <ul className="mt-2 divide-y divide-border rounded-md border border-border">
-            {list.devices.map((c) => (
-              <li key={c.id} className="p-3 text-[13px]" data-computer={c.name}>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <span className="font-medium">{c.name}</span>
-                  <span data-computer-status className={c.online ? "text-up" : "text-ink-faint"}>{computerStatus(c, nowMs)}</span>
-                  <span className="flex-1" />
-                  {confirmRemove === c.id ? (
-                    <>
-                      <Button variant="danger" disabled={busy} onClick={() => void remove(c.id)}>Disconnect now</Button>
-                      <Button onClick={() => setConfirmRemove(null)}>Keep</Button>
-                    </>
-                  ) : (
-                    <button type="button" className="text-down underline" onClick={() => setConfirmRemove(c.id)}
-                      aria-label={`Disconnect ${c.name}`}>Disconnect</button>
-                  )}
-                </div>
-                <p className="mt-1 text-[12px] text-ink-faint">
-                  {c.running > 0 ? `running ${c.running} now` : "running nothing now"}
-                  {` · ${c.finished} finished`}
-                  {c.engineMatch === false && <span className="text-down"> · refused: it runs a different engine version than this site — update Trading Scene on it</span>}
-                  {c.engineMatch === true && " · engine matches"}
-                  {c.runner && ` · ${c.runner}`}
-                  {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
-                </p>
-                {c.online && c.sample && c.reportedAt && (
-                  <p className="mt-0.5 text-[12px] text-ink-faint" data-computer-sample title={pressureSource(c.sample)}>
-                    {sampleWords(c.sample)} · measured {ago(c.reportedAt, nowMs)}
-                    {c.sample.memPressure === "critical" && <span className="text-down"> · taking no new runs until its memory pressure eases</span>}
-                  </p>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
+          </div>
+        </Card>
       </div>
-    </Card>
+    </div>
   );
 }

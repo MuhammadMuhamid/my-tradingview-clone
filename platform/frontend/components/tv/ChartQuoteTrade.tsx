@@ -174,9 +174,12 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
     /* R24b (owner round 2): the reference's boxes are OUTLINED, not filled —
        a 1px border in the action colour, a transparent inside, and the price
        itself in that colour; a faint wash only under the pointer. */
+    /* R25: the outline over a 75% plot-coloured backing, so a candle running
+       under the row never cuts through the price (the boxes still read as
+       outlines, not filled buttons); the action tint only under the pointer. */
     const tone = s === "BUY"
-      ? "border-buy enabled:hover:bg-buy/10"
-      : "border-sell enabled:hover:bg-sell/10";
+      ? "border-buy bg-plot/75 enabled:hover:bg-buy/15"
+      : "border-sell bg-plot/75 enabled:hover:bg-sell/15";
     const ink = s === "BUY" ? "text-buy" : "text-sell";
     const what = route.kind === "view" ? `${route.reason} Nothing can be ordered here.`
       : !onSide ? `${s === "BUY" ? "Ask" : "Bid"}${price !== null ? ` ${format(price)}` : ""}. Orders cannot be opened from this chart right now.`
@@ -187,17 +190,19 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
         onClick={() => onSide?.(symbol, s)}
         title={what}
         aria-label={`${SIDE_LABEL[s]} ${ticker}${price !== null ? ` at ${format(price)}` : ""}${route.kind === "view" ? " (view only)" : ""}`}
-        /* R24c (owner round 3), measured on the reference at 2048×1058: a
-           36px box, 6px radius, ~13px side padding; the price 13px SEMIBOLD in
-           the action colour over an 11px regular uppercase label in the same
-           colour (cap heights 9px / 8px against the 16px title's 12px). */
-        className={`pointer-events-auto flex h-9 min-w-[62px] flex-col items-center justify-center gap-[3px] rounded-md border bg-transparent px-3
-          leading-none tabular transition-colors disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
+        /* R25 (3B): a compact two-line control — price over action — at ONE
+           size for every instrument. 32px tall (40 on a phone, a touch target),
+           min 84px wide so a 5-character SOL price and a 9-character BTC
+           price give boxes of the same proportion (a long price grows the box,
+           never clips), the price in tabular figures so it does not jitter as
+           digits change. */
+        className={`pointer-events-auto flex h-8 min-w-[84px] flex-col items-center justify-center gap-[2px] rounded-md border px-2.5
+          leading-none tabular transition-colors max-sm:h-10 max-sm:min-w-[92px] disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
         <span data-trade-price={price !== null ? "" : undefined}
-          className={`text-[13px] font-semibold leading-[15px] ${price !== null ? ink : "text-ink-faint"}`}>
+          className={`text-[13px] font-semibold leading-[14px] [font-variant-numeric:tabular-nums] ${price !== null ? ink : "text-ink-faint"}`}>
           {price !== null ? format(price) : "—"}</span>
-        <span className={`text-[11px] font-normal uppercase leading-[12px] tracking-[0.02em] ${ink}`}>{SIDE_LABEL[s]}</span>
+        <span className={`text-[10px] font-medium uppercase leading-[11px] tracking-[0.06em] ${ink}`}>{SIDE_LABEL[s]}</span>
       </button>
     );
   };
@@ -206,8 +211,8 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
       data-trade-mode={mode} data-trade-mode-title={modeTitle}
       className="flex max-w-full items-center whitespace-nowrap">
       {side("SELL")}
-      {/* The reference keeps 40px between the boxes with the spread centred in it. */}
-      <span className="flex min-w-[40px] justify-center px-1">
+      {/* The spread (or the quote's state) centred in a fixed 48px gap, so the boxes never move. */}
+      <span className="flex min-w-[48px] justify-center px-1">
         {spread && live ? (
           <span data-trade-spread tabIndex={0} data-tooltip="Spread" data-help={quoteTitle(live, now, false)}
             className="pointer-events-auto rounded-sm px-0.5 text-center text-[11px] leading-4 tabular text-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent"

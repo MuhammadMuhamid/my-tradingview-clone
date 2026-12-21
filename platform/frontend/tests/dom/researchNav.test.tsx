@@ -86,3 +86,23 @@ test("a tab for a page's ?tab= is never current from a pathname", () => {
   assert.equal(isTabCurrent(results, "/research"), false);
   assert.equal(isTabCurrent(results, "/optimizers"), true);
 });
+
+// R25: Research's tasks are the top bar's tabs (the page no longer draws its own strip).
+test("R25: /research shows the task strip; a ?tab= task switches in place and lights only itself", async () => {
+  admin();
+  window.history.replaceState(null, "", "/research");
+  render(<AppRoute path="/research"><Nav /></AppRoute>);
+  await settle(6);
+  const current = () => tabs().filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
+  assert.deepEqual(tabs().map((a) => a.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
+  assert.deepEqual(current(), ["Backtest"]);
+  fireEvent.click(strip().querySelector("a[href='/research?tab=optimize']")!);
+  await settle(2);
+  assert.equal(window.location.pathname, "/research", "no navigation: the page keeps its forms");
+  assert.equal(new URLSearchParams(window.location.search).get("tab"), "optimize");
+  assert.deepEqual(current(), ["Optimize"]);
+  fireEvent.click(strip().querySelector("a[href='/research']")!);
+  await settle(2);
+  assert.equal(new URLSearchParams(window.location.search).get("tab"), null);
+  assert.deepEqual(current(), ["Backtest"]);
+});

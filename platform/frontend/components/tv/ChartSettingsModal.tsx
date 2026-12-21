@@ -934,7 +934,7 @@ export function ChartSettingsModal(props: {
                 reads as Near-black. Choosing Graphite turns a dotted grid solid
                 (and back), visibly in the rows below, so it stays the user's.
               */}
-              <FieldRow label="Canvas" note="Applies in the dark theme; the light theme keeps its white canvas.">
+              <FieldRow label="Canvas" note="Graphite is a charcoal canvas in dark and a soft grey one in light, with a solid grid.">
                 <Dropdown value={settings.canvasTone === "graphite" ? "graphite" : "theme"} label="Canvas" width={150}
                   onChange={(v) => {
                     const graphite = v === "graphite";
@@ -954,7 +954,7 @@ export function ChartSettingsModal(props: {
                   onChange={(v) => set("backgroundGradient", v === "gradient")}
                   options={[{ value: "solid", label: "Solid" }, { value: "gradient", label: "Gradient" }]} />
                 <Swatch label="Background colour" allowTheme value={settings.backgroundColor}
-                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-surface)" : "var(--ts-chart-black-ground)"}
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-graphite-ground)" : "var(--ts-chart-black-ground)"}
                   onChange={(v) => set("backgroundColor", v)} />
                 {/*
                   R6b-18: `Gradient` shows a SECOND well, as the reference
@@ -978,7 +978,7 @@ export function ChartSettingsModal(props: {
               <CheckRow label="Vertical grid lines" checked={settings.gridVertical}
                 onChange={(v) => set("gridVertical", v)}>
                 <LineStyleButton label="Vertical grid line appearance" allowTheme
-                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-grid)" : "var(--ts-chart-black-grid)"}
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-graphite-grid)" : "var(--ts-chart-grid)"}
                   disabled={!settings.gridVertical}
                   color={settings.gridVertColor} width={1} style={settings.gridVertStyle}
                   onChange={(next) => setMany({
@@ -988,7 +988,7 @@ export function ChartSettingsModal(props: {
               <CheckRow label="Horizontal grid lines" checked={settings.gridHorizontal}
                 onChange={(v) => set("gridHorizontal", v)}>
                 <LineStyleButton label="Horizontal grid line appearance" allowTheme
-                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-grid)" : "var(--ts-chart-black-grid)"}
+                  effectiveColor={settings.canvasTone === "graphite" ? "var(--ts-chart-graphite-grid)" : "var(--ts-chart-grid)"}
                   disabled={!settings.gridHorizontal}
                   color={settings.gridHorzColor} width={1} style={settings.gridHorzStyle}
                   onChange={(next) => setMany({
@@ -1257,7 +1257,7 @@ function TemplateMenu({
   templates, onApply, onSaveAs, onApplyDefaults, onSaveAsDefault, onDelete,
   onResetColours, onRestoreColours,
 }: {
-  /** R24: every colour back to the theme defaults, other settings kept. */
+  /** R25: the chart's appearance (`APPEARANCE_RESET_KEYS`) back to the defaults, other settings kept. */
   onResetColours: () => void;
   /** R24: put back the colours the neutral-theme migration replaced; absent when it replaced none. */
   onRestoreColours?: () => void;
@@ -1339,8 +1339,9 @@ function TemplateMenu({
             Apply defaults
           </button>
           <button type="button" role="menuitem" className={row}
+            title="Colours, canvas, grid and candle style back to the defaults — drawings, indicators, layout and other settings are kept"
             onClick={() => { setOpen(false); onResetColours(); }}>
-            Reset colours to defaults
+            Reset chart appearance
           </button>
           {onRestoreColours && (
             <button type="button" role="menuitem" className={row}

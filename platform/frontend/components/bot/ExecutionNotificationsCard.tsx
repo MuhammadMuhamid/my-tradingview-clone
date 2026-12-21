@@ -12,7 +12,7 @@
  * The Bot must also advertise its execution feed; an older Bot is said so.
  */
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, CardHeader, Checkbox, Notice } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Disclosure, Notice } from "@/components/ui";
 import { api, type BotNotificationStatus } from "@/lib/api";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 import { fmtDateTime } from "@/lib/format";
@@ -73,47 +73,47 @@ export function ExecutionNotificationsCard() {
 
   return (
     <Card>
-      <CardHeader title="Execution notifications" />
-      <div className="space-y-3 px-4 pb-4 text-sm">
-        <p className="text-ink-muted">
-          A push notification for every <strong className="text-ink">confirmed</strong> Bot BUY or SELL.
-        </p>
-        <details className="text-xs text-ink-muted">
-          <summary className="cursor-pointer hover:text-ink">What is announced</summary>
-          <p className="mt-1">
+      <CardHeader title="Execution notifications"
+        description={<>A push notification for every <strong className="font-medium text-ink">confirmed</strong> Bot BUY or SELL.</>} />
+      <div className="space-y-3 px-4 py-3 text-sm">
+        {feedNote && <Notice tone="warn">{feedNote}</Notice>}
+        {error && <Notice tone="error"><span title={error.detail || undefined}>{error.headline}</span></Notice>}
+        {/* R25: the opt-in and this device's state on one row, not a checkbox above a boxed device strip. */}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          {status && (
+            <label className="flex items-center gap-2 text-ink">
+              <Checkbox
+                label="Notify me about confirmed Bot executions"
+                checked={status.enabled}
+                disabled={busy || !status.featureEnabled}
+                onChange={(checked: boolean) => void run(async () => { await api.setBotNotifications(checked); })}
+              />
+              <span>Notify me about confirmed Bot executions</span>
+            </label>
+          )}
+          <div className="ml-auto flex flex-wrap items-center gap-3">
+            <span className="text-[13px] text-ink-muted" data-testid="exec-notify-device">{deviceText(device, here)}</span>
+            {canEnableDevice && (
+              <Button variant="primary" disabled={busy} onClick={() => void run(async () => { await enablePush(); })}>
+                {busy ? "…" : "Enable on this device"}
+              </Button>
+            )}
+          </div>
+        </div>
+        <Disclosure summary="What is announced">
+          <p>
             Strategy, TP/SL, partial and manual fills. Each one shows the symbol, quantity, price and environment
             (REAL, TESTNET, DRY RUN or UNKNOWN). Submitted, rejected or unknown orders are never announced.
             A manual order that fills in pieces sends one notification per fill.
           </p>
-        </details>
-        {feedNote && <Notice tone="warn">{feedNote}</Notice>}
-        {error && <Notice tone="error"><span title={error.detail || undefined}>{error.headline}</span></Notice>}
-        {status && (
-          <label className="flex items-center gap-2 text-ink">
-            <Checkbox
-              label="Notify me about confirmed Bot executions"
-              checked={status.enabled}
-              disabled={busy || !status.featureEnabled}
-              onChange={(checked: boolean) => void run(async () => { await api.setBotNotifications(checked); })}
-            />
-            <span>Notify me about confirmed Bot executions</span>
-          </label>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-2/40 p-2.5">
-          <span className="text-xs text-ink-muted" data-testid="exec-notify-device">{deviceText(device, here)}</span>
-          {canEnableDevice && (
-            <Button variant="primary" disabled={busy} onClick={() => void run(async () => { await enablePush(); })}>
-              {busy ? "…" : "Enable on this device"}
-            </Button>
-          )}
-        </div>
+        </Disclosure>
         {status?.enabled && status.devices === 0 && (
           <Notice tone="warn">You opted in, but no device is registered for push yet, so nothing will arrive.</Notice>
         )}
         {status && status.recent.length > 0 && (
           <div>
-            <div className="mb-1 text-xs font-medium text-ink-muted">Recent confirmed executions</div>
-            <ul className="divide-y divide-border text-xs" data-testid="exec-notify-recent">
+            <div className="mb-1 text-[13px] font-medium text-ink-muted">Recent confirmed executions</div>
+            <ul className="divide-y divide-border text-[13px]" data-testid="exec-notify-recent">
               {status.recent.map((r) => (
                 <li key={r.eventId} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 py-1.5">
                   <span className={r.side === "BUY" ? "font-medium text-up" : "font-medium text-down"}>{r.side}</span>

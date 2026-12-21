@@ -1,4 +1,5 @@
 "use client";
+import { AssetMark as SharedAssetMark } from "@/components/tv/AssetMark";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type SymbolSearchResult } from "@/lib/api";
 import { shortReason } from "@/lib/errorCopy";
@@ -116,19 +117,9 @@ interface FilterMenu {
  * grey block holding three letters of a ticker that was already printed 8px
  * to its right.
  */
-const ASSET_MARKS: Readonly<Record<string, string>> = Object.freeze({
-  BTC: "bg-[#f7931a] text-[#0f0f0f]", ETH: "bg-[#627eea] text-[#f2f2f2]", SOL: "bg-[#9945ff] text-[#f2f2f2]",
-  USDT: "bg-[#26a17b] text-[#f2f2f2]", USDC: "bg-[#2775ca] text-[#f2f2f2]", BNB: "bg-[#f3ba2f] text-[#0f0f0f]",
-  XRP: "bg-[#23292f] text-[#f2f2f2]", ADA: "bg-[#0033ad] text-[#f2f2f2]", DOGE: "bg-[#c2a633] text-[#0f0f0f]",
-});
-
 function AssetMark({ asset }: { asset: string }) {
-  return (
-    <span aria-hidden="true" className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] ${
-      ASSET_MARKS[asset.toUpperCase()] ?? "bg-state-active text-ink"}`}>
-      {asset.slice(0, 1)}
-    </span>
-  );
+  // R25: the one shared disc (status line, watchlist, this dialog).
+  return <SharedAssetMark asset={asset} size={24} />;
 }
 
 function VenueMark({ label }: { label: string }) {

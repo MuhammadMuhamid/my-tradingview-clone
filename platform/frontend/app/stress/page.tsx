@@ -3,7 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
-  Button, Card, CardHeader, Empty, Field, Notice, PageHeader, PageShell,
+  Button, Card, CardHeader, Chip, Empty, Field, Notice, PageHeader, PageShell, Section,
   Select, StatusBadge, TextInput,
 } from "@/components/ui";
 import { StressBenchmarkChart } from "@/components/StressBenchmarkChart";
@@ -650,12 +650,13 @@ function StressWorkspace() {
     <PageShell>
       <PageHeader
         title="Stress analysis"
-        description={<>
-          Run a strategy through the periods in which the market itself behaved worst.
+        meta={<Chip help="A stress analysis only simulates. Nothing here sends an order.">Simulation only</Chip>}
+        description="Run a strategy through the periods in which the market itself behaved worst: first find the windows, then run the strategy through them."
+        about={<p>
           The benchmark need not be the instrument you trade — a SOL strategy meets the
           market&rsquo;s stress largely through BTC, so testing it against BTC&rsquo;s worst
           stretches usually asks the better question.
-        </>}
+        </p>}
       />
 
       <EpistemicNotice />
@@ -663,7 +664,7 @@ function StressWorkspace() {
       {err && <Failure failure={err} />}
 
       <Card>
-        <CardHeader title="Define the stress" />
+        <CardHeader title={<><StepNo n={1} />Define the stress</>} />
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Benchmark" help={marketRefusal(benchmarkSymbol) ?? "whose bad periods define the windows"}>
@@ -709,7 +710,7 @@ function StressWorkspace() {
             believable rather than merely asserted.
           */}
           <div className="flex flex-wrap items-end gap-3">
-            <Button variant="ghost" onClick={() => void findWindows()} disabled={busy || benchmarkPending}>
+            <Button onClick={() => void findWindows()} disabled={busy || benchmarkPending}>
               {busy ? "Working…" : benchmarkPending ? "Finding a market this server can read…" : "Find the windows"}
             </Button>
           </div>
@@ -752,7 +753,7 @@ function StressWorkspace() {
       </Card>
 
       <Card>
-        <CardHeader title="The strategy to run through them" />
+        <CardHeader title={<><StepNo n={2} />The strategy to run through them</>} />
         <div className="space-y-4 p-4">
           {/*
             Which configuration runs is the first thing said, not a footnote
@@ -840,7 +841,7 @@ function StressWorkspace() {
           </div>
 
           <div className="flex flex-wrap items-end gap-3">
-            <Button onClick={() => void run()} disabled={busy || runPending || sourceState?.status === "loading"}>
+            <Button variant="primary" onClick={() => void run()} disabled={busy || runPending || sourceState?.status === "loading"}>
               {runPending ? "Finding a market this server can read…" : "Run the strategy through them"}
             </Button>
           </div>
@@ -890,19 +891,17 @@ function StressWorkspace() {
         </div>
       )}
 
-      <Card>
-        <CardHeader title="Previous stress runs"
-          right={<span className="text-xs text-ink-faint">{runs.length}</span>} />
+      <Section title="Previous stress runs" count={runs.length} flush>
         {runs.length === 0 ? (
           <Empty>No stress runs yet. Define one above.</Empty>
         ) : (
-          <div className="divide-y divide-border/50">
+          <div className="divide-y divide-border/50 border-b border-border/50">
             {runs.map((r) => (
               <div key={r.id} className="flex items-center gap-2 pr-2">
               <button type="button"
                 onClick={() => void api.getStressRun(r.id).then(showRun)
                   .catch((e) => setErr(describeFailure(e, "That stress run")))}
-                className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1 px-1 py-2.5 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
                 <span className="font-medium text-ink" title={runSymbolTitle(r.symbol)}>
                   {strategyNameById(r.strategyId) ? `${strategyNameById(r.strategyId)} · ` : ""}
                   {runSymbolLabel(r.symbol)} · {r.timeframe}
@@ -930,7 +929,12 @@ function StressWorkspace() {
             ))}
           </div>
         )}
-      </Card>
+      </Section>
     </PageShell>
   );
+}
+
+/** R25: the two steps of a stress analysis are numbered, so the order of the page is its procedure. */
+function StepNo({ n }: { n: number }) {
+  return <span aria-hidden="true" className="mr-2 inline-flex h-5 w-5 items-center justify-center rounded-full bg-surface-3 align-[1px] text-[12px] font-semibold text-ink-muted">{n}</span>;
 }

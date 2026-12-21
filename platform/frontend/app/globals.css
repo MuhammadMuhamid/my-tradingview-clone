@@ -24,7 +24,10 @@
  *   text primary          --ts-ink                    ink
  *   text secondary        --ts-ink-muted              ink-muted
  *   text muted            --ts-ink-faint              ink-faint
- *   utility icon at rest  --ts-icon                   icon
+ *   utility icon at rest  --ts-icon (#b8b8b8)         icon
+ *   icon hover / focus    --ts-icon-hover (= ink)     (`.tvc-control` rule)
+ *   icon pressed/selected --ts-icon-active (= ink)    (on the --ts-state-active chip)
+ *   chart grid            --ts-chart-grid             (`chartTheme` grid adapter)
  *   action / accent       --ts-accent                 accent
  *   focus ring            --ts-focus                  (`:focus-visible`)
  *   buy / sell action     --ts-buy / --ts-sell        buy / sell
@@ -88,6 +91,15 @@
   --ts-ink-muted: #b8b8b8;
   --ts-ink-faint: #8c8c8c;
   --ts-icon: #b8b8b8;
+  /*
+   * R25 icon roles. Rest 184 (measured on the reference's toolbars, and ours
+   * since R23); hover / keyboard focus and pressed / selected come up to the
+   * primary ink 219 — the 219 the owner's colour meter read on the Text tool
+   * in s110905 is this hover role (the capture shows it hovered, tooltip
+   * open), not a rest colour. Disabled is `--ts-disabled-opacity` of rest.
+   */
+  --ts-icon-hover: var(--ts-ink);
+  --ts-icon-active: var(--ts-ink);
   --ts-accent: #4f8ef5;
   --ts-focus: var(--ts-accent);
   /* Gain / loss — text and readouts, theme-tuned for contrast. */
@@ -124,17 +136,27 @@
   --ts-negative-rgb: 242 54 69;
   --ts-caution-rgb: 230 178 58;
   /*
-   * The chart canvas. `--ts-chart-black-*` is the default dark canvas (R22-03:
-   * `theme` and `black` follow it; `graphite` draws the surface with
-   * `--ts-chart-grid`). Its ground IS the plot role; the grid is a fine,
-   * low-salience dotted line. Light states its own canvas below.
+   * The chart canvas. The default dark canvas (`theme`/`black` tones) is the
+   * plot role under `--ts-chart-grid`; the `graphite` tone is its own pair,
+   * `--ts-chart-graphite-*` (each theme states its own). Light states its own canvas below.
    */
-  --ts-chart-grid: #181818;
+  /*
+   * R25 (3A): ONE grid for every canvas (main chart, indicator panes, split
+   * chart, equity curve), drawn as a SPARSE dot (1 on / 4 off,
+   * `chartGridLineStyle`). #363636 dots average out no heavier than the old
+   * #141414 1/1 dots but each dot reads; measured against the reference's
+   * 48-grey sparse dots. `--ts-chart-black-grid` is an alias kept for old
+   * callers — never a second value.
+   */
+  --ts-chart-grid: #363636;
   --ts-chart-crosshair: #9b9b9b;
   --ts-chart-label: #2d2d2d;
   --ts-chart-muted: #3a3a3a;
   --ts-chart-black-ground: var(--ts-plot);
-  --ts-chart-black-grid: #141414;
+  --ts-chart-black-grid: var(--ts-chart-grid);
+  /* The `Graphite` canvas: a charcoal ground under a solid, quieter grid. */
+  --ts-chart-graphite-ground: #131313;
+  --ts-chart-graphite-grid: #232323;
   /*
    * How much of the direction colour survives in a volume bar, mixed toward
    * the ground it is painted on (`volumePalette`). Half strength in both
@@ -242,10 +264,13 @@
   --ts-positive-rgb: 8 127 105;
   --ts-negative-rgb: 212 47 60;
   --ts-caution-rgb: 148 98 0;
-  /* The light canvas: white plot, a dotted grid a step firmer than a hairline (dots halve the ink). */
-  --ts-chart-grid: #e8e8e6;
+  /* The light canvas: white plot, the same sparse-dot grid in a mid-light neutral (a dot every 5px carries a fifth of the ink). */
+  --ts-chart-grid: #cfcfcc;
   --ts-chart-black-ground: var(--ts-plot);
-  --ts-chart-black-grid: #eaeae8;
+  --ts-chart-black-grid: var(--ts-chart-grid);
+  /* Graphite on light: a soft grey sheet under a solid hairline grid. */
+  --ts-chart-graphite-ground: #f4f4f3;
+  --ts-chart-graphite-grid: #e2e2df;
   --ts-chart-crosshair: #9b9893;
   --ts-chart-label: #514e4a;
   --ts-chart-muted: #d6d5d2;
@@ -518,6 +543,13 @@
  */
 :is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:not(:hover:not(:disabled), :focus-visible, [aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"])) > svg:not([class*="text-"]) {
   color: var(--ts-icon);
+}
+/* R25: the lit roles, named. An inverted chip (an ON switch, the chosen layout cell) keeps its own ink. */
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where(:hover:not(:disabled), :focus-visible):where(:not([data-switch][aria-pressed="true"], [data-layout-cell][aria-checked="true"])) > svg:not([class*="text-"]) {
+  color: var(--ts-icon-hover);
+}
+:is(.tv-workstation, .ts-app) .tvc-control.text-ink:where([aria-pressed="true"], [aria-checked="true"], [aria-selected="true"], [aria-expanded="true"], [data-active="true"]):where(:not([data-switch], [data-layout-cell])) > svg:not([class*="text-"]) {
+  color: var(--ts-icon-active);
 }
 
 /*

@@ -11,7 +11,7 @@ import {
   canUpdateTail, overlayFailure, planSeriesMutation, plotValueAt, studyPriceFormat,
   type ChartDecoration, type ChartOverlay, type ChartPoint, type OverlayFailure,
 } from "@/lib/chartSeries";
-import { baseChartOptions, subscribeChartTheme } from "@/lib/chartTheme";
+import { baseChartOptions, chartGridLineStyle, subscribeChartTheme } from "@/lib/chartTheme";
 import {
   resolveBackgroundGradient, type ChartTimeZone, type DateFormatName, type LineStyleName,
   type ScaleButtonsMode,
@@ -689,12 +689,12 @@ export function IndicatorPane({
           vertLines: {
             visible: gridVertical,
             ...(gridVertColor ? { color: gridVertColor } : {}),
-            style: paneLineStyle(gridVertStyle),
+            style: chartGridLineStyle(gridVertStyle),
           },
           horzLines: {
             visible: gridHorizontal,
             ...(gridHorzColor ? { color: gridHorzColor } : {}),
-            style: paneLineStyle(gridHorzStyle),
+            style: chartGridLineStyle(gridHorzStyle),
           },
         },
         crosshair: {

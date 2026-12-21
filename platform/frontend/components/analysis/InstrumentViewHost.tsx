@@ -72,16 +72,16 @@ function CoverageNote({ symbol }: { symbol: string }): ReactNode {
   if (missing.length === 0) return null;
   return (
     <div ref={box} className="relative shrink-0" data-analysis-coverage="">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="analysis-coverage"
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="analysis-coverage" aria-label={`Not covered for ${displayTicker(symbol)}: ${missing.length} views`}
         className="tvc-control flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-faint hover:text-ink">
         <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
           <circle cx="8" cy="8" r="6.2" /><path d="M8 7.2v4M8 4.9v.1" strokeLinecap="round" />
         </svg>
-        Not covered ({missing.length})
+        <span className="hidden sm:inline">Not covered </span>({missing.length})
       </button>
       {open && (
         <div id="analysis-coverage" role="region" aria-label={`Views not available for ${displayTicker(symbol)}`}
-          className="tvc-popover absolute right-0 top-full z-50 mt-1 w-[340px] p-3 text-[12px]">
+          className="tvc-popover absolute right-0 top-full z-50 mt-1 w-[min(340px,calc(100vw-24px))] p-3 text-[12px]">
           <p className="mb-2 text-ink-muted">Not available for {displayTicker(symbol)} — so not offered:</p>
           <ul className="space-y-2">
             {missing.map((v) => (
@@ -116,7 +116,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface" data-analysis-shell={view}>
       <header className="shrink-0 border-b border-border">
-        <div className="mx-auto flex w-full max-w-[1520px] flex-wrap items-center gap-x-4 gap-y-1 px-4 pt-2.5 lg:px-6">
+        <div className="mx-auto flex w-full max-w-[1520px] items-center gap-x-3 px-4 pt-2.5 sm:gap-x-4 lg:px-6">
           {back.href ? (
             <Link href={back.href} onClick={back.onBack} data-return-to-chart="" data-analysis-back=""
               aria-label={`Back to ${back.label}`} className={BACK_CLASS}>
@@ -129,7 +129,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
             </button>
           )}
           <InstrumentIdentity symbol={symbol} />
-          <span className="ml-auto flex items-center gap-2">
+          <span className="ml-auto flex shrink-0 items-center gap-2">
             {actions}
             <CoverageNote symbol={symbol} />
           </span>

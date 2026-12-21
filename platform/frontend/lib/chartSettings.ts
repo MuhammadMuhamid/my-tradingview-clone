@@ -608,12 +608,36 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
   return next;
 }
 
-/** Every colour back to the current defaults; every other setting untouched. */
+/**
+ * R25 (3A): everything that decides how the chart LOOKS — every colour plus
+ * the canvas tone, the grid and crosshair patterns, the candle parts and the
+ * Volume indicator's colours. `resetAppearance` returns exactly these keys to
+ * the defaults; status-line content, scales, trading marks, chart-type
+ * parameters, the price scale, drawings, studies and layouts are not chart
+ * appearance and are never touched.
+ */
+export const APPEARANCE_RESET_KEYS: readonly (keyof ChartSettings)[] = [
+  ...(APPEARANCE_COLOR_KEYS as readonly (keyof ChartSettings)[]),
+  "candleBody", "candleBorders", "candleWicks",
+  "gridStyle", "gridVertStyle", "gridHorzStyle", "crosshairStyle", "crosshairWidth",
+  "canvasTone", "backgroundGradient",
+  "lastValueLineStyle", "lastValueLineWidth",
+  "volumeUpColor", "volumeDownColor", "volumeMaColor",
+];
+
+/** The chart's appearance back to the current defaults; every other setting untouched. */
 export function resetAppearance(settings: ChartSettings): ChartSettings {
   const next = { ...settings } as Record<string, unknown>;
-  for (const key of APPEARANCE_COLOR_KEYS) next[key] = (DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>)[key];
+  for (const key of APPEARANCE_RESET_KEYS) next[key] = (DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>)[key];
   delete next.appearanceBackup;
   return next as unknown as ChartSettings;
+}
+
+/** True when `resetAppearance` would change nothing — the chart already wears the defaults. */
+export function isDefaultAppearance(settings: ChartSettings): boolean {
+  const defaults = DEFAULT_CHART_SETTINGS as unknown as Record<string, unknown>;
+  const current = settings as unknown as Record<string, unknown>;
+  return !settings.appearanceBackup && APPEARANCE_RESET_KEYS.every((key) => current[key] === defaults[key]);
 }
 
 /** The colours the R24 migration replaced, put back (and the record of them dropped). */

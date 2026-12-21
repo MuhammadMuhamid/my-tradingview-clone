@@ -26,18 +26,19 @@ import { rangeChanged, snapToBarIndexBy } from "@/lib/paneSync";
 import { marketFeed, WS_SILENCE_TIMEOUT_MS, type FeedState, type KlineTick } from "@/lib/marketFeed";
 import { describeStreamState } from "@/lib/marketStream";
 import {
-  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, instrumentMark,
+  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, markAsset,
   isCanonicalInstrumentId,
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useChartQuote } from "@/lib/useChartQuote";
 import { QUOTE_STALE_MS, quoteRoute, quoteSupported } from "@/lib/chartQuote";
 import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/components/tv/ChartQuoteTrade";
+import { AssetMark } from "@/components/tv/AssetMark";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
   baseChartOptions, CHART_ACCENT, CHART_SERIES, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
-  nearBlackCanvas,
+  nearBlackCanvas, graphiteCanvas, chartGridLineStyle, baselineColors, areaFill,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -680,13 +681,8 @@ function addMainSeries(
      */
     return chart.addBaselineSeries({
       baseValue: { type: "price", price: baselineValue },
-      topLineColor: CHART_UP,
-      // R24c: the fills are the candle pair's own (TradingView's #089981 / #F23645), not the retired mint/pink.
-      topFillColor1: "rgba(8,153,129,0.28)",
-      topFillColor2: "rgba(8,153,129,0.05)",
-      bottomLineColor: CHART_DOWN,
-      bottomFillColor1: "rgba(242,54,69,0.05)",
-      bottomFillColor2: "rgba(242,54,69,0.28)",
+      // R25: derived from the up/down pair (`baselineColors`); the settings effect re-applies the user's.
+      ...baselineColors(CHART_UP, CHART_DOWN),
       lineWidth: 2,
       priceLineVisible: false,
     });
@@ -702,7 +698,8 @@ function addMainSeries(
   if (kind === "area") {
     return chart.addAreaSeries({
       lineColor: CHART_SERIES, lineWidth: 2,
-      topColor: "rgba(79,140,255,0.28)", bottomColor: "rgba(79,140,255,0.02)",
+      // R25: the fill is the line's own colour fading out — it was the retired accent rgb(79,140,255) under a #2962FF line.
+      ...areaFill(CHART_SERIES),
       priceLineVisible: false,
     });
   }
@@ -1494,12 +1491,16 @@ export function CandleChart({
    * explicit `graphite` draws it.
    */
   const canvas = useMemo(() => {
-    const black = settings.canvasTone !== "graphite" ? nearBlackCanvas() : null;
+    /*
+     * R25: one grid token for every tone but Graphite, which is its own
+     * charcoal ground + solid grid pair (`graphiteCanvas`).
+     */
+    const tone = settings.canvasTone === "graphite" ? graphiteCanvas() : nearBlackCanvas();
     const themeGrid = chartGridColor();
     return {
-      ground: settings.backgroundColor || black?.ground || "",
-      gridVert: settings.gridVertColor || black?.grid || themeGrid,
-      gridHorz: settings.gridHorzColor || black?.grid || themeGrid,
+      ground: settings.backgroundColor || tone?.ground || "",
+      gridVert: settings.gridVertColor || tone?.grid || themeGrid,
+      gridHorz: settings.gridHorzColor || tone?.grid || themeGrid,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
   }, [settings.canvasTone, settings.backgroundColor, settings.gridVertColor, settings.gridHorzColor, themeTick]);
@@ -1899,12 +1900,12 @@ export function CandleChart({
         vertLines: {
           visible: settings.gridVertical,
           color: canvas.gridVert,
-          style: lineStyleOf(settings.gridVertStyle),
+          style: chartGridLineStyle(settings.gridVertStyle),
         },
         horzLines: {
           visible: settings.gridHorizontal,
           color: canvas.gridHorz,
-          style: lineStyleOf(settings.gridHorzStyle),
+          style: chartGridLineStyle(settings.gridHorzStyle),
         },
       },
       crosshair: {
@@ -2952,12 +2953,18 @@ export function CandleChart({
      * underneath them is a second, contradictory rendering of the same column.
      * Without this the settings effect painted them straight back in.
      */
-    if (chartType === "hollowCandles" || chartType === "highLow"
+    /*
+     * R25: Hollow candles are the user's candles with the up body left open —
+     * they used to keep the product's default pair whatever Chart settings
+     * said, so recolouring the candles recoloured every type but this one.
+     */
+    if (chartType === "highLow"
       || chartType === "pointAndFigure" || chartType === "volumeCandles") return;
     const clear = "rgba(0,0,0,0)";
+    const hollowUp = chartType === "hollowCandles";
     try {
       (series as ISeriesApi<"Candlestick">).applyOptions({
-        upColor: candleBody ? upColor : clear,
+        upColor: candleBody && !hollowUp ? upColor : clear,
         downColor: candleBody ? downColor : clear,
         borderVisible: candleBorders,
         borderUpColor: candleBorders ? borderUpColor : clear,
@@ -2969,6 +2976,19 @@ export function CandleChart({
     } catch { /* the series went away between render and effect */ }
   }, [chartType, chartReady, upColor, downColor, candleBody, candleBorders, candleWicks,
     borderUpColor, borderDownColor, wickUpColor, wickDownColor]);
+
+  /*
+   * R25: Baseline's two halves are the chart's up/down pair — its lines and
+   * its fills — not a literal copy of the default pair, so a recoloured chart
+   * keeps one meaning of up and down across every type.
+   */
+  useEffect(() => {
+    const series = seriesRef.current;
+    if (!series || renderKind(chartType) !== "baseline") return;
+    try {
+      (series as ISeriesApi<"Baseline">).applyOptions(baselineColors(upColor, downColor));
+    } catch { /* the series went away between render and effect */ }
+  }, [chartType, chartReady, upColor, downColor]);
 
   /**
    * Bars: hairline, or as wide as the bar spacing allows.
@@ -3572,7 +3592,8 @@ export function CandleChart({
           drawn.push({
             time: (candle.openTime / 1000) as UTCTimestamp,
             position: "inBar",
-            color: candle.close >= candle.open ? CHART_UP : CHART_DOWN,
+            // R25: the chart's own up/down (Chart settings), as every other type draws.
+            color: candle.close >= candle.open ? settings.upColor : settings.downColor,
             shape: "circle",
             text: "",
           });
@@ -3644,6 +3665,7 @@ export function CandleChart({
       series.setMarkers([]);
     }
   }, [candles, visibleTrades, visibleMarkers, chartReady, timeAnchored, chartType,
+    settings.upColor, settings.downColor,
     settings.showExecutionLabels]);
 
   // Live stop / target / entry levels for a running position.
@@ -4890,8 +4912,8 @@ export function CandleChart({
         typeof (bar as PointFigureColumn).boxes === "number"
         && typeof (bar as PointFigureColumn).boxSize === "number",
     );
-    primitive.update(columns, CHART_UP, CHART_DOWN);
-  }, [chartReady, chartType, candles, transformSettings]);
+    primitive.update(columns, settings.upColor, settings.downColor);
+  }, [chartReady, chartType, candles, transformSettings, settings.upColor, settings.downColor]);
 
   const countdownRef = useRef<BarCountdownPrimitive | null>(null);
   /*
@@ -5422,7 +5444,10 @@ export function CandleChart({
         missing, stale or arriving quote never moves what is below it.
       */}
       {quoteRow && (
-        <div data-quote-row="" className="flex h-[36px] max-w-full items-center">
+        /* R25 (3B): a second row with its own air — 6px under the identity
+           line — at a fixed height, so a quote arriving, going stale or
+           missing never moves the legends below. */
+        <div data-quote-row="" className="mt-1.5 flex h-8 max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
@@ -6108,16 +6133,10 @@ export function tradeMarkerCount(
  * be reading the decoration twice.
  */
 function InstrumentLogo({ symbol }: { symbol: string }) {
-  const mark = instrumentMark(symbol);
+  /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
-    <span
-      data-status-logo=""
-      aria-hidden="true"
-      title={displayName(symbol)}
-      className={`flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full
-        text-[12px] font-semibold ${mark.className}`}
-    >
-      {mark.initial}
+    <span data-status-logo="" className="flex shrink-0 self-center">
+      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} />
     </span>
   );
 }
