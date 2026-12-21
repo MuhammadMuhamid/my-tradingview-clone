@@ -1,4 +1,5 @@
 "use client";
+import { useHydrated } from "@/lib/useHydrated";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
 import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader } from "@/components/ui";
@@ -65,6 +66,7 @@ export default function AlertsPage() {
    */
   const { markets } = useResearchMarketsRead();
   const [symbolChosen, setSymbolChosen] = useState(false);
+  const hydrated = useHydrated();
   useEffect(() => {
     if (symbolChosen || !markets?.defaultMarket) return;
     setNewSymbol(markets.defaultMarket.symbol);
@@ -308,6 +310,9 @@ export default function AlertsPage() {
                 onChange={(e) => { setSymbolChosen(true); setNewSymbol(e.target.value.toUpperCase()); }}
                 placeholder="SYMBOL"
                 aria-label="Symbol for a new alert"
+                // R24: read-only until the page can take input — keys typed before hydration were
+                // lost, then the server's default market landed over (or merged into) them.
+                readOnly={!hydrated}
                 title={onboardingDefault ? `${onboardingDefault.label} — ${onboardingDefault.reason}` : undefined}
                 className={`${FIELD} w-[110px]`}
               />
