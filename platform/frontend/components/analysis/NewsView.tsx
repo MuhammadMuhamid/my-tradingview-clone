@@ -1,18 +1,20 @@
 "use client";
 /**
- * R25 News. For a verified crypto asset: the latest English-language
- * articles GDELT has indexed for it (last 7 days) — headline, publisher,
- * time first seen — each a link to the publisher; nothing summarised,
- * rewritten or rated. For a U.S. stock: the company's own SEC filings feed
- * (8-K events, quarterly/annual reports, insider forms), each linked to the
- * document on sec.gov. One read when opened; the server caches.
+ * R25 News (OR-B). Headlines from the server's normalized news service —
+ * relevance-filtered, deduplicated, newest first, in pages ("Load more") —
+ * each a link to the publisher; nothing summarised, rewritten or rated.
+ * Crypto: GDELT's open index (+ any publisher feed the owner enables).
+ * U.S. stock: curated company headlines (when covered) next to the company's
+ * own SEC filings feed, each filing linked to sec.gov. One read when opened;
+ * the server caches. Text arrives as plain text and is rendered as text.
  */
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
-import type { NewsAnalysis } from "@/lib/analysis/types";
+import type { NewsAnalysis, NewsArticle, NewsArticles } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { isCanonicalInstrumentId } from "@/lib/instrument";
-import { Notice, Segmented } from "@/components/ui";
+import { failureReason } from "@/lib/errorCopy";
+import { Button, Notice, Segmented } from "@/components/ui";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { SourceChip } from "@/components/analysis/analysisKit";
 
@@ -21,6 +23,7 @@ const ago = (iso: string | null, now = Date.now()) => {
   const m = Math.round((now - Date.parse(iso)) / 60_000);
   return m < 60 ? `${Math.max(1, m)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
 };
+const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 /** SEC form → plain words (the common ones; anything else shows its form code and SEC's description). */
 const FORM_WORDS: Record<string, string> = {
@@ -39,10 +42,102 @@ type Group = "key" | "insiders" | "all";
 /** Insider and large-holder forms (3/4/5, 144, 13D/G) vs the company's own reports, events and statements. */
 const isInsider = (form: string) => /^(3|4|5|144|SC 13[DG]|SCHEDULE 13[DG])(\/A)?$/.test(form);
 
+const RELEVANCE_WORDS: Record<NonNullable<NewsArticle["relevance"]>, string | null> = {
+  headline: null, tagged: "publisher's tag", mentions: "named in the article",
+};
+
+/** One headline row: time (relative; exact UTC + its kind on hover), headline link, publisher. */
+export function HeadlineRow({ n, now }: { n: NewsArticle; now: number }): ReactNode {
+  const kind = n.timeKind === "published" ? "Published" : "First seen by GDELT";
+  const rel = n.relevance ? RELEVANCE_WORDS[n.relevance] : null;
+  return (
+    <li className="flex items-baseline gap-x-3 py-2.5" data-relevance={n.relevance ?? "headline"}>
+      {n.seen
+        ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="w-[64px] shrink-0 tabular text-[12px] text-ink-faint">{ago(n.seen, now)}</time>
+        : <span className="w-[64px] shrink-0 text-[12px] text-ink-faint">—</span>}
+      <span className="min-w-0 flex-1">
+        <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
+        <span className="mt-0.5 block text-[12px] text-ink-faint">{[n.domain, rel, n.country].filter(Boolean).join(" · ")}</span>
+      </span>
+    </li>
+  );
+}
+
+/** A paged headline list for one listing: first page from the section load, later pages appended on "Load more". */
+function Headlines({ id, first, view }: { id: string; first: NewsArticles; view?: "headlines" }): ReactNode {
+  const [more, setMore] = useState<NewsArticles[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const pages = [first, ...more];
+  const last = pages[pages.length - 1]!;
+  const seenIds = new Set<string>();
+  const rows = pages.flatMap((p) => p.articles).filter((n) => { const k = n.id ?? n.url; if (seenIds.has(k)) return false; seenIds.add(k); return true; });
+  const total = first.page?.total ?? rows.length;
+  const publishers = new Set(rows.map((r) => r.domain).filter(Boolean)).size;
+  const now = Date.now();
+  const loadMore = useCallback(() => {
+    const next = last.page?.nextOffset;
+    if (next == null) return;
+    abort.current?.abort();
+    const c = new AbortController(); abort.current = c;
+    setBusy(true); setMoreError(null);
+    api.analysisNews(id, c.signal, { view, offset: next, limit: last.page?.limit })
+      .then((r) => { if (r.kind === "articles") setMore((m) => [...m, r]); })
+      .catch((e: unknown) => { if (!c.signal.aborted) setMoreError(failureReason(e)); })
+      .finally(() => { if (!c.signal.aborted) setBusy(false); });
+  }, [id, view, last]);
+
+  const stale = first.sources.filter((s) => s.stale && s.note);
+  const failed = first.sources.filter((s) => s.error);
+  const coverage = first.coverage ?? [];
+  return (
+    <div className="space-y-3" data-news="articles">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+        <p className="text-[13px] text-ink-muted">
+          <b className="font-medium text-ink">{first.subject.entryName}</b>
+          {total > 0 ? <> · {total} headline{total === 1 ? "" : "s"}{publishers > 0 && rows.length === total ? ` from ${publishers} publisher${publishers === 1 ? "" : "s"}` : ""} in the last 30 days, newest first — links to the publishers</> : " · headlines from the last 30 days"}
+        </p>
+        <SourceChip sources={first.sources} />
+      </div>
+      {stale.map((s) => <Notice key={s.id} tone="warn">{s.name}: {s.note}</Notice>)}
+      {failed.length > 0 && rows.length > 0 && (
+        <Notice tone="info">Not included right now: {failed.map((s) => `${s.name} (${s.error})`).join("; ")}. The list shows the other sources.</Notice>
+      )}
+      {rows.length === 0 ? <Notice tone="info">{first.notice ?? "No matching headlines in the last 30 days."}</Notice> : (
+        <ul className="divide-y divide-border border-y border-border" data-news-list="">
+          {rows.map((n) => <HeadlineRow key={n.id ?? n.url} n={n} now={now} />)}
+        </ul>
+      )}
+      {moreError && <Notice tone="error">More headlines could not be loaded: {moreError}{" "}<button type="button" onClick={loadMore} className="underline">Try again</button></Notice>}
+      {last.page?.nextOffset != null && (
+        <div data-news-more=""><Button onClick={loadMore} disabled={busy}>{busy ? "Loading…" : `Load more (${rows.length} of ${total})`}</Button></div>
+      )}
+      <p className="text-[11.5px] text-ink-faint">
+        {coverage.length > 0 && <>Coverage: {coverage.map((c) => `${c.name} ${c.ok ? c.rows : "unavailable"}`).join(" · ")}. </>}
+        Kept when the headline names the asset, the publisher tagged it, or a specialist outlet names it in the article; duplicates across sources are merged.
+        Times are the publisher&apos;s where given, otherwise when GDELT first saw the article (hover for the exact time).
+        Inclusion is not endorsement or verification. Headlines belong to their publishers. Not advice.
+      </p>
+    </div>
+  );
+}
+
+function StockHeadlines({ id }: { id: string }): ReactNode {
+  const [load, retry] = useSectionLoad(`news|${id}|headlines`, (signal) => api.analysisNews(id, signal, { view: "headlines" }));
+  if (load.status === "loading") return <p role="status" className="py-6 text-sm text-ink-muted">Loading headlines…</p>;
+  if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
+  if (load.status === "error") return <Notice tone="error">Headlines could not be loaded: {load.reason}{" "}<button type="button" onClick={retry} className="underline">Try again</button></Notice>;
+  return load.value.kind === "articles" ? <Headlines id={id} first={load.value} view="headlines" /> : null;
+}
+
+type StockPart = "headlines" | "filings";
+
 export function NewsView({ symbol }: { symbol: string }): ReactNode {
   const id = isCanonicalInstrumentId(symbol) ? symbol : analysisInstrumentId(symbol) ?? symbol;
   const [load, retry] = useSectionLoad(`news|${id}`, (signal) => api.analysisNews(id, signal));
   const [group, setGroup] = useState<Group>("key");
+  const [part, setPart] = useState<StockPart>("headlines");
   const filings = load.status === "ready" && load.value.kind === "filings" ? load.value.filings : null;
   const shown = useMemo(() => filings?.filter((f) => group === "all" || (group === "insiders") === isInsider(f.form)) ?? [], [filings, group]);
 
@@ -54,8 +149,9 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
   }
   const a: NewsAnalysis = load.value;
   if (a.kind === "filings") {
-    return (
-      <div className="space-y-4 pb-6" data-news="filings">
+    const withHeadlines = a.headlines === true;
+    const filingsView = (
+      <div className="space-y-4" data-news="filings">
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
           <p className="text-[13px] text-ink-muted"><b className="font-medium text-ink">{a.name}</b> · the company&apos;s own filings with the SEC, newest first</p>
           <SourceChip sources={[{ id: "sec", name: "SEC EDGAR", url: `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${a.cik}`,
@@ -82,24 +178,14 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
         )}
       </div>
     );
-  }
-  return (
-    <div className="space-y-4 pb-6" data-news="articles">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <p className="text-[13px] text-ink-muted"><b className="font-medium text-ink">{a.subject.entryName}</b> · English-language articles from the last 7 days whose headline names the asset, newest first — links to the publishers</p>
-        <SourceChip sources={a.sources} />
+    if (!withHeadlines) return <div className="pb-6">{filingsView}</div>;
+    return (
+      <div className="space-y-4 pb-6">
+        <Segmented label="News source" value={part} onChange={setPart}
+          options={[{ value: "headlines", label: "Headlines" }, { value: "filings", label: "SEC filings" }]} />
+        {part === "headlines" ? <StockHeadlines id={id} /> : filingsView}
       </div>
-      {a.articles.length === 0 ? <Notice tone="info">{a.notice ?? "GDELT indexed no matching articles in the last 7 days."}</Notice> : (
-        <ul className="divide-y divide-border border-y border-border" data-news-list="">
-          {a.articles.map((n) => (
-            <li key={n.url} className="py-2.5">
-              <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
-              <div className="mt-0.5 text-[12px] text-ink-faint">{[n.domain, n.country, ago(n.seen)].filter(Boolean).join(" · ")}</div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-[11.5px] text-ink-faint">Found through GDELT&apos;s open index (query “{a.subject.query}”, headline must name the asset); inclusion is not endorsement or verification. Headlines belong to their publishers. Not advice.</p>
-    </div>
-  );
+    );
+  }
+  return <div className="pb-6"><Headlines id={id} first={a} /></div>;
 }

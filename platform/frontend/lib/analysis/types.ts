@@ -100,11 +100,29 @@ export interface FilingsAnalysis {
   source: { name: "SEC EDGAR"; url: string; filingUrl: string | null; fetchedAt: string; stale: boolean; note: string | null };
 }
 
-/** R25 News: GDELT article index for a verified crypto asset, or a U.S. stock's own SEC filings. */
-export type NewsAnalysis =
-  | { kind: "articles"; contractVersion: "analysis.v1"; subject: { entryId: string; entryName: string; query: string };
-    articles: Array<{ title: string; url: string; domain: string | null; seen: string | null; country: string | null }>;
+/** R25 OR-B: one headline row from the normalized news service (relevance filtered, deduplicated). */
+export interface NewsArticle {
+  id?: string; title: string; url: string; domain: string | null;
+  /** Time shown/sorted: the publisher's time when stated, else when GDELT first saw it (`timeKind`). */
+  seen: string | null; timeKind?: "published" | "first_seen" | null;
+  country: string | null;
+  /** headline = the headline names the asset · tagged = publisher's tag · mentions = specialist outlet, named in the text. */
+  relevance?: "headline" | "tagged" | "mentions";
+  providers?: string[];
+}
+export interface NewsPage { offset: number; limit: number; total: number; nextOffset: number | null }
+export type NewsArticles = { kind: "articles"; contractVersion: "analysis.v1"; subject: { entryId: string; entryName: string; query: string; market?: "crypto" | "equity" };
+    articles: NewsArticle[];
+    /** Absent from an older server (one unpaged list). */
+    page?: NewsPage;
+    coverage?: Array<{ id: string; name: string; rows: number; ok: boolean }>;
     notice?: string;
-    sources: AnalysisSource[] }
+    sources: AnalysisSource[] };
+
+/** R25 News: headlines (crypto, curated stocks) or a U.S. stock's own SEC filings. */
+export type NewsAnalysis =
+  | NewsArticles
   | { kind: "filings"; name: string; cik: string; fetchedAt: string; stale: boolean;
+    /** True when `view=headlines` has a curated company headline query. */
+    headlines?: boolean;
     filings: Array<{ form: string; filed: string; reportDate: string | null; description: string | null; items: string | null; url: string }> };
