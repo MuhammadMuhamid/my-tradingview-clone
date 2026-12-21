@@ -20,8 +20,8 @@ import {
 import { CandleChart } from "@/components/CandleChart";
 import type { Candle } from "@/lib/types";
 import { DEFAULT_CHART_SETTINGS as R25_DEFAULTS } from "@/lib/chartSettings";
-/** R25 C3: the countdown is an opt-in Scales setting (off by default); these tests are about it, so they turn it on. */
-const COUNTDOWN_ON = { ...R25_DEFAULTS, countdownToBarClose: true };
+/** R25 owner C3: these tests are about the countdown wherever there is a clock, so they set it explicitly On. */
+const COUNTDOWN_ON = { ...R25_DEFAULTS, countdownMode: "on" as const };
 import { chartMarketClosed, resetMarketSessionCache, useMarketSession } from "@/lib/useMarketSession";
 
 beforeEach(() => {

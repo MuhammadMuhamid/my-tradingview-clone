@@ -1,3 +1,4 @@
+import { storedCountdownMode, type CountdownMode } from "./barCountdown";
 /**
  * Preferences owned by one chart pane and persisted with the workspace.
  *
@@ -310,7 +311,11 @@ export interface ChartSettings {
   dayOfWeekOnLabels: boolean;
   noOverlappingLabels: boolean;
   plusButton: boolean;
-  countdownToBarClose: boolean;
+  /**
+   * R25 owner C3: Auto / On / Off (`lib/barCountdown` `countdownShown`). Replaces
+   * the boolean `countdownToBarClose`, migrated by `storedCountdownMode`.
+   */
+  countdownMode: CountdownMode;
   previousDayClose: AuxiliaryPriceLineMode;
   previousDayCloseColor: string;
   highLow: AuxiliaryPriceLineMode;
@@ -612,15 +617,10 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
    */
   if (typeof raw.volume !== "boolean") next.volume = raw.tickVolume === true;
   /*
-   * v6 (R25 C3): the bar countdown became OFF by default. Before v6 every
-   * chart stored `countdownToBarClose: true` because that WAS the default, so a
-   * stored `true` from before v6 is not distinguishable from a choice and
-   * follows the new default; a stored `false` (somebody turned it off) and any
-   * value saved from v6 on are kept.
+   * v6 (R25 C3) turned the bar countdown's boolean default off; R25 owner C3
+   * replaced the boolean with `countdownMode`. Both readings live in
+   * `storedCountdownMode`, which needs the stored version, so nothing here.
    */
-  if (typeof raw.appearanceVersion !== "number" || raw.appearanceVersion < 6) {
-    if (raw.countdownToBarClose === true) next.countdownToBarClose = false;
-  }
   return next;
 }
 
@@ -751,8 +751,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   dayOfWeekOnLabels: true,
   noOverlappingLabels: true,
   plusButton: true,
-  // R25 C3: off by default — the last-price badge is one line; the countdown is a Scales option.
-  countdownToBarClose: false,
+  // R25 owner C3: Auto — only a live time-based bar on an open market counts down; otherwise one line.
+  countdownMode: "auto",
   previousDayClose: "hidden",
   previousDayCloseColor: NEUTRAL_LINE,
   highLow: "hidden",
@@ -1039,7 +1039,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     dayOfWeekOnLabels: bool(value.dayOfWeekOnLabels, true),
     noOverlappingLabels: bool(value.noOverlappingLabels, true),
     plusButton: bool(value.plusButton, true),
-    countdownToBarClose: bool(value.countdownToBarClose, false),
+    countdownMode: storedCountdownMode(raw as Record<string, unknown>),
     previousDayClose: (["hidden", "value", "line"] as const).includes(value.previousDayClose as AuxiliaryPriceLineMode)
       ? value.previousDayClose as AuxiliaryPriceLineMode : "hidden",
     previousDayCloseColor: hex(value.previousDayCloseColor, DEFAULT_CHART_SETTINGS.previousDayCloseColor),

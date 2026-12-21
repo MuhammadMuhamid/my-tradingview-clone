@@ -34,7 +34,7 @@ test("C-03/C-04 — indicator/settings additions normalize, persist, and reject 
     timeZone: "Asia/Karachi",
     noOverlappingLabels: false,
     plusButton: false,
-    countdownToBarClose: false,
+    countdownMode: "off",
     previousDayClose: "line",
     previousDayCloseColor: "#123456",
     highLow: "value",
@@ -46,7 +46,7 @@ test("C-03/C-04 — indicator/settings additions normalize, persist, and reject 
   assert.equal(value.timeZone, "Asia/Karachi");
   assert.equal(value.noOverlappingLabels, false);
   assert.equal(value.plusButton, false);
-  assert.equal(value.countdownToBarClose, false);
+  assert.equal(value.countdownMode, "off");
   assert.equal(value.previousDayClose, "line");
   assert.equal(value.highLow, "value");
   assert.equal(value.paneSeparatorColor, "#334455");
@@ -736,7 +736,7 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
     ["statusTitle", "CandleChart", /settings\.statusTitle === "symbol" \? displayTicker\(symbol\)/],
     // R3b-24: the mark before the name, and the dot after the venue.
     ["statusLogo", "CandleChart", /settings\.showStatusLine && settings\.statusSymbol && settings\.statusLogo && \(\s*<InstrumentLogo symbol=\{symbol\} \/>\s*\)/],
-    ["statusMarketStatus", "CandleChart", /settings\.statusSymbol && settings\.statusMarketStatus && \(\(\) => \{[\s\S]{0,200}marketStatus !== undefined \? marketStatus : marketOpen\(symbol\) === true/],
+    ["statusMarketStatus", "CandleChart", /settings\.statusSymbol && settings\.statusMarketStatus && \(\(\) => \{[\s\S]{0,200}const status = resolvedMarketStatus;/],
     // R3b-25: the plate behind the legend's text runs.
     ["statusLegendBackground", "CandleChart", /const legendPlate = settings\.statusLegendBackground/],
     ["statusLegendBackgroundOpacity", "CandleChart", /\$\{settings\.statusLegendBackgroundOpacity \/ 100\}/],
