@@ -1754,7 +1754,30 @@ export function Watchlist({
                         </span>
                       )}
                     </span>
-                    {columns.map((column) => {
+                    {columns.map((column, columnIndex) => {
+                      /*
+                       * R26 polish: a row that has NO quote because the venue
+                       * refuses this location says so in product words, across
+                       * the value columns, instead of a bare "—". The API's
+                       * reason stays secondary (tooltip + accessible label);
+                       * provider strings are never primary copy.
+                       */
+                      if (!t && unavailable[s.symbol]) {
+                        if (columnIndex > 0) return null;
+                        return (
+                          <span
+                            key={column}
+                            data-col={COLUMN_DATA.last}
+                            data-quote-unavailable="true"
+                            title={unavailable[s.symbol]}
+                            aria-label={`No quote here. ${unavailable[s.symbol]}`}
+                            style={{ gridColumn: `${columnStart(column)} / -1`, gridRowStart: 1 }}
+                            className="overflow-hidden whitespace-nowrap text-right text-[12px] text-ink-faint"
+                          >
+                            Unavailable here
+                          </span>
+                        );
+                      }
                       const text = cell(column) ?? "—";
                       const tone = column === "last"
                         ? (t ? (t.stale ? "text-warn" : "text-ink") : "text-ink-faint")

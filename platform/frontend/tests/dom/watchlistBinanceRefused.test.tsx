@@ -34,8 +34,13 @@ test("Binance rows on a refused installation: reason on the row and in the heade
   assert.ok(row, "the Binance BTC row is listed");
   const button = row.querySelector<HTMLElement>("button");
   assert.match(button?.getAttribute("title") ?? "", /no quote: Binance is not available from this location/);
-  assert.equal((row.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "—",
-    "no price from another venue is put on a Binance row");
+  const cellEl = row.querySelector<HTMLElement>('[data-col="last"]');
+  assert.equal((cellEl?.textContent ?? "").trim(), "Unavailable here",
+    "no price from another venue is put on a Binance row; the row says why in product words");
+  assert.equal(cellEl?.getAttribute("data-quote-unavailable"), "true");
+  assert.equal(cellEl?.getAttribute("title"), REASON, "the API reason is secondary (tooltip)");
+  assert.match(cellEl?.getAttribute("aria-label") ?? "", /No quote here\. Binance is not available from this location/);
+  assert.doesNotMatch(row.textContent ?? "", /not available from this location/, "provider string is not primary row copy");
   assert.equal(miniTickerSockets().length, 0,
     `the Binance mini-ticker socket can only fail here and must not open: ${FakeSocket.opened.map((s) => s.url).join(", ")}`);
   assert.match(chart.container.textContent ?? "", /some quotes unavailable/);
@@ -92,7 +97,7 @@ test("OWNER17 console: a refusal already given on this page is not asked for aga
     "no second refused request (each is a red console line and another upstream call)");
   const row = chart.container.querySelector<HTMLElement>(`[data-watchlist-row="${CANONICAL.BTCUSDT}"]`);
   assert.match(row?.querySelector("button")?.getAttribute("title") ?? "", /no quote: Binance is not available from this location/);
-  assert.equal((row?.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "—");
+  assert.equal((row?.querySelector<HTMLElement>('[data-col="last"]')?.textContent ?? "").trim(), "Unavailable here");
   assert.equal(miniTickerSockets().length, 0);
   assert.match(chart.container.textContent ?? "", /some quotes unavailable/);
 });
