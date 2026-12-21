@@ -16,15 +16,6 @@ import { compactHealth, type HealthTone } from "@/lib/operationsHealth";
 import { describeStreamState, marketStreams, type StreamState } from "@/lib/marketStream";
 import { causeText, failureReason } from "@/lib/errorCopy";
 
-/** Tailwind background for each health tone, so both menus dot alike. */
-export const HEALTH_DOT: Record<HealthTone, string> = {
-  positive: "bg-up",
-  neutral: "bg-ink-faint",
-  warning: "bg-warn",
-  critical: "bg-down",
-  halted: "bg-down",
-};
-
 export interface OpsHealth {
   tone: HealthTone;
   /** One word: "Healthy", "Attention", "Unknown", or "…" while first reading. */

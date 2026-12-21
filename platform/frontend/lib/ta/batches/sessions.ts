@@ -69,11 +69,6 @@ function zone(tz: string): ZoneCache | null {
   return cached;
 }
 
-/** True when the platform knows this IANA zone name. */
-export function isTimeZone(tz: string): boolean {
-  return zone(tz) !== null;
-}
-
 /**
  * Offset of `tz` from UTC at instant `t`, in ms (local = UTC + offset).
  * NaN for an unknown zone or a non-finite time.

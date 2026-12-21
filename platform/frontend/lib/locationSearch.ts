@@ -50,8 +50,3 @@ export function pushSearch(search: URLSearchParams): void {
   window.history.pushState(window.history.state, "", url);
   window.dispatchEvent(new window.Event(LOCATION_EVENT));
 }
-
-/** Tell the listeners the query changed (after a caller's own history call). */
-export function announceLocation(): void {
-  window.dispatchEvent(new window.Event(LOCATION_EVENT));
-}

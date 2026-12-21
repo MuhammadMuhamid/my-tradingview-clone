@@ -228,16 +228,3 @@ export function layoutFingerprint(held: LayoutWorkspace | undefined): unknown {
     sync: layoutSync(held),
   };
 }
-
-/** Study scopes a layout holds, for the tests and for a caller clearing first. */
-export function layoutStudyScopes(held: LayoutWorkspace | undefined): string[] {
-  if (!held?.studies || typeof held.studies !== "object") return [];
-  return Object.keys(held.studies as Record<string, unknown>)
-    .map((scope) => nativeStorageKey(scope));
-}
-
-/** Pine scopes a layout holds. */
-export function layoutPineScopes(held: LayoutWorkspace | undefined): string[] {
-  if (!held?.pine || typeof held.pine !== "object") return [];
-  return Object.keys(held.pine as Record<string, unknown>).map((scope) => indicatorStorageKey(scope));
-}

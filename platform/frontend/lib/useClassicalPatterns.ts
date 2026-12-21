@@ -40,38 +40,6 @@ function remembered(): boolean {
   catch { return false; }
 }
 
-export function useClassicalOverlay(): ClassicalOverlayState {
-  const [enabled, setEnabledState] = useState(false);
-  const [catalog, setCatalog] = useState<ClassicalCatalog | null>(null);
-  const [includeDeveloping, setIncludeDeveloping] = useState(false);
-  // Formed/unbroken structures are honestly awaiting resolution and therefore
-  // appear in the restrained default view.
-  // CH-04: the restrained default is now the ACTIVE view over every status,
-  // which shows the same awaiting set and lets "All" mean all.
-  const [status, setStatus] = useState<"all" | ClassicalStatus | ClassicalFormation>("all");
-  const [selectedIds, setSelectedIds] = useState<readonly string[] | null>(null);
-  const [showTargets, setShowTargets] = useState(false);
-  const [view, setView] = useState<PatternView>("active");
-  useEffect(() => setEnabledState(remembered()), []);
-  useEffect(() => {
-    if (!enabled || catalog) return;
-    let live = true;
-    void scannerApi.classicalCatalog().then((value) => { if (live) setCatalog(value); }).catch(() => {});
-    return () => { live = false; };
-  }, [enabled, catalog]);
-  return {
-    enabled, catalog, includeDeveloping, setIncludeDeveloping, status, setStatus,
-    selectedIds, setSelectedIds, showTargets, setShowTargets, view, setView,
-    setEnabled: (next) => {
-      setEnabledState(next);
-      try {
-        if (next) window.localStorage.setItem(CLASSICAL_OVERLAY_KEY, "1");
-        else window.localStorage.removeItem(CLASSICAL_OVERLAY_KEY);
-      } catch { /* in-memory state remains authoritative for this session */ }
-    },
-  };
-}
-
 interface PaneClassicalSettings {
   enabled: boolean;
   includeDeveloping: boolean;

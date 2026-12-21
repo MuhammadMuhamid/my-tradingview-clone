@@ -95,11 +95,6 @@ export const PIVOT_ANCHORS: { id: string; label: string }[] = [
   { id: "12M", label: "Yearly" },
 ];
 
-/** "Monthly" for "1M" — never shown as a bare "1M", which reads as one minute. */
-export function pivotAnchorName(anchor: string | null | undefined): string {
-  return PIVOT_ANCHORS.find((a) => a.id === anchor)?.label ?? anchor ?? "";
-}
-
 export const PIVOT_TYPES: PivotType[] = [
   "Traditional", "Fibonacci", "Classic", "Woodie", "Camarilla",
 ];

@@ -538,10 +538,6 @@ export function setPanePriceScale(
   };
 }
 
-export function panePriceScale(ws: ChartWorkspace, id: PaneId): PriceScaleState {
-  return ws.panes.find((p) => p.id === id)?.priceScale ?? resetPriceScale();
-}
-
 /** OWNER17 CH-01: the stock/ETF series one pane draws. Never synced. */
 export function setPaneEquityAdjustment(
   ws: ChartWorkspace, id: PaneId, equityAdjustment: EquityAdjustment

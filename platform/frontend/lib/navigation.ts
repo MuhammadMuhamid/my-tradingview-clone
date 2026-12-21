@@ -207,10 +207,6 @@ export function productMenuLinks(): NavLink[] {
   return [...PRIMARY_LINKS, ...SYSTEM_LINKS];
 }
 
-export function isSystemPath(path: string): boolean {
-  return SYSTEM_LINKS.some((l) => path === l.href || path.startsWith(`${l.href}/`));
-}
-
 /** The product's one name. Strategy names belong beside strategies. */
 export const PRODUCT_NAME = "Trading Scene";
 
