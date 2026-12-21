@@ -15,6 +15,8 @@ import {
 } from "@/lib/scanner/format";
 import { seriesStaleWords } from "@/lib/scanner/freshness";
 import type { ScreenerRow, SeriesInfo } from "@/lib/scanner/types";
+import { usePriceTick } from "@/lib/instrumentTick";
+import { autoPriceDigits, fmtPriceAt } from "@/lib/format";
 
 interface Props {
   spec: ColumnSpec;
@@ -35,6 +37,7 @@ interface Props {
  * its value came from, with stale cells visibly greyed rather than hidden.
  */
 export function Cell({ spec, row, series, phoneLow = false }: Props) {
+  const tick = usePriceTick(spec.kind === "price" ? row.market?.instrument_id ?? row.symbol : null);
   const phone = phoneLow ? " max-sm:hidden" : "";
   const err = spec.indicator ? row.errors[spec.indicator] : undefined;
   if (err) {
@@ -56,7 +59,11 @@ export function Cell({ spec, row, series, phoneLow = false }: Props) {
 
   switch (spec.kind) {
     case "price":
-      text = fmtPrice(typeof value === "number" ? value : null);
+      // R25 final review: the instrument's own tick when it is known (the chart
+      // read 45,156.13 where this column read 45,156.1), else the magnitude rule.
+      text = typeof value === "number" && tick
+        ? fmtPriceAt(value, autoPriceDigits(tick))
+        : fmtPrice(typeof value === "number" ? value : null);
       break;
     case "signed":
       text = fmtSigned(value, spec.digits ?? 2);

@@ -1054,11 +1054,19 @@ async function reqAcceptingConflict<T>(
   path: string, body: unknown
 ): Promise<T & { conflicted: boolean }> {
   noteWrite();
+  const text = JSON.stringify(body);
   const res = await fetch(path, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
+    body: text,
     cache: "no-store",
+    /*
+     * R25: a chart-state write (studies, drawings) outlives the page that sent
+     * it — the last edit before a tab closes is flushed on `pagehide` and must
+     * still arrive. Browsers cap keepalive bodies at 64 KiB, so a larger body
+     * (a long Pine source) goes as an ordinary request.
+     */
+    keepalive: text.length < 60_000,
   });
   if (res.ok || res.status === 409) {
     const payload = (await res.json()) as T;
@@ -3100,9 +3108,12 @@ export const revisionedApi = {
     req<ServerWatchlist>(`/api/watchlists/${encodeURIComponent(id)}`,
       { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
   updateLayout: (id: string, body: Parameters<typeof api.updateLayout>[1] & { workspace?: unknown },
-    baseRevision: string | undefined) =>
-    req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
-      { method: "PATCH", body: JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) }) }),
+    baseRevision: string | undefined) => {
+    const text = JSON.stringify({ ...body, ...(baseRevision ? { baseRevision } : {}) });
+    // R25: an autosave flushed on `pagehide` must outlive the page (64 KiB keepalive cap).
+    return req<ServerLayout>(`/api/layouts/${encodeURIComponent(id)}`,
+      { method: "PATCH", body: text, keepalive: text.length < 60_000 });
+  },
 };
 
 // ── OWNER17:CMP-08: the account's computers and what a search is doing (appended) ──

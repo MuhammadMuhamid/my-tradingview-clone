@@ -246,6 +246,8 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
   /** TVP8 F-07: the order `RECENTLY USED` and `Open layout…` are drawn in. */
   const [recents, setRecents] = useState<string[]>([]);
   const autosaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** R25: the pending autosave's body, so leaving the page can send it now. */
+  const autosaveRun = useRef<(() => void) | null>(null);
   /** Saves on the wire, and whether one is waiting out the debounce. */
   const [inFlight, setInFlight] = useState(0);
   const [pending, setPending] = useState(false);
@@ -512,8 +514,9 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
     const content = layoutContent(state);
     if (lastSent.current.get(id) === content && !autosaveError) { setPending(false); return; }
     setPending(true);
-    const timer = setTimeout(() => {
+    const run = (): void => {
       autosaveTimer.current = null;
+      autosaveRun.current = null;
       setPending(false);
       if (resolving.current) return; // the person is answering a conflict; their answer saves
       lastSent.current.set(id, content);
@@ -531,9 +534,14 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
           if (retryTimer.current) clearTimeout(retryTimer.current);
           retryTimer.current = setTimeout(() => setRetryTick((n) => n + 1), AUTOSAVE_RETRY_MS);
         });
-    }, AUTOSAVE_DELAY_MS);
+    };
+    const timer = setTimeout(run, AUTOSAVE_DELAY_MS);
     autosaveTimer.current = timer;
-    return () => { clearTimeout(timer); if (autosaveTimer.current === timer) autosaveTimer.current = null; };
+    autosaveRun.current = run;
+    return () => {
+      clearTimeout(timer);
+      if (autosaveTimer.current === timer) { autosaveTimer.current = null; autosaveRun.current = null; }
+    };
     // `autosaveError` is read, not a trigger: a failure retries on `retryTick`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, autosave, currentLayoutId, dirty, workspaceState, refreshLayouts, chained, adopt, reloadAfterConflict,
@@ -569,6 +577,26 @@ export function useSavedLayouts(input: SavedLayoutsInput): SavedLayoutsApi {
       });
     }
   }, [autosave, currentLayoutId, dirty, chained, adopt, currentLayout]);
+
+  /*
+   * R25 final review: an arrangement change inside the autosave debounce was
+   * lost when the tab closed. Leaving the page (pagehide, or the tab going
+   * hidden — the last event mobile reliably delivers) sends it at once; the
+   * PATCH is keepalive (api.ts).
+   */
+  useEffect(() => {
+    if (typeof window === "undefined") return undefined;
+    const flush = (): void => {
+      const run = autosaveRun.current;
+      if (!run || !autosaveTimer.current) return;
+      clearTimeout(autosaveTimer.current);
+      run();
+    };
+    const onVisibility = (): void => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => { window.removeEventListener("pagehide", flush); document.removeEventListener("visibilitychange", onVisibility); };
+  }, []);
 
   /** Put a just-created layout on the chart and make it the current, recent one. */
   const adoptCreated = useCallback(async (l: Layout, apply: boolean) => {

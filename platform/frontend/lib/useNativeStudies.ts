@@ -26,6 +26,7 @@
  * signature it came from. A crosshair move, a hover, or a sibling pane's
  * update therefore costs no arithmetic at all.
  */
+import { useDebouncedFlush } from "./debouncedFlush";
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { noteRecent, studyById } from "./native/catalog";
@@ -240,8 +241,8 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
 
   /** The server version this pane's next save is written against. */
   const version = useRef(0);
-  const pushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => { if (pushTimer.current) clearTimeout(pushTimer.current); }, []);
+  // R25: debounced, but flushed on pagehide / hidden / unmount (lib/debouncedFlush).
+  const schedulePush = useDebouncedFlush();
 
   // Skip the first pass: on mount `list` is still empty while the restore is
   // landing, and saving there would wipe the stored studies.
@@ -264,8 +265,7 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
      * every frame, and a request per frame would be a denial of service
      * against the user's own server.
      */
-    if (pushTimer.current) clearTimeout(pushTimer.current);
-    pushTimer.current = setTimeout(() => {
+    schedulePush(() => {
       void (async () => {
         // Only the built-in half. The Pine half belongs to `useIndicators`,
         // and sending `[]` for it would delete this pane's Pine studies.
@@ -283,7 +283,7 @@ export function useNativeStudies(ctx: NativeStudiesContext): NativeStudiesApi {
         if (result.adopted) setList(result.native.map((s) => ({ ...s })));
       })();
     }, 1_200);
-  }, [list, scope]);
+  }, [list, scope, schedulePush]);
 
   const precision = useMemo(
     () => ctx.priceDigits ?? pricePrecision(ctx.candles[ctx.candles.length - 1]?.close ?? 0),
