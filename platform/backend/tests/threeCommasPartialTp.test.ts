@@ -12,6 +12,9 @@ import { buildPayload, deliver, legQuantities } from "../src/alerts/dispatcher";
 import type { DeploymentRow, RuntimeState } from "../src/types/deployments";
 import { initialRuntimeState } from "../src/types/deployments";
 import type { ThreeCommasAlertPayload } from "../src/types/alerts";
+import { LiveRunner } from "../src/engine/liveRunner";
+import { pool } from "../src/db/pool";
+import type { MtfLeanDecision, MtfLeanStep } from "../src/engine/mtfLeanLiveEvaluator";
 
 const dep = (overrides: Partial<DeploymentRow> = {}): DeploymentRow => ({
   id: "d1", strategyId: 1, configId: null, symbol: "BTCUSDT", timeframe: "15m",
@@ -90,4 +93,84 @@ test("the delivered 3Commas body carries the leg's amount (mocked HTTP)", async 
   assert.equal(r.status, "sent", JSON.stringify(r));
   assert.equal(bodies.length, 1);
   close((bodies[0] as ThreeCommasAlertPayload).order.amount, 4);
+});
+
+/* ── Review R-2: the LiveRunner threads each leg's state into the next ─────── */
+
+
+type RunnerUnderTest = {
+  emitLegs: (fresh: DeploymentRow, steps: MtfLeanStep[], barTime: number) => Promise<void>;
+  signalContext: (dep: DeploymentRow, d: MtfLeanDecision, next: { position: "flat" | "long" }, prior: RuntimeState) => Parameters<typeof buildPayload>[1];
+  fireAlert: (dep: DeploymentRow, d: MtfLeanDecision, next: { position: "flat" | "long" }, prior: RuntimeState) => Promise<boolean>;
+};
+
+const BAR = 1_700_000_000_000;
+const tp = (leg: "tp1" | "tp2", sellPercent: number, price: number): MtfLeanDecision =>
+  ({ action: "sell", reason: leg.toUpperCase(), price, barTime: BAR, barIndex: 1, sellPercent, exitLeg: leg });
+
+/**
+ * The real `emitLegs` loop and the real `signalContext`; `fireAlert`'s delivery is
+ * replaced by building the 3Commas payload (what it would POST) and an accept/refuse
+ * answer, and the database writes are captured.
+ */
+function runner(t: { mock: { method: (o: object, m: string, f: unknown) => unknown } }, accept: (n: number) => boolean) {
+  const sent: ThreeCommasAlertPayload[] = [];
+  const saved: { sql: string; state: RuntimeState }[] = [];
+  t.mock.method(pool, "query", async (sql: string, params: unknown[]) => {
+    if (!sql.startsWith("UPDATE deployments SET runtime_state")) throw new Error(`unexpected query: ${sql}`);
+    saved.push({ sql, state: JSON.parse(String(params[1])) });
+    return { rows: [], rowCount: 1 };
+  });
+  const r = Object.create(LiveRunner.prototype) as RunnerUnderTest;
+  r.fireAlert = async (d, decision, next, prior) => {
+    sent.push(buildPayload(d, r.signalContext(d, decision, next, prior)).payload as ThreeCommasAlertPayload);
+    return accept(sent.length);
+  };
+  return { r, sent, saved };
+}
+
+test("runner: TP1 and TP2 on one bar send 4 then 3 (each leg from the previous leg's state)", async (t) => {
+  const { r, sent, saved } = runner(t, () => true);
+  const fresh = dep({ runtimeState: long() });
+  const afterTp1 = long({ tp1Done: true });
+  const afterTp2 = long({ tp1Done: true, tp2Done: true });
+  await r.emitLegs(fresh, [
+    { decision: tp("tp1", TP1_PCT, 110), stateAfter: afterTp1 },
+    { decision: tp("tp2", TP2_PCT, 115), stateAfter: afterTp2 },
+  ], BAR);
+  assert.deepEqual(sent.map((p) => Number(p.order.amount)), [4, 3]);
+  assert.deepEqual(sent.map((p) => Number(p.strategy_info.market_position_size)), [6, 3]);
+  assert.equal(saved.length, 2);
+  assert.match(saved[0]!.sql, /SET runtime_state = \$2, updated_at/, "the first leg is persisted without closing the bar");
+  assert.match(saved[1]!.sql, /last_bar_time/, "the bar is marked done only after its last leg");
+  assert.equal(saved[1]!.state.tp2Done, true);
+});
+
+test("runner: a refused TP1 stops the bar; nothing after it is sent or saved", async (t) => {
+  const { r, sent, saved } = runner(t, () => false);
+  await r.emitLegs(dep({ runtimeState: long() }), [
+    { decision: tp("tp1", TP1_PCT, 110), stateAfter: long({ tp1Done: true }) },
+    { decision: tp("tp2", TP2_PCT, 115), stateAfter: long({ tp1Done: true, tp2Done: true }) },
+  ], BAR);
+  assert.equal(sent.length, 1);
+  assert.equal(saved.length, 0);
+});
+
+test("runner: restart after TP1 (TP2 refused) resumes from the persisted post-TP1 state and sells 3", async (t) => {
+  const first = runner(t, (n) => n === 1);
+  await first.r.emitLegs(dep({ runtimeState: long() }), [
+    { decision: tp("tp1", TP1_PCT, 110), stateAfter: long({ tp1Done: true }) },
+    { decision: tp("tp2", TP2_PCT, 115), stateAfter: long({ tp1Done: true, tp2Done: true }) },
+  ], BAR);
+  assert.deepEqual(first.sent.map((p) => Number(p.order.amount)), [4, 3]);
+  assert.equal(first.saved.length, 1, "only TP1 was accepted and persisted");
+  const persisted = first.saved[0]!.state;
+  assert.equal(persisted.tp1Done, true);
+  // After a restart the evaluator, given the persisted state, emits only TP2.
+  const again = runner(t, () => true);
+  await again.r.emitLegs(dep({ runtimeState: persisted }), [
+    { decision: tp("tp2", TP2_PCT, 115), stateAfter: long({ tp1Done: true, tp2Done: true }) },
+  ], BAR);
+  assert.deepEqual(again.sent.map((p) => Number(p.order.amount)), [3]);
+  assert.equal(Number(again.sent[0]!.strategy_info.prev_market_position_size), 6);
 });

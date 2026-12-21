@@ -527,11 +527,16 @@ export class LiveRunner {
       await deploymentRepo.saveRuntimeState(id, result.next, barTime);
       return;
     }
+    await this.emitLegs(fresh, result.steps, barTime);
+  }
+
+  /** The ordered legs of one closed bar: delivered, and persisted, one at a time. */
+  private async emitLegs(fresh: DeploymentRow, steps: MtfLeanStep[], barTime: number): Promise<void> {
     // E-02: each leg is sized from the state BEFORE it — the persisted state for the
     // first leg, the previous leg's stateAfter for a later leg of the same bar.
     let prior = fresh.runtimeState;
-    for (let idx = 0; idx < result.steps.length; idx++) {
-      const step = result.steps[idx]!;
+    for (let idx = 0; idx < steps.length; idx++) {
+      const step = steps[idx]!;
       // Advance live strategy state only after the downstream bot accepted the
       // order. A failed webhook must not make the clone believe it owns a
       // position that was never opened (or closed).
@@ -540,12 +545,45 @@ export class LiveRunner {
       if (!accepted) return;
       // Persist each accepted leg immediately. Do not mark this candle done
       // until every ordered leg has been accepted downstream.
-      if (idx < result.steps.length - 1) {
-        await deploymentRepo.saveRuntimeStateOnly(id, step.stateAfter);
+      if (idx < steps.length - 1) {
+        await deploymentRepo.saveRuntimeStateOnly(fresh.id, step.stateAfter);
       } else {
-        await deploymentRepo.saveRuntimeState(id, step.stateAfter, barTime);
+        await deploymentRepo.saveRuntimeState(fresh.id, step.stateAfter, barTime);
       }
     }
+  }
+
+  /**
+   * The order context of one leg. BE-20 / E-02: the base quantity is what the ENTRY
+   * bought, reduced by the tiers taken BEFORE this leg (`prior`), and a partial leg
+   * sells only its share of that. Only the 3Commas payload reads `contracts` and the
+   * position sizes; the custom path sends `sell_percent` against the receiver's own
+   * tracked position.
+   */
+  private signalContext(
+    dep: DeploymentRow, decision: MtfLeanDecision, nextState: { position: "flat" | "long" }, prior: RuntimeState,
+  ): SignalContext {
+    const legs = legQuantities({
+      buyQuoteQty: dep.buyQuoteQty,
+      params: dep.params as Record<string, unknown>,
+      prior,
+      action: decision.action,
+      price: decision.price,
+      sellPercent: decision.sellPercent,
+    });
+    return {
+      action: decision.action,
+      price: decision.price,
+      barTime: decision.barTime,
+      barIndex: Math.floor(decision.barTime / INTERVAL_MS[dep.timeframe]),
+      marketPosition: nextState.position,
+      positionSize: nextState.position === "long" ? legs.positionSize : 0,
+      prevMarketPosition: decision.action === "buy" ? "flat" : "long",
+      prevPositionSize: legs.prevPositionSize,
+      contracts: legs.contracts,
+      sellPercent: decision.sellPercent,
+      exitLeg: decision.exitLeg,
+    };
   }
 
   /** The risk picture at this instant, read once per emission. */
@@ -575,34 +613,7 @@ export class LiveRunner {
       this.log.error({ deploymentId: dep.id }, "not the emitter — signal not delivered");
       return false;
     }
-    const barIndex = Math.floor(decision.barTime / INTERVAL_MS[dep.timeframe]);
-    /*
-     * BE-20 / E-02: the base quantity is what the ENTRY bought, reduced by the tiers
-     * taken BEFORE this leg, and a partial leg sells only its share of that. Only the
-     * 3Commas payload reads `contracts`; the custom path sends `sell_percent` against
-     * the receiver's own tracked position.
-     */
-    const legs = legQuantities({
-      buyQuoteQty: dep.buyQuoteQty,
-      params: dep.params as Record<string, unknown>,
-      prior,
-      action: decision.action,
-      price: decision.price,
-      sellPercent: decision.sellPercent,
-    });
-    const ctx: SignalContext = {
-      action: decision.action,
-      price: decision.price,
-      barTime: decision.barTime,
-      barIndex,
-      marketPosition: nextState.position,
-      positionSize: nextState.position === "long" ? legs.positionSize : 0,
-      prevMarketPosition: decision.action === "buy" ? "flat" : "long",
-      prevPositionSize: legs.prevPositionSize,
-      contracts: legs.contracts,
-      sellPercent: decision.sellPercent,
-      exitLeg: decision.exitLeg,
-    };
+    const ctx = this.signalContext(dep, decision, nextState, prior);
     let built = buildPayload(dep, ctx);
 
     /*
