@@ -147,7 +147,7 @@ function computer(over: Partial<Computer>): Computer {
 }
 
 test("Research → Computers: online and offline computers, refused engine, a sample only when fresh", async () => {
-  server.routes.set("GET /api/compute/devices", () => ({ mode: "devices", limit: 10, devices: [
+  server.routes.set("GET /api/compute/devices", () => ({ mode: "devices", limit: 10, engine: "native:0123456789ab · pine:0123456789ab", devices: [
     computer({}),
     computer({ id: "c2", name: "Old iMac", online: false, lastSeenAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
       engineMatch: false, running: 0, finished: 0 }),
@@ -165,6 +165,7 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   assert.equal(old.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "incompatible");
   assert.match(old.textContent ?? "", /refused: it runs a different engine version than this site/);
   assert.equal(old.querySelector("[data-computer-sample]"), null);
+  assert.match(document.querySelector("[data-computers-engine]")!.textContent ?? "", /Engine on this site: native:0123456789ab · pine:0123456789ab/);
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /This site does not run research itself/);
   // R22-05: hosted, recipes go to the account's own computers; no sentence says they run only on the installation computer.
   assert.match(document.querySelector("[data-computers-mode]")!.textContent ?? "", /Research recipes also run on your own connected computers/);

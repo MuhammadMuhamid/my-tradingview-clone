@@ -35,7 +35,7 @@ import {
   type PineRunRequest,
 } from "../pine/runInWorker";
 import { pineEngineFingerprint } from "../pine/pineIdentity";
-import { decodeNativeInput, decodePineInput, encodeWire } from "./wire";
+import { decodeNativeInput, decodePineInput, encodeWire, engineLabel } from "./wire";
 import { runnerWords, sampler } from "./deviceSample";
 import { InputCache, type InputPart } from "./inputCache";
 import { runRecipeLane } from "./recipeRunner";
@@ -333,7 +333,7 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
     }
   };
 
-  log("computer started", { url: opts.url, lanes, recipes: !!opts.recipes });
+  log("computer started", { url: opts.url, lanes, recipes: !!opts.recipes, engine: engineLabel(runnerEngine()) });
   const done = Promise.all([...Array.from({ length: lanes }, (_, i) => lane(i + 1)), recipeLane()]).then(() => {
     const why = fatal ?? "stopped";
     log("computer stopped", { why });

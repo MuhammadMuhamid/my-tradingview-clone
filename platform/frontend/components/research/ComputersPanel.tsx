@@ -109,7 +109,7 @@ function Enrolled({ created, onDone }: { created: ComputerEnrolled; onDone: () =
 }
 
 export function ComputersPanel() {
-  const [list, setList] = useState<{ mode: "local" | "devices"; limit: number; devices: Computer[] } | null>(null);
+  const [list, setList] = useState<{ mode: "local" | "devices"; limit: number; devices: Computer[]; engine?: string } | null>(null);
   const [loadErr, setLoadErr] = useState<string | null>(null);
   const [name, setName] = useState("My Mac");
   const [askWith, setAskWith] = useState<"code" | "password" | null>(null);
@@ -172,7 +172,7 @@ export function ComputersPanel() {
     <div className="space-y-4" data-computers-panel>
       <div className="max-w-[110ch] space-y-1.5 text-[13.5px] text-ink-muted">
         {/* R22-05: where research recipes run depends on this server's mode (COMPUTE_EXECUTION), read from the list. */}
-        {list && (
+        {list && (<>
           <p data-computers-mode={list.mode}>
             {list.mode === "devices"
               ? "This site does not run research itself. Research recipes also run on your own connected computers, on the "
@@ -181,7 +181,13 @@ export function ComputersPanel() {
               : "This Trading Scene runs research on the computer it is installed on. Computers you connect here also take "
                 + "your backtests, searches and Stress analyses; research recipes run on the installation computer."}
           </p>
-        )}
+          {list.engine && (
+            <p className="mt-1 text-[12px] text-ink-faint" data-computers-engine>
+              Engine on this site: <code>{list.engine}</code>. A computer prints its own engine when it starts
+              (the &ldquo;computer started&rdquo; line); if they differ it shows as incompatible here until you update it.
+            </p>
+          )}
+        </>)}
         {/* R24 F: the full rule is reference, one click away. */}
         <Disclosure summary="How a connected computer works">
           <p className="text-[13px] text-ink-muted">

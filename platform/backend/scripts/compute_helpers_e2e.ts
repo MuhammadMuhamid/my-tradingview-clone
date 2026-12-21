@@ -178,7 +178,7 @@ async function main(): Promise<void> {
       return rows;
     };
     const same = (a: Awaited<ReturnType<typeof fingerprint>>, b: typeof a) =>
-      a.length === b.length && a.every((r, i) => r.v === b[i].v && r.h === b[i].h && r.status === b[i].status);
+      a.length === b.length && a.every((r, i) => r.v === b[i]?.v && r.h === b[i]?.h && r.status === b[i]?.status);
 
     // A — the single-worker baseline.
     start(one);
@@ -224,14 +224,20 @@ async function main(): Promise<void> {
     const { rows: left } = await query<{ n: number }>(
       "SELECT count(*)::int AS n FROM backtests WHERE optimization_run_id = $1 AND status IN ('queued', 'running')", [d]);
     check("D: cancel mid-search — search cancelled, nothing left queued/running", cancel.status < 300 && dView.run.status === "cancelled"
-      && left[0].n === 0, `cancel ${cancel.status}, run ${dView.run.status}, left ${left[0].n}, done ${dView.progress?.done}/${dView.progress?.total}`);
+      && left[0]?.n === 0, `cancel ${cancel.status}, run ${dView.run.status}, left ${left[0]?.n}, done ${dView.progress?.done}/${dView.progress?.total}`);
 
     // E — a helper on a different engine is refused and exits 2.
     const stale = await enroll("helper-old-engine", true);
     helpers.push(stale);
     start(stale);
     const staleCode = await Promise.race([stale.exit!, sleep(90_000).then(() => "timeout" as const)]);
-    const staleRow = (await http("GET", "/api/compute/devices")).json.devices.find((x: any) => x.id === stale.id);
+    const listed = await http("GET", "/api/compute/devices");
+    const staleRow = listed.json.devices.find((x: any) => x.id === stale.id);
+    const startedEngine = (log: string) => readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      .find((e) => e.event === "computer started")?.engine as string | undefined;
+    check("E: the Computers list's engine equals a current helper's start-up engine, and differs from the old one's",
+      typeof listed.json.engine === "string" && startedEngine(one.log) === listed.json.engine && startedEngine(stale.log) !== listed.json.engine,
+      `site ${listed.json.engine}; current ${startedEngine(one.log)}; old ${startedEngine(stale.log)}`);
     check("E: a helper on another engine version is refused (exit 2) and listed as engine mismatch",
       staleCode === 2 && staleRow?.engineMatch === false && /different version/.test(readFileSync(stale.log, "utf8")),
       `exit ${String(staleCode)}, engineMatch ${String(staleRow?.engineMatch)}`);

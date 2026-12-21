@@ -53,9 +53,11 @@ import {
 } from "../../security/aiTokens";
 import { listComputers, recordEngineCheck, recordReport } from "../../compute/telemetry";
 import { cleanName } from "./aiConnections";
+import { engineLabel } from "../../compute/wire";
+import { pineEngineFingerprint } from "../../pine/pineIdentity";
 import {
   CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
-  sentJob, submitForDevice,
+  sentJob, serverEngine, submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
 import { computeExecution } from "../../compute/executionMode";
@@ -145,6 +147,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     return {
       mode: computeExecution(),
       limit: MAX_COMPUTE_DEVICES,
+      // R25: the engine a computer must run, as its own log prints it at start (`engineLabel`).
+      engine: engineLabel({ code: serverEngine().identity.code, pine: pineEngineFingerprint() }),
       devices: devices.map((d) => ({ ...d, running: work.get(d.id)?.running ?? 0, finished: work.get(d.id)?.finished ?? 0,
         lastFinishedAt: work.get(d.id)?.last_finished?.toISOString() ?? null })),
     };
