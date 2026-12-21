@@ -529,8 +529,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    * Body `{confirm: "DELETE", credential?}`. The credential is fresh every
    * time: the authenticator code when two-factor is on, otherwise the password
    * when the account has one. An account with neither (it only ever signed in
-   * through Google or GitHub) confirms by typing DELETE alone: the signed-in
-   * provider session is then the only factor there is (documented).
+   * through Google or GitHub) must have signed in again with its provider in
+   * the last 10 minutes — the same provider re-auth `/password` and
+   * `/2fa/setup` take (R25 F-PLAT-2): the session cookie alone, which a stolen
+   * cookie would be, never deletes an account.
    *
    * Refused 409 `membership_active` while the account has a seat in a package
    * cohort that hasn't finished or money not yet settled (checked before the
@@ -566,6 +568,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (account.twoFactorEnabled || await hasPassword(account)) {
         const proof = await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
         confirmedBy = { method: actorStepUpMethod(proof), at: proof.at };
+      } else {
+        // R25 F-PLAT-2: no password and no two-factor — a recent provider sign-in is the fresh factor.
+        const reauth = openProviderReauth(readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account);
+        if (!reauth) return reply.code(403).send(REAUTH_REQUIRED("delete the account"));
+        confirmedBy = { method: "session", at: new Date(reauth.at).toISOString() };
       }
     } catch (error) {
       if (error instanceof Refusal) {

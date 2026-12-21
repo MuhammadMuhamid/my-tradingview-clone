@@ -94,17 +94,38 @@ test("with two-factor on it asks for the code: numeric, one-time-code, six digit
   assert.deepEqual(sent, [{ confirm: "DELETE", credential: { code: "654321" } }]);
 });
 
-test("a provider-only account is told typing DELETE is the only confirmation, and sends no credential", async () => {
+test("a provider-only account is sent to sign in again with its provider, and sends no credential", async () => {
   me({ ...USER, hasPassword: false, googleLinked: true });
   let sent: unknown = null;
   server.routes.set("DELETE /api/auth/account", (body) => { sent = body; return { ok: true }; });
   await openAccount();
   assert.match(document.body.textContent ?? "", /only through Google or GitHub/);
+  // R25 F-PLAT-2: the server deletes only within 10 minutes of a provider sign-in.
+  assert.match(document.body.textContent ?? "", /sign in again with your provider, then delete within 10 minutes/);
+  const again = screen.getByRole("button", { name: "Sign in again with Google" }).closest("a");
+  assert.equal(again?.getAttribute("href"), "/api/auth/google/start?next=/profile");
+  assert.equal(screen.queryByRole("button", { name: "Sign in again with GitHub" }), null);
   type("Type DELETE to confirm", "DELETE");
   await settle();
   fireEvent.click(deleteButton());
   await settle(4);
   assert.deepEqual(sent, { confirm: "DELETE" });
+});
+
+test("without a recent provider sign-in the server's re-auth refusal is shown and nothing is forgotten", async () => {
+  me({ ...USER, hasPassword: false, githubLinked: true });
+  server.routes.set("DELETE /api/auth/account", () => new Response(JSON.stringify({
+    code: "provider_reauth_required",
+    error: "Confirm it's you first: sign in again with Google or GitHub, then delete the account within 10 minutes.",
+  }), { status: 403, headers: { "content-type": "application/json" } }));
+  window.localStorage.setItem("tv.workspace.v2", "{}");
+  await openAccount();
+  type("Type DELETE to confirm", "DELETE");
+  await settle();
+  fireEvent.click(deleteButton());
+  await settle(4);
+  assert.match(screen.getByRole("alert").textContent ?? "", /sign in again with Google or GitHub/);
+  assert.equal(window.localStorage.getItem("tv.workspace.v2"), "{}");
 });
 
 test("a refusal (money still in a cohort) is shown and nothing is forgotten", async () => {
