@@ -26,12 +26,12 @@ import { useMemo, type ReactNode } from "react";
 import { api, type DerivativeInstrument, type DerivativeObservation, type QuantityUnit } from "@/lib/api";
 import { canonicalDisplayParts } from "@/lib/instrument";
 import { fmtPrice } from "@/lib/format";
-import { InfoTip, Notice } from "@/components/ui";
+import { Disclosure, InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { useCryptoAnalysis } from "@/components/analysis/AssetFactsView";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
-import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewHeading, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewHeading, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 const YEAR_MS = 365 * 86_400_000;
 const USD_LIKE: Record<string, string | null> = { USD: null, USDT: "USDT counted 1:1 with USD", USDC: "USDC counted 1:1 with USD" };
@@ -173,11 +173,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
 
   if (underlying.loading) return <p role="status" className="py-8 text-sm text-ink-muted">Checking the asset identity…</p>;
   if (!contract && !underlying.base) return <Notice tone="info">{underlying.why ?? "No verified underlying for this listing."} Derivative context is shown only for a verified asset.</Notice>;
-  if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Reading venues&apos; perpetual contracts…</p>;
-  if (load.status === "refused" || load.status === "error") {
-    return <Notice tone="error">Derivative market data could not be read: {load.reason}{" "}
-      <button type="button" onClick={retry} className="underline">Try again</button></Notice>;
-  }
+  if (load.status !== "ready") return <ViewState state={load.status === "refused" ? { status: "error", reason: load.reason } : load} what="derivative market data" retry={retry} />;
   const rows = load.value.rows;
   const label = underlying.base ?? parts?.base ?? "the asset";
   const failed = load.value.errors;
@@ -272,12 +268,21 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
             </table>
           </div>
         </>)}
-        <p className="text-[11.5px] text-ink-faint">
-          USD notional: venue-stated USD, or the venue&apos;s own quote amount (USDT/USDC counted 1:1), base amount × the venue&apos;s mark, or contracts × its contract size — hover a figure for how.
-          Funding as reported per the venue&apos;s interval; annualised = rate × periods per year. Basis = (mark − index) ÷ index. “—” means not reported, never zero.
-          {summary && summary.excluded.length > 0 && <> Left out of the totals: {summary.excluded.join(", ")}.</>}
-          {failed.length > 0 && <> Not reachable from this server: {failed.map((x) => x.providerId).join(", ")} — missing, not zero.</>}
-        </p>
+        {/* What is missing stays visible; how the columns are computed folds away. */}
+        <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11.5px] text-ink-faint" data-derivatives-footnote="">
+          {(failed.length > 0 || (summary && summary.excluded.length > 0)) && (
+            <p>
+              {failed.length > 0 && <>Not reachable from this server: {failed.map((x) => x.providerId).join(", ")} — missing, not zero.</>}
+              {summary && summary.excluded.length > 0 && <> Left out of the totals: {summary.excluded.join(", ")}.</>}
+            </p>
+          )}
+          <Disclosure summary="How these columns are computed">
+            <p className="max-w-[860px] pt-1 text-[12px] leading-[18px] text-ink-muted">
+              USD notional: venue-stated USD, or the venue&apos;s own quote amount (USDT/USDC counted 1:1), base amount × the venue&apos;s mark, or contracts × its contract size — hover a figure for how.
+              Funding as reported per the venue&apos;s interval; annualised = rate × periods per year. Basis = (mark − index) ÷ index. “—” means not reported, never zero.
+            </p>
+          </Disclosure>
+        </div>
       </section>
 
       {!contract && (

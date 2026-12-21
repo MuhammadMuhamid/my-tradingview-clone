@@ -16,7 +16,7 @@
  */
 import { useState, type ReactNode } from "react";
 import type { AnalysisSource, Panel, Unavailable } from "@/lib/analysis/types";
-import { Disclosure, PopoverButton, Segmented } from "@/components/ui";
+import { Disclosure, Notice, PopoverButton, Segmented } from "@/components/ui";
 import { AnalyticsChart } from "@/components/analysis/AnalyticsChart";
 
 export interface KeyFigure {
@@ -31,9 +31,12 @@ export interface KeyFigure {
   tone?: "up" | "down";
 }
 
+/** Up to six figures sit in ONE row on a wide screen; more wrap into rows of four. Literal classes (Tailwind scans them). */
+const WIDE_COLS: Record<number, string> = { 5: "xl:grid-cols-5", 6: "xl:grid-cols-6" };
+
 export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string }): ReactNode {
   return (
-    <dl aria-label={label} className="grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4" data-key-figures="">
+    <dl aria-label={label} className={`grid grid-cols-2 gap-x-8 gap-y-5 sm:grid-cols-3 lg:grid-cols-4 ${WIDE_COLS[items.length] ?? ""}`} data-key-figures="">
       {items.map((f) => (
         <div key={f.key} className="min-w-0" data-fact={f.key}>
           <dt className="truncate text-[13px] text-ink-muted" title={f.help}>{f.label}</dt>
@@ -41,7 +44,8 @@ export function KeyFigures({ items, label }: { items: KeyFigure[]; label: string
             {f.value}
           </dd>
           {(f.missing || f.sub) && (
-            <dd className="mt-0.5 text-[12px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : undefined)}>
+            // One line under the number; the whole qualifier stays in the DOM and in the tooltip.
+            <dd className="mt-0.5 truncate text-[12px] leading-4 text-ink-faint" title={f.missing ?? (typeof f.sub === "string" ? f.sub : f.help)}>
               {f.missing ?? f.sub}
             </dd>
           )}
@@ -166,6 +170,27 @@ export function ViewHeading({ children, right }: { children: ReactNode; right?: 
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
       <h2 className="text-[17px] font-semibold text-ink">{children}</h2>
       {right}
+    </div>
+  );
+}
+
+/**
+ * The one loading / refused / error presentation for every analysis view:
+ * a quiet status line while reading, the server's own reason when a view does
+ * not apply, and the failure with a retry — never an empty chart.
+ */
+export function ViewState({ state, what, retry }: {
+  state: { status: "loading" } | { status: "refused"; reason: string } | { status: "error"; reason: string };
+  /** "financials", "network data" — completes "Loading …" and "… could not be loaded". */
+  what: string;
+  retry?: () => void;
+}): ReactNode {
+  if (state.status === "loading") return <p role="status" className="py-8 text-[13px] text-ink-muted" data-view-state="loading">Loading {what}…</p>;
+  if (state.status === "refused") return <div data-view-state="refused"><Notice tone="info">{state.reason}</Notice></div>;
+  return (
+    <div data-view-state="error">
+      <Notice tone="error">The {what} could not be loaded: {state.reason}
+        {retry && <>{" "}<button type="button" onClick={retry} className="underline">Try again</button></>}</Notice>
     </div>
   );
 }

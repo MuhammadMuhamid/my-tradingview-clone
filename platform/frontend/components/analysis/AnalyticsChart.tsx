@@ -179,13 +179,15 @@ const PAD = { top: 12, bottom: 26 };
 
 // ── component ────────────────────────────────────────────────────────────────
 
-export function AnalyticsChart({ panel, height = 300, toolbar }: {
+export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
   panel: Panel;
+  /** Plot height on a laptop/desktop; a phone-width card draws at most 240px. */
   height?: number;
   /** Extra controls in the header row (a panel group's switch). */
   toolbar?: ReactNode;
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>(720);
+  const height = width < 520 ? Math.min(wideHeight, 240) : wideHeight;
   const ranges = useMemo(() => {
     // The panel spans its MEASURE's history; a context price line is clipped to it, never widens it.
     const span = panel.series.some((s) => s.role !== "price") ? panel.series.filter((s) => s.role !== "price") : panel.series;
@@ -341,9 +343,13 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
         <div className="min-w-[240px] flex-1">
           <h3 className="flex items-center gap-1 text-[15px] font-semibold leading-5 text-ink">
             {panel.title}
-            <InfoTip label={panel.title}><span className="block">{panel.definition}</span></InfoTip>
+            <InfoTip label={panel.title}>
+              <span className="block">{panel.description}</span>
+              <span className="mt-1 block">{panel.definition}</span>
+            </InfoTip>
           </h3>
-          <p className="text-[13px] leading-5 text-ink-muted">{panel.description}</p>
+          {/* One line, so cards side by side keep their controls and plots aligned; the full text is in the ⓘ. */}
+          <p className="truncate text-[13px] leading-5 text-ink-muted" title={panel.description} data-panel-description="">{panel.description}</p>
         </div>
         {toolbar}
       </figcaption>

@@ -11,10 +11,9 @@ import type { ReactNode } from "react";
 import { api } from "@/lib/api";
 import type { OnchainAnalysis, Panel } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
-import { Notice } from "@/components/ui";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { formatValue } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, NotShown, PanelGrid, SourceChip, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** The newest value of a panel's first metric series, with the change over 30 days. Exported for tests. */
 export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyFigure | null {
@@ -48,12 +47,7 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" 
   const id = analysisInstrumentId(symbol) ?? symbol;
   const [load, retry] = useSectionLoad(`${kind}|${id}`, (signal) => api.analysisOnchain(kind, id, signal));
   const noun = kind === "network" ? "network data" : kind === "ownership" ? "ownership data" : "attention data";
-  if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading {noun}…</p>;
-  if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
-  if (load.status === "error") {
-    return <Notice tone="error">The {noun} could not be loaded: {load.reason}{" "}
-      <button type="button" onClick={retry} className="underline">Try again</button></Notice>;
-  }
+  if (load.status !== "ready") return <ViewState state={load} what={noun} retry={retry} />;
   const a: OnchainAnalysis = load.value;
   const figures = SUMMARY[kind].map(([pk, sk, label]) => {
     const p = a.panels.find((x) => x.key === pk);

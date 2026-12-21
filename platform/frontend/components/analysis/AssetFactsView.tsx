@@ -18,7 +18,7 @@ import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { InfoTip, Notice } from "@/components/ui";
 import { compact } from "@/components/analysis/charts";
 import { useSectionLoad, type SectionLoad } from "@/components/analysis/useSectionLoad";
-import { KeyFigures, NotShown, PanelGrid, SourceChip, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, NotShown, PanelGrid, SourceChip, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
 
 /** `symbol` null reads nothing (a contract listing has no asset record of its own). */
 export function useCryptoAnalysis(symbol: string | null): [SectionLoad<CryptoAnalysis>, () => void] {
@@ -85,12 +85,7 @@ function fallbackPanels(a: CryptoAnalysis): Panel[] {
 
 export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
   const [load, retry] = useCryptoAnalysis(symbol);
-  if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading financials…</p>;
-  if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
-  if (load.status === "error") {
-    return <Notice tone="error">Financials could not be loaded: {load.reason}{" "}
-      <button type="button" onClick={retry} className="underline">Try again</button></Notice>;
-  }
+  if (load.status !== "ready") return <ViewState state={load} what="financials" retry={retry} />;
   const a = load.value;
   const panels = a.panels ?? fallbackPanels(a);
   const cgFailed = a.sources.find((s) => s.name === "CoinGecko")?.error;
