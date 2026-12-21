@@ -147,3 +147,19 @@ test("finish-2 m3: a 429 is waited out longer (more attempts, 1 s floor) than a 
   assert.equal(calls, 4, "a 503 keeps the policy");
   assert.deepEqual(waits, [300, 600, 1200]);
 });
+
+test("finish-2 note 7: an unaligned window start does not report a phantom missing bar", () => {
+  const step = 60_000;
+  const now = Date.parse("2026-12-21T10:40:20Z");
+  const limit = 10;
+  const start = now - (limit - 1) * step; // 10:31:20, off the grid
+  const rows = Array.from({ length: limit }, (_, i) => {
+    const t = Date.parse("2026-12-21T10:31:00Z") + i * step;
+    return { symbol: "X", interval: "1m", openTime: t, closeTime: t + step - 1, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+  });
+  const c = candleCompleteness(rows as never, start, now, step, false, undefined, undefined, now);
+  assert.equal(c.missingBars, 0);
+  assert.equal(c.complete, true);
+  const holed = rows.filter((_, i) => i !== 4);
+  assert.equal(candleCompleteness(holed as never, start, now, step, false, undefined, undefined, now).missingBars, 1, "a real hole still counts");
+});

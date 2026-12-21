@@ -361,7 +361,14 @@ export function candleCompleteness(rows: readonly Candle[], startMs: number, end
   const present = opens.length;
   let missingBars: number;
   if (!sessions || sessions.kind === "continuous") {
-    const expected = closedEnd < startMs ? 0 : Math.floor((closedEnd - startMs) / stepMs) + 1;
+    /*
+     * R25 finish-2 note 7: counted from the first bar SLOT inside the window.
+     * The route's window start (`to − (limit − 1) × step`) is not on the bar
+     * grid, so the slot before it was expected while the bar in it was not
+     * counted as present — every answer said `missingBars: 1` with no gap.
+     */
+    const firstSlot = Math.ceil(startMs / stepMs) * stepMs;
+    const expected = closedEnd < firstSlot ? 0 : Math.floor((closedEnd - firstSlot) / stepMs) + 1;
     missingBars = Math.max(0, expected - present);
   } else {
     const open = (slot: number) => weeklySessionOverlaps(sessions, slot, stepMs);
