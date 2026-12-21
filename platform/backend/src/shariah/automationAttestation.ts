@@ -108,6 +108,17 @@ export async function revokeAttestation(depId: string): Promise<number> {
   return rowCount ?? 0;
 }
 
+/**
+ * R26 review R-2: the context used when the Shariah gate could not be read on a
+ * SELL. Fail closed: Mode is taken as ON and nothing is known about the asset,
+ * so `assertReceiverMayTakeExposure` lets a short-risking SELL through only
+ * with a current attestation. Never signed onto a request.
+ */
+export const UNREADABLE_GATE_CONTEXT: ShariahRequestContext = Object.freeze({
+  mode: "enforce", policyVersion: TS_SHARIAH_V1, assetId: null, baseAsset: null,
+  effectiveStatus: "REVIEW", publicationId: null,
+}) as ShariahRequestContext;
+
 /** Injectable for tests that are about something else. */
 export type AttestationReader = (dep: DeploymentRow, ownerFallback: string) =>
   Promise<{ current: boolean; staleBecause: string | null }>;

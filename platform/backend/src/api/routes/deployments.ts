@@ -29,7 +29,7 @@ import {
 } from "../../shariah/gate";
 import {
   assertReceiverMayTakeExposure, ATTESTATION_STATEMENT, ATTESTATION_STATEMENT_VERSION, readAttestation,
-  receiverKind, recordAttestation, revokeAttestation, type AttestationReader,
+  receiverKind, recordAttestation, revokeAttestation, UNREADABLE_GATE_CONTEXT, type AttestationReader,
 } from "../../shariah/automationAttestation";
 
 const DELIVERY_MODES: DeliveryMode[] = ["3commas", "custom", "off", "paper"];
@@ -500,6 +500,7 @@ export function deploymentRoutes(
        * non-ELIGIBLE asset acceptable while Shariah Mode is on.
        */
       let shariah: ShariahGateDecision | undefined;
+      let gateUnreadable = false;
       try {
         shariah = await evaluateShariahGate(
           // OWNER17 SH-01 B1: the automation's OWNING account, never the clicker's or a global answer.
@@ -510,6 +511,7 @@ export function deploymentRoutes(
         // The operator's exit does not require a screening decision. Preserve
         // healthy evidence, omit unreadable evidence, and keep BUY fail-closed.
         if (body.action !== "sell") throw error;
+        gateUnreadable = true;
         req.log.warn({ err: error }, "test exit proceeds without unavailable Shariah provenance");
       }
       if (shariah && !shariah.allowed) {
@@ -517,14 +519,16 @@ export function deploymentRoutes(
       }
       // R26 M-1: a test BUY to an unverified receiver under Shariah Mode needs a current attestation,
       // and so does a test SELL while this automation tracks no long (it could open a short there).
-      if (shariah) {
+      // R26 review R-2: an unreadable gate on a SELL fails closed (Mode taken as ON).
+      if (shariah || gateUnreadable) {
         try {
           await assertReceiverMayTakeExposure({ dep, side: body.action === "buy" ? "BUY" : "SELL",
-            gateContext: shariah.context, ownerFallback: users.ADMIN_USER_ID,
+            gateContext: shariah?.context ?? UNREADABLE_GATE_CONTEXT, ownerFallback: users.ADMIN_USER_ID,
             trackedLong: (dep.runtimeState.position ?? "flat") === "long" }, deps.attestation);
         } catch (error) {
           if (error instanceof ShariahExposureBlockedError) {
-            return reply.code(403).send({ code: "shariah_unattested_receiver", error: error.message, shariah: error.context });
+            return reply.code(403).send({ code: gateUnreadable ? "shariah_unreadable" : "shariah_unattested_receiver",
+              error: error.message, shariah: error.context });
           }
           throw error;
         }

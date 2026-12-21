@@ -48,7 +48,9 @@ import { applyPaperSignal } from "./paperBroker";
 import {
   evaluateShariahGate, ShariahExposureBlockedError, signableContext, type ShariahGateDeps, type ShariahGateDecision,
 } from "../shariah/gate";
-import { assertReceiverMayTakeExposure, type AttestationReader } from "../shariah/automationAttestation";
+import {
+  assertReceiverMayTakeExposure, UNREADABLE_GATE_CONTEXT, type AttestationReader,
+} from "../shariah/automationAttestation";
 import * as paperRepo from "../repositories/paperFills";
 
 /**
@@ -735,6 +737,7 @@ export class LiveRunner {
      * blocks the next entry, it never liquidates a position.
      */
     let shariah: ShariahGateDecision | undefined;
+    let gateUnreadable = false;
     try {
       shariah = await evaluateShariahGate(
         // OWNER17 SH-01 B1: the deployment's OWNING account; an ownerless
@@ -746,6 +749,7 @@ export class LiveRunner {
       // The automation halt has already been checked above. A screening read
       // failure must not separately trap its exit, nor certify an entry.
       if (decision.action !== "sell") throw error;
+      gateUnreadable = true;
       this.log.warn({ err: error, deploymentId: dep.id },
         "exit proceeds without unavailable Shariah provenance");
     }
@@ -779,11 +783,13 @@ export class LiveRunner {
      * attestation. Every delivery mode passes here; paper/off and the own Bot
      * are not third parties. A SELL is never refused here.
      */
-    if (shariah) {
+    if (shariah || gateUnreadable) {
       try {
         // A SELL is checked only when no long is tracked (it would open a short at the receiver).
+        // R26 review R-2: an unreadable gate on such a SELL fails CLOSED — Mode is taken as ON,
+        // so only a current attestation lets it through (a tracked-long exit is never checked).
         await assertReceiverMayTakeExposure({ dep, side: decision.action === "buy" ? "BUY" : "SELL",
-          gateContext: shariah.context, ownerFallback: ADMIN_USER_ID,
+          gateContext: shariah?.context ?? UNREADABLE_GATE_CONTEXT, ownerFallback: ADMIN_USER_ID,
           trackedLong: (dep.runtimeState.position ?? "flat") === "long" }, this.attestationReader);
       } catch (error) {
         if (!(error instanceof ShariahExposureBlockedError)) throw error;
@@ -797,7 +803,7 @@ export class LiveRunner {
           positionSize: ctx.positionSize,
           triggerPrice: decision.price,
           intendedTriggerPrice: decision.intendedTriggerPrice ?? null,
-          reason: `${decision.reason} [blocked: shariah_unattested_receiver]`,
+          reason: `${decision.reason} [blocked: ${gateUnreadable ? "shariah_unreadable" : "shariah_unattested_receiver"}]`,
           payload: built.payload,
           dedupeKey: built.dedupeKey,
           deliveryStatus: "blocked",
