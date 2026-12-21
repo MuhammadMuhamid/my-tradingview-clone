@@ -74,6 +74,8 @@ One normalized service (`backend/src/analysis/newsService.ts`): provider adapter
 - **Diagnosis (live, 2026-12-21 07:24 ET)**: old query `bitcoin sourcelang:english`, 7 d, maxrecords 250 → GDELT answered
   **23** rows (thin index, not a cap); the headline rule kept **4** (newest 2026-12-17). GDELT then refused this host (429)
   for every retry ≥ 8–25 s apart over 10+ minutes — the binding constraint is GDELT's coverage and rate limit, not filtering.
+  When it answered again (12:46 UTC) the new 30-day query returned 250 rows (cap) whose newest was 2026-12-17 10:00 UTC:
+  GDELT's index has no Bitcoin articles after that (a ~4-day ingest gap). Freshness cannot come from GDELT this week.
 
 Publisher feeds (`NEWS_RSS_FEEDS=coindesk,cointelegraph,decrypt`, default empty = none enabled). Terms read 2026-12-21:
 
