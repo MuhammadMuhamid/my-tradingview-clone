@@ -350,7 +350,10 @@ export default function TvWorkspace() {
     for (const el of Array.from(chartRegionRef.current?.children ?? [])) {
       if (!el.hasAttribute("data-instrument-view-host")) el.toggleAttribute("inert", chrome.analysis);
     }
-  }, [chrome.analysis]);
+    // The phone keeps no empty band for a chart-tool bar that a view does not draw.
+    const root = chartRegionRef.current?.closest<HTMLElement>(".tv-workstation");
+    if (root) root.style.paddingBottom = chrome.phoneChartNav ? "" : "0px";
+  }, [chrome.analysis, chrome.phoneChartNav]);
 
   /*
    * B-08: each pane's last window, kept BESIDE the workspace state.
@@ -3364,7 +3367,7 @@ export default function TvWorkspace() {
     exitReplay, canTrade, openTicketSide, manualState?.dryRun]);
 
   return (
-    <div ref={fullscreen.ref} className={`flex min-h-0 flex-1 flex-col bg-bg ${chrome.phoneChartNav ? "pb-[52px]" : ""} md:pb-0 tv-workstation`}>
+    <div ref={fullscreen.ref} className="flex min-h-0 flex-1 flex-col bg-bg pb-[52px] md:pb-0 tv-workstation">
       {/*
         One tooltip for the whole workstation. Every chrome control names
         itself with `data-tooltip` and this draws the chip, so the operating

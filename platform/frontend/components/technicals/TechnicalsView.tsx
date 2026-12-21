@@ -460,7 +460,9 @@ function TechnicalsWorkspace({ symbol, timeframe, onTimeframe, data, model, prev
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-ink-faint" data-testid="technicals-asof">
             <span>
               <span className="text-ink-muted">{model.ratings.confirmed ? "Closed" : "Forming (preview)"} {tfLabel(timeframe)} bar</span>
-              {" "}opened {formatUtc(model.ratings.asOf)} · {model.ratings.bars} bars · {displaySymbol(symbol)}
+              {" "}{isSessionMarketId(symbol) && (timeframe === "1d" || timeframe === "1W" || timeframe === "1M") && model.ratings.asOf !== null
+                ? `(${pivotPeriodName(symbol, { openTime: model.ratings.asOf, closeTime: model.ratings.asOf }, timeframe)})`
+                : `opened ${formatUtc(model.ratings.asOf)}`} · {model.ratings.bars} bars · {displaySymbol(symbol)}
               {adjustment && <span data-price-basis=""> · {EQUITY_ADJUSTMENT_LABEL[adjustment]} prices</span>}
             </span>
             {model.formingExists && (
