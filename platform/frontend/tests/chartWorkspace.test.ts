@@ -679,7 +679,8 @@ test("the pane legend does not swallow the drawing layer's pointer events", () =
   // The legend is transparent to the pointer and each control opts back in. A
   // legend that ate a drag would break every trend line started near the
   // top-left corner, which is where most of them start.
-  assert.match(legend, /data-pane-legend=\{paneId\}\n\s*className="pointer-events-none/);
+  // R25: the class may be a template (dense panes truncate); it still OPENS with pointer-events-none.
+  assert.match(legend, /data-pane-legend=\{paneId\}\n\s*className=\{?["`]pointer-events-none/);
   assert.match(legend, /const HIT = "pointer-events-auto"/);
   // It is positioned by the chart's own overlay column, not by a second set of
   // coordinates that would paint it through the OHLC readout.

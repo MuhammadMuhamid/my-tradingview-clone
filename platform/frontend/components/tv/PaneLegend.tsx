@@ -246,10 +246,10 @@ export function PaneLegend(props: PaneLegendProps) {
         repeats the symbol and the interval — the row above it names them, and
         that row is the control.
       */}
+      {/* R25: a small grid pane (≈260px) keeps the identity on ONE line — the name truncates
+          with an ellipsis (its full form is the button's tooltip) instead of wrapping to three. */}
       <div
         data-pane-legend={paneId}
-        /* R25: a small grid pane (≈260px) keeps the identity on ONE line — the name truncates
-           with an ellipsis (its full form is the button's tooltip) instead of wrapping to three. */
         className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
           dense ? "min-w-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
       >
