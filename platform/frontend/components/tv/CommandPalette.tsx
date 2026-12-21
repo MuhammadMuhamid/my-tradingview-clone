@@ -167,12 +167,16 @@ export function CommandPalette({
       open={open}
       onClose={onClose}
       title="Search tool or function"
-      panelClassName="w-[min(560px,calc(100vw-32px))]"
-      contentClassName="p-0"
+      /* R24b: the reference's palette is ~510 wide; its body is edge-to-edge
+         (`!p-0` — a plain `p-0` loses to the Modal's own `px-5`). */
+      panelClassName="!max-w-[520px] w-[min(520px,calc(100vw-32px))]"
+      contentClassName="!p-0"
     >
       <div onKeyDown={onKeyDown}>
-        <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+        {/* R24b: the reference's search row — borderless, full-bleed, a step
+            above the sheet, a hairline above and below it; no field box. */}
+        <div className="flex h-[44px] items-center gap-2.5 border-y border-border bg-ink/[0.025] px-5">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             strokeWidth="1.8" className="shrink-0 text-ink-faint" aria-hidden="true">
             <circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />
           </svg>
@@ -188,7 +192,7 @@ export function CommandPalette({
             aria-autocomplete="list"
             aria-controls="command-palette-results"
             aria-activedescendant={activeId}
-            className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
+            className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[15px] text-ink shadow-none outline-none ring-0 placeholder:text-ink-faint"
           />
         </div>
 
@@ -197,7 +201,7 @@ export function CommandPalette({
           id="command-palette-results"
           role="listbox"
           aria-label="Results"
-          className="max-h-[min(440px,60dvh)] overflow-y-auto py-1"
+          className="max-h-[min(520px,62dvh)] overflow-y-auto pb-2"
         >
           {results.length === 0 && (
             <p role="status" className="px-3 py-6 text-center text-sm text-ink-muted">
@@ -206,7 +210,7 @@ export function CommandPalette({
           )}
           {sections.map((section) => (
             <div key={section.group} role="group" aria-label={section.group}>
-              <div className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-ink-faint">
+              <div className="px-5 pb-1.5 pt-4 text-[11px] font-medium uppercase tracking-wide text-ink-faint">
                 {section.group}
               </div>
               {section.rows.map((command) => {
@@ -225,9 +229,9 @@ export function CommandPalette({
                     onClick={() => choose(command)}
                     /* The keyboard cursor is the HOVER grey, as the reference's palette draws it —
                        not the inverted chip a picker uses for "the value you are on" (R23 S3). */
-                    className={`mx-1.5 flex min-h-[var(--ts-workstation-menu-row-height,36px)] cursor-pointer items-center gap-2
-                      rounded-[var(--ts-workstation-radius,4px)] px-2 text-sm ${
-                      at === cursor ? "bg-state-hover text-ink" : "text-ink-muted"}`}
+                    className={`mx-1.5 flex min-h-[42px] cursor-pointer items-center gap-3
+                      rounded-[var(--ts-workstation-radius,4px)] px-3.5 text-[15px] text-ink ${
+                      at === cursor ? "bg-state-hover" : ""}`}
                   >
                     <button
                       type="button"
@@ -239,7 +243,7 @@ export function CommandPalette({
                       aria-pressed={isFavourite}
                       className={`shrink-0 hover:text-ink ${isFavourite ? "text-warn" : "text-ink-faint"}`}
                     >
-                      <svg width="13" height="13" viewBox="0 0 24 24" strokeWidth="1.7"
+                      <svg width="16" height="16" viewBox="0 0 24 24" strokeWidth="1.5"
                         fill={isFavourite ? "currentColor" : "none"} stroke="currentColor"
                         aria-hidden="true">
                         <path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6.1L12 16.8 6.7 19.7l1.1-6.1L3.4 9.4l6-.8z" />
@@ -251,7 +255,7 @@ export function CommandPalette({
                     </span>
                     <span className="min-w-0 flex-1 truncate">{command.label}</span>
                     {command.shortcut && (
-                      <kbd className="shrink-0 font-sans text-[11px] tabular text-ink-faint">
+                      <kbd className="shrink-0 font-sans text-[12px] tabular text-ink-faint">
                         {command.shortcut}
                       </kbd>
                     )}

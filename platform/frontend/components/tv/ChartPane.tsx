@@ -406,8 +406,17 @@ function ChartPaneImpl(props: ChartPaneProps) {
   const adjustment = requestAdjustment(pane.symbol, paneEquityAdjustment(pane));
   // R22-02: the relayed stream's quote events re-render on every tick, so they are kept only when shown.
   const quoteSettings = pane.chartSettings ?? userDefaultChartSettings();
+  /*
+   * R24b: a range button that switches the interval may need more history than
+   * the workspace's depth (3M at 1h is ~2,500 bars against a 2K setting). Read
+   * that much for THAT interval only — never persisted, and dropped by the
+   * next interval change.
+   */
+  const [rangeDepth, setRangeDepth] = useState<{ interval: string; bars: number } | null>(null);
+  const barsForRange = rangeDepth && rangeDepth.interval === pane.interval
+    ? Math.min(20_000, rangeDepth.bars) : 0;
   const history = useCandleHistory({
-    symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence),
+    symbol: pane.symbol, interval: pane.interval, bars: Math.max(pane.bars, barsForOccurrence, barsForRange),
     ...(adjustment ? { adjustment } : {}),
   }, { quote: quoteSettings.bidAskLines === "line" || (quoteSettings.showStatusLine && quoteSettings.statusBidAsk) });
   // CH-03b / F2: open or closed for every interval, not only the relay's.
@@ -1654,11 +1663,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
             role="status"
             aria-live="polite"
             /*
-              At the FOOT of the pane, not the top-left corner: that corner is
-              the permanent legend's, and a notice laid over it hides the
-              symbol, the venue and the OHLC the reader came for.
+              Not the top-left corner: that corner is the permanent legend's,
+              and a notice laid over it hides the symbol, the venue and the
+              OHLC the reader came for. R24b: not the foot either — that band
+              is the range row's (`1D 5D … All`, see W2D-04 below), and a
+              range press that switches the interval raised this notice right
+              over the buttons just pressed. Centred, as the reference shows
+              its loading state.
             */
-            className="pointer-events-none absolute bottom-2 left-2 z-10 rounded-sm border border-border bg-surface/90 px-2 text-[11px] leading-[18px] text-ink-muted"
+            className="pointer-events-none absolute left-1/2 top-1/2 z-10 -translate-x-1/2 -translate-y-1/2 rounded-sm border border-border bg-surface/90 px-2 text-[11px] leading-[18px] text-ink-muted"
           >
             {heldForeign
               ? <>Loading {displayTicker(pane.symbol)} {pane.interval}…</>
@@ -1794,6 +1807,13 @@ function ChartPaneImpl(props: ChartPaneProps) {
             compact={density !== "large"}
             rangeRowTarget={props.rangeRowTarget}
             onLiveBarBoundary={replayActive ? undefined : liveBarBoundary}
+            /* R24b: range buttons switch this pane's interval (and any panes
+               interval-synced to it), as the reference's do. Not under Replay,
+               whose interval is the session's. */
+            onRangeInterval={replayActive ? undefined : (interval, bars) => {
+              setRangeDepth(bars !== null && bars > pane.bars ? { interval, bars } : null);
+              props.onInterval(paneId, interval);
+            }}
             onPriceSelect={props.onPriceSelect}
             onBarSelect={props.onBarSelect}
             onAxisAlert={props.onAxisAlert}

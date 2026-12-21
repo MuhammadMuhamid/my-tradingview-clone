@@ -360,7 +360,11 @@ export function PaneLegend(props: PaneLegendProps) {
           </span>
         )}
         {!dense && (props.missingBars ?? 0) > 0 && (
-          <span data-legend-missing-bars={props.missingBars} className="shrink-0 text-[11px] text-warn"
+          <span data-legend-missing-bars={props.missingBars}
+            /* R24b: a status chip in the reference's grammar (its `Closed`
+               chip: a neutral rounded ground, muted type) — data-quality
+               context, not an amber alarm beside the venue. */
+            className="shrink-0 rounded-[4px] bg-state-active px-1.5 text-[11px] leading-[18px] text-ink-muted"
             title={`${props.missingBars!.toLocaleString()} ${interval} ${props.missingBars === 1 ? "slot" : "slots"} in this window `
               + "have no bar from the provider, and none is filled in. Bars the venue did send with no trades "
               + "are drawn as flat bars."}>

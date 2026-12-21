@@ -160,8 +160,14 @@ export interface InstrumentViewEntry {
   label: string;
   /** The analysis section this view shows; null when the view is unavailable (or is the chart). */
   section: AnalysisSection | null;
-  /** Short reason, shown under an unavailable row. */
+  /** Short reason: the unavailable row's description (and the in-workspace notice). */
   reason: string | null;
+  /**
+   * R24b: the one- or two-word muted tag an unavailable row carries at its
+   * right end ("Not connected", "Not applicable"), so the menu stays one line
+   * per view as the reference's does; null when the view is available.
+   */
+  tag: string | null;
   /** The full reason (tooltip and the in-workspace notice). */
   detail: string | null;
   /** True when the missing piece is a provider/licence the owner would have to choose. */
@@ -186,8 +192,11 @@ const KIND_NOUN: Record<MarketKind, string> = {
 };
 
 function unavailable(id: InstrumentViewId, group: InstrumentViewGroup, label: string,
-  reason: string, detail: string, ownerDecision: boolean): InstrumentViewEntry {
-  return { id, group, label, section: null, reason, detail, ownerDecision };
+  reason: string, detail: string, ownerDecision: boolean, tag?: string): InstrumentViewEntry {
+  return {
+    id, group, label, section: null, reason, detail, ownerDecision,
+    tag: tag ?? (ownerDecision ? "Not connected" : "Not applicable"),
+  };
 }
 
 /** One view for one listing: available (with its section) or the specific reason it is not. */
@@ -196,7 +205,7 @@ export function instrumentView(symbol: string, id: InstrumentViewId): Instrument
   const sections = analysisSections(symbol);
   const group = VIEW_ORDER.find((v) => v.id === id)!.group;
   const ok = (label: string, section: AnalysisSection | null): InstrumentViewEntry =>
-    ({ id, group, label, section, reason: null, detail: null, ownerDecision: false });
+    ({ id, group, label, section, reason: null, detail: null, ownerDecision: false, tag: null });
   const crypto = kind === "crypto_spot" || kind === "crypto_derivative";
   switch (id) {
     case "chart": return ok("Chart", null);
@@ -207,7 +216,7 @@ export function instrumentView(symbol: string, id: InstrumentViewId): Instrument
       if (sections.includes("asset")) return ok(SECTION_LABEL.asset, "asset");
       if (kind === "crypto_derivative") {
         return unavailable(id, group, SECTION_LABEL.asset, "Open the spot listing for asset facts",
-          "A contract has no asset record of its own. Asset facts are shown for a spot listing whose asset identity is verified.", false);
+          "A contract has no asset record of its own. Asset facts are shown for a spot listing whose asset identity is verified.", false, "Spot only");
       }
       if (kind === "etf") {
         return unavailable(id, group, SECTION_LABEL.filings, "Funds have no SEC company facts",
@@ -237,7 +246,7 @@ export function instrumentView(symbol: string, id: InstrumentViewId): Instrument
         "No licensed news provider is wired into this installation. Choosing one (licence, cost, display rights) is an owner decision; no headlines are scraped.", true);
     case "community":
       return unavailable(id, group, "Community", "No community service",
-        "Trading Scene has no community or public-ideas service, and building a public community platform is out of scope.", true);
+        "Trading Scene has no community or public-ideas service, and building a public community platform is out of scope.", true, "Not offered");
   }
 }
 

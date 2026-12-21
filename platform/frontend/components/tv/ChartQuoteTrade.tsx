@@ -171,9 +171,12 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
   const { mode, title: modeTitle } = tradeMode(route, botMode);
   const side = (s: TradeSide) => {
     const price = live ? (s === "BUY" ? live.ask : live.bid) : null;
+    /* R24b (owner round 2): the reference's boxes are OUTLINED, not filled —
+       a 1px border in the action colour, a transparent inside, and the price
+       itself in that colour; a faint wash only under the pointer. */
     const tone = s === "BUY"
-      ? "border-buy/70 bg-buy/15 enabled:hover:bg-buy/30"
-      : "border-sell/70 bg-sell/15 enabled:hover:bg-sell/30";
+      ? "border-buy enabled:hover:bg-buy/10"
+      : "border-sell enabled:hover:bg-sell/10";
     const ink = s === "BUY" ? "text-buy" : "text-sell";
     const what = route.kind === "view" ? `${route.reason} Nothing can be ordered here.`
       : !onSide ? `${s === "BUY" ? "Ask" : "Bid"}${price !== null ? ` ${format(price)}` : ""}. Orders cannot be opened from this chart right now.`
@@ -184,13 +187,13 @@ export function ChartTradeButtons({ symbol, onSide, botMode = null, quote, reaso
         onClick={() => onSide?.(symbol, s)}
         title={what}
         aria-label={`${SIDE_LABEL[s]} ${ticker}${price !== null ? ` at ${format(price)}` : ""}${route.kind === "view" ? " (view only)" : ""}`}
-        className={`pointer-events-auto flex h-[34px] min-w-[64px] flex-col items-center justify-center rounded border px-2
+        className={`pointer-events-auto flex h-[34px] min-w-[62px] flex-col items-center justify-center gap-px rounded border bg-transparent px-2
           leading-none tabular transition-colors disabled:cursor-not-allowed ${route.kind === "view" ? "disabled:opacity-45" : "disabled:cursor-default"} ${tone}
           focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent`}>
         <span data-trade-price={price !== null ? "" : undefined}
-          className={`text-[13px] font-medium leading-[15px] ${price !== null ? "text-ink" : "text-ink-faint"}`}>
+          className={`text-[13px] font-medium leading-[15px] ${price !== null ? ink : "text-ink-faint"}`}>
           {price !== null ? format(price) : "—"}</span>
-        <span className={`text-[10px] font-semibold uppercase leading-[12px] tracking-wide ${ink}`}>{SIDE_LABEL[s]}</span>
+        <span className={`text-[10px] font-medium uppercase leading-[12px] tracking-wide ${ink}`}>{SIDE_LABEL[s]}</span>
       </button>
     );
   };

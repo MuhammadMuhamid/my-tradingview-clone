@@ -428,9 +428,18 @@ export function displayVenue(raw: string): string | null {
   if (!venue) return null;
   const known = VENUES[venue];
   if (known) return known.label;
-  // Acronyms stay shouted; anything word-shaped is title-cased.
-  return venue.length <= 3 ? venue : venue[0]! + venue.slice(1).toLowerCase();
+  const spelled = VENUE_SPELLING[venue];
+  if (spelled) return spelled;
+  // Acronyms stay shouted; anything word-shaped is title-cased, word by word
+  // (R24b: `BINANCE_US` read "Binance_us" in the status line).
+  return venue.length <= 3 ? venue : venue.split("_")
+    .map((word) => word.length <= 2 ? word : word[0]! + word.slice(1).toLowerCase()).join(" ");
 }
+
+/** Venue ids whose own spelling title-casing would get wrong. */
+const VENUE_SPELLING: Readonly<Record<string, string>> = {
+  BINANCE_US: "Binance.US", GATEIO: "Gate.io", KUCOIN: "KuCoin", OKX: "OKX", NYSE_ARCA: "NYSE Arca",
+};
 
 /**
  * The `Description` form of the status-line title (R3b-25).

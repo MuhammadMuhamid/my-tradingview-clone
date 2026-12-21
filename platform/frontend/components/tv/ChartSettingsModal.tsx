@@ -438,7 +438,7 @@ export function ChartSettingsModal(props: {
                 in this product, and inventing one in `globals.css` would
                 repaint more than a tab rail.
               */
-              className={`tvc-control flex h-10 w-auto shrink-0 items-center gap-2 rounded-md px-3 text-left text-sm sm:w-full ${
+              className={`tvc-control flex h-[42px] w-auto shrink-0 items-center gap-2.5 rounded-md px-3 text-left text-[15px] sm:w-full ${
                 tab === item.id
                   ? "font-semibold text-[var(--ts-menu-selected-bg)]"
                   : "text-ink hover:text-[var(--ts-menu-selected-bg)]"

@@ -161,15 +161,23 @@
   --ts-state-active: #2b2b2b;
 
   /* Overlays sit a step above the surface they open from, so a menu reads as raised. */
-  --ts-popover: #1a1a1a;
-  --ts-popover-shadow: 0 10px 32px rgb(0 0 0 / 0.55), 0 1px 2px rgb(0 0 0 / 0.5);
+  /*
+   * R24b (owner round 2): the reference's overlays are NEAR-BLACK, not a grey
+   * slab — measured settings body 16, search 17, switcher menu 14–16 — set off
+   * from the black chart by a ~1px lighter hairline and a soft shadow, with no
+   * scrim behind a dialog.
+   */
+  --ts-popover: #101010;
+  --ts-popover-shadow: 0 12px 40px rgb(0 0 0 / 0.6), 0 2px 6px rgb(0 0 0 / 0.45);
+  /* Dialogs are rounder than menus, as the reference's are (~12px). */
+  --ts-dialog-radius: 12px;
   /*
    * R22-03: CONTEXTUAL floating surfaces (menus, the drawing style bar, the
    * calendar) are the overlay at 94% with a hairline edge — modest
    * translucency that keeps rows legible over candles. Dialogs stay opaque.
    */
-  --ts-popover-glass: rgb(26 26 26 / 0.86);
-  --ts-popover-edge: rgb(255 255 255 / 0.08);
+  --ts-popover-glass: rgb(16 16 16 / 0.92);
+  --ts-popover-edge: rgb(255 255 255 / 0.07);
 
   /* Outlined form controls: 1px, transparent inside. */
   --ts-control-border: #4a4744;
@@ -1144,4 +1152,15 @@ select:not([multiple]):not([size]) {
 :is(.tv-workstation, .ts-app) [role="dialog"]:focus-visible,
 :is(.tv-workstation, .ts-app) [role="dialog"] input[data-dialog-search]:focus-visible {
   outline: none;
+}
+
+/*
+ * ── R24b: the dialog surface (shared by every `Modal`) ─────────────────────
+ * The reference's dialog is the overlay ground with a 1px hairline edge drawn
+ * as a ring (no layout change) and a soft shadow — no scrim, see `Modal`.
+ * A class rather than a Tailwind arbitrary shadow: a `var()` holding a shadow
+ * LIST does not survive Tailwind's shadow-colour rewriting (it computed `none`).
+ */
+.ts-dialog {
+  box-shadow: 0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow);
 }

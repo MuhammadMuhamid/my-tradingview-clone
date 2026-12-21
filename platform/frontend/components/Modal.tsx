@@ -27,7 +27,8 @@ const FOCUSABLE =
   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /**
- * TradingView-style dark modal: dimmed backdrop, titled panel, footer slot.
+ * TradingView-style modal: no backdrop dimming, a near-black titled panel with
+ * a hairline edge and soft shadow, footer slot (no rule above it).
  *
  * ── Why this component owns keyboard behaviour ─────────────────────────────
  *
@@ -216,14 +217,21 @@ export function Modal({
         and the labelled close button plus Escape are the accessible paths, so it
         is hidden from assistive technology rather than announced as a control.
       */}
-      <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden="true" />
+      {/*
+        R24b: NO scrim. The reference draws its dialogs straight over a chart
+        at full brightness — the plot beside a settings dialog is still pure
+        black and the candles undimmed — and separates the panel with its own
+        hairline and shadow instead. The catcher stays, transparent, so an
+        outside click still dismisses.
+      */}
+      <div className="absolute inset-0" onClick={onClose} aria-hidden="true" />
       <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`relative flex max-h-[92vh] w-full ${wide ? "max-w-[750px]" : "max-w-lg"} flex-col rounded-md bg-popover shadow-[0_8px_28px_rgba(0,0,0,0.5)] outline-none ${panelClassName}`}
+        className={`relative flex max-h-[92vh] w-full ${wide ? "max-w-[750px]" : "max-w-lg"} flex-col rounded-[var(--ts-dialog-radius)] ts-dialog bg-popover outline-none ${panelClassName}`}
       >
         <div className={`flex items-center justify-between px-5 py-3 ${headerClassName}`}>
           <h2 id={titleId} className="text-[20px] font-semibold leading-8 text-ink">{title}</h2>
@@ -248,7 +256,7 @@ export function Modal({
         </div>
         <div className={`min-h-0 flex-1 ${scrollBody ? "overflow-y-auto" : "flex flex-col"} px-5 py-4 ${contentClassName}`}>{children}</div>
         {footer && (
-          <div className={`flex flex-wrap items-center justify-end gap-2 border-t border-border px-5 py-3 ${footerClassName}`}>
+          <div data-dialog-footer="" className={`flex flex-wrap items-center justify-end gap-2 px-5 py-3 ${footerClassName}`}>
             {footer}
           </div>
         )}

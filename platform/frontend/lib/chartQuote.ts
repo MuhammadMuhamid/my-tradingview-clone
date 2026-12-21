@@ -93,7 +93,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   "bybit-spot": "Bybit", "bybit-derivatives": "Bybit", "okx-spot": "OKX", "okx-derivatives": "OKX",
   "kucoin-spot": "KuCoin", "kucoin-derivatives": "KuCoin", "gateio-spot": "Gate.io", "gateio-derivatives": "Gate.io",
   "binance-spot": "Binance", "binance-derivatives": "Binance", "hyperliquid-spot": "Hyperliquid",
-  "hyperliquid-perps": "Hyperliquid",
+  "hyperliquid-perps": "Hyperliquid", "binanceus-spot": "Binance.US",
 };
 
 export function providerQuoteLabel(providerId: string): string {

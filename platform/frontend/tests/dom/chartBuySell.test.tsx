@@ -520,3 +520,37 @@ test("review MEDIUM-1: each ticket reports the request it applied, so the worksp
   assert.deepEqual(used, [7, 8]);
   assert.ok(pressed("BUY"));
 });
+
+test("R24b: a venue whose quote STREAM the server refuses (Binance.US) is quoted from its REST book snapshot, and says the server's reason when there is none", async () => {
+  const refuse = () => new Response(JSON.stringify({ error: "Binance.US live stream is not connected in this build; quotes refresh by REST" }),
+    { status: 422, headers: { "content-type": "application/json" } });
+  for (const key of [`GET /api/market/v1/stream/${encodeURIComponent(BTC_CB)}`, `GET /api/market/v1/stream/${BTC_CB}`]) {
+    server.routes.set(key, refuse);
+  }
+  const now = Date.now();
+  server.routes.set("GET /api/market/v1/tickers", (_body, url) => ({
+    contractVersion: "market.v1", errors: [], missing: [],
+    providers: [{ providerId: "binanceus-spot", observations: (url.searchParams.get("instruments") ?? "").split(",").map((id) => ({
+      canonicalInstrumentId: id, providerSymbol: "BTCUSDT", observedAt: now, quoteObservedAt: now - 300,
+      values: { last: 45890, bid: 45885.36, ask: 45890.97 }, freshness: { state: "fresh", ageMs: 0 } })) }],
+  }));
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "live", "the venue's own REST bid/ask is the quote");
+  assert.equal(readout().textContent, "Bid 45885.36 · 5.61 · Ask 45890.97");
+  assert.match(readout().title, /Binance\.US \(REST snapshot\)/);
+  assert.equal(venueSockets().length, 0, "no stream is opened for a refused venue");
+  cleanup();
+
+  // No book in the snapshot: nothing is derived from `last`, and the server's reason is shown.
+  server.routes.set("GET /api/market/v1/tickers", (_body, url) => ({
+    contractVersion: "market.v1", errors: [], missing: [],
+    providers: [{ providerId: "binanceus-spot", observations: (url.searchParams.get("instruments") ?? "").split(",").map((id) => ({
+      canonicalInstrumentId: id, providerSymbol: "BTCUSDT", observedAt: now, values: { last: 45890 },
+      freshness: { state: "fresh", ageMs: 0 } })) }],
+  }));
+  render(<Probe symbol={BTC_CB} />);
+  await settle(6);
+  assert.equal(readout().getAttribute("data-bid-ask"), "none");
+  assert.match(readout().title, /Binance\.US live stream is not connected in this build/);
+});

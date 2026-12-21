@@ -1,7 +1,6 @@
 "use client";
 /**
- * R24 B: the instrument view switcher — the labelled control beside the
- * symbol pill that says which view of the focused pane's instrument is on
+ * R24 B: the instrument view switcher — the icon chip inside the symbol pill that says which view of the focused pane's instrument is on
  * screen (Chart, Technicals, Financials/Asset facts, …) and switches between
  * them. Separate from the account menu: this is about the INSTRUMENT, not
  * about where in the product you are.
@@ -89,6 +88,12 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
 
   return (
     <div ref={boxRef} className={`relative shrink-0 items-center ${className}`} data-instrument-view-switcher="">
+      {/*
+        R24b (owner round 2): the reference integrates the view switcher INTO
+        the symbol pill — an icon on a round chip at the pill's right end that
+        shows the active view — not a separate labelled "Chart ▾" pill. The
+        accessible name still says which view is on screen.
+      */}
       <button
         ref={buttonRef}
         type="button"
@@ -97,23 +102,18 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Instrument view — ${current.label} of ${ticker}`}
-        data-tooltip={`View ${ticker} as: chart, technicals, seasonality, fundamentals…`}
+        data-tooltip="Instrument views"
         data-help="Switch the chart area between the chart and this instrument's technicals, seasonality, fundamentals and derivatives. The chart keeps its state while another view is shown."
         data-active-view={view}
-        className={`tvc-control ml-1 flex h-7 items-center gap-1 rounded-full border border-border-strong pl-2 pr-1.5 text-[13px] ${
-          view === "chart" ? "text-ink" : "bg-state-active text-ink"}`}
+        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink hover:bg-ink/20 ${
+          open || view !== "chart" ? "bg-ink/20" : "bg-ink/[0.12]"}`}
       >
-        <ViewGlyph id={view} />
-        <span className="hidden max-w-[84px] truncate sm:inline">{current.label}</span>
-        <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth={1}
-          strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="text-ink-muted">
-          <path d="M2.5 4l2.5 2.5L7.5 4" />
-        </svg>
+        <ViewGlyph id={view} size={16} />
       </button>
 
       {open && (
         <div ref={menuRef} role="menu" aria-label={`Views of ${ticker}`} onKeyDown={onMenuKeyDown} style={edgeClamp}
-          className="tvc-menu absolute left-0 top-full z-50 mt-1 max-h-[calc(100vh-56px)] w-[260px] overflow-y-auto"
+          className="tvc-menu absolute left-0 top-full z-50 mt-1.5 max-h-[calc(100vh-56px)] w-[248px] overflow-y-auto"
           data-instrument-view-menu="">
           {GROUPS.map((group, gi) => (
             <div key={group} role="group" aria-label={INSTRUMENT_VIEW_GROUP_LABEL[group]}>
@@ -129,14 +129,17 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
                     aria-describedby={disabled ? descId : undefined}
                     data-view={v.id}
                     data-unavailable={disabled ? "" : undefined}
-                    title={v.detail ?? undefined}
+                    data-tooltip={v.detail ?? undefined}
                     onClick={() => choose(v)}
-                    className={`tvc-menu-row gap-2.5 px-2.5 text-left text-sm ${disabled ? "cursor-default py-1 text-ink-faint" : "text-ink"}`}>
-                    <ViewGlyph id={v.id} />
-                    <span className="flex min-w-0 flex-col">
-                      <span className="truncate">{v.label}</span>
-                      {disabled && <span id={descId} className="text-[11px] leading-tight text-ink-faint">{v.reason}</span>}
-                    </span>
+                    /* R24b: one line per view, as the reference draws them — a larger
+                       glyph, a 15px label on a ~40px row, and for an unavailable view a
+                       short muted tag; the full reason is the tooltip and the row's
+                       description, never a second line. */
+                    className={`tvc-menu-row min-h-[40px] gap-3 px-3 text-left text-[15px] ${disabled ? "cursor-default text-ink-faint" : "text-ink"}`}>
+                    <ViewGlyph id={v.id} size={20} />
+                    <span className="min-w-0 flex-1 truncate">{v.label}</span>
+                    {disabled && <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-faint">{v.tag}</span>}
+                    {disabled && <span id={descId} className="sr-only">{v.reason}</span>}
                   </button>
                 );
               })}

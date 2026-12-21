@@ -1056,51 +1056,57 @@ export function ChartToolbar(props: ChartToolbarProps) {
           `globals.css` sets a 44px minimum WIDTH without `!important` and a
           utility class outranks it.
         */}
-        <button
-          {...ctl("symbol")}
-          onClick={props.onOpenSearch}
-          data-tooltip={`${symbolLabel} — change symbol`}
-          /* WS-01: the tooltip said "(/)", but / opens Indicators (lib/shortcuts.ts); typing letters opens this search. */
-          data-help="Search for another coin or instrument to show on the focused chart. You can also just start typing its name on the chart."
-          aria-label={`Change symbol — currently ${symbolLabel}`}
-          /*
-            ── R1c-04: the ticker is SEMIBOLD, and the pixels say so ─────────
-
-            Wave 2 set this to 400 on the blind reviewer's clue 8. Round 3
-            measured it instead: the reference's `BTCUSDT` is a 64px glyph run
-            carrying 306 ink px at 10px caps, and ours at 400 measured 61px and
-            286. Three pixels over seven glyphs is exactly the 400→600 step of
-            this font stack, and round 2 had already measured semibold in BOTH
-            products. Where a clue and a measurement disagree the measurement
-            wins.
-
-            R1c-18, PARTIAL and deliberately so: from `sm` up the pill no
-            longer shortens anything — `sm:shrink-0` with the ellipsis turned
-            off, so `BTCUSDT` is `BTCUSDT` at every width this product targets.
-            BELOW `sm` it still truncates, because this element is the row's
-            only compressible one (FC2-B1) and the alternative the reference
-            uses — letting the primary row scroll sideways — cannot be adopted
-            here: four of this row's controls open popovers, and an
-            `overflow-x-auto` ancestor clips every one of them. Removing the
-            truncation outright at 320px would put two interactive boxes on top
-            of each other, which is the defect the pairwise sweep exists to
-            prevent. Recorded for the owner in the round-4 report.
-          */
-          className="flex h-7 min-w-[44px] shrink items-center rounded-full bg-state-active px-3 text-sm font-semibold text-ink hover:brightness-110 sm:shrink-0"
-        >
-          <span className="min-w-0 truncate sm:overflow-visible sm:text-clip">{tickerLabel}</span>
-        </button>
-
         {/*
-          R24 B: the instrument view switcher, labelled with the view on
-          screen — always on the row, beside the instrument it is about.
+          R24b (owner round 2): ONE pill, as the reference has it — the ticker
+          (opens symbol search) and, at the pill's right end, the instrument
+          view switcher as an icon on a round chip. The pill's ground is on the
+          wrapper so the two controls read as one subject; each is its own
+          button, so either can be reached and named on its own.
         */}
-        {props.onInstrumentView && (
-          <div {...ctl("view")} className="flex shrink-0 items-center">
-            <InstrumentViewSwitcher symbol={symbol} view={props.instrumentView ?? "chart"}
-              onView={props.onInstrumentView} className="flex" />
-          </div>
-        )}
+        <div className={`flex min-w-0 shrink items-center rounded-full sm:shrink-0 ${
+          props.onInstrumentView ? "bg-state-active pr-0.5" : ""}`}>
+          <button
+            {...ctl("symbol")}
+            onClick={props.onOpenSearch}
+            data-tooltip={`${symbolLabel} — change symbol`}
+            /* WS-01: the tooltip said "(/)", but / opens Indicators (lib/shortcuts.ts); typing letters opens this search. */
+            data-help="Search for another coin or instrument to show on the focused chart. You can also just start typing its name on the chart."
+            aria-label={`Change symbol — currently ${symbolLabel}`}
+            /*
+              ── R1c-04: the ticker is SEMIBOLD, and the pixels say so ─────────
+
+              Wave 2 set this to 400 on the blind reviewer's clue 8. Round 3
+              measured it instead: the reference's `BTCUSDT` is a 64px glyph run
+              carrying 306 ink px at 10px caps, and ours at 400 measured 61px and
+              286. Three pixels over seven glyphs is exactly the 400→600 step of
+              this font stack, and round 2 had already measured semibold in BOTH
+              products. Where a clue and a measurement disagree the measurement
+              wins.
+
+              R1c-18, PARTIAL and deliberately so: from `sm` up the pill no
+              longer shortens anything — `sm:shrink-0` with the ellipsis turned
+              off, so `BTCUSDT` is `BTCUSDT` at every width this product targets.
+              BELOW `sm` it still truncates, because this element is the row's
+              only compressible one (FC2-B1) and the alternative the reference
+              uses — letting the primary row scroll sideways — cannot be adopted
+              here: four of this row's controls open popovers, and an
+              `overflow-x-auto` ancestor clips every one of them. Removing the
+              truncation outright at 320px would put two interactive boxes on top
+              of each other, which is the defect the pairwise sweep exists to
+              prevent. Recorded for the owner in the round-4 report.
+            */
+            className={`flex h-7 min-w-[44px] shrink items-center rounded-full px-3 text-sm font-semibold text-ink hover:brightness-110 sm:shrink-0 ${
+              props.onInstrumentView ? "pr-1.5" : "bg-state-active"}`}
+          >
+            <span className="min-w-0 truncate sm:overflow-visible sm:text-clip">{tickerLabel}</span>
+          </button>
+          {props.onInstrumentView && (
+            <div {...ctl("view")} className="flex shrink-0 items-center">
+              <InstrumentViewSwitcher symbol={symbol} view={props.instrumentView ?? "chart"}
+                onView={props.onInstrumentView} className="flex" />
+            </div>
+          )}
+        </div>
 
         {!overflowed?.has("compare") && <CompareButton {...props} className={tier("compare", "row")} />}
 

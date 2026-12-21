@@ -149,6 +149,7 @@ import {
 } from "@/lib/chartSettings";
 import {
   loadedWindow, rangeShortcutChoices, resolveRangeShortcut, sameViewport,
+  rangeInterval, rangeBarsNeeded, rangeShortfall, rangeShortcut,
   type LoadedWindow, type RangeShortcutId,
 } from "@/lib/rangeShortcuts";
 import { SEPARATOR } from "@/components/tv/toolbarChrome";
@@ -905,6 +906,7 @@ export function CandleChart({
   onOverlayFailures,
   compact = false,
   rangeRowTarget,
+  onRangeInterval,
   identity,
   onLiveBarBoundary,
   onCrosshairMove, crosshairTime, crosshairSource,
@@ -1194,6 +1196,14 @@ export function CandleChart({
    */
   rangeRowTarget?: HTMLElement | null;
   /**
+   * R24b: a range button switches the pane's INTERVAL to the one that range
+   * is read at (see `RANGE_INTERVAL`), asking for `bars` of history when the
+   * range needs more than the pane loads (null: whatever it loads). Absent —
+   * a standalone chart such as a research report — the row only moves the
+   * visible window on the interval it has.
+   */
+  onRangeInterval?: (interval: Resolution, bars: number | null) => void;
+  /**
    * What this chart IS, rendered at the top of the chart's own legend column.
    *
    * A slot rather than more props because the pane owns both the state and the
@@ -1382,6 +1392,12 @@ export function CandleChart({
   const [activeRange, setActiveRange] = useState<RangeShortcutId | null>(null);
   /** The window a shortcut asked for, so a pan away from it clears the badge. */
   const shortcutRangeRef = useRef<{ from: number; to: number } | null>(null);
+  /** R24b: a range whose interval was just requested, applied when those bars are framed. */
+  const pendingRangeRef = useRef<{ id: RangeShortcutId; interval: string } | null>(null);
+  /** R24b: the honest note when the provider's history is shorter than the range asked for. */
+  const [rangeNote, setRangeNote] = useState<string | null>(null);
+  /** Fits a range on the bars given; set below, used by the framing effect. */
+  const fitRangeRef = useRef<(id: RangeShortcutId, bars: readonly Candle[], deferred?: boolean) => void>(() => {});
   /** Layout of the indicator stack: order, collapse, heights, maximise. */
   const [paneLayout, setPaneLayout] = useState<PaneLayoutState>(EMPTY_PANE_LAYOUT);
   /** A live UTC clock beside the time axis; only mounted when it is shown. */
@@ -2765,6 +2781,10 @@ export function CandleChart({
       const from = range.from as number;
       const to = range.to as number;
       if (!Number.isFinite(from) || !Number.isFinite(to)) return;
+      // The window on screen, readable from the page (acceptance checks of the
+      // range row read it); a DOM write, not React state.
+      const host = containerRef.current;
+      if (host) { host.dataset.visibleFrom = String(from); host.dataset.visibleTo = String(to); }
       // A viewport the user has panned away from is no longer the shortcut's —
       // but the library's own snap-to-bars on the way in is not a pan.
       if (shortcutRangeRef.current !== null
@@ -3374,15 +3394,30 @@ export function CandleChart({
       const previous = framedDatasetRef.current;
       framedKeyRef.current = datasetKey;
       framedDatasetRef.current = { symbol: heldSymbol, interval: heldInterval };
-      framingRef.current.frame({
-        timeBaseChanged,
-        candles,
-        // An interval change on the same instrument keeps the reader's edge.
-        leaving: previous && sameDatasetSymbol(previous.symbol, heldSymbol) && previous.interval !== heldInterval
-          ? leaving : null,
-      });
+      /*
+       * R24b: the interval a range button asked for has landed — the range
+       * IS this dataset's opening frame (the ordinary framing would move the
+       * window first and its change event would then read as a pan off the
+       * range). Any other arrival (a manual interval or symbol change) is
+       * framed as before and leaves the range un-pressed, as the reference
+       * does.
+       */
+      const pendingRange = pendingRangeRef.current;
+      pendingRangeRef.current = null;
       shortcutRangeRef.current = null;
       setActiveRange(null);
+      setRangeNote(null);
+      if (pendingRange && pendingRange.interval === heldInterval && !timeBaseChanged) {
+        fitRangeRef.current(pendingRange.id, candles, true);
+      } else {
+        framingRef.current.frame({
+          timeBaseChanged,
+          candles,
+          // An interval change on the same instrument keeps the reader's edge.
+          leaving: previous && sameDatasetSymbol(previous.symbol, heldSymbol) && previous.interval !== heldInterval
+            ? leaving : null,
+        });
+      }
     }
     // The dataset on screen is settled. A tick that arrived for it before its
     // history did is applied now; one for any other dataset stays held.
@@ -4573,31 +4608,84 @@ export function CandleChart({
   const portalled = (row: ReactNode): ReactNode =>
     rangeRowTarget ? createPortal(row, rangeRowTarget) : row;
 
-  const applyRangeShortcut = useCallback((id: RangeShortcutId) => {
-    const chart = chartRef.current;
-    if (!chart || !window_) return;
-    const resolved = resolveRangeShortcut(id, window_);
-    if (!resolved) return;
-    setActiveRange(id);
-    shortcutRangeRef.current = resolved;
-    try {
-      chart.timeScale().setVisibleRange({
-        from: resolved.from as UTCTimestamp, to: resolved.to as UTCTimestamp,
-      });
-    } catch {
-      // The pane cannot show this window after all; leave the viewport alone.
-      shortcutRangeRef.current = null;
-      setActiveRange(null);
-    }
-  }, [window_]);
-  /** A range the pane cannot fill shows every bar it has — see the chip. */
-  const showAllHistory = useCallback((id: RangeShortcutId) => {
+  /**
+   * Fit range `id` on `bars` (the pane's interval): the range's own window
+   * when the history covers it, else every bar there is plus the honest note
+   * saying how far back the provider's history goes — never a padded window.
+   */
+  const fitRange = (id: RangeShortcutId, bars: readonly Candle[], deferred = false): void => {
     const chart = chartRef.current;
     if (!chart) return;
+    const loaded = loadedWindow(bars, resolutionMs(heldInterval));
+    const resolved = loaded ? resolveRangeShortcut(id, loaded) : null;
+    const short = rangeShortfall(id, loaded);
     setActiveRange(id);
+    setRangeNote(short ? `${rangeShortcut(id)?.label ?? id}: ${displayTicker(heldSymbol)} ${heldInterval} history `
+      + `starts ${new Date(short.fromSec * 1000).toISOString().slice(0, 10)} — showing all of it` : null);
     shortcutRangeRef.current = null;
-    try { chart.timeScale().fitContent(); } catch { setActiveRange(null); }
-  }, []);
+    const apply = (): void => {
+      if (chartRef.current !== chart) return;
+      try {
+        if (resolved && !short) {
+          // Armed only now, so a change event from the bars landing is not
+          // read as the reader panning away from the range.
+          // What the library will actually show starts at the first bar in
+          // the range — after a weekend or a session break that is hours past
+          // `resolved.from`, which must not read as a pan off the range.
+          const firstIn = bars.find((bar) => bar.openTime / 1000 >= resolved.from);
+          shortcutRangeRef.current = firstIn
+            ? { from: Math.max(resolved.from, Math.floor(firstIn.openTime / 1000)), to: resolved.to } : resolved;
+          /*
+           * 3M at 1h and 6M at 2h are ~2,200 bars; at the library's default
+           * 0.5px minimum spacing a 950px plot holds ~1,900, so the range came
+           * back ten days short. Let the spacing go as fine as the range needs
+           * (the reference zooms that far out too).
+           */
+          const inRange = bars.reduce((n, bar) => (bar.openTime / 1000 >= resolved.from ? n + 1 : n), 0);
+          const width = chart.timeScale().width();
+          if (inRange > 0 && width > 0 && width / inRange < 0.5) {
+            chart.timeScale().applyOptions({ minBarSpacing: Math.max(0.05, (width / inRange) * 0.9) });
+          }
+          chart.timeScale().setVisibleRange({
+            from: resolved.from as UTCTimestamp, to: resolved.to as UTCTimestamp,
+          });
+        } else {
+          chart.timeScale().fitContent();
+        }
+      } catch {
+        // The pane cannot show this window after all; leave the viewport alone.
+        shortcutRangeRef.current = null;
+        setActiveRange(null);
+      }
+    };
+    /*
+     * Deferred to the next frame when the bars arrived in this same commit:
+     * a time range set before the library has indexed them resolved to the
+     * last bar alone (a 1D press on a fresh 1m dataset showed one minute).
+     * By time, not bar index, because a calendar interval (1W, 1M) is drawn
+     * from bars folded inside this chart.
+     */
+    if (deferred) window.requestAnimationFrame(apply); else apply();
+  };
+  fitRangeRef.current = fitRange;
+
+  /**
+   * A range button (R24b): switch to the interval the range is read at and
+   * fit the range once those bars are framed; when the pane is already on
+   * it, fit at once. Without an interval owner, only the window moves.
+   */
+  const applyRangeShortcut = (id: RangeShortcutId): void => {
+    const target = onRangeInterval ? rangeInterval(id, resolutionMs) : heldInterval;
+    if (onRangeInterval && target !== heldInterval) {
+      pendingRangeRef.current = { id, interval: target };
+      setActiveRange(id);
+      setRangeNote(null);
+      onRangeInterval(target, rangeBarsNeeded(id, resolutionMs(target), Math.floor(Date.now() / 1000)));
+      return;
+    }
+    pendingRangeRef.current = null;
+    fitRange(id, candles);
+  };
 
   /*
    * A clock, only while there is somewhere to put it. UTC, because that is
@@ -5763,11 +5851,13 @@ export function CandleChart({
                  * what the reference does when it runs out of bars. The chip
                  * always moves the chart, so it is never disabled.
                  */
-                onClick={() => enabled ? applyRangeShortcut(shortcut.id) : showAllHistory(shortcut.id)}
+                onClick={() => applyRangeShortcut(shortcut.id)}
                 aria-pressed={activeRange === shortcut.id}
-                title={enabled
-                  ? `${shortcut.hint} — the visible range only; the timeframe stays ${heldInterval}`
-                  : `${shortcut.hint} — shows all the ${heldInterval} history this pane has loaded`}
+                title={onRangeInterval
+                  ? `${shortcut.hint} — switches the chart to ${rangeInterval(shortcut.id, resolutionMs)} bars`
+                  : enabled
+                    ? `${shortcut.hint} — the visible range only; the timeframe stays ${heldInterval}`
+                    : `${shortcut.hint} — shows all the ${heldInterval} history this pane has loaded`}
                 /* R1c-07/R1c-19: pitch = label + 14, and the 18px line box
                    the toolbar's own chips use — ours inked a pixel high. */
                 className={`tvc-control flex h-[28px] items-center px-[7px] text-[13px] leading-[18px] text-ink ${
@@ -5827,6 +5917,12 @@ export function CandleChart({
                 </svg>
               </button>
             </>
+          )}
+          {rangeNote && (
+            <span role="status" data-range-note=""
+              className="ml-3 min-w-0 truncate text-[12px] leading-[18px] text-ink-muted" title={rangeNote}>
+              {rangeNote}
+            </span>
           )}
           {/*
             The clock names the zone the axis beside it is already in. It is a
