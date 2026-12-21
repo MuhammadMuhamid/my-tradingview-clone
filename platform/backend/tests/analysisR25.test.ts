@@ -355,3 +355,21 @@ test("disk cache: the last good answer survives a restart", async () => {
   t += 20_000;
   await assert.rejects(b.get("k", async () => { throw new Error("down"); }), /down and the last copy is too old to show; next try after/);
 });
+
+test("R26-C7: the disk cache writes private files and ignores a copy others can write", async () => {
+  const { DiskCache } = await import("../src/analysis/diskCache");
+  const { mkdtempSync, statSync, chmodSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const dir = join(mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "dc-priv-")), "cache");
+  const a = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => D0, dir });
+  await a.get("k", async () => [1]);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+  assert.equal(statSync(join(dir, "x-k.json")).mode & 0o777, 0o600);
+  // A world-writable (planted or tampered) copy is not trusted: the source is asked instead.
+  const planted = join(dir, "x-p.json");
+  writeFileSync(planted, JSON.stringify({ value: [666], fetchedAt: D0 }));
+  chmodSync(planted, 0o666);
+  const b = new DiskCache<number[]>("x", { ttlMs: 1000, maxStaleMs: 10_000, retryAfterMs: 500, now: () => D0, dir });
+  assert.deepEqual((await b.get("p", async () => [2])).value, [2]);
+});
