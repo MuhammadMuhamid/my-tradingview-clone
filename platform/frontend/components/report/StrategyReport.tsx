@@ -1545,7 +1545,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
       <div className={phone ? "h-[min(70vh,560px)] p-2" : "h-full min-h-0 p-2"} data-report-view="trades" data-report-trades="">
         <TradeWorkbench trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
           currency={model.currency} excursionAllowance={excursionAllowanceOf(bt)} selected={selectedTrade} onSelect={onSelectTrade}
-          wide={width >= 1000} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
+          wide={width >= 1000} phone={phone} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
       </div>
     );
   }

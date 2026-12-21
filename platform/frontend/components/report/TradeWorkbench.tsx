@@ -23,6 +23,7 @@ import type { Trade } from "@/lib/types";
 /** Rows past which the table renders only what is in view; the row height it assumes (px). */
 export const VIRTUAL_FROM = 300;
 const ROW_H = 31;
+const CARD_H = 52;
 
 type SortKey = "no" | "entry" | "exit" | "pnl" | "pct" | "held" | "runup" | "adverse" | "qty";
 type Filter = "all" | "win" | "loss";
@@ -49,7 +50,9 @@ function sortValue(t: Trade, k: SortKey): number {
 }
 
 export function TradeWorkbench({ trades, commissionPct, currency, excursionAllowance = null, selected, onSelect,
-  onShowOnChart, wide = true, actions }: {
+  onShowOnChart, wide = true, actions, phone = false }: {
+  /** R25 review (phones): each leg as a two-line card instead of a 14-column table. */
+  phone?: boolean;
   trades: readonly Trade[];
   commissionPct: number | null;
   currency: string | null;
@@ -91,13 +94,14 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
     if (virtual) {
       const at = rows.findIndex((t) => String(t.tradeNo) === selected);
       if (at < 0) return;
-      const y = at * ROW_H;
-      if (y < box.scrollTop || y + ROW_H * 2 > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, y - box.clientHeight / 2);
+      const h = phone ? CARD_H : ROW_H;
+      const y = at * h;
+      if (y < box.scrollTop || y + h * 2 > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, y - box.clientHeight / 2);
       return;
     }
     const row = box.querySelector<HTMLElement>(`[data-trade-row="${selected}"]`);
     row?.scrollIntoView?.({ block: "nearest" });
-  }, [selected, virtual, rows]);
+  }, [selected, virtual, rows, phone]);
 
   if (trades.length === 0) return <Empty>No trades in this backtest.</Empty>;
 
@@ -125,8 +129,9 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
   const wins = trades.filter((t) => (t.pnl ?? 0) > 0).length;
   const closed = trades.filter((t) => t.exitTime !== null).length;
   const unreliable = "Not reliably recorded for this trade (computed before the engine counted the exit bar)";
-  const first = virtual ? Math.max(0, Math.floor(view.top / ROW_H) - 20) : 0;
-  const last = virtual ? Math.min(rows.length, Math.ceil((view.top + view.height) / ROW_H) + 20) : rows.length;
+  const rowH = phone ? CARD_H : ROW_H;
+  const first = virtual ? Math.max(0, Math.floor(view.top / rowH) - 20) : 0;
+  const last = virtual ? Math.min(rows.length, Math.ceil((view.top + view.height) / rowH) + 20) : rows.length;
   const shown = virtual ? rows.slice(first, last) : rows;
 
   const table = (
@@ -201,6 +206,39 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
     </div>
   );
 
+  const cards = (
+    <div ref={tableRef} tabIndex={0} role="region" aria-label="List of trades table"
+      onScroll={virtual ? (e) => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); } : undefined}
+      className="min-h-0 flex-1 overflow-y-auto rounded-md border border-border" data-trade-cards="">
+      <ul className="divide-y divide-border/60 text-[13px] tabular">
+        {virtual && first > 0 && <li aria-hidden="true" style={{ height: first * CARD_H }} />}
+        {shown.map((t) => {
+          const open = t.exitTime === null;
+          const pct = tradeNetPct(t);
+          const isSel = sel?.tradeNo === t.tradeNo;
+          return (
+            <li key={t.tradeNo} data-trade-row={t.tradeNo} aria-selected={isSel} style={virtual ? { height: CARD_H } : undefined}
+              onClick={() => onSelect(isSel ? null : String(t.tradeNo))}
+              className={`cursor-pointer px-3 py-2 ${isSel ? "bg-state-active" : "active:bg-state-hover"}`}>
+              <div className="flex items-baseline gap-2">
+                <span className={`inline-block h-3 w-0.5 rounded-full ${open ? "bg-warn" : (t.pnl ?? 0) > 0 ? "bg-up" : (t.pnl ?? 0) < 0 ? "bg-down" : "bg-ink-faint"}`} aria-hidden="true" />
+                <span className="text-ink-faint">#{t.tradeNo}</span>
+                <span className="rounded bg-surface-2 px-1.5 text-[11px] text-ink-muted">{open ? "OPEN" : t.exitReason ?? "—"}</span>
+                <span className={`ml-auto font-medium ${signClass(t.pnl)}`}>{t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}</span>
+                <span className={`w-16 text-right ${signClass(pct)}`}>{fmtPct(pct)}</span>
+              </div>
+              <div className="mt-0.5 flex gap-2 pl-2.5 text-[11px] text-ink-muted">
+                <span>{utcMinute(t.entryTime)} → {open ? "open" : utcMinute(t.exitTime).slice(5)}</span>
+                <span className="ml-auto">{durationText(held(t))}</span>
+              </div>
+            </li>
+          );
+        })}
+        {virtual && last < rows.length && <li aria-hidden="true" style={{ height: (rows.length - last) * CARD_H }} />}
+      </ul>
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2" data-trade-workbench="">
       <div className="flex flex-wrap items-center gap-2">
@@ -217,7 +255,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
         {!wide && sel && <TradeInspector t={sel} trades={trades} commissionPct={commissionPct} currency={currency}
           unreliable={withheld.has(sel.tradeNo)} onClose={() => onSelect(null)} onStep={step} compact
           {...(onShowOnChart ? { onShowOnChart } : {})} />}
-        {table}
+        {phone ? cards : table}
         {wide && (sel
           ? <TradeInspector t={sel} trades={trades} commissionPct={commissionPct} currency={currency}
               unreliable={withheld.has(sel.tradeNo)} onClose={() => onSelect(null)} onStep={step}
