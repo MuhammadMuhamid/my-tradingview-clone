@@ -1417,8 +1417,12 @@ export function CandleChart({
   /** Layout of the indicator stack: order, collapse, heights, maximise. */
   const [paneLayout, setPaneLayout] = useState<PaneLayoutState>(EMPTY_PANE_LAYOUT);
   /** A live UTC clock beside the time axis; only mounted when it is shown. */
-  const [clock, setClock] = useState<string | null>(null);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  /*
+   * R25 review m9: no per-second STATE here. A 1 s `nowMs`/`clock` state
+   * re-rendered this whole (very large) component every second on every pane,
+   * a long task each time. The plate is refreshed by its own interval below,
+   * and the two visible tickers are tiny self-ticking children (`Ticking`).
+   */
   const [indicatorHoverTime, setIndicatorHoverTime] = useState<number | null>(null);
   /** FE-09: what the live feed is actually doing, so the UI can say so. */
   const [feedState, setFeedState] = useState<FeedState>(IDLE_FEED);
@@ -4897,17 +4901,6 @@ export function CandleChart({
    * A clock, only while there is somewhere to put it. UTC, because that is
    * what the chart's own axis has always been — see `lib/chartClock`.
    */
-  useEffect(() => {
-    if (!showBottomBar && !settings.countdownToBarClose) { setClock(null); return; }
-    const tick = (): void => {
-      const now = Date.now();
-      setNowMs(now);
-      setClock(showBottomBar ? fmtChartClock(now, settings.timeZone) : null);
-    };
-    tick();
-    const timer = window.setInterval(tick, 1000);
-    return () => window.clearInterval(timer);
-  }, [showBottomBar, settings.countdownToBarClose, settings.timeZone]);
 
   /*
    * ── TVP8 F-03: the countdown is drawn ON THE PRICE AXIS ───────────────────
@@ -5010,20 +5003,20 @@ export function CandleChart({
     const plan = parseResolution(heldInterval);
     return plan?.calendar ? plan : null;
   }, [heldInterval]);
-  const countdownUntilClose = useCallback((closeTime: number): number => {
+  const countdownUntilClose = useCallback((closeTime: number, nowMs: number): number => {
     if (replaying || (countdownCalendar && closeTime > nowMs)) return closeTime - nowMs;
     // A calendar period's length varies, so a passed close is not rolled by a
     // fixed step: the period the clock is in now closes where the calendar says.
     if (countdownCalendar) return calendarPeriod(nowMs, countdownCalendar, UTC_CALENDAR).closeTime - nowMs;
     return barCloseCountdownMs(closeTime, countdownIntervalMs, nowMs);
-  }, [replaying, nowMs, countdownIntervalMs, countdownCalendar]);
+  }, [replaying, countdownIntervalMs, countdownCalendar]);
   /*
    * CH-03: with the session closed there is no bar to count down to — the
    * owner saw a countdown running over a closed U.S. stock. The words are the
    * DATA-06 badge's own ("Market closed"); Replay is history and keeps its count.
    */
-  const countdownLabel = useCallback((closeTime: number): string =>
-    (marketClosed && !replaying ? "Market closed" : countdownText(countdownUntilClose(closeTime))),
+  const countdownLabel = useCallback((closeTime: number, nowMs: number = Date.now()): string =>
+    (marketClosed && !replaying ? "Market closed" : countdownText(countdownUntilClose(closeTime, nowMs))),
   [marketClosed, replaying, countdownUntilClose]);
   /*
    * The plate, then E2's tick clearance, attached in ONE effect so their order
@@ -5066,7 +5059,7 @@ export function CandleChart({
     // row ("Market closed" / the countdown) doubled a plate that already
     // covered a fifth of a 190px-tall plot.
     const counting = shown && settings.countdownToBarClose && paneSize !== "small" && paneSize !== "tiny";
-    primitive.update({
+    const paint = (): void => primitive.update({
       /*
        * The last CANDLE's close, the anchor the primitive falls back to when
        * it cannot read the series — one price, one coordinate, so the two
@@ -5085,8 +5078,13 @@ export function CandleChart({
       palette: { up: upColor, down: downColor, line: CHART_SERIES },
       ownsPriceRow: shown && settings.lastValueLabel,
     });
+    paint();
+    // The countdown moves every second; only the plate repaints for it.
+    if (!counting) return undefined;
+    const timer = window.setInterval(paint, 1000);
+    return () => window.clearInterval(timer);
   }, [
-    nowMs, candles, settings.countdownToBarClose, countdownLabel, paneSize,
+    candles, settings.countdownToBarClose, countdownLabel, paneSize,
     settings.lastValueLabel, priceHidden, upColor, downColor,
     // Re-stated after a re-attach: a rebuilt primitive starts empty, and
     // waiting for the next second to fill it is a second with no plate.
@@ -5175,7 +5173,7 @@ export function CandleChart({
       */}
       {settings.countdownToBarClose && candles.length > 0 && !priceHidden && (
         <span data-bar-close-countdown className="sr-only">
-          {countdownLabel(candles[candles.length - 1]!.closeTime)}
+          <Ticking render={(now) => countdownLabel(candles[candles.length - 1]!.closeTime, now)} />
         </span>
       )}
       {barPickX !== null && (
@@ -6145,15 +6143,15 @@ export function CandleChart({
             formats from the UTC fields of the timestamp and Binance stamps its
             klines in UTC. See `lib/chartClock`.
           */}
-          {clock !== null && (
+          {showBottomBar ? (
             <span
               className="ml-auto hidden pr-1 text-[13px] leading-[18px] tabular text-ink-muted lg:inline"
               title={`Chart times are displayed in ${chartTimeZoneLabel(settings.timeZone)}; candle timestamps stay unchanged.`}
             >
-              {clock} {chartTimeZoneLabel(settings.timeZone)}
+              <Ticking render={(now) => fmtChartClock(now, settings.timeZone)} /> {chartTimeZoneLabel(settings.timeZone)}
               <span className="sr-only"> — chart display timezone</span>
             </span>
-          )}
+          ) : null}
         </div>
         )
       )}
@@ -6230,3 +6228,19 @@ export { INTERVAL_MS };
 
 /** R20-10: the status line's readout, now in `components/tv/ChartQuoteTrade` (R22-02). */
 export { BidAskReadout };
+
+/**
+ * R25 review m9: text that changes every second, re-rendering only itself.
+ * `render` is read through a ref so a new closure from the parent does not
+ * restart the interval.
+ */
+function Ticking({ render }: { render: (nowMs: number) => string }) {
+  const renderRef = useRef(render);
+  renderRef.current = render;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return <>{renderRef.current(now)}</>;
+}

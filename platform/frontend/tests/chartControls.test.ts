@@ -709,7 +709,8 @@ test("SHORTCUTS — the bottom row is time only; the scale controls sit on the a
   // which opens `GoToDateModal`, which sets the `goTo` signal this chart
   // already honours. No second path to the same dialog.
   assert.match(CHART, /onChartContextMenu\?\.\(\{\s*\n\s*x: box\.left, y: box\.top, drawingId: null, price: null, region: "time",/);
-  assert.match(CHART, /\{clock\} \{chartTimeZoneLabel\(settings\.timeZone\)\}/);
+  // R25 m9: the clock text is a self-ticking child; the zone label beside it is unchanged.
+  assert.match(CHART, /<Ticking render=\{\(now\) => fmtChartClock\(now, settings\.timeZone\)\} \/> \{chartTimeZoneLabel\(settings\.timeZone\)\}/);
   // R24c: the reference's clock is its secondary grey (~183 measured), not full ink.
   assert.match(CHART, /text-\[13px\] leading-\[18px\] tabular text-ink-muted lg:inline/);
 });
@@ -1121,8 +1122,13 @@ test("CLOCK — chart time is stated as UTC, which is what it has always been", 
 });
 
 test("CLOCK — the timer only runs while the clock or countdown is on screen", () => {
-  assert.match(CHART, /if \(!showBottomBar && !settings\.countdownToBarClose\) \{ setClock\(null\); return; \}/);
-  assert.match(CHART, /return \(\) => window\.clearInterval\(timer\);/);
+  // R25 review m9: no per-second state on the chart. The clock text and the
+  // screen-reader countdown are self-ticking children mounted only when shown;
+  // the plate's own interval runs only while it is counting down.
+  assert.doesNotMatch(CHART, /setNowMs|setClock\(/, "a per-second state re-renders the whole chart");
+  assert.match(CHART, /\{showBottomBar \? \(\s*<span[\s\S]{0,400}<Ticking render=\{\(now\) => fmtChartClock/);
+  assert.match(CHART, /if \(!counting\) return undefined;\s*const timer = window\.setInterval\(paint, 1000\);/);
+  assert.match(CHART, /function Ticking[\s\S]{0,600}return \(\) => window\.clearInterval\(timer\);/);
 });
 
 // ══ 31–37  REGRESSION ══════════════════════════════════════════════════════
