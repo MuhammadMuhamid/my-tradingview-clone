@@ -17,7 +17,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ToolError, platformApi } from "./platformApi";
-import { buildMcpServer, type Identity } from "./tools";
+import { MCP_SERVER_VERSION, buildMcpServer, type Identity } from "./tools";
 
 const TOKEN_SHAPE = /^tsk_[A-Za-z0-9_-]{43}$/;
 
@@ -62,7 +62,7 @@ export function platformUrl(env: NodeJS.ProcessEnv = process.env): string {
  * `ts_whoami`, which says why, rather than tools that would all fail.
  */
 function unavailableServer(error: ToolError): McpServer {
-  const server = new McpServer({ name: "trading-scene", version: "0.1.0" });
+  const server = new McpServer({ name: "trading-scene", version: MCP_SERVER_VERSION });
   server.registerTool("ts_whoami", {
     title: "Who am I", description: "Why Trading Scene is not available to this MCP server right now.",
     inputSchema: z.object({}),
