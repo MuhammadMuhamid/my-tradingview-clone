@@ -38,6 +38,8 @@ export type RangeKey = "1M" | "3M" | "6M" | "1Y" | "5Y" | "All";
 export interface Panel {
   key: string; title: string; description: string; definition: string;
   group?: string; tab?: string;
+  /** R26: the left-axis area series are drawn stacked (each layer on the ones before it). */
+  stacked?: boolean;
   logAllowed: boolean; scale: "linear" | "log"; defaultRange: RangeKey;
   refLines?: Array<{ value: number; label: string; axis: "left" | "right" }>;
   series: DailySeries[];
@@ -62,6 +64,9 @@ export interface DerivativesHistory {
   panels: Panel[];
   unavailable: Unavailable[];
   fundingIntervals: Record<string, number | null>;
+  /** R26: long/short liquidations per venue over the last 24 complete hours (absent from an older server). */
+  liquidations24h?: { from: number; to: number; venues: Array<{ venue: string; contract: string; long: number; short: number }>;
+    missing: Array<{ venue: string; reason: string }> };
   sources: AnalysisSource[];
 }
 
