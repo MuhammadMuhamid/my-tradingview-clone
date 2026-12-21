@@ -45,7 +45,12 @@ import { evaluateMtfLeanBar, type MtfLeanDecision, type MtfLeanStep } from "./mt
 import { INTERVAL_MS } from "../types/market";
 import { deliversLiveOrders } from "../types/deployments";
 import { applyPaperSignal } from "./paperBroker";
-import { evaluateShariahGate, signableContext, type ShariahGateDeps, type ShariahGateDecision } from "../shariah/gate";
+import {
+  evaluateShariahGate, ShariahExposureBlockedError, signableContext, type ShariahGateDeps, type ShariahGateDecision,
+} from "../shariah/gate";
+import {
+  assertReceiverMayTakeExposure, UNREADABLE_GATE_CONTEXT, type AttestationReader,
+} from "../shariah/automationAttestation";
 import * as paperRepo from "../repositories/paperFills";
 
 /**
@@ -150,10 +155,13 @@ export class LiveRunner {
   private log: FastifyBaseLogger;
   /** Injectable only so the gate's behaviour is testable without a database. */
   private shariahDeps: ShariahGateDeps;
+  private attestationReader: AttestationReader | undefined;
 
-  constructor(log: FastifyBaseLogger, dependencies: { shariah?: ShariahGateDeps } = {}) {
+  constructor(log: FastifyBaseLogger,
+    dependencies: { shariah?: ShariahGateDeps; attestation?: AttestationReader } = {}) {
     this.log = log;
     this.shariahDeps = dependencies.shariah ?? {};
+    this.attestationReader = dependencies.attestation;
     this.ws.on("barClose", (e) => void this.onBarClose(e));
     this.ws.on("open", () => this.log.info({ streams: this.ws.subscriptionCount }, "binance ws open"));
     this.ws.on("close", () => this.log.warn("binance ws closed"));
@@ -709,6 +717,7 @@ export class LiveRunner {
      * blocks the next entry, it never liquidates a position.
      */
     let shariah: ShariahGateDecision | undefined;
+    let gateUnreadable = false;
     try {
       shariah = await evaluateShariahGate(
         // OWNER17 SH-01 B1: the deployment's OWNING account; an ownerless
@@ -720,6 +729,7 @@ export class LiveRunner {
       // The automation halt has already been checked above. A screening read
       // failure must not separately trap its exit, nor certify an entry.
       if (decision.action !== "sell") throw error;
+      gateUnreadable = true;
       this.log.warn({ err: error, deploymentId: dep.id },
         "exit proceeds without unavailable Shariah provenance");
     }
@@ -744,6 +754,42 @@ export class LiveRunner {
       });
       // Same rule as the risk gate: nothing was sent, so nothing advances.
       return false;
+    }
+
+    /*
+     * R26 M-1 (owner decision): under Shariah Mode a BUY to a receiver this
+     * Platform cannot verify (3Commas, a custom URL that is not this
+     * installation's Execution Bot) needs the owning account's current, scoped
+     * attestation. Every delivery mode passes here; paper/off and the own Bot
+     * are not third parties. A SELL is never refused here.
+     */
+    if (shariah || gateUnreadable) {
+      try {
+        // A SELL is checked only when no long is tracked (it would open a short at the receiver).
+        // R26 review R-2: an unreadable gate on such a SELL fails CLOSED — Mode is taken as ON,
+        // so only a current attestation lets it through (a tracked-long exit is never checked).
+        await assertReceiverMayTakeExposure({ dep, side: decision.action === "buy" ? "BUY" : "SELL",
+          gateContext: shariah?.context ?? UNREADABLE_GATE_CONTEXT, ownerFallback: ADMIN_USER_ID,
+          trackedLong: (dep.runtimeState.position ?? "flat") === "long" }, this.attestationReader);
+      } catch (error) {
+        if (!(error instanceof ShariahExposureBlockedError)) throw error;
+        this.log.error({ deploymentId: dep.id, symbol: dep.symbol }, `signal BLOCKED by Shariah Mode: ${error.message}`);
+        await alertRepo.createAlert({
+          deploymentId: dep.id,
+          barTime: decision.barTime,
+          decisionTime: decision.barTime + INTERVAL_MS[dep.timeframe],
+          action: decision.action,
+          marketPosition: ctx.marketPosition,
+          positionSize: ctx.positionSize,
+          triggerPrice: decision.price,
+          intendedTriggerPrice: decision.intendedTriggerPrice ?? null,
+          reason: `${decision.reason} [blocked: ${gateUnreadable ? "shariah_unreadable" : "shariah_unattested_receiver"}]`,
+          payload: built.payload,
+          dedupeKey: built.dedupeKey,
+          deliveryStatus: "blocked",
+        });
+        return false;
+      }
     }
 
     /*

@@ -743,6 +743,8 @@ export class FixtureServer {
         feeds: { worst: "live", rows: [] },
       },
       "/api/push/vapid": { publicKey: "", devices: 0 },
+      // R26 M-3: no resting manual BUYs unless a test seeds some.
+      "/api/shariah/resting-buys": { enabled: false, orders: [], affectedCount: 0 },
     };
     if (path in table) return json(200, table[path]);
 
