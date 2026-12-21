@@ -8,6 +8,7 @@
  * ("trees") wrote; it runs nothing. Labels follow Fable §7.6.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { isInstallationOwner, useSession } from "@/lib/session";
 import { api, ApiError, type OptimizerLeaderboard, type OptimizerTree } from "@/lib/api";
 import { Card, CardHeader, Empty, ErrorNotice, Loading, Select, PageShell, PageHeader } from "@/components/ui";
 import { isCanonicalInstrumentId } from "@/lib/instrument";
@@ -178,7 +179,17 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null, expla
    * typed 404, `owner_research`) twice. A change of preselection only
    * reselects from the list already read.
    */
+  /*
+   * R25 final-2 F1: inside Results an account that is not the installation owner never asks — the
+   * server refuses it by design (typed 404 `owner_research`), and asking logged a console error on
+   * every load. /optimizers (`explainOwnerOnly`) still asks, for the server's own sentence.
+   * The server's gate is unchanged; this only avoids a request whose answer is known.
+   */
+  const session = useSession();
+  const skipForAccount = embedded && !explainOwnerOnly && session !== null && !isInstallationOwner(session);
   useEffect(() => {
+    if (skipForAccount) { setNotOwner(""); return; }
+    if (embedded && !explainOwnerOnly && session === null) return; // wait until the account is known
     let live = true;
     api.optimizerTrees()
       .then((res) => { if (live) setTrees(res.trees); })
@@ -188,7 +199,9 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null, expla
         else setTreesError(e.message);
       });
     return () => { live = false; };
-  }, []);
+    // Read once per mount, once the account is known (see R24 above).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skipForAccount, session === null]);
   useEffect(() => {
     if (!trees) return;
     // Default to a tree that is actually current, not simply the first one.
