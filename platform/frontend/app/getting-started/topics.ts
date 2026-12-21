@@ -342,7 +342,8 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     what: "The Execution Bot is the only part of Trading Scene that places orders on an exchange; its page shows what it is doing and lets you stop it.",
     steps: [
       "Open Trading → Execution Bot.",
-      "Check the state at the top. Dry run · nothing reaches an exchange means it is only practising.",
+      "Check Execution at the top: Dry run (simulated) means the Bot accepts orders and only simulates them — nothing reaches an exchange; Live orders means it sends them.",
+      "Find the Your trading card. Its two switches are Pause new entries and Halt all automation.",
       "To stop new buys but let exits continue, press Pause my new entries… and confirm.",
       "To stop all automation for your account — entries and exits — press Halt all my automation… and confirm.",
       "To undo either, press Resume my entries… or Resume my automation….",
@@ -355,6 +356,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     ],
     advanced: [
       "The page also shows the halt and pause switches that apply to every account; those are separate from yours.",
+      "The same Your trading card also appears on Operations, where it says Dry run · nothing reaches an exchange beside its title when the Bot is in dry run.",
       "If the screen does not update after an order, that is not proof the order failed. Never resubmit — check Positions & Orders and the Journal first.",
     ],
     links: [{ href: "/bot", label: "Execution Bot" }],
@@ -365,7 +367,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "trading",
     what: "Risk limits cap how much your automation can have at risk, so a bad day cannot grow without limit.",
     steps: [
-      "Open Trading → Execution Bot and find Your risk limits.",
+      "Open Trading → Execution Bot and find Your risk limits, in the Your trading card.",
       "Press Edit my limits….",
       "Set Max total exposure (USDT), Max open trades and the Daily-loss limit (USDT). Leave a field empty to use the installation's value.",
       "Save. Each limit then shows how much is used of it.",

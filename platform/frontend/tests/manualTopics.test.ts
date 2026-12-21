@@ -25,8 +25,9 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["components/analysis/InstrumentViewSwitcher.tsx", ["\"Instrument views\""]],
   ["components/analysis/InstrumentViewHost.tsx", ["Not covered"]],
   ["components/bot/PersonalControlsCard.tsx", ["Pause my new entries…", "Halt all my automation…", "Resume my entries…",
-    "Resume my automation…", "Dry run · nothing reaches an exchange", "Edit my limits…", "Your risk limits",
+    "Resume my automation…", "Dry run · nothing reaches an exchange", "title=\"Your trading\"", "Edit my limits…", "Your risk limits",
     "\"Max total exposure\"", "\"Max open trades\"", "\"Daily-loss limit\"", "installation value"]],
+  ["components/bot/BotStatusStrip.tsx", ["Dry run (simulated)", "Live orders"]],
   ["app/trading/page.tsx", ["+ New automation", "Paper results", "\"Timeline\""]],
   ["components/DeploymentForm.tsx", ["Created paused"]],
   ["components/DeploymentStatus.tsx", ["\"Activate\""]],
@@ -71,6 +72,12 @@ test("every control the quick guide quotes is still on screen with that name", (
 test("the review button is Review BUY / Review SELL", () => {
   assert.ok(read("components/tv/ManualTradingPanel.tsx").includes("Review {side}"));
   assert.ok(guide.includes("review buy or review sell"));
+});
+
+test("the Your trading card is on both the Execution Bot page and Operations, as the guide says", () => {
+  assert.match(read("components/bot/BotView.tsx"), /<PersonalControlsCard\b/);
+  assert.match(read("app/operations/page.tsx"), /<PersonalControlsCard\b/);
+  assert.ok(guide.includes("also appears on operations"));
 });
 
 test("Research's tabs are the five the guide lists", () => {
