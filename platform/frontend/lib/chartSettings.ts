@@ -546,7 +546,7 @@ export const NEUTRAL_LINE = "#8c8c8c";
  * are moved; any other colour was chosen and is kept. Each replaced value is
  * recorded in `appearanceBackup` so Chart settings can restore it.
  */
-export const APPEARANCE_VERSION = 5;
+export const APPEARANCE_VERSION = 6;
 /*
  * R24c: EVERY candle default this frontend ever shipped, mined from the full
  * git history of every file that seeded a stored chart colour (`chartSettings`
@@ -611,6 +611,16 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
    * `Tick volume` on — that user asked to see volume, and keeps seeing it.
    */
   if (typeof raw.volume !== "boolean") next.volume = raw.tickVolume === true;
+  /*
+   * v6 (R25 C3): the bar countdown became OFF by default. Before v6 every
+   * chart stored `countdownToBarClose: true` because that WAS the default, so a
+   * stored `true` from before v6 is not distinguishable from a choice and
+   * follows the new default; a stored `false` (somebody turned it off) and any
+   * value saved from v6 on are kept.
+   */
+  if (typeof raw.appearanceVersion !== "number" || raw.appearanceVersion < 6) {
+    if (raw.countdownToBarClose === true) next.countdownToBarClose = false;
+  }
   return next;
 }
 
@@ -741,7 +751,8 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
   dayOfWeekOnLabels: true,
   noOverlappingLabels: true,
   plusButton: true,
-  countdownToBarClose: true,
+  // R25 C3: off by default — the last-price badge is one line; the countdown is a Scales option.
+  countdownToBarClose: false,
   previousDayClose: "hidden",
   previousDayCloseColor: NEUTRAL_LINE,
   highLow: "hidden",
@@ -1028,7 +1039,7 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     dayOfWeekOnLabels: bool(value.dayOfWeekOnLabels, true),
     noOverlappingLabels: bool(value.noOverlappingLabels, true),
     plusButton: bool(value.plusButton, true),
-    countdownToBarClose: bool(value.countdownToBarClose, true),
+    countdownToBarClose: bool(value.countdownToBarClose, false),
     previousDayClose: (["hidden", "value", "line"] as const).includes(value.previousDayClose as AuxiliaryPriceLineMode)
       ? value.previousDayClose as AuxiliaryPriceLineMode : "hidden",
     previousDayCloseColor: hex(value.previousDayCloseColor, DEFAULT_CHART_SETTINGS.previousDayCloseColor),

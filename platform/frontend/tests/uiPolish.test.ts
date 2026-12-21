@@ -204,11 +204,12 @@ test("THE STATUS LINE'S HEADLINE WINS AGAINST THE WORKSTATION'S OWN BUTTON RULE"
   assert.ok(headline, "the pane legend no longer opens with a headline button");
   const size = /(!?)text-\[(\d+)px\]/.exec(headline[1]!);
   assert.ok(size, `the headline carries no explicit size: ${headline[1]}`);
-  assert.equal(size[2], "16", "the reference's status line is 16px throughout");
+  // R25 C1 (owner, chart-finishing): one step more compact than the reference's 16px — 15px throughout.
+  assert.equal(size[2], "15", "the status line is 15px throughout (R25 C1)");
   if (defeats) {
     assert.equal(size[1], "!",
       "globals.css still sets `font-size: inherit` on every workstation button, so the "
-      + "headline's 16px must be an important utility or it computes to 14px in the browser");
+      + "headline's 15px must be an important utility or it computes to 14px in the browser");
   }
 
   /*
@@ -218,7 +219,7 @@ test("THE STATUS LINE'S HEADLINE WINS AGAINST THE WORKSTATION'S OWN BUTTON RULE"
    */
   assert.doesNotMatch(legend, /text-\[16px\] text-ink-muted/,
     "R3b-16: the dots, the interval and the venue are ink, not muted");
-  assert.match(legend, /\[&>button\]:!text-\[16px\]/,
+  assert.match(legend, /\[&>button\]:!text-\[15px\]/,
     "the interval is a button too, and the same rule defeats it");
   assert.match(legend, /\[&>button\]:!px-0/,
     "R3b-16: and it carries no padding of its own, so the gaps around the dots are equal");

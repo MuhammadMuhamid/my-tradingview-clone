@@ -5441,12 +5441,12 @@ export function CandleChart({
                     never the qualified `BINANCE:BTC/USDT · SPOT` form, which
                     the reference does not offer and §5 keeps out of primary
                     copy. R3b-16: one ink for the whole line. */}
-                <span className="text-[16px] text-ink">{
+                <span className="text-[15px] text-ink">{
                   settings.statusTitle === "symbol" ? displayTicker(symbol)
                     : settings.statusTitle === "description" ? displayDescription(symbol)
                       : displayName(symbol)
                 }</span>
-                <span className="text-[16px] text-ink">· {heldInterval} ·</span>
+                <span className="text-[15px] text-ink">· {heldInterval} ·</span>
               </>
             )}
             {/*
@@ -5559,7 +5559,7 @@ export function CandleChart({
         /* R25 (3B): a second row with its own air — 6px under the identity
            line — at a fixed height, so a quote arriving, going stale or
            missing never moves the legends below. */
-        <div data-quote-row="" className="mt-1.5 flex h-8 max-w-full items-center max-sm:h-10">
+        <div data-quote-row="" className="mt-1 flex h-[30px] max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
@@ -6248,7 +6248,7 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
   /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
     <span data-status-logo="" className="flex shrink-0 self-center">
-      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} identity={symbol} />
+      <AssetMark asset={markAsset(symbol)} size={18} title={displayName(symbol)} identity={symbol} />
     </span>
   );
 }
