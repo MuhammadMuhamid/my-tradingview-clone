@@ -215,7 +215,9 @@ const ZOOMS: readonly (readonly [number, string])[] = [[30, "1M"], [91, "3M"], [
  * R25: `fill` makes the card take its container's height (the dock's
  * Overview), so the curve is the large graphic of the result.
  */
-export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCandles, fill = false, marks = null, selected = null, onMarkClick }: {
+export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCandles, fill = false, marks = null, selected = null, onMarkClick, compact = false }: {
+  /** R25 (phones): short labels, no expand, a two-line header. */
+  compact?: boolean;
   bt: Backtest;
   model: ReportModel;
   split?: { inSample: SegmentWindow; outOfSample: SegmentWindow; holdout: SegmentWindow } | null;
@@ -285,7 +287,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
     <ReportCard className={`p-3 ${fill ? "flex h-full min-h-0 flex-col gap-2" : "space-y-2"}`} data-report-curves="">
       <div className="flex flex-wrap items-center gap-2">
         <Segmented filled label="Curve" value={view} onChange={setView}
-          options={VIEWS.map(([value, label]) => ({ value, label }))} />
+          options={VIEWS.map(([value, label]) => ({ value, label: compact && value === "realized" ? "P&L" : label, title: label }))} />
         <InfoTip label="this curve">{note} The dashed line is the initial capital ({fmtNum(bt.initialCapital, 0)}{cur ? ` ${cur}` : ""}).</InfoTip>
         <div className="ml-auto flex items-center gap-1.5">
           {zooms.length > 0 && (
@@ -307,7 +309,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
                 { value: "pct" as const, label: "%", title: "As % of the initial capital" },
               ]} />
           )}
-          {!fill && (
+          {!fill && !compact && (
             <button type="button" aria-pressed={expanded} onClick={() => setExpanded((x) => !x)}
               aria-label={expanded ? "Shrink the curve" : "Expand the curve"} title={expanded ? "Shrink the curve" : "Expand the curve"}
               className="tvc-control flex h-[32px] w-[32px] items-center justify-center rounded-md border border-border text-ink-muted hover:text-ink">
@@ -328,7 +330,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
         {view !== "drawdown" && (
           <button type="button" aria-pressed={underwater} onClick={() => setUnderwater((x) => !x)} className={chip(underwater)}
             title="The drawdown under the line: % below the running peak at each bar's low">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-down/60" />Drawdown band
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-down/60" />{compact ? "DD" : "Drawdown band"}
             {m && <span className="tabular text-ink-muted">−{fmtNum(m.headlinePct)}% max</span>}
             {eye(underwater)}
           </button>
@@ -424,7 +426,7 @@ function KeyCard({ label, children, sub, title }: {
 export function KeyMetricCards({ bt, model, trades, columns }: {
   bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel | null; trades: readonly Trade[];
   /** R25: the dock measures its own width (a viewport breakpoint does not know the dock's). 5 leaves out Avg trade (Performance has it as Expectancy). */
-  columns?: 2 | 3 | 5 | 6;
+  columns?: 2 | 3 | 5 | 6 | "scroll";
 }) {
   const m = bt.metrics;
   const f = tradeFigures(m);
@@ -438,7 +440,7 @@ export function KeyMetricCards({ bt, model, trades, columns }: {
   return (
     <section aria-label="Headline metrics" data-key-metrics="" data-columns={columns ?? "auto"}
       className={`grid gap-px overflow-hidden rounded-md border border-border bg-border [&>*]:bg-plot ${
-        columns === 6 ? "grid-cols-6" : columns === 5 ? "grid-cols-5" : columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"}`}>
+        columns === "scroll" ? "!flex snap-x overflow-x-auto [&>*]:min-w-[172px] [&>*]:flex-1 [&>*]:snap-start" : columns === 6 ? "grid-cols-6" : columns === 5 ? "grid-cols-5" : columns === 3 ? "grid-cols-3" : columns === 2 ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-3 xl:grid-cols-6"}`}>
       <KeyCard label="Net P&L"
         title={`Closed trades, net of commission, slippage and spread, over the initial capital (${fmtNum(bt.initialCapital, 0)}${cur ? ` ${cur}` : ""}). An open position is not included.`}
         sub={h.openPnl !== null ? `open position ${h.openPnl > 0 ? "+" : ""}${fmtNum(h.openPnl)}${cur ? ` ${cur}` : ""} not included` : `${cur ? `${cur} · ` : ""}on ${fmtNum(bt.initialCapital, 0)} capital`}>
@@ -1323,7 +1325,7 @@ export function ReportTabBar({ tab, onChange, tradeCount, short = false }: { tab
     <div role="tablist" aria-label="Report" className="flex min-w-0 items-center gap-0.5 overflow-x-auto" data-report-tabs="">
       {REPORT_TABS.map(([id, long, brief]) => { const label = short ? brief : long; return (
         <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => onChange(id)} data-report-tab={id}
-          className={`tvc-control inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] ${
+          className={`tvc-control inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-[13px] max-sm:h-9 ${
             tab === id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
           {label}
           {id === "trades" && tradeCount !== null && tradeCount > 0 && (
@@ -1475,6 +1477,20 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
 }) {
   const marks = useMemo(() => curveMarks(model, trades), [model, trades]);
   const wide = width >= 1000;
+  const phone = width > 0 && width < 640;
+  if (tab === "overview" && phone) {
+    // R25 (phones): the curve keeps a readable fixed height and the view scrolls; the glance figures follow it.
+    return (
+      <div className="space-y-2 p-2" data-report-view="overview">
+        {notices}
+        <ReconcileNotice checks={model.checks} />
+        <OpenPositionStrip bt={bt} currency={model.currency} />
+        <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} plotHeight={260} compact marks={marks} selected={selectedTrade}
+          onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
+        <GlanceStats bt={bt} model={model} />
+      </div>
+    );
+  }
   if (tab === "overview") {
     return (
       <div className="flex h-full min-h-0 flex-col gap-2 p-2" data-report-view="overview">
@@ -1491,7 +1507,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
   }
   if (tab === "trades") {
     return (
-      <div className="h-full min-h-0 p-2" data-report-view="trades" data-report-trades="">
+      <div className={phone ? "h-[min(70vh,560px)] p-2" : "h-full min-h-0 p-2"} data-report-view="trades" data-report-trades="">
         <TradeWorkbench trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
           currency={model.currency} excursionAllowance={excursionAllowanceOf(bt)} selected={selectedTrade} onSelect={onSelectTrade}
           wide={width >= 1000} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
