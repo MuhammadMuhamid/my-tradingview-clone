@@ -724,7 +724,10 @@ export function SymbolSearch({
   menusRef.current = menus;
 
   return (
-    <div className="pointer-events-auto fixed inset-0 z-[70] bg-black/60">
+    /* R25 (3J): no dimming scrim — the same overlay family as every dialog
+       (translucent material over the live chart); the catcher below still
+       closes on an outside click. */
+    <div className="pointer-events-auto fixed inset-0 z-[70]">
       <button aria-label="Close" className="absolute inset-0 cursor-default" onClick={onClose} />
       <div
         ref={panelRef}
@@ -748,8 +751,8 @@ export function SymbolSearch({
           overprinted by the type row.
         */
         className="absolute left-1/2 top-[110px] flex h-[680px] max-h-[calc(100vh-140px)] w-[840px]
-          max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-md bg-popover
-          max-sm:top-4 max-sm:h-[calc(100vh-32px)]"
+          max-w-[calc(100vw-32px)] -translate-x-1/2 flex-col overflow-hidden rounded-md ts-dialog
+          max-sm:top-0 max-sm:h-[100dvh] max-sm:max-h-[100dvh] max-sm:max-w-none max-sm:w-full max-sm:rounded-none"
         /*
           R4b-14: `shadow-[var(--ts-popover-shadow)]` does not resolve — the
           arbitrary-value shadow utility needs a literal, so the panel read
@@ -757,7 +760,7 @@ export function SymbolSearch({
           same variable applied directly is what `.tvc-popover` does, and that
           one renders.
         */
-        style={{ boxShadow: "var(--ts-popover-shadow)" }}
+        style={{ boxShadow: "0 0 0 1px var(--ts-popover-edge), var(--ts-popover-shadow)" }}
       >
         {/* The keyboard contract, said to a screen reader instead of printed
             in the footer, which the reference spends on one sentence. */}

@@ -1,4 +1,5 @@
 "use client";
+import { chartCaution, chartNegative, chartPositive } from "@/lib/chartTheme";
 import type { LevelKind } from "@/components/tv/LevelAlertModal";
 import type { MaLine } from "@/lib/movingAverages";
 import { applyTemplateTo } from "@/lib/indicatorTemplates";
@@ -514,10 +515,13 @@ export default function TvWorkspace() {
   const priceLines = useMemo<ChartPriceLine[]>(() => {
     if (!openTrade) return [];
     const lines: ChartPriceLine[] = [
-      { price: openTrade.entryPrice, color: "#f0b90b", title: "ENTRY", dashed: true },
+      // R25 review #8: the theme's own roles, not literals — TP/SL are GAIN/LOSS
+      // (`--ts-positive/-negative`, deliberately not the user's candle colours,
+      // as for every measurement on the canvas) and the entry is caution.
+      { price: openTrade.entryPrice, color: chartCaution(), title: "ENTRY", dashed: true },
     ];
-    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: "#089981", title: "TP" });
-    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: "#f23645", title: "SL" });
+    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: chartPositive(), title: "TP" });
+    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: chartNegative(), title: "SL" });
     return lines;
   }, [openTrade]);
 

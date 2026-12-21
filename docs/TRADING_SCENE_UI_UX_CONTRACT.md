@@ -176,8 +176,9 @@ while its unit test passed.
 **R25 (3A) — one theme, two adapters.** `app/globals.css` is the only source
 of colour; DOM reaches it through Tailwind tokens, every lightweight-charts
 canvas through `lib/chartTheme.ts`. ONE grid: `--ts-chart-grid` (dark
-`#363636`, light `#cfcfcc`) drawn as a SPARSE dot (`chartGridLineStyle`:
-`dotted` → 1 on / 4 off) on the main chart, indicator panes, the split chart
+`#3b3b3b`, light `#cfcfcc`) drawn as a SPARSE dot (`chartGridLineStyle`:
+`dotted` → 1 on / 4 off; the reference's 48-grey 1/3 dots have average ink 12,
+ours 11.8 — the library has no 1/3 pattern) on the main chart, indicator panes, the split chart
 and the equity curve; `--ts-chart-black-grid` is only an alias of it. The
 `Graphite` tone is its own pair (`--ts-chart-graphite-ground` / `-grid`, dark
 only). Icon roles: rest `--ts-icon` #b8b8b8, hover/focus `--ts-icon-hover` and

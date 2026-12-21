@@ -142,7 +142,8 @@ export const TOOL_PILL_OUTLINE =
   // ours measured 62.8 — one pixel of padding a side is the whole difference,
   // and the pill is the row's last control, so it sets where the row ends.
   "flex h-7 shrink-0 items-center rounded-full border border-border-strong px-[11px] text-sm " +
-  "text-ink hover:bg-state-hover disabled:opacity-40 disabled:hover:bg-transparent";
+  // R25 review #2: toolbar text rests at the icon role (184) and lights to ink on hover / focus.
+  "text-icon hover:text-ink focus-visible:text-ink hover:bg-state-hover disabled:opacity-40 disabled:hover:bg-transparent";
 
 /**
  * An icon-only control on the bar: square, the bar's own height.

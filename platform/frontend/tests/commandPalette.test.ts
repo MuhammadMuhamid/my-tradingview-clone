@@ -260,3 +260,23 @@ test("R23 S3: sections — each group once; favourites first on an empty query; 
   assert.equal(hline.shortcut, "⌥H", "the keyboard table's chord, though the action is named tool:horizontal");
   assert.equal(hline.icon, "hline");
 });
+
+test("R25 3J: an empty query is quiet — recent, then favourites, else a few suggestions; never the whole registry", async () => {
+  const { buildCommands, rankCommands, sectionCommands, SUGGESTED_COMMANDS, RECENT_LIMIT } = await import("../lib/commandPalette");
+  const { GROUPS } = await import("../components/tv/DrawingToolbar");
+  const all = buildCommands(GROUPS, true, { replayActive: false, drawingSelected: false }, []);
+  const ids = new Set(all.map((c) => c.id));
+  for (const id of SUGGESTED_COMMANDS) assert.ok(ids.has(id), `suggested ${id} is a real command`);
+  const fresh = sectionCommands(rankCommands(all, ""), "");
+  assert.deepEqual(fresh.map((s) => s.group), ["Suggested"]);
+  assert.ok(fresh[0]!.rows.length <= 8, "a handful, not a dump");
+  const recents = ["action:fullscreen", "drawing:ray", "drawing:hline", "action:indicators", "drawing:trend", "action:chart-settings"];
+  const favs = ["drawing:ray"];
+  const mine = sectionCommands(rankCommands(all, "", favs), "", favs, 80, recents);
+  assert.deepEqual(mine.map((s) => s.group), ["Recent", "Favourites"]);
+  assert.ok(mine[0]!.rows.length <= RECENT_LIMIT);
+  assert.ok(!mine[0]!.rows.some((r) => r.id === "drawing:ray"), "a favourite is listed once, under Favourites");
+  assert.equal(mine[0]!.rows[0]!.id, "action:fullscreen", "newest first");
+  // A query still searches everything.
+  assert.ok(sectionCommands(rankCommands(all, "fib"), "fib", [], 80, recents).flatMap((s) => s.rows).length > 0);
+});
