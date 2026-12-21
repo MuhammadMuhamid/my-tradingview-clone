@@ -372,7 +372,7 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         installation-wide status and switches the operator holds.
       */}
       {overview && <>
-      <PersonalControlsCard disabledReason={commandsBlocked} />
+      <PersonalControlsCard disabledReason={commandsBlocked} dryRunChip={!summary} />
       {tradesCard}
       <ExecutionNotificationsCard />
       <section aria-labelledby="bot-installation-heading" data-bot-installation className="space-y-4">

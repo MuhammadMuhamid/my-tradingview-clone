@@ -856,7 +856,20 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       runs: await Promise.all(rows.map(async (r) => {
         const kids = await children(r.id);
         const run = await settle(r, kids);
-        return { ...runView(run), progress: progressOf(kids, run.total) };
+        /*
+         * R25 (pages review): the list states each search's OUTCOME — its rank-1 setting's in-sample
+         * score and net, and the later (out-of-sample) part's net — so a reader can tell which search
+         * mattered without opening each. The same ranking the detail view uses; null until one is ranked.
+         */
+        const top = rankResults(kids.map((c) => ({
+          backtestId: c.id, params: c.params, status: c.status, endReason: c.end_reason,
+          metrics: c.metrics, segments: c.segments, error: c.error,
+        })), run.varied, run.objective)[0];
+        const best = top && top.rank === 1 ? {
+          backtestId: top.backtestId, score: top.score, infinite: top.infinite,
+          inSample: top.inSample, outOfSample: top.outOfSample,
+        } : null;
+        return { ...runView(run), progress: progressOf(kids, run.total), best };
       })),
     };
   });

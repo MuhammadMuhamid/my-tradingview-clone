@@ -1,12 +1,12 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { allNavLinks, isTabCurrent, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { TOOL_ICON_BUTTON } from "@/components/tv/toolbarChrome";
-import { replaceSearch, useLocationSearch } from "@/lib/locationSearch";
+import { pushSearch, useLocationSearch } from "@/lib/locationSearch";
 
 /**
  * The top bar of every page that is not the chart: the chart's own row 1.
@@ -37,6 +37,23 @@ export function Nav() {
   const path = usePathname() ?? "";
   const activeTab = useRef<HTMLAnchorElement>(null);
   const search = useLocationSearch();
+  const stripRef = useRef<HTMLElement>(null);
+  const [edges, setEdges] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
+  const measureStrip = () => {
+    const el = stripRef.current;
+    if (!el) return;
+    const left = el.scrollLeft > 2;
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+    setEdges((e) => (e.left === left && e.right === right ? e : { left, right }));
+  };
+  useEffect(() => {
+    measureStrip();
+    window.addEventListener("resize", measureStrip);
+    return () => window.removeEventListener("resize", measureStrip);
+  });
+  const fade = edges.left || edges.right
+    ? `linear-gradient(to right, ${edges.left ? "transparent 0, black 28px" : "black 0"}, ${edges.right ? "black calc(100% - 28px), transparent 100%" : "black 100%"})`
+    : undefined;
   /*
    * The strip scrolls sideways on a phone, with its scrollbar hidden — so a
    * tab past the edge was simply cut off, and at 390px the page's OWN tab read
@@ -72,7 +89,9 @@ export function Nav() {
         tab that is still cut off fades out at the strip's edge instead of
         being sliced against the account cell.
       */}
-      <nav aria-label="This page" data-nav-strip=""
+      {/* R25 (review F7): on a phone the strip fades at whichever edge has more tabs past it, so a cut tab reads as "scroll". */}
+      <nav aria-label="This page" data-nav-strip="" ref={stripRef} onScroll={measureStrip}
+        style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
         className="no-scrollbar flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-1.5">
         {title && (
           // With a tab strip beside it the section title repeats what the
@@ -104,7 +123,7 @@ export function Nav() {
                     const next = new URLSearchParams(window.location.search);
                     const want = new URLSearchParams(query ?? "").get("tab");
                     if (want) next.set("tab", want); else next.delete("tab");
-                    replaceSearch(next);
+                    pushSearch(next);
                   } : undefined}
                   aria-current={active ? "page" : undefined}
                   aria-pressed={active}
@@ -121,7 +140,7 @@ export function Nav() {
       <div className="flex shrink-0 items-stretch pr-1">
         {/* R24c: the chart toolbar's icon cell (38×38, hairline stroke), not a 30px tray button. */}
         <ThemeToggle glyphSize={24} glyphStroke={1.2}
-          className={`${TOOL_ICON_BUTTON} hidden sm:flex`} />
+          className={TOOL_ICON_BUTTON} />
         <Link
           href={HELP_HREF}
           aria-label="Manual"

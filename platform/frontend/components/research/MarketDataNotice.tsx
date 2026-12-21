@@ -42,9 +42,10 @@ export function MarketDataNotice({ providerId, symbol, markets }: {
     const source = markets?.sources?.[marketVenue(symbol)];
     if (!source) return null;
     return (
-      <Notice tone="info" role="status">
+      /* R25 (pages review F1): where the prices come from is a fact about the market, said quietly under the fields — not a boxed notice. */
+      <p role="status" className="text-[12.5px] leading-snug text-ink-muted">
         <span data-market-source={marketVenue(symbol)}>Prices from {source.providerLabel}. {source.history}</span>
-      </Notice>
+      </p>
     );
   }
   if (!reach || reach.state === "reachable" || !reach.sentence) return null;

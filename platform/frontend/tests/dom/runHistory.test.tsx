@@ -119,18 +119,19 @@ test("Results lists every kind with what ran, the market by ticker and venue, da
   const search = cells(rowOf("search", SEARCH_ID));
   assert.deepEqual(search.slice(0, 4), ["Search (Pine)", "My RSI", "ETHUSDT · Binance", "15m"]);
   assert.match(search[5]!, /^Running4 of 10 settings finished$/);
-  assert.equal(search[7], "On this server and your computers");
+  // R25 (pages review F2): an Outcome column follows Status, so "Where it ran" is the ninth cell.
+  assert.equal(search[8], "On this server and your computers");
   const bt = cells(rowOf("backtest", BT_ID));
   assert.deepEqual([bt[0], bt[1], bt[2]], ["Backtest", "MA + R:R v9", "BTCUSD · Coinbase"], "a canonical id is shown as its ticker, never the raw id");
   assert.match(bt[5]!, /^Interrupted/);
-  assert.equal(bt[7], 'On your computer "Ada Mac"');
+  assert.equal(bt[8], 'On your computer "Ada Mac"');
   assert.doesNotMatch(historyTable().textContent ?? "", /instrument:v1:/);
   const stress = cells(rowOf("stress", STRESS_ID));
-  assert.deepEqual([stress[0], stress[5], stress[7]], ["Stress", "Waiting0 of 5 windows finished", "Not started"]);
+  assert.deepEqual([stress[0], stress[5], stress[8]], ["Stress", "Waiting0 of 5 windows finished", "Not started"]);
   const recipe = cells(rowOf("recipe", RECIPE_ID));
   assert.deepEqual([recipe[0], recipe[1], recipe[2], recipe[4]], ["Recipe · walk-forward", "Walk-forward mtf_lean 15m", "SOLUSDT · Binance, BTCUSDT · Binance", "—"]);
   assert.match(recipe[5]!, /^Stopped/);
-  assert.equal(recipe[7], "Not reported yet", "review L1: a recipe's computers are not claimed to be this server");
+  assert.equal(recipe[8], "Not reported yet", "review L1: a recipe's computers are not claimed to be this server");
   // No estimate anywhere: no percent, no "remaining".
   assert.doesNotMatch(historyTable().textContent ?? "", /%|remaining|ETA/i);
 });

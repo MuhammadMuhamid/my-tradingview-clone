@@ -39,6 +39,18 @@ export function replaceSearch(search: URLSearchParams): void {
   window.dispatchEvent(new window.Event(LOCATION_EVENT));
 }
 
+/**
+ * R25 review: move to another view of the page as a history ENTRY (pushState), so Back and Forward walk
+ * through the views a reader opened instead of skipping them all.
+ */
+export function pushSearch(search: URLSearchParams): void {
+  const q = search.toString();
+  const url = `${window.location.pathname}${q ? `?${q}` : ""}${window.location.hash}`;
+  if (url === `${window.location.pathname}${window.location.search}${window.location.hash}`) return;
+  window.history.pushState(window.history.state, "", url);
+  window.dispatchEvent(new window.Event(LOCATION_EVENT));
+}
+
 /** Tell the listeners the query changed (after a caller's own history call). */
 export function announceLocation(): void {
   window.dispatchEvent(new window.Event(LOCATION_EVENT));

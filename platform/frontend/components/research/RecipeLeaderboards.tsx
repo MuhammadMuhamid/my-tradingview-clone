@@ -257,6 +257,13 @@ export function RecipeLeaderboards({ embedded = false, initialTree = null, expla
     ) : null;
   }
 
+  /*
+   * R25 (pages review F2): inside Results nothing is drawn until the server has answered. The
+   * methodology essay used to render while the trees loaded and vanish when an ordinary account's
+   * read came back `owner_research`, so ~600px of the page jumped away under the reader.
+   */
+  if (embedded && trees === null && !treesError) return null;
+
   if (trees && trees.length === 0) {
     return (
       <Shell embedded={embedded}>

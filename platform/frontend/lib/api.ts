@@ -2676,6 +2676,11 @@ export interface OptimizationRun {
   initialCapital: number; commissionPct: number; slippageTicks: number;
   status: "running" | "done" | "cancelled" | "error"; error: string | null; createdAt: string; finishedAt: string | null;
 }
+/** R25: a search's rank-1 setting as the list states it (absent from servers before R25). */
+export interface OptimizationBest {
+  backtestId: string; score: number | null; infinite: boolean;
+  inSample: OptimizationRow["inSample"]; outOfSample: OptimizationRow["outOfSample"];
+}
 export interface OptimizationRow {
   rank: number | null; backtestId: string; settings: Record<string, OptimizationValue>;
   inSample: { netPct: number | null; worstDropPct: number | null; trades: number | null; profitFactor: number | null };
@@ -2839,7 +2844,7 @@ export const researchApi = {
   createOptimization: (body: OptimizationRequest) =>
     req<{ run: OptimizationRun; progress: OptimizationProgress }>("/api/optimizer/runs", { method: "POST", body: JSON.stringify(body) }),
   listOptimizations: () =>
-    req<{ runs: (OptimizationRun & { progress: OptimizationProgress })[] }>("/api/optimizer/runs"),
+    req<{ runs: (OptimizationRun & { progress: OptimizationProgress; best?: OptimizationBest | null })[] }>("/api/optimizer/runs"),
   getOptimization: (id: string) => req<OptimizationDetail>(`/api/optimizer/runs/${id}`),
   cancelOptimization: (id: string) =>
     req<{ run: OptimizationRun; progress: OptimizationProgress; stopping: number }>(`/api/optimizer/runs/${id}/cancel`, { method: "POST", body: "{}" }),
