@@ -3132,6 +3132,8 @@ export interface Computer {
   reportedAt: string | null; sample: ComputerSample | null; runner: string | null;
   /** The last claim's engine check; null before its first claim. */
   engineMatch: boolean | null;
+  /** R25: false = native engine matches but its Pine engine differs (native runs only); null before a claim. Older servers omit it. */
+  pineMatch?: boolean | null;
   /** Runs it holds now; results it computed that were stored. */
   running: number; finished: number; lastFinishedAt: string | null;
 }

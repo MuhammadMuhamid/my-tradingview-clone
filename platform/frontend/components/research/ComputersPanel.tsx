@@ -41,8 +41,9 @@ export function urlUsable(url: string): boolean {
 
 /**
  * R25: one state per computer, in the words the Computer Helper guide uses
- * (docs/COMPUTE_HELPER.md): busy, idle, incompatible, offline, disconnected,
- * key expired. "Incompatible" wins over online/offline: the Platform refuses
+ * (docs/COMPUTE_HELPER.md): busy, idle, incompatible, offline, never connected,
+ * key expired, signed out. ("disconnected" stays mapped for a list that names a
+ * revoked computer, but Research → Computers drops one when it is disconnected.) "Incompatible" wins over online/offline: the Platform refuses
  * its claims until it is updated (its helper exits), whatever it last reported.
  */
 export type ComputerState = "busy" | "idle" | "incompatible" | "offline" | "never" | "disconnected" | "expired" | "ended";
@@ -231,7 +232,9 @@ export function ComputersPanel() {
                   {c.running > 0 ? `running ${c.running} now` : "running nothing now"}
                   {` · ${c.finished} finished`}
                   {c.engineMatch === false && <span className="text-down"> · engine differs from this site&apos;s</span>}
-                  {c.engineMatch === true && " · engine matches"}
+                  {c.engineMatch === true && c.pineMatch === false
+                    && <span className="text-down" data-computer-pine-differs> · Pine engine differs (native runs only) — update Trading Scene on it</span>}
+                  {c.engineMatch === true && c.pineMatch !== false && " · engine matches"}
                   {c.runner && ` · ${c.runner}`}
                   {` · connected ${day(c.createdAt)} · key until ${day(c.expiresAt)}`}
                 </p>

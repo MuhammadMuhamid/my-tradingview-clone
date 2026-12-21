@@ -56,7 +56,7 @@ import { cleanName } from "./aiConnections";
 import { engineLabel } from "../../compute/wire";
 import { pineEngineFingerprint } from "../../pine/pineIdentity";
 import {
-  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, releaseDeviceRuns, releaseForDevice,
+  CLAIMS_PER_ACCOUNT, ENGINE_MISMATCH, beatForDevice, claimAbility, claimForDevice, engineMatches, pineEngineMatches, releaseDeviceRuns, releaseForDevice,
   sentJob, serverEngine, submitForDevice,
   type Device, type DeviceReport,
 } from "../../compute/deviceJobs";
@@ -176,7 +176,8 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     await storeReport(device.id, body.report, req.log);
     const match = engineMatches(body.engine);
     // CMP-08: the account's Computers list says when a computer is refused for its engine.
-    try { await recordEngineCheck(device.id, match); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
+    // R25: and whether it may take Pine search settings (the list says "native runs only" when not).
+    try { await recordEngineCheck(device.id, match, pineEngineMatches(body.engine)); } catch (e) { req.log.warn({ err: (e as Error).message }, "engine check not stored"); }
     if (!match) return reply.code(409).send({ code: "engine_mismatch", error: ENGINE_MISMATCH });
     /*
      * OWNER17:D1: a computer whose own Research service answers asks for recipe

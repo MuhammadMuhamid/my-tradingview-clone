@@ -33,8 +33,8 @@ repository** it runs from, and it must run the **same engine** as the Platform i
 * A helper whose native engine matches but whose **Pine** engine differs keeps taking native runs but
   is never given Pine search settings. It logs once *"this computer's Pine engine differs from the site's:
   it takes native runs only …"*, and the search page says Pine settings wait for a computer on this site's
-  Pine engine. Research → Computers shows it as idle/busy (its native engine matches). Update it to take
-  Pine settings too.
+  Pine engine. Research → Computers shows it idle/busy (its native engine matches) with *"Pine engine differs
+  (native runs only)"* on its detail line. Update it to take Pine settings too.
 * Compare by eye: Research → Computers prints *"Engine on this site: native:… · pine:…"*; a helper prints
   the same words in its first `"computer started"` log line (`"engine": "native:… · pine:…"`).
 
@@ -120,13 +120,16 @@ Under critical memory pressure (as the OS reports it) the helper keeps reporting
 | Shown | Meaning |
 |---|---|
 | **busy · running N** | reported in the last 45 s and holds N runs now |
+| … *Pine engine differs (native runs only)* (detail line) | native engine matches, Pine engine does not: it gets no Pine search settings until updated |
 | **idle · online, waiting for research** | reported in the last 45 s, holds nothing (no queued run of yours fits it) |
 | **incompatible — different engine version** | its last claim was refused for its engine; update it (§1). Set by the last claim, so it clears on the first claim after the update (and a helper still running when the *site* is updated changes state on its next claim) |
 | **offline · last seen …** | no report for more than 45 s (stopped, asleep, network down). Runs it held return to the queue 60 s after its last heartbeat |
 | **never connected yet** | key created, the helper has not called in |
-| **disconnected** | you disconnected it (the key is revoked; it then leaves the list) |
 | **key expired** | 90 days passed — connect it again |
 | **disconnected: you signed out everywhere…** | the account's sessions were ended; connect it again |
+
+A computer you **disconnect** is not shown as a state: its key is revoked at once and it leaves the list (the page
+confirms what happened to the runs it held; a helper still running exits with code 2).
 
 A run's own page says which computer runs it, its stage (preparing / simulating / uploading), its last
 report and, if a computer went silent, that it will be handed to another.
@@ -171,7 +174,7 @@ report and, if a computer went silent, that it will be handed to another.
 | crash / restart | 60 s lease, re-queue | e2e: SIGKILL + restart, results identical |
 | engine mismatch / update | fingerprint check on claim and result | e2e: helper with one engine file changed → refused, exit 2, listed incompatible; Pine-only change → native runs only, logged once; site and helper print the same engine label |
 | graceful stop | SIGTERM → grace → hand back | e2e: SIGTERM while busy → exit 0, run handed back, results identical |
-| revoke | `DELETE /api/compute/devices/:id` | e2e: running helper exits 2 |
+| revoke | `DELETE /api/compute/devices/:id` | e2e: running helper exits 2; it leaves the list |
 | **two physical computers** | — | **NOT verified** (only one Mac available) — owner procedure §10 |
 
 ## 10. Owner test procedure — two physical computers
