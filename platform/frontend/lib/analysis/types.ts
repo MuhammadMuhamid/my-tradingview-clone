@@ -40,6 +40,8 @@ export interface Panel {
   group?: string; tab?: string;
   /** R26: the left-axis area series are drawn stacked (each layer on the ones before it). */
   stacked?: boolean;
+  /** R26: the range presets this chart offers (the reference's per-page set); the data's span still trims them. */
+  ranges?: RangeKey[];
   logAllowed: boolean; scale: "linear" | "log"; defaultRange: RangeKey;
   refLines?: Array<{ value: number; label: string; axis: "left" | "right" }>;
   series: DailySeries[];

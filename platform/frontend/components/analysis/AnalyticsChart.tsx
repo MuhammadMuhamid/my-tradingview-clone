@@ -246,7 +246,7 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
     return { t0: Math.min(...starts), t1: Math.max(...ends) };
   }, [panel]);
   const spanDays = (ranges.t1 - ranges.t0) / DAY + 1;
-  const offered = availableRanges(spanDays);
+  const offered = availableRanges(spanDays).filter((r) => r === "All" || !panel.ranges || panel.ranges.includes(r));
   const [range, setRange] = useState<RangeKey>(offered.includes(panel.defaultRange) ? panel.defaultRange : "All");
   const [log, setLog] = useState(panel.logAllowed && panel.scale === "log");
   const [hidden, setHidden] = useState<Set<string>>(new Set());
