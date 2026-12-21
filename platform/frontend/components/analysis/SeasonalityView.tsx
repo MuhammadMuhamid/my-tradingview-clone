@@ -558,7 +558,7 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
   // Review A2-6: the Year total stays in view (sticky right); while months are hidden behind it, its edge casts a shadow.
   const [scrollRef, , onScroll, more] = useEdgeFade<HTMLDivElement>();
   const yearCol = `sticky right-0 bg-surface ${more ? "shadow-[-10px_0_10px_-8px_rgba(0,0,0,0.45)]" : ""}`;
-  const stat = (label: string, value: (m: Seasonality["stats"][number]) => string, title: string) => (
+  const stat = (label: string, value: (m: Seasonality["stats"][number]) => ReactNode, title: string) => (
     <tr className="border-t border-border">
       <th scope="row" title={title} className="sticky left-0 bg-surface px-2 py-1 text-left font-medium text-ink-muted">{label}</th>
       {model.stats.map((m) => <td key={m.month} className="whitespace-nowrap px-1 py-1 text-right tabular text-ink">{value(m)}</td>)}
@@ -609,7 +609,9 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
             {stat("Mean", (m) => pct(m.mean), "Average of complete months")}
             {stat("Median", (m) => pct(m.median), "Middle value of complete months")}
             {stat("Positive", (m) => m.positivePct === null ? "—" : `${Math.round(m.positivePct)}%`, "Share of complete months that rose")}
-            {stat("Range", (m) => m.min === null ? "—" : `${pct(m.min, 0)}…${pct(m.max, 0)}`, "Lowest and highest observed month")}
+            {/* Low over high, so the widest row no longer sets every column's width (review A2-6). */}
+            {stat("Range", (m) => m.min === null ? "—" : <><span className="block">{pct(m.max, 0)}</span><span className="block">{pct(m.min, 0)}</span></>,
+              "Highest and lowest observed month")}
           </tfoot>
         </table>
       </div>
