@@ -16,7 +16,7 @@ readable; where they were not, that is said, and the item is an owner decision b
 | DefiLlama API | chain TVL, chain fees (chain chosen by its `gecko_id`) | keyless | free, open API; attribution shown | Owner to confirm (no restrictive term found) |
 | OKX, Gate, Kraken Futures, Hyperliquid, Deribit public market data | per-venue OI, volume, funding history, Gate liquidations | keyless public endpoints; ≤ 1 h caches | each venue's API terms were not reviewed clause by clause in R25 | **Owner decision** before redistributing venue data |
 | SEC EDGAR (data.sec.gov) | company facts (10 FY + 12 quarters), filings feed | keyless; fair-access policy asks for a contact User-Agent | U.S. public-domain filings | Permitted; **D-3** (contact) unlocks all tickers, not only 29 |
-| GDELT DOC 2.0 API | crypto news index (headline + link) | keyless; 1 request / 5 s (server spaces ≥ 6 s; 1 h cache) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
+| GDELT DOC 2.0 API | crypto news index (headline + link) | keyless; 1 request / 5 s (server spaces ≥ 6 s; one query per asset, 3 h cache on disk; long 429 stretches → honest empty state with next try) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
 | Wikimedia pageviews REST | public attention (Social) | keyless, identifying User-Agent | pageview data CC0 | Permitted |
 
 Switches: `COINMETRICS_COMMUNITY=off` removes Coin Metrics; BGeometrics is off unless `BGEOMETRICS=on`. Missing panels say why.
@@ -49,7 +49,8 @@ created and no key requested (agents may not sign up). Results marked with an HT
 
 1. **Commercial use**: Coin Metrics Community (CC BY-NC) and BGeometrics free tier are non-commercial. Before any commercial
    deployment (the product has membership/package history), licence them or switch them off.
-1a. **BGeometrics key**: register a free API key (their terms require one) before enabling `BGEOMETRICS=on`.
+1a. **BGeometrics key**: register a free API key (their terms require one), then set `BGEOMETRICS=on` and `BGEOMETRICS_API_KEY`;
+   `on` without a key stays off. The key is sent as an `X-API-KEY` header — confirm the transport their portal names on registration.
 1b. **BGeometrics over MCP**: its terms treat API/data-feed access as commercial redistribution; its panels are excluded from
    MCP (`analysis_history`, `analysis_reference`) until the owner decides.
 2. **Free-key sources** (each needs a sign-up the agents may not do): CoinGecko Demo key, Etherscan, Santiment free tier, Dune,

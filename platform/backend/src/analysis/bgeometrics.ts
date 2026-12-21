@@ -8,10 +8,10 @@
  * research, and evaluation"; non-commercial display with clear attribution
  * is permitted; commercial publishing needs their Commercial Publishing
  * add-on and redistribution through an API needs the Professional plan.
- * Trading Scene is the owner's self-hosted, non-commercial workstation, so
- * the free tier fits; every panel credits "Data: BGeometrics". A commercial
- * deployment must licence it or switch it off (`BGEOMETRICS=off`) — recorded
- * as an owner decision. Free history starts 2022-12-21; some metrics (SOPR,
+ * Their terms also require a registered free API key and class serving the
+ * data through an API or feed as commercial redistribution, so it is OFF
+ * unless the owner sets BGEOMETRICS=on AND BGEOMETRICS_API_KEY (owner
+ * decisions 1a/1b in docs/ANALYSIS_DATA_SOURCES.md); never served over MCP. Free history starts 2022-12-21; some metrics (SOPR,
  * supply in profit, NVT) withhold the latest 7 days: the panels say so.
  *
  * ── Budget (the binding constraint) ────────────────────────────────────────
@@ -47,7 +47,15 @@ export type BgMetric = keyof typeof BG_METRICS;
  * redistribution — both owner decisions (docs/ANALYSIS_DATA_SOURCES.md). `BGEOMETRICS=on` switches it on.
  */
 export function bgeometricsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.BGEOMETRICS ?? "off").toLowerCase() === "on";
+  // Both are required: their terms make the API available "with a free API key". On without a key stays off.
+  return (env.BGEOMETRICS ?? "off").toLowerCase() === "on" && !!env.BGEOMETRICS_API_KEY?.trim();
+}
+
+/** Why BGeometrics is not used on this server (on without a key is named separately). */
+export function bgeometricsOffReason(env: Record<string, string | undefined> = process.env): string {
+  return (env.BGEOMETRICS ?? "off").toLowerCase() === "on" && !env.BGEOMETRICS_API_KEY?.trim()
+    ? "BGeometrics is switched on but no BGEOMETRICS_API_KEY is set; its terms require a registered free key, so it stays off"
+    : BG_OFF_REASON;
 }
 
 export const BG_OFF_REASON = "BGeometrics is off by default: its terms (updated 2026-10-14) require a free API key and treat access through an API or data feed as commercial redistribution — enabling it (BGEOMETRICS=on, with a registered key) is an owner decision";
@@ -72,7 +80,7 @@ type Entry = { fetchedAt: number; points: Point[] };
 
 const TTL = 24 * 3_600_000, MAX_STALE = 7 * 24 * 3_600_000;
 
-export function createBgeometrics(deps: { fetcher: Fetcher; now?: () => number; cacheDir?: string | null }) {
+export function createBgeometrics(deps: { fetcher: Fetcher; now?: () => number; cacheDir?: string | null; apiKey?: string | null }) {
   const now = deps.now ?? Date.now;
   const dir = deps.cacheDir === undefined ? (process.env.ANALYSIS_CACHE_DIR ?? join(tmpdir(), "trading-scene-analysis")) : deps.cacheDir;
   const memory = new Map<BgMetric, Entry>();
@@ -94,7 +102,11 @@ export function createBgeometrics(deps: { fetcher: Fetcher; now?: () => number; 
     if (!f) return;
     try { mkdirSync(dir!, { recursive: true }); writeFileSync(f, JSON.stringify(e)); } catch { /* memory still holds it */ }
   };
-  const headers = { accept: "application/json", "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)" };
+  // The key travels as an X-API-KEY header; BGeometrics' public API description does not name the transport, so the owner
+  // confirms it when registering (docs/ANALYSIS_DATA_SOURCES.md). No key → no request (bgeometricsEnabled).
+  const apiKey = (deps.apiKey ?? process.env.BGEOMETRICS_API_KEY ?? "").trim();
+  const headers: Record<string, string> = { accept: "application/json", "user-agent": "TradingScene/1.0 (self-hosted analysis workspace)",
+    ...(apiKey ? { "x-api-key": apiKey } : {}) };
 
   async function fetchMetric(m: BgMetric): Promise<Point[]> {
     if (now() < blockedUntil) throw new SourceError(blockReason, "rate_limited");

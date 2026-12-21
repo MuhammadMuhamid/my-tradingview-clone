@@ -32,7 +32,7 @@ import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./
 import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
 import type { Panel, Unavailable } from "./panels";
-import { BG_OFF_REASON, BG_SOURCE, bgeometricsEnabled, createBgeometrics } from "./bgeometrics";
+import { BG_SOURCE, bgeometricsEnabled, bgeometricsOffReason, createBgeometrics } from "./bgeometrics";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
 
@@ -322,7 +322,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
   const cmEnabled = coinMetricsEnabled(deps.env ?? process.env);
   const coinMetrics = createCoinMetrics({ fetcher, now });
   const bgEnabled = bgeometricsEnabled(deps.env ?? process.env);
-  const bgeometrics = createBgeometrics({ fetcher, now,
+  const bgeometrics = createBgeometrics({ fetcher, now, apiKey: (deps.env ?? process.env).BGEOMETRICS_API_KEY ?? null,
     cacheDir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : (deps.env?.ANALYSIS_CACHE_DIR ?? undefined) });
   const settle = async <T>(p: Promise<T>): Promise<T | Error> => p.catch((e: unknown) => e instanceof Error ? e : new Error(String(e)));
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -393,7 +393,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         tvl: chain && tvlFull && !(tvlFull instanceof Error) ? { chain: chain.name, points: tvlFull.value } : null,
         tvlWhy: !chain ? `DefiLlama lists no single chain whose CoinGecko id is ${id}` : tvlFull instanceof Error ? tvlFull.message : null,
         bg: bg?.data ?? null,
-        bgWhy: identity.entryId === "BTC" && !bgEnabled ? `${BG_OFF_REASON}; Coin Metrics publishes it only in its paid tier` : null,
+        bgWhy: identity.entryId === "BTC" && !bgEnabled ? `${bgeometricsOffReason(deps.env ?? process.env)}; Coin Metrics publishes it only in its paid tier` : null,
       });
       const bgSrc = bgSource(bg);
       const cmSrc = cmSource(cmRead);
@@ -411,7 +411,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
         fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null,
         difficulty: bg?.data.difficulty ?? null,
-        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? `Coin Metrics' free tier has no difficulty; ${BG_OFF_REASON}` : null });
+        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? `Coin Metrics' free tier has no difficulty; ${bgeometricsOffReason(deps.env ?? process.env)}` : null });
       if (panels.length === 0) throw new SourceError(`No network data could be read for ${identity.entryName}: ${unavailable.map((u) => u.reason).slice(0, 2).join("; ")}`, "unavailable");
       const cmSrc = cmSource(cmRead);
       const dlSrc: AnalysisSource = { id: "defillama", name: DL, url: `https://defillama.com/chain/${encodeURIComponent(identity.entryName)}?fees=true`,

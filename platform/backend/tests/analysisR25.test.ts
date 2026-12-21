@@ -225,16 +225,18 @@ test("GDELT requests are spaced across the server and cached; a 429 serves the l
   assert.equal(a.articles.length, 1);
   await ns.news("BTC", "Bitcoin");
   assert.equal(calls.length, 1, "served from the 1 h cache");
-  t += 2 * 3_600_000; fail = true;
+  t += 4 * 3_600_000; fail = true; // past the 3 h freshness
   const b0 = await ns.news("BTC", "Bitcoin");
-  assert.equal(b0.articles.length, 1, "past an hour the last list is answered at once while it refreshes in the background");
+  assert.equal(b0.articles.length, 1, "past its freshness the last list is answered at once while it refreshes in the background");
   await new Promise((r) => setTimeout(r, 0));
   const b = await ns.news("BTC", "Bitcoin");
   assert.equal(b.sources[0]!.stale, true);
   assert.match(b.sources[0]!.note ?? "", /refresh failed: .*next try after \d\d:\d\d UTC/);
   // No copy at all and a failing source: the error names the next attempt, not "a minute".
   const fresh = createNewsSocial({ fetcher: async () => new Response("Please limit requests", { status: 429 }), now: () => t, minGapMs: 0 });
-  await assert.rejects(fresh.news("ETH", "Ether"), /rate limit reached; next try after \d\d:\d\d UTC/);
+  const empty = await fresh.news("ETH", "Ether");
+  assert.deepEqual(empty.articles, []);
+  assert.match(empty.notice ?? "", /rate limit reached; next try after \d\d:\d\d UTC.*No headlines are shown/);
 });
 
 test("Wikipedia page views: daily points; social panel is labelled attention, social-media families refused", async () => {
@@ -329,7 +331,10 @@ test("non-spot refusal names what the listing is: contract → open the spot lis
 test("BGeometrics is off unless the owner enables it", async () => {
   const { bgeometricsEnabled } = await import("../src/analysis/bgeometrics");
   assert.equal(bgeometricsEnabled({}), false);
-  assert.equal(bgeometricsEnabled({ BGEOMETRICS: "on" }), true);
+  assert.equal(bgeometricsEnabled({ BGEOMETRICS: "on" }), false, "on without a key stays off");
+  assert.equal(bgeometricsEnabled({ BGEOMETRICS: "on", BGEOMETRICS_API_KEY: "k" }), true);
+  const { bgeometricsOffReason } = await import("../src/analysis/bgeometrics");
+  assert.match(bgeometricsOffReason({ BGEOMETRICS: "on" }), /no BGEOMETRICS_API_KEY/);
 });
 
 test("disk cache: the last good answer survives a restart", async () => {
