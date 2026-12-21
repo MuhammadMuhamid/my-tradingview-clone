@@ -44,7 +44,7 @@ test("strategy execution evidence read refuses redirects (its body carries the w
 });
 
 test("live runner's receiver position sync refuses redirects (source check: it uses the global fetch)", () => {
-  const src = fs.readFileSync(path.join(import.meta.dirname, "..", "src", "engine", "liveRunner.ts"), "utf8");
+  const src = fs.readFileSync(path.join(__dirname, "..", "src", "engine", "liveRunner.ts"), "utf8");
   const at = src.indexOf("await fetch(group.url");
   assert.ok(at > 0, "the position sync request is where this test expects it");
   const call = src.slice(at, src.indexOf("});", at));
