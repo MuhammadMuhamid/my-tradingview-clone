@@ -251,7 +251,7 @@ export function PaneLegend(props: PaneLegendProps) {
       <div
         data-pane-legend={paneId}
         className={`pointer-events-none group/series flex max-w-full items-center gap-x-[5px] gap-y-0.5 ${
-          dense ? "min-w-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
+          dense ? "min-w-0 flex-1 basis-0 flex-nowrap overflow-hidden" : "flex-wrap"}`}
       >
         {titleVisible && (<>
         <button
