@@ -35,6 +35,7 @@ import {
   requestedOverlayRange, saveOverlayPreferences, splitOverlayResponse, TradingOverlayCache, tradingOverlaysAvailableFor,
   type TradingOverlayItem, type TradingOverlayPreferences, type TradingOverlayResponse,
 } from "./tradingOverlays";
+import { startVisiblePolling } from "./visiblePolling";
 
 export interface TradingOverlaysInput {
   /** The focused pane's instrument and resolution. */
@@ -210,10 +211,10 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     const hasCurrentContext = currentOverlays?.symbol === symbol
       && currentOverlays.range.replayCutoff === null;
     if (!hasCurrentContext) void refresh();
-    const timer = hasCurrentContext ? window.setInterval(() => void refresh(), 30_000) : null;
+    const stop = hasCurrentContext ? startVisiblePolling(() => void refresh(), 30_000) : null;
     return () => {
       live = false;
-      if (timer !== null) window.clearInterval(timer);
+      stop?.();
       flight.cancel();
       sequence.invalidate();
     };

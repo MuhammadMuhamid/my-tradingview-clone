@@ -13,6 +13,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { isSessionMarketId } from "./instrument";
 import type { RelayLiveState } from "./marketStream";
+import { startVisiblePolling } from "./visiblePolling";
 
 export interface MarketSessionState { open: boolean | null; reason?: string }
 
@@ -46,8 +47,8 @@ export function useMarketSession(symbol: string, enabled = true): MarketSessionS
     let live = true;
     const read = () => { void sessionOf(symbol, Date.now()).then((next) => { if (live) setState(next); }); };
     read();
-    const timer = setInterval(read, MARKET_SESSION_POLL_MS);
-    return () => { live = false; clearInterval(timer); };
+    const stop = startVisiblePolling(read, MARKET_SESSION_POLL_MS);
+    return () => { live = false; stop(); };
   }, [symbol, applies]);
   return applies ? state : null;
 }

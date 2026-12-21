@@ -30,6 +30,7 @@ import { describeAction, said, type FailureCopy } from "@/lib/errorCopy";
 import {
   positionProtection, protectionContextFor, ProtectionBadge, UNKNOWN_PROTECTION_CONTEXT,
 } from "@/components/tv/positionProtection";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 const newRequestId = (): string => window.crypto.randomUUID();
 
@@ -271,8 +272,7 @@ export function ManualTradingPanel({
     }
   }, [onStateChange]);
 
-  useEffect(() => { void refresh(); const id = setInterval(() => void refresh(), 10_000);
-    return () => clearInterval(id); }, [refresh]);
+  useEffect(() => { void refresh(); return startVisiblePolling(() => void refresh(), 10_000); }, [refresh]);
 
   // Re-asked on every symbol change, and again after a successful order, so the
   // badge cannot go on claiming ELIGIBLE after a re-screening. A failure here
@@ -304,8 +304,8 @@ export function ManualTradingPanel({
         .catch(() => { if (!cancelled) setHalted(null); });
     };
     read();
-    const id = setInterval(read, 10_000);
-    return () => { cancelled = true; clearInterval(id); };
+    const stop = startVisiblePolling(read, 10_000);
+    return () => { cancelled = true; stop(); };
   }, []);
 
   /*

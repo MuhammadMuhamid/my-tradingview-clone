@@ -185,6 +185,7 @@ import {
 import { useCanTrade, useIsInstallationOwner } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
 import type { DockView } from "@/lib/commandPalette";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 /*
  * R25 perf: the instrument-analysis views (Technicals, Financials, Seasonality,
  * Filings, Derivatives, …) render only when a pane leaves the chart view, so
@@ -722,6 +723,8 @@ export default function TvWorkspace() {
   const tradingNotice = tradingTarget ? tradingTargetNotice(tradingTarget, workspace) : null;
 
   const [manualState, setManualState] = useState<ManualTradingState | null>(null);
+  /** The right-rail ticket is mounted and polls `manualState` itself (R26 E-17). */
+  const manualPanelPolls = sidePanel === "manual" && !replayActive;
   /** When `manualState` was last read successfully (ms since epoch); null until then. */
   const [manualReadAt, setManualReadAt] = useState<number | null>(null);
   /*
@@ -813,10 +816,17 @@ export default function TvWorkspace() {
         if (live) setManualUnavailable(message);
       }
     };
+    /*
+     * R26 E-17: while the ticket (ManualTradingPanel) is open it reads the
+     * same state every 10 s and hands each read to `recordManualState`, so
+     * this 30 s poll would only duplicate it. It stands down while the panel
+     * is mounted and reads at once when the panel closes.
+     */
+    if (manualPanelPolls) return () => { live = false; };
     void refreshManual();
-    const timer = window.setInterval(() => void refreshManual(), 30_000);
-    return () => { live = false; window.clearInterval(timer); };
-  }, [tradingSymbol, replayActive, recordManualState, canTrade]);
+    const stop = startVisiblePolling(() => void refreshManual(), 30_000);
+    return () => { live = false; stop(); };
+  }, [tradingSymbol, replayActive, recordManualState, canTrade, manualPanelPolls]);
 
   // ── authoritative read-only trading evidence, for the focused instrument ──
   const overlays = useTradingOverlays({
