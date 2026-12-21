@@ -471,36 +471,66 @@ export function displayDescription(raw: string): string {
  * the neutral selected-chip grey, which says "an instrument" without inventing
  * a brand for it.
  */
-const ASSET_MARK_CLASSES: Readonly<Record<string, string>> = Object.freeze({
-  BTC: "bg-[#f7931a] text-[#0f0f0f]",
-  ETH: "bg-[#627eea] text-[#f2f2f2]",
-  SOL: "bg-[#9945ff] text-[#f2f2f2]",
-  USDT: "bg-[#26a17b] text-[#f2f2f2]",
-  USDC: "bg-[#2775ca] text-[#f2f2f2]",
-  BNB: "bg-[#f3ba2f] text-[#0f0f0f]",
-  XRP: "bg-[#23292f] text-[#f2f2f2]",
-  ADA: "bg-[#0033ad] text-[#f2f2f2]",
-  DOGE: "bg-[#c2a633] text-[#0f0f0f]",
+/*
+ * R25 (3B): ONE mark for an asset, everywhere — the status line, the
+ * watchlist row and details, the symbol dialog. There were three generators
+ * (a tinted one-letter disc here and in the symbol dialog, a hue-derived
+ * two-letter monogram in the watchlist), so Solana was a purple "S" on the
+ * chart, a teal "SO" in the watchlist and a grey "S" in search.
+ *
+ * Still our own drawing (OV-K: no third-party brand artwork). For the assets
+ * a reader recognises at a glance the disc carries the asset's CURRENCY SIGN
+ * (₿ U+20BF, Ξ, ◎, ₮ …) — typographic symbols in common use, not logos — on
+ * the asset's recognisable colour; every other asset gets the deterministic
+ * two-letter monogram in a hue derived from its name. Identity colours are
+ * data, not chrome, which is why they are literals here and not tokens.
+ */
+interface KnownMark { glyph: string; background: string; ink: string }
+const KNOWN_MARKS: Readonly<Record<string, KnownMark>> = Object.freeze({
+  BTC: { glyph: "\u20bf", background: "#f7931a", ink: "#111111" },
+  ETH: { glyph: "\u039e", background: "#627eea", ink: "#f5f5f5" },
+  SOL: { glyph: "\u25ce", background: "linear-gradient(135deg, #9945ff 0%, #5b8cf0 55%, #14c98f 100%)", ink: "#ffffff" },
+  USDT: { glyph: "\u20ae", background: "#26a17b", ink: "#f5f5f5" },
+  USDC: { glyph: "$", background: "#2775ca", ink: "#f5f5f5" },
+  BNB: { glyph: "B", background: "#f3ba2f", ink: "#111111" },
+  XRP: { glyph: "X", background: "#2b3138", ink: "#f5f5f5" },
+  ADA: { glyph: "\u20b3", background: "#0033ad", ink: "#f5f5f5" },
+  DOGE: { glyph: "\u00d0", background: "#c2a633", ink: "#111111" },
+  LTC: { glyph: "\u0141", background: "#345d9d", ink: "#f5f5f5" },
 });
 
 export interface InstrumentMark {
-  /** One or two characters — never the whole ticker, which is beside it. */
+  /** What the disc says: a currency sign, or a one-to-two letter monogram — never the whole ticker. */
   initial: string;
-  /** Tailwind fill/ink pair for the disc. */
-  className: string;
+  /** Inline paint for the disc (a colour or a gradient) and its ink. */
+  background: string;
+  ink: string;
+  /** `sign` for a recognised asset's currency sign, `monogram` for the derived fallback. */
+  kind: "sign" | "monogram";
 }
 
-/** The disc this installation draws for an instrument: initial and tint. */
-export function instrumentMark(raw: string): InstrumentMark {
+/** The base asset a symbol is about (`instrument:v1:…`, `BTCUSDT`, `AAPL`). */
+export function markAsset(raw: string): string {
   const canonical = canonicalDisplayParts(raw);
-  const base = canonical?.base
-    ?? splitBareTicker(displayTicker(raw))?.[0]
-    ?? displayTicker(raw);
-  const key = base.toUpperCase();
+  return (canonical?.base ?? splitBareTicker(displayTicker(raw))?.[0] ?? displayTicker(raw)).toUpperCase();
+}
+
+/** The mark for a base asset (`BTC`, `SOL`, `AAPL`). */
+export function assetMark(asset: string): InstrumentMark {
+  const key = asset.toUpperCase();
+  const known = KNOWN_MARKS[key];
+  if (known) return { initial: known.glyph, background: known.background, ink: known.ink, kind: "sign" };
+  let hue = 0;
+  for (const c of key) hue = (hue * 31 + c.charCodeAt(0)) % 360;
   return {
-    initial: key.slice(0, 1) || "?",
-    className: ASSET_MARK_CLASSES[key] ?? "bg-state-active text-ink",
+    initial: key.replace(/[^A-Z0-9]/g, "").slice(0, 2) || "?",
+    background: `hsl(${hue} 38% 30%)`, ink: `hsl(${hue} 70% 86%)`, kind: "monogram",
   };
+}
+
+/** The disc this installation draws for an instrument. */
+export function instrumentMark(raw: string): InstrumentMark {
+  return assetMark(markAsset(raw));
 }
 
 /**

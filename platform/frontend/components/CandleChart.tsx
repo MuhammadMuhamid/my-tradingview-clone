@@ -26,13 +26,14 @@ import { rangeChanged, snapToBarIndexBy } from "@/lib/paneSync";
 import { marketFeed, WS_SILENCE_TIMEOUT_MS, type FeedState, type KlineTick } from "@/lib/marketFeed";
 import { describeStreamState } from "@/lib/marketStream";
 import {
-  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, instrumentMark,
+  canonicalizeLegacySpotSymbol, displayDescription, displayName, displayTicker, markAsset,
   isCanonicalInstrumentId,
   marketOpen, volumeIsTickCount,
 } from "@/lib/instrument";
 import { useChartQuote } from "@/lib/useChartQuote";
 import { QUOTE_STALE_MS, quoteRoute, quoteSupported } from "@/lib/chartQuote";
 import { BidAskReadout, ChartTradeButtons, type ChartMarketContext } from "@/components/tv/ChartQuoteTrade";
+import { AssetMark } from "@/components/tv/AssetMark";
 import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
@@ -5443,7 +5444,10 @@ export function CandleChart({
         missing, stale or arriving quote never moves what is below it.
       */}
       {quoteRow && (
-        <div data-quote-row="" className="flex h-[36px] max-w-full items-center">
+        /* R25 (3B): a second row with its own air — 6px under the identity
+           line — at a fixed height, so a quote arriving, going stale or
+           missing never moves the legends below. */
+        <div data-quote-row="" className="mt-1.5 flex h-8 max-w-full items-center max-sm:h-10">
           <ChartTradeButtons symbol={symbol} onSide={tradeSide} botMode={market?.botMode ?? null}
             quote={bookQuote} reason={quoteReason} showQuote format={priceText} />
         </div>
@@ -6129,16 +6133,10 @@ export function tradeMarkerCount(
  * be reading the decoration twice.
  */
 function InstrumentLogo({ symbol }: { symbol: string }) {
-  const mark = instrumentMark(symbol);
+  /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
-    <span
-      data-status-logo=""
-      aria-hidden="true"
-      title={displayName(symbol)}
-      className={`flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full
-        text-[12px] font-semibold ${mark.className}`}
-    >
-      {mark.initial}
+    <span data-status-logo="" className="flex shrink-0 self-center">
+      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} />
     </span>
   );
 }
