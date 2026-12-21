@@ -334,6 +334,14 @@ function OverflowRow({ label, className, children, trailing }: {
       onClick={(e) => {
         const target = e.target as HTMLElement;
         if (target.closest("button, [role='menu'], [role='dialog']")) return;
+        const primary = e.currentTarget.querySelector<HTMLButtonElement>("button[data-overflow-primary]");
+        if (primary) {
+          // The menu it opens must not see this same click reach the document
+          // as an outside click and close again at once.
+          e.stopPropagation();
+          primary.click();
+          return;
+        }
         e.currentTarget.querySelector<HTMLButtonElement>("button")?.click();
       }}
       className={`h-[38px] cursor-pointer items-center gap-1 rounded-md pr-3 hover:bg-state-hover ${className}`}>

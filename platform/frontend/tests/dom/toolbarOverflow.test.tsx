@@ -256,3 +256,20 @@ test("the phone's More sheet takes Escape first, in the capture phase (B-23)", (
   assert.match(src, /if \(!moreOpen \|\| !isMobile\) return;[\s\S]{0,260}e\.stopPropagation\(\);[\s\S]{0,80}setMoreOpen\(false\)/);
   assert.match(src, /window\.addEventListener\("keydown", onEsc, true\)/);
 });
+
+test("R25 — tapping the saved-layout row's name opens the layouts menu, it does not save", async () => {
+  const { container } = render(<Harness />);
+  fireEvent.click(more(container));
+  await settle();
+  const row = [...panel(container)!.querySelectorAll<HTMLElement>("[data-overflow-row]")]
+    .find((r) => /Layout · /.test(r.textContent ?? ""))!;
+  assert.ok(row, "no saved-layout row");
+  const trigger = row.querySelector<HTMLButtonElement>('button[aria-label="Manage layouts"]');
+  assert.ok(trigger, "the row carries the layouts menu trigger");
+  const pressed: string[] = [];
+  row.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => pressed.push(b.getAttribute("aria-label") ?? "")));
+  fireEvent.click(row.querySelector(":scope > span[aria-hidden='true']")!);
+  await settle();
+  // (Opening is verified in the browser: EVIDENCE/workstation/61_phone_layout_row_tap.)
+  assert.deepEqual(pressed, ["Manage layouts"], "the row's name presses the layouts menu trigger, never the save button");
+});

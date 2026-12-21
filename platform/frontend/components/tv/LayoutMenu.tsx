@@ -306,7 +306,9 @@ export function LayoutMenu({
         */}
         <span
           className={`relative shrink-0 items-center ${
-            showCloud ? "flex" : "hidden group-hover:flex"
+            // R25: below `sm` the name is hidden, so the cloud is the control's
+            // only glyph (the phone ⋯ row showed a lone caret without it).
+            showCloud ? "flex" : "hidden group-hover:flex max-sm:flex"
           } ${state === "failed" ? "text-warn" : ""}`}
           aria-hidden="true"
           data-save-state={state}
@@ -342,6 +344,8 @@ export function LayoutMenu({
           aria-expanded={open}
           aria-haspopup="menu"
           aria-label="Manage layouts"
+          /* R25: a tap on the ⋯ row's NAME opens this menu, not the save button. */
+          data-overflow-primary=""
           data-tooltip="Manage layouts"
           data-help="Open, create, copy, rename, download or delete saved layouts, and turn autosave on or off."
           className={TOOL_CARET_BUTTON}
