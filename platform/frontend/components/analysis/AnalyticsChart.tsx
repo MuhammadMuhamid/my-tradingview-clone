@@ -44,8 +44,15 @@ const FIXED_SLOT: Record<string, number> = {
 export function seriesColour(s: DailySeries, index: number): string {
   // A funding panel never carries a price line, so its fifth venue may wear slot 2.
   if (s.key === "funding_deribit") return PRICE;
+  /*
+   * R26: liquidations follow the market convention — LONG liquidations (longs force-closed at a loss, forced
+   * selling) in the loss colour, SHORT liquidations in the gain colour — whichever side of zero each is drawn on.
+   */
+  if (s.key === "liq_long") return "var(--ts-negative)";
+  if (s.key === "liq_short") return "var(--ts-positive)";
   if (s.tone === "up") return "var(--ts-positive)";
-  if (s.tone === "down") return "var(--ts-negative)";
+  // A loss measure (drawdown) and a downward magnitude wear the loss token.
+  if (s.tone === "down" || s.tone === "loss") return "var(--ts-negative)";
   if (s.role === "price") return PRICE;
   return SLOT[FIXED_SLOT[s.key] ?? index % SLOT.length]!;
 }
@@ -177,6 +184,13 @@ function scaleFor(ext: [number, number], log: boolean, bars: boolean, refs: numb
 
 const PAD = { top: 12, bottom: 26 };
 
+const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", ratio: "ratio", count: "count", "TH/s": "H/s" };
+/** "Drawdown from high, %" / "Price, USD · log" — what an axis measures, for a two-axis chart's captions. */
+function axisCaption(list: Array<{ s: DailySeries }>, unit: string, log: boolean): string {
+  const names = list.map((v) => v.s.label).join(" · ");
+  return `${names}, ${UNIT_NAME[unit] ?? unit}${log ? " · log scale" : ""}`;
+}
+
 /**
  * The one chart-card heading of the analysis views (AnalyticsChart and the
  * filings bar charts): title + ⓘ, and a ONE-line description so cards side by
@@ -194,7 +208,8 @@ export function ChartHeading({ title, description, definition }: { title: string
           {definition && <span className="mt-1 block">{definition}</span>}
         </InfoTip>
       </h3>
-      <p className="truncate text-[13px] leading-5 text-ink-muted" title={description} data-panel-description="">{description}</p>
+      {/* Up to two lines (no mid-sentence cut on a laptop); the reserved height keeps side-by-side cards aligned. */}
+      <p className="line-clamp-2 min-h-10 text-[13px] leading-5 text-ink-muted" title={description} data-panel-description="">{description}</p>
     </div>
   );
 }
@@ -316,7 +331,12 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
       e.preventDefault();
       const cur = hover ?? tEnd;
       setHover(Math.min(tEnd, Math.max(tStart, cur + (e.key === "ArrowLeft" ? -step : step) * DAY)));
-    } else if (e.key === "Escape") setHover(null);
+    } else if (e.key === "Escape" && hover !== null) {
+      // The first Escape clears the readout and is consumed (the page's Escape → chart skips a handled key);
+      // a second Escape, with nothing to clear, closes the view as everywhere else.
+      e.preventDefault();
+      setHover(null);
+    }
   };
 
   const ticksX = timeTicks(tStart, tEnd, Math.max(3, Math.floor(plotW / 90)));
@@ -372,6 +392,13 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
             options={[{ value: "linear", label: "Linear" }, { value: "log", label: "Log" }]} />
         )}
       </div>
+      {/* Two value axes: each is named over its own side (series, unit, scale), so neither number is read against the wrong axis. */}
+      {left.length > 0 && right.length > 0 && (
+        <div className="flex items-baseline justify-between gap-3 text-[11px] leading-4 text-ink-faint" data-axis-captions="">
+          <span className="min-w-0 truncate" data-axis-caption="left">↑ {axisCaption(left, leftUnit, !!yL?.log)}</span>
+          <span className="min-w-0 truncate text-right" data-axis-caption="right">{axisCaption(right, rightUnit, rightLog)} ↑</span>
+        </div>
+      )}
       <div ref={ref} className="relative w-full">
         <svg ref={svgRef} width={w} height={height} role="img" tabIndex={0}
           aria-label={`${panel.title}, ${firstLastLabel}. ${visible.map((v) => { const l = lastOf(v); return `${v.s.label} latest ${formatValue(l?.value, v.s.unit, true)}`; }).join("; ")}. Use left and right arrow keys to read daily values.`}

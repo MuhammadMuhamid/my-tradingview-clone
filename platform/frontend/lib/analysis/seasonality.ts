@@ -337,3 +337,34 @@ export function templateLabel(x: number): string {
   while (m > 0 && LEAP_OFFSETS[m]! > x) m--;
   return `${MONTHS[m]} ${x - LEAP_OFFSETS[m]! + 1}`;
 }
+
+/**
+ * R26 §2: the Seasonals headline — the year in progress against the average of the complete years at the
+ * SAME calendar date, the best and worst complete year, and the sample behind the average (part-years and
+ * the year in progress are counted, never averaged).
+ */
+export interface SeasonalSummary {
+  current: { year: number; pct: number; asOf: string; x: number } | null;
+  /** The average of the eligible years on the current year's latest date (null without ≥ 2 complete years). */
+  averageAtDate: number | null;
+  best: { year: number; pct: number } | null;
+  worst: { year: number; pct: number } | null;
+  complete: number[];
+  partial: number[];
+  up: number;
+}
+export function seasonalSummary(inRange: readonly YearPath[], eligible: readonly YearPath[], average: readonly { x: number; pct: number }[] | null): SeasonalSummary {
+  const cur = inRange.find((y) => y.flags.includes("current_year") && y.points.length > 0) ?? null;
+  const last = cur ? cur.points[cur.points.length - 1]! : null;
+  const full = eligible.filter((y) => y.returnPct !== null);
+  const sorted = [...full].sort((a, b) => b.returnPct! - a.returnPct!);
+  return {
+    current: cur && last ? { year: cur.year, pct: last.pct, asOf: last.date, x: last.x } : null,
+    averageAtDate: last && average ? average[last.x]?.pct ?? null : null,
+    best: sorted.length ? { year: sorted[0]!.year, pct: sorted[0]!.returnPct! } : null,
+    worst: sorted.length > 1 ? { year: sorted[sorted.length - 1]!.year, pct: sorted[sorted.length - 1]!.returnPct! } : null,
+    complete: full.map((y) => y.year),
+    partial: inRange.filter((y) => y.flags.length > 0 && !y.flags.includes("current_year")).map((y) => y.year),
+    up: full.filter((y) => y.returnPct! > 0).length,
+  };
+}

@@ -74,6 +74,8 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   const mvrv = panels.find((p) => p.key === "mvrv")!;
   assert.deepEqual(mvrv.series.find((s) => s.key === "realized_price")!.values, [50, 100, 200]);
   assert.deepEqual(panels.find((p) => p.key === "supply")!.refLines, [{ value: 21e6, label: "Maximum supply", axis: "left" }]);
+  // R26 §2: a drawdown is a loss measure — signed, drawn in the loss colour.
+  assert.equal(panels.find((p) => p.key === "drawdown")!.series.find((s) => s.key === "drawdown")!.tone, "loss");
   assert.ok(unavailable.some((u) => u.key === "nvt" && /paid tier/.test(u.reason)));
   assert.ok(unavailable.some((u) => u.key === "valuation_models" && /fair value/.test(u.reason) && /owner decision/.test(u.reason)));
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
