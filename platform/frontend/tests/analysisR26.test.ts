@@ -28,9 +28,16 @@ test("Financials figures: four headline figures, the rest secondary; nothing dro
   assert.match(dom.label, /today/);
   // The reference's labels and value style ("906.70 B" + a small "USD").
   assert.deepEqual(primary.map((f) => f.label), ["Market capitalization", "Fully diluted market cap", "Circulating supply", "Max supply"]);
-  assert.deepEqual([primary[0]!.value, primary[0]!.unit, primary[2]!.value, primary[3]!.value], ["900.00 B", "USD", "20.12 M", "21.00 M"]);
+  assert.deepEqual([primary[0]!.value, primary[0]!.unit, primary[2]!.value, primary[3]!.value], ["900.00\u2009B", "USD", "20.12\u2009M", "21.00\u2009M"]);
   assert.equal(dom.value, "53.84%");
-  assert.equal(primary.find((f) => f.key === "fdv")!.sub, "at max supply $945 B");
+  // R26 review C1: the reference's fully diluted market cap = price × MAX supply (45,000 × 21 M), not CoinGecko's total-supply FDV.
+  const fdmc = primary.find((f) => f.key === "fdv")!;
+  assert.equal(fdmc.value, "945.00\u2009B");
+  assert.match(fdmc.sub as string, /max supply/);
+  assert.match(fdmc.help!, /CoinGecko's own FDV uses total supply instead: \$900 B/);
+  const noMax = financialFigures({ ...analysis, facts: analysis.facts.map((x) => x.key === "max_supply" ? { ...x, value: null } : x) } as CryptoAnalysis);
+  assert.equal(noMax.primary.find((f) => f.key === "fdv")!.value, "900.00\u2009B", "no maximum: CoinGecko's FDV, said so");
+  assert.match(noMax.primary.find((f) => f.key === "fdv")!.help!, /total supply/);
   assert.equal(secondary.find((f) => f.key === "ath_drawdown")!.tone, "down");
   assert.equal(secondary.find((f) => f.key === "ath_drawdown")!.value, "−64.50%");
   assert.equal(secondary.find((f) => f.key === "mcap_tvl")!.missing, "not meaningful for Bitcoin", "unavailable is explained, not zero");
@@ -83,4 +90,28 @@ test("an /analysis link opens the section it names, even when the listing lacks 
   const entry = instrumentView(SOL, "ownership");
   if (!entry.available) assert.ok(entry.reason, "an unavailable view carries its reason for the notice");
   assert.equal(initialAnalysisView({ symbol: SOL } as never), "technicals");
+});
+
+test("R26 review M1–M3: reference blocks stay in place — a missing chart becomes a 'Not available' slot with the server's reason; slotted reasons leave the footer", async () => {
+  const { resolveLayout } = await import("../components/analysis/analysisKit");
+  const { FINANCIAL_LAYOUT } = await import("../components/analysis/AssetFactsView");
+  const { ONCHAIN_LAYOUT } = await import("../components/analysis/OnchainView");
+  const un = (key: string) => ({ key, title: key, reason: `why ${key}` });
+  const r = resolveLayout([panel("drawdown"), panel("mvrv_z"), panel("mvrv"), panel("tvl"), panel("models"), panel("market_cap"), panel("supply")],
+    [un("dominance_history"), un("supply_in_profit"), un("sopr"), un("nvt"), un("fdv_history")], FINANCIAL_LAYOUT);
+  assert.deepEqual(r.blocks.map((b) => b.kind === "panels" ? b.panels.map((p) => p.key).join("+") : `slot:${b.block.slot!.title}`),
+    ["slot:Market cap dominance", "drawdown", "mvrv_z+mvrv", "slot:Supply in profit", "slot:Spent output profit ratio (SOPR)", "tvl",
+      "slot:Valuation vs. network activity", "models"]);
+  assert.deepEqual(r.blocks.map((b) => b.full), [false, false, true, false, false, true, true, true], "the reference's pairs are kept");
+  assert.equal(r.blocks[0]!.kind === "slot" && r.blocks[0]!.reason, "why dominance_history");
+  assert.deepEqual(r.rest.map((p) => p.key), ["market_cap", "supply"], "this product's extras after the reference's blocks");
+  assert.deepEqual([...r.slotted].sort(), ["dominance_history", "nvt", "sopr", "supply_in_profit"], "fdv_history stays under Not shown");
+  // Network: [Transaction count | Large transactions] stays a pair; a block with neither a panel nor a reason is skipped.
+  const n = resolveLayout([panel("address_activity"), panel("fees"), panel("transactions"), panel("miner_revenue"), panel("puell")],
+    [un("large_transactions"), un("new_addresses")], ONCHAIN_LAYOUT.network);
+  assert.deepEqual(n.blocks.map((b) => [b.kind, b.full]), [["panels", false], ["panels", false], ["panels", false], ["slot", false], ["panels", true]]);
+  assert.deepEqual((n.blocks[4] as { panels: Panel[] }).panels.map((p) => p.key), ["puell", "miner_revenue"], "the reference's tab order");
+  // A half block without its partner spans the row (no empty half).
+  const o = resolveLayout([panel("addresses_with_balance")], [], ONCHAIN_LAYOUT.ownership);
+  assert.equal(o.blocks.length, 1); assert.equal(o.blocks[0]!.full, true);
 });
