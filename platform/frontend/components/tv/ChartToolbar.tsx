@@ -1000,7 +1000,10 @@ function WorkstationRow({ onToggle, unsaved }: { onToggle: () => void; unsaved: 
       <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 text-ink-muted">
         <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 10.5h13" />
       </svg>
-      <span className="min-w-0 flex-1">Positions &amp; Orders, Strategy Tester, Pine Editor</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span>Workstation dock</span>
+        <span className="truncate text-[12px] leading-4 text-ink-faint">Positions · Strategy Tester · Pine Editor</span>
+      </span>
       {unsaved && <span aria-hidden="true" title="Unsaved changes in the Pine Editor" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
       {hint && <span aria-hidden="true" className="shrink-0 text-[12px] text-ink-faint">{hint}</span>}
     </button>

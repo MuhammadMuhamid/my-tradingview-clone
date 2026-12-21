@@ -120,6 +120,8 @@ export interface CommandToolLike {
  */
 export interface CommandGroupLike {
   id: string;
+  /** The rail's heading for the group ("Cursors") — names a tool whose label another group also uses. */
+  title?: string;
   tools?: readonly CommandToolLike[];
   sections?: readonly { heading?: string; tools: readonly CommandToolLike[] }[];
 }
@@ -202,6 +204,28 @@ export function buildCommands(
     return keyCap(binding, mac);
   };
 
+  /*
+   * R25 owner review D (no duplicate commands): the rail tells "Arrow" the
+   * cursor from "Arrow" the drawing by the menu each sits in; a flat search
+   * list has no menu, so it showed two identical "Arrow" rows. A label used by
+   * more than one tool is qualified by its group — unless the group's or
+   * section's heading already names it (the Arrows section's "Arrow").
+   */
+  const baseLabel = (tool: CommandToolLike): string => tool.label.split(" — ")[0]!;
+  const labelUses = new Map<string, number>();
+  for (const group of drawingGroups) for (const tool of toolsOf(group)) {
+    labelUses.set(baseLabel(tool), (labelUses.get(baseLabel(tool)) ?? 0) + 1);
+  }
+  const headingOf = (group: CommandGroupLike, tool: CommandToolLike): string | undefined =>
+    group.sections?.find((section) => section.tools.includes(tool))?.heading ?? group.title;
+  const drawingLabel = (group: CommandGroupLike, tool: CommandToolLike): string => {
+    const base = baseLabel(tool);
+    if ((labelUses.get(base) ?? 0) < 2) return base;
+    const heading = headingOf(group, tool) ?? group.title;
+    if (!heading || heading.toLowerCase().includes(base.toLowerCase())) return base;
+    return `${base} — ${group.title ?? heading}`;
+  };
+
   for (const group of drawingGroups) {
     for (const tool of toolsOf(group)) {
       commands.push({
@@ -212,7 +236,7 @@ export function buildCommands(
         // wording with the "how to use it" half moved to a `hint`, so the
         // split is a safety net for a label that still carries one. The hint
         // stays searchable either way.
-        label: tool.label.split(" — ")[0]!,
+        label: drawingLabel(group, tool),
         group: "Drawings",
         keywords: [group.id.replace(/-/g, " "), tool.label, ...(tool.hint ? [tool.hint] : []),
           ...(ALIASES[`drawing:${tool.tool}`] ?? [])],
