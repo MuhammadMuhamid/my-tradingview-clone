@@ -185,9 +185,9 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "research",
     what: "A strategy is a set of rules that says when to buy and when to sell, which Trading Scene can test on past prices or run for you.",
     steps: [
-      "Open the Chart and the dock under it.",
-      "To test a built-in strategy, open the Strategy Tester tab and choose it there.",
-      "To use your own Pine Script strategy, open the Pine Editor tab, paste or write it, and click Add to chart.",
+      "On the Chart, open the workstation dock at the bottom (Positions & Orders, Strategy Tester, Pine Editor). When it is closed, the small dock bar at the bottom of the chart opens it, and Shift+Option+P (Shift+Alt+P on Windows) opens or closes it.",
+      "To test a built-in strategy, open Strategy Tester and choose it there.",
+      "To use your own Pine Script strategy, open Pine Editor, paste or write it, and click Add to chart.",
       "Before trusting any strategy, test it (see Strategy Tester and Backtesting).",
     ],
     example: "A simple rule set: buy when the 20-bar average crosses above the 50-bar average, sell when it crosses back below.",
@@ -206,7 +206,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "research",
     what: "The Strategy Tester runs a strategy over the chart's past prices and shows how it would have done, without leaving the chart.",
     steps: [
-      "On the Chart, open the Strategy Tester tab in the dock under the chart.",
+      "On the Chart, open Strategy Tester in the workstation dock at the bottom. If the dock is closed, click Strategy Tester on the small dock bar at the bottom of the chart, press Shift+Option+P (Shift+Alt+P on Windows), or type Strategy Tester or workstation into Quick search (⌘K / Ctrl+K).",
       "Choose a strategy and check its settings and dates.",
       "Press Run backtest. Nothing runs until you press it.",
       "Read the report tabs: Overview (headline results and equity curve), Performance (detailed figures), Trades analysis (what wins, what loses, and when), List of trades (every trade) and Properties (exactly what was run).",

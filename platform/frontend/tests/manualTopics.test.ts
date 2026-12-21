@@ -89,6 +89,11 @@ test("the Your trading card is on both the Execution Bot page and Operations, as
   assert.ok(guide.includes("also appears on operations"));
 });
 
+test("the dock shortcut the guide gives is the real one (Shift+Alt/Option+P)", () => {
+  assert.match(read("lib/shortcuts.ts"), /\{ action: "bottom-panel", key: "p", alt: true, shift: true,/);
+  assert.ok(guide.includes("shift+option+p (shift+alt+p on windows)"));
+});
+
 test("Research's tabs are the five the guide lists", () => {
   assert.deepEqual([...RESEARCH_TABS], ["backtest", "optimize", "stress", "results", "computers"]);
   assert.ok(guide.includes("backtest, optimize, stress, results and computers"));
