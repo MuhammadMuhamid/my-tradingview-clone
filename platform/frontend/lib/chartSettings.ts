@@ -509,9 +509,10 @@ export interface ChartSettings {
  * stored and compared as hex; a colour stored in a saved chart is kept as it
  * is — these are only what a chart starts with.
  */
-export const CANDLE_UP = "#1aa385";
-export const CANDLE_DOWN = "#eb4452";
+export const CANDLE_UP = "#089981";
+export const CANDLE_DOWN = "#f23645";
 
+/** R24 (owner, round 2): candles are TradingView's own default pair, #089981 / #F23645, measured on the reference captures. The R24 interim pair #1aa385 / #eb4452 is retired below. */
 /** R24: the neutral reference-line grey (last value, previous close, high/low) — was a blue-grey #758696. */
 export const NEUTRAL_LINE = "#8b8883";
 
@@ -527,9 +528,9 @@ export const NEUTRAL_LINE = "#8b8883";
  * are moved; any other colour was chosen and is kept. Each replaced value is
  * recorded in `appearanceBackup` so Chart settings can restore it.
  */
-export const APPEARANCE_VERSION = 2;
-const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#089981", "#15967e"];
-const LEGACY_DOWN = ["#ef5350", "#f6465d", "#f23645", "#e8414e"];
+export const APPEARANCE_VERSION = 3;
+const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#15967e", "#1aa385"];
+const LEGACY_DOWN = ["#ef5350", "#f6465d", "#e8414e", "#eb4452"];
 const LEGACY_LINE = ["#758696"];
 const APPEARANCE_KEYS: Record<string, "up" | "down" | "line"> = {
   upColor: "up", borderUpColor: "up", wickUpColor: "up", bidColor: "up",
@@ -557,7 +558,13 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
     next[key] = role === "up" ? CANDLE_UP : role === "down" ? CANDLE_DOWN : NEUTRAL_LINE;
     backup[key] = v;
   }
-  if (Object.keys(backup).length > 0) next.appearanceBackup = backup;
+  /*
+   * An earlier migration's backup holds the user's ORIGINAL colours; a later
+   * pass must not overwrite them with the interim defaults it replaces.
+   */
+  const earlier = raw.appearanceBackup && typeof raw.appearanceBackup === "object"
+    ? raw.appearanceBackup as Record<string, string> : {};
+  if (Object.keys(backup).length > 0 || Object.keys(earlier).length > 0) next.appearanceBackup = { ...backup, ...earlier };
   return next;
 }
 
