@@ -74,3 +74,14 @@ test("R25 owner C2/C3: a tick under the two-row plate (with the countdown) is cl
   assert.equal(plateCovers(300, 340, fs, 2), false);
   assert.equal(plateCovers(300, 285, fs, 2), false, "nothing reserved ABOVE the price row");
 });
+
+test("R25 owner 0713 #2: a ~2,000 range over ~290px takes 250 steps with every 500 bold (was 200 with bold 1,000s)", () => {
+  // The owner's screenshot-03 zoom; the range and height are inputs — nothing here is BTC-specific in the code.
+  for (const [low, high, h] of [[45_000, 47_000, 290], [44_120, 46_090, 288], [45_310, 47_330, 294]] as const) {
+    const { step, px, majors } = spacing(low, high, h);
+    assert.equal(step, 250, `${low}–${high} @${h}`);
+    assert.ok(px >= PRICE_LABEL_MIN_GAP_PX, `${px}px apart`);
+    assert.ok(majors.length > 0 && majors.every((v) => v % 500 === 0), `majors ${majors.join(",")}`);
+    assert.ok(linearTicks(low, high, h).filter((t) => !t.major).every((t) => t.value % 500 !== 0), "every multiple of 500 is major");
+  }
+});

@@ -30,11 +30,13 @@ export interface PriceTick { value: number; major: boolean }
  * floor, fell to 500 steps ≈62 px apart. Labels are now never closer than
  * `PRICE_LABEL_MIN_GAP_PX` (≈2 label heights at the 11–12 px scale font) and,
  * of the two nice steps either side of the floor, the one nearer
- * `PRICE_LABEL_TARGET_GAP_PX` wins — so the spacing stays ≈22–45 px instead of
+ * `PRICE_LABEL_TARGET_GAP_PX` wins — so the spacing stays 22–48 px instead of
  * jumping between 36 and 90 with the 1-2-2.5-5 sequence.
  */
 export const PRICE_LABEL_MIN_GAP_PX = 22;
-export const PRICE_LABEL_TARGET_GAP_PX = 32;
+export const PRICE_LABEL_TARGET_GAP_PX = 36;
+/** R25 owner 0713 #2: the target rose 32 → 36 (owner 03: 250 steps, bold 500s); a looser step is never taken past this. */
+export const PRICE_LABEL_MAX_GAP_PX = 48;
 
 /** The 1-2-2.5-5 step at or above `raw`, and how many steps make a "round" (major) value. */
 export function niceStep(raw: number): { step: number; majorEvery: number } {
@@ -66,7 +68,10 @@ export function linearTicks(
   const dense = niceStep((high - low) / count);
   const loose = niceStep(dense.step * 1.000001);
   const off = (step: number): number => Math.abs(Math.log((step * pxPerUnit) / PRICE_LABEL_TARGET_GAP_PX));
-  const { step, majorEvery } = dense.step * pxPerUnit >= minGapPx && off(dense.step) <= off(loose.step) ? dense : loose;
+  // The looser step only when the dense one is too tight, or nearer the target without passing the ceiling.
+  const denseFits = dense.step * pxPerUnit >= minGapPx;
+  const looseFits = loose.step * pxPerUnit <= PRICE_LABEL_MAX_GAP_PX;
+  const { step, majorEvery } = denseFits && (!looseFits || off(dense.step) <= off(loose.step)) ? dense : loose;
   const out: PriceTick[] = [];
   const first = Math.ceil(low / step);
   for (let i = first; i * step <= high + step * 1e-9 && out.length < 200; i += 1) {
