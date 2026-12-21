@@ -6,6 +6,7 @@ import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { BINDINGS, isMacPlatform, type Binding, type ShortcutAction } from "@/lib/shortcuts";
 import {
   armIconGlyph, EMOJI_CATEGORIES, OUTLINE_CATEGORIES, type DrawingTool,
+  glyphName, readRecentGlyphs, rememberRecentGlyph, searchGlyphs, type GlyphCategory,
 } from "@/lib/drawings";
 
 import {
@@ -371,6 +372,17 @@ const ICONS: Record<string, JSX.Element> = {
     <path d="M14 3.5a6.8 6.8 0 0 1 3.5 12.5v3.5h-7v-3.5A6.8 6.8 0 0 1 14 3.5z" strokeWidth={1.4} />
     <path d="M10.5 21.5h7M11.5 24.5h5" />
   </>,
+  /* R25 D: the marks for the Unicode groups the Emojis tab gained, on the same 28-unit outline grid. */
+  catRecent: <><circle cx="14.5" cy="14.5" r="9.5" strokeWidth={1.4} /><path d="M14.5 8.5v6h4.5" /></>,
+  catFood: <>
+    <path d="M5.5 13.5h17a8.5 8.5 0 0 1-17 0z" strokeWidth={1.4} />
+    <path d="M10.5 9.5c0-2 2-2 2-4M15.5 9.5c0-2 2-2 2-4" strokeWidth={1.4} />
+  </>,
+  catActivities: <>
+    <circle cx="14.5" cy="14.5" r="9.5" strokeWidth={1.4} />
+    <path d="M14.5 5v19M5 14.5h19" /><path d="M8 7.8c3.4 3.6 3.4 9.8 0 13.4M21 7.8c-3.4 3.6-3.4 9.8 0 13.4" strokeWidth={1.4} />
+  </>,
+  catFlags: <><path d="M7.5 24.5V3.5" /><path d="M7.5 5.5c4-2 8 2 13 0v9c-5 2-9-2-13 0" strokeWidth={1.4} /></>,
   catArrows: <><path d="M4.5 14.5h17" /><path d="M16 9l5.5 5.5L16 20" strokeWidth={1.4} /></>,
   catShapes: <><rect x="4.5" y="4.5" width="12" height="12" /><circle cx="17.5" cy="17.5" r="6" strokeWidth={1.4} /></>,
   catSigns: <path d="M5 14l5.5 5.5L23 6.5" strokeWidth={1.4} />,
@@ -884,16 +896,21 @@ function Flyout({ className = "", menuLabel, children }: {
 }
 
 /**
- * The Icons picker (R2b-07).
+ * The Icons picker (R2b-07; R25 D owner 07:13).
  *
- * The reference's is 354×679 with its bottom flush to the viewport: a row of
- * eight 38×38 category cells, an 8-column grid of 37×38 cells carrying 24px
- * glyphs that scrolls INSIDE the popover, and a bottom tab bar reading
- * `Emojis · Stickers · Icons`. This one was 354×292, seven rows of colour
- * emoji, no categories, no tabs and nothing to scroll — a favourites bar
- * wearing a picker's position.
+ * R25 D: the Emojis tab is the standard Unicode emoji set (~1,200 glyphs in the
+ * Unicode groups behind a trading-first `Markets` set, `lib/emojiCatalog`) —
+ * it was 200 hand-picked glyphs with no search. Now:
+ * - a SEARCH field (Unicode names plus a few trading words: "bull", "rocket",
+ *   "flag us"); Enter places the first match;
+ * - ONE scrolling list of labelled sections — the category row jumps to a
+ *   section and follows the scroll — with `Recently used` first once you have
+ *   picked something (kept per browser, `lib/drawings` recents);
+ * - 24px glyphs in 37×38 cells (comfortable targets; a fixed pitch, so glyphs
+ *   line up in columns), and a popover that fits the viewport: never wider than
+ *   the window minus the rail, never taller than the window (390px phones).
  *
- * `Stickers` is that product's own licensed artwork; there is no counterpart
+ * `Stickers` is another product's licensed artwork; there is no counterpart
  * here and an empty third tab would be a promise the product cannot keep, so
  * the bar carries the two tabs that mean something. `Icons` is our own
  * monochrome outline set (Unicode symbol glyphs, so a placed icon paints
@@ -901,109 +918,160 @@ function Flyout({ className = "", menuLabel, children }: {
  */
 function IconPicker({ onPick }: { onPick: (glyph: string) => void }) {
   const [tab, setTab] = useState<"emojis" | "icons">("emojis");
-  const categories = tab === "emojis" ? EMOJI_CATEGORIES : OUTLINE_CATEGORIES;
-  const [category, setCategory] = useState(0);
-  const current = categories[Math.min(category, categories.length - 1)]!;
+  const [query, setQuery] = useState("");
+  const [recent, setRecent] = useState<string[]>(() => readRecentGlyphs());
+  const base = tab === "emojis" ? EMOJI_CATEGORIES : OUTLINE_CATEGORIES;
+  const sections: readonly GlyphCategory[] = useMemo(() => {
+    const own = new Set(base.flatMap((c) => c.glyphs));
+    const mine = recent.filter((g) => own.has(g));
+    return mine.length > 0
+      ? [{ id: "recent", label: "Recently used", icon: "catRecent", glyphs: mine }, ...base]
+      : base;
+  }, [base, recent]);
+  const results = useMemo(() => searchGlyphs(base, query), [base, query]);
+  const searching = query.trim().length > 0;
+  const [active, setActive] = useState(0);
   const gridRef = useRef<HTMLDivElement>(null);
+  const sectionRefs = useRef<(HTMLDivElement | null)[]>([]);
 
+  const pick = (glyph: string) => {
+    setRecent(rememberRecentGlyph(glyph));
+    onPick(glyph);
+  };
   const pickTab = (next: "emojis" | "icons") => {
     setTab(next);
-    setCategory(0);
+    setActive(0);
+    setQuery("");
     if (gridRef.current) gridRef.current.scrollTop = 0;
   };
+  const jump = (i: number) => {
+    setQuery("");
+    setActive(i);
+    const grid = gridRef.current;
+    const section = sectionRefs.current[i];
+    if (grid && section) grid.scrollTop = section.offsetTop - grid.offsetTop;
+  };
+  // The category row follows the scroll: the last section whose top has passed.
+  const onScroll = () => {
+    const grid = gridRef.current;
+    if (!grid || searching) return;
+    const y = grid.scrollTop + grid.offsetTop + 8;
+    let at = 0;
+    sectionRefs.current.forEach((el, i) => { if (el && el.offsetTop <= y) at = i; });
+    setActive((prev) => (prev === at ? prev : at));
+  };
+
+  const cell = (glyph: string) => (
+    <button
+      key={glyph}
+      type="button"
+      onClick={() => pick(glyph)}
+      aria-label={`${tab === "emojis" ? "Emoji" : "Icon"} ${glyphName(glyph) || glyph}`}
+      title={glyphName(glyph) || undefined}
+      /*
+        Not `.tvc-control`: the rail scopes that chip to `inset: 2px 9px` so a
+        52px cell reads as a 34px square, and a 37px picker cell inside the rail
+        would inherit a 19px-wide chip. The grammar's own hover ground, at this
+        cell's own size.
+      */
+      className="flex h-[38px] w-[37px] items-center justify-center rounded text-[24px] leading-none hover:bg-state-hover focus-visible:bg-state-hover"
+    >
+      <span aria-hidden="true">{glyph}</span>
+    </button>
+  );
+  /* A fixed 37px pitch (R2c-11: never `grid-cols-8`, whose stretched columns let glyph centres drift). */
+  const grid = (glyphs: readonly string[]) => (
+    <div className="grid justify-start" style={{ gridTemplateColumns: "repeat(auto-fill, 37px)" }}>
+      {glyphs.map(cell)}
+    </div>
+  );
+  const label = (text: string) => (
+    <div className="px-[13px] pb-[5px] pt-[12px] text-[11px] leading-[13px] uppercase tracking-[0.04em] text-ink-muted">
+      {text}
+    </div>
+  );
 
   return (
-    <div className="flex h-[679px] w-[354px] flex-col">
+    <div className="flex h-[min(600px,calc(100dvh-16px))] w-[min(354px,calc(100vw-60px))] flex-col">
+      <div className="shrink-0 px-[8px] pt-[8px]">
+        <input
+          type="search"
+          value={query}
+          onChange={(e) => { setQuery(e.target.value); if (gridRef.current) gridRef.current.scrollTop = 0; }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && results[0]) { e.preventDefault(); pick(results[0]); }
+            // Escape clears a search first; with nothing typed it closes the picker as before.
+            if (e.key === "Escape" && query) { e.preventDefault(); e.stopPropagation(); setQuery(""); }
+          }}
+          placeholder={tab === "emojis" ? "Search emoji" : "Search icons"}
+          aria-label={tab === "emojis" ? "Search emoji" : "Search icons"}
+          autoComplete="off"
+          spellCheck={false}
+          className="h-[32px] w-full rounded border border-border bg-transparent px-[10px] text-[13px] text-ink placeholder:text-ink-muted focus:border-ink-muted focus:outline-none"
+        />
+      </div>
       {/*
-        Category cells: 38×38, the reference's own row above the grid.
-
-        R2c-11: the open one is marked by a 38×4 accent bar along the cell's
-        BOTTOM edge, not by a chip. This is the one place in the workstation
-        where an accent mark is correct rather than a violation of the
-        contract's neutral-chip rule: the bar is an INDICATOR under a row of
-        tabs, the shape the reference uses here, and §7c records the exception.
+        Category cells share the row (≥28px each, 36px tall). R2c-11: the open
+        one is marked by an accent bar along the cell's BOTTOM edge, not by a
+        chip — the one place in the workstation where an accent mark is right:
+        an INDICATOR under a row of tabs (contract §7c records the exception).
       */}
-      <div className="flex shrink-0 gap-0 px-[6px] pt-[6px]">
-        {categories.map((c, i) => (
+      <div className="flex shrink-0 px-[6px] pt-[4px]" role="tablist" aria-label="Emoji categories">
+        {sections.map((c, i) => (
           <button
             key={c.id}
-            onClick={() => { setCategory(i); if (gridRef.current) gridRef.current.scrollTop = 0; }}
+            type="button"
+            role="tab"
+            onClick={() => jump(i)}
             aria-label={c.label}
-            aria-pressed={i === category}
-            data-active={i === category ? "true" : undefined}
+            aria-selected={!searching && i === active}
+            title={c.label}
+            data-active={!searching && i === active ? "true" : undefined}
             className={
-              "relative flex h-[38px] w-[38px] items-center justify-center "
+              "relative flex h-[36px] min-w-[28px] flex-1 items-center justify-center "
               + "text-ink-muted hover:bg-state-hover data-[active=true]:text-ink"
             }
           >
             <Icon name={c.icon} size={20} />
-            {i === category && (
+            {!searching && i === active && (
               // accent-is-meaning: a TAB indicator, as the reference draws it.
               <span aria-hidden="true" className="absolute bottom-0 left-0 h-[4px] w-full bg-accent" />
             )}
           </button>
         ))}
       </div>
-      {/*
-        The section label's block is 34px: 16 above a 13px line box and 5
-        below, so the grid's first row starts 78px down the popover
-        (6 + 38 + 16 + 13 + 5). Ink 19px in from the popover's edge — x=72 at
-        the reference's x=53 origin.
-      */}
-      <div className="shrink-0 px-[19px] pb-[5px] pt-[16px] text-[11px] leading-[13px] uppercase tracking-[0.04em] text-ink-muted">
-        {current.label}
-      </div>
-      {/* The grid scrolls, the popover does not: the tab bar stays reachable. */}
-      <div ref={gridRef} className="min-h-0 flex-1 overflow-y-auto px-[6px]">
-        {/*
-          R2c-11: a FIXED 37px pitch, not `grid-cols-8`.
-
-          `grid-cols-8` divides whatever width is available into eighths, so
-          the cells were 37px wide inside a 42.75px column and the glyph
-          centres drifted from the reference's by up to 40px across the row —
-          the picker looked sparse and nothing lined up with the category cells
-          above it. The reference lays eight 37px columns from its left gutter
-          and leaves the remaining ~45px as an empty lane on the right.
-        */}
-        <div className="grid justify-start" style={{ gridTemplateColumns: "repeat(8, 37px)" }}>
-          {current.glyphs.map((glyph) => (
-            <button
-              key={glyph}
-              onClick={() => onPick(glyph)}
-              aria-label={`Icon ${glyph}`}
-              /*
-                Not `.tvc-control`: the rail scopes that chip to
-                `inset: 2px 9px` so a 52px cell reads as a 34px square, and a
-                37px picker cell inside the rail would inherit a 19px-wide
-                chip. The grammar's own hover ground, at this cell's own size.
-              */
-              className="flex h-[38px] w-[37px] items-center justify-center rounded text-[24px] leading-none hover:bg-state-hover"
-            >
-              <span aria-hidden="true">{glyph}</span>
-            </button>
-          ))}
-        </div>
+      {/* The list scrolls, the popover does not: the search and the tab bar stay reachable. */}
+      <div ref={gridRef} onScroll={onScroll} className="relative min-h-0 flex-1 overflow-y-auto px-[6px] pb-[6px]">
+        {searching ? (
+          <div>
+            {label(results.length ? `Results · ${results.length}` : "Results")}
+            {results.length ? grid(results) : (
+              <p className="px-[13px] py-[16px] text-[13px] text-ink-muted">Nothing matches “{query.trim()}”.</p>
+            )}
+          </div>
+        ) : sections.map((c, i) => (
+          <div key={c.id} ref={(el) => { sectionRefs.current[i] = el; }} data-section={c.id}>
+            {label(c.label)}
+            {grid(c.glyphs)}
+          </div>
+        ))}
       </div>
       {/*
         The tab bar is 47px under its hairline, and its labels are a CENTRED
-        GROUP with 26px between them — not two `flex-1` halves, which put the
-        two words at the quarter points of a 354px bar with an acre of nothing
-        between them. The open tab is accent ink over a 4px accent underline
-        its own width, flush to the bar's bottom edge; the closed one is full
-        `text-ink`, not a faint grey (the reference's inactive tab samples 219).
+        GROUP with 26px between them — not two `flex-1` halves. The open tab is
+        accent ink over a 4px accent underline its own width; the closed one is
+        full `text-ink`.
       */}
       <div className="flex h-[47px] shrink-0 items-stretch justify-center gap-[26px] border-t"
         style={{ borderColor: "var(--ts-line-strong)" }}>
         {(["emojis", "icons"] as const).map((id) => (
           <button
             key={id}
+            type="button"
             onClick={() => pickTab(id)}
             aria-pressed={tab === id}
             data-active={tab === id ? "true" : undefined}
-            /* accent-is-meaning: a TAB, and the reference's picker tints its
-               open tab's label and underline with its own accent. The owner's
-               endgame addendum §1 settles this surface in TradingView's
-               favour; contract §7c records the exception. */
+            /* accent-is-meaning: a TAB; owner endgame addendum §1, contract §7c. */
             className="relative flex items-center text-[16px] text-ink data-[active=true]:text-accent"
           >
             <span>{id === "emojis" ? "Emojis" : "Icons"}</span>

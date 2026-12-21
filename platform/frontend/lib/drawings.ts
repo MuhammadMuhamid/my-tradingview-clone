@@ -8,6 +8,7 @@
  * canvas extrapolates coordinates for those using the interval length.
  */
 
+import { EMOJI_CATALOG, EMOJI_NAMES } from "./emojiCatalog";
 import { recallJson, rememberJson } from "./browserStorage";
 import { tryStoredSymbol } from "./instrument";
 import type { EquityAdjustment } from "./equityAdjustment";
@@ -326,68 +327,14 @@ export interface GlyphCategory {
   glyphs: readonly string[];
 }
 
-export const EMOJI_CATEGORIES: readonly GlyphCategory[] = [
-  {
-    id: "smileys", label: "Smileys", icon: "catSmileys",
-    glyphs: [
-      "\u{1F600}", "\u{1F603}", "\u{1F604}", "\u{1F609}", "\u{1F60A}", "\u{1F60E}", "\u{1F929}", "\u{1F914}",
-      "\u{1F610}", "\u{1F611}", "\u{1F636}", "\u{1F62E}", "\u{1F632}", "\u{1F631}", "\u{1F628}", "\u{1F625}",
-      "\u{1F622}", "\u{1F62D}", "\u{1F621}", "\u{1F620}", "\u{1F92F}", "\u{1F975}", "\u{1F976}", "\u{1F634}",
-      "\u{1F644}", "\u{1F612}", "\u{1F60F}", "\u{1F92B}", "\u{1F910}", "\u{1F971}", "\u{1F92A}", "\u{1F973}",
-    ],
-  },
-  {
-    id: "gestures", label: "Gestures", icon: "catGestures",
-    glyphs: [
-      "\u{1F44D}", "\u{1F44E}", "\u{1F44C}", "\u{270C}\uFE0F", "\u{1F918}", "\u{1F44F}", "\u{1F64C}", "\u{1F64F}",
-      "\u{1F4AA}", "\u{270B}", "\u{1F44A}", "\u{1F91D}", "\u{1F446}", "\u{1F447}", "\u{1F448}", "\u{1F449}",
-      "\u{1F440}", "\u{1F441}\uFE0F", "\u{1F9E0}", "\u{1F444}", "\u{1F9BE}", "\u{270D}\uFE0F", "\u{1F590}\uFE0F", "\u{1F595}",
-    ],
-  },
-  {
-    id: "marks", label: "Marks", icon: "catMarks",
-    glyphs: [
-      "\u2757", "\u2753", "\u2705", "\u274C", "\u2B55", "\u26A0\uFE0F", "\u26D4", "\u{1F6D1}",
-      "\u{1F534}", "\u{1F7E0}", "\u{1F7E1}", "\u{1F7E2}", "\u{1F535}", "\u{1F7E3}", "\u26AB", "\u26AA",
-      "\u{1F53A}", "\u{1F53B}", "\u{1F536}", "\u{1F537}", "\u2B50", "\u2728", "\u{1F4AF}", "\u{1F4A2}",
-    ],
-  },
-  {
-    id: "weather", label: "Weather", icon: "catWeather",
-    glyphs: [
-      "\u{1F525}", "\u{1F4A5}", "\u26A1", "\u2600\uFE0F", "\u{1F319}", "\u2601\uFE0F", "\u{1F30A}", "\u2744\uFE0F",
-      "\u{1F32A}\uFE0F", "\u{1F308}", "\u{1F327}\uFE0F", "\u{1F326}\uFE0F", "\u{1F32B}\uFE0F", "\u{1F30D}", "\u{1F311}", "\u{1F31E}",
-    ],
-  },
-  {
-    id: "markets", label: "Markets", icon: "catMarkets",
-    glyphs: [
-      "\u{1F4C8}", "\u{1F4C9}", "\u{1F4CA}", "\u{1F4B0}", "\u{1F48E}", "\u{1F4B5}", "\u{1F4B3}", "\u{1F3E6}",
-      "\u{1F4B9}", "\u{1FA99}", "\u2696\uFE0F", "\u{1F9EE}", "\u{1F4CB}", "\u{1F4C5}", "\u{1F4DD}", "\u{1F4CC}",
-    ],
-  },
-  {
-    id: "animals", label: "Animals", icon: "catAnimals",
-    glyphs: [
-      "\u{1F402}", "\u{1F43B}", "\u{1F988}", "\u{1F40B}", "\u{1F419}", "\u{1F985}", "\u{1F98A}", "\u{1F981}",
-      "\u{1F42E}", "\u{1F418}", "\u{1F40E}", "\u{1F422}", "\u{1F40C}", "\u{1F41D}", "\u{1F98B}", "\u{1F41E}",
-    ],
-  },
-  {
-    id: "travel", label: "Travel", icon: "catTravel",
-    glyphs: [
-      "\u{1F680}", "\u{1F3C1}", "\u{1F6A6}", "\u{1F6A7}", "\u26F5", "\u2708\uFE0F", "\u{1F697}", "\u{1F6F0}\uFE0F",
-      "\u{1F5FA}\uFE0F", "\u{1F9ED}", "\u23F0", "\u23F3", "\u{1F514}", "\u{1F50D}", "\u{1F9F2}", "\u{1F4A1}",
-    ],
-  },
-  {
-    id: "objects", label: "Objects", icon: "catObjects",
-    glyphs: [
-      "\u{1F4CE}", "\u{1F510}", "\u{1F512}", "\u{1F513}", "\u{1F511}", "\u{1F5DD}\uFE0F", "\u{1F528}", "\u{1F527}",
-      "\u2699\uFE0F", "\u{1F9F0}", "\u{1F4E6}", "\u{1F4C1}", "\u{1F4C4}", "\u{1F4D0}", "\u{1F4CF}", "\u{1F58D}\uFE0F",
-    ],
-  },
-];
+/*
+ * R25 D (owner 07:13): the Emojis tab is the standard Unicode emoji set —
+ * ~1,200 glyphs in the Unicode groups behind a trading-first `Markets` set —
+ * generated into `lib/emojiCatalog.ts` with each glyph's Unicode name, so the
+ * picker can search without a data download. It was 200 hand-picked glyphs in
+ * eight categories with no search, which is a favourites bar, not a picker.
+ */
+export const EMOJI_CATEGORIES: readonly GlyphCategory[] = EMOJI_CATALOG;
 
 export const OUTLINE_CATEGORIES: readonly GlyphCategory[] = [
   {
@@ -449,6 +396,51 @@ export function armIconGlyph(glyph: string): void {
 
 export function currentIconGlyph(): string {
   return pendingIconGlyph;
+}
+
+/** A glyph's search words: its Unicode name(s) and the trading words the catalogue adds. */
+export function glyphName(glyph: string): string {
+  return EMOJI_NAMES[glyph] ?? EMOJI_NAMES[glyph.replace(/\uFE0F/g, "")] ?? "";
+}
+
+/**
+ * R25 D: the picker's search. Every whitespace-separated term must start a
+ * word of the glyph's name or of its category's label ("red ci" finds the red
+ * circle; "bull" finds the ox and the chart). Category order, then picker order.
+ */
+export function searchGlyphs(categories: readonly GlyphCategory[], query: string, limit = 200): string[] {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return [];
+  const found: string[] = [];
+  for (const category of categories) {
+    for (const glyph of category.glyphs) {
+      const words = `${glyphName(glyph)} ${category.label.toLowerCase()}`.split(/[\s&-]+/);
+      if (terms.every((term) => words.some((word) => word.startsWith(term)))) {
+        found.push(glyph);
+        if (found.length >= limit) return found;
+      }
+    }
+  }
+  return found;
+}
+
+/** R25 D: the picker's recently used glyphs, newest first, kept per browser. */
+export const RECENT_GLYPHS_KEY = "ts.drawings.recentGlyphs.v1";
+export const RECENT_GLYPHS_MAX = 24;
+
+export function readRecentGlyphs(): string[] {
+  const parsed = recallJson<unknown>(RECENT_GLYPHS_KEY, []);
+  const known = new Set(ICON_GLYPHS);
+  return Array.isArray(parsed)
+    ? parsed.filter((g): g is string => typeof g === "string" && known.has(g)).slice(0, RECENT_GLYPHS_MAX)
+    : [];
+}
+
+/** Records a pick (private mode / a full quota simply keeps no history). */
+export function rememberRecentGlyph(glyph: string): string[] {
+  const next = [glyph, ...readRecentGlyphs().filter((g) => g !== glyph)].slice(0, RECENT_GLYPHS_MAX);
+  rememberJson(RECENT_GLYPHS_KEY, next);
+  return next;
 }
 
 export const TOOL_POINTS: Record<DrawingTool, number> = {
