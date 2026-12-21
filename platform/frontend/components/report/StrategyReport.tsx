@@ -363,7 +363,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
         ? <div style={fill ? undefined : { height }} className={fill ? "min-h-[160px] flex-1" : undefined}>
             <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
               realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)}
+              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)} holdRange={customRange}
               marks={showMarks ? marks : selected && marks ? marks.filter((x) => x.key === selected) : null} selected={selected} {...(onMarkClick ? { onMarkClick } : {})} />
           </div>
         : <EmptyNote>No equity data</EmptyNote>}
@@ -478,7 +478,8 @@ export function KeyMetricCards({ bt, model, trades, columns, dense = false }: {
       </KeyCard>
       <KeyCard label="Profit factor" title="Gross profit ÷ gross loss of the closed trades."
         sub={h.profitFactorWhyNot ?? (f.basis === "entries" ? "per entry" : "per leg")}>
-        <span className={pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : "text-ink"}>{profitFactorText(f)}</span>
+        {/* R25 re-review: an undefined ratio is one honest dash with its reason, not "∞" beside "undefined". */}
+        <span className={h.profitFactor === null ? "text-ink-muted" : pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : "text-ink"}>{h.profitFactor === null ? "—" : profitFactorText(f)}</span>
       </KeyCard>
       {columns !== 5 && <KeyCard label="Avg trade" title="Mean net P&L per closed entry, and its mean net return on what the entry cost."
         sub={h.avgTrade === null ? (model && model.recordedTrades > 0 ? "rows loading" : "no trades") : `per entry, net${cur ? ` · ${cur}` : ""}`}>
@@ -512,7 +513,11 @@ function MetricRow({ label, all, long = blank, short = blank }: { label: string;
 }
 
 /** Every figure the run recorded or the report derives, All / Long / Short (R25: the table on its own, for the dock's Performance view). */
-export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel }) {
+export function MetricsTable({ bt, model, narrow = false }: {
+  bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel;
+  /** R25 re-review: the container is narrow (measured — a 362 px tester on a tablet is not a phone viewport). */
+  narrow?: boolean;
+}) {
   const m = bt.metrics;
   const s = model.stats;
   const cur = model.currency;
@@ -547,7 +552,7 @@ export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: Backtest
         <h4 className="pb-2 text-sm font-semibold text-ink">Metrics</h4>
         <div className="overflow-x-auto">
           {/* R25 review (phones): a long-only run's one-column table fits a phone — labels wrap, no sideways scroll. */}
-          <table className={`w-full min-w-[420px] text-sm ${sides ? "" : "max-sm:min-w-0"}`}>
+          <table className={`w-full min-w-[420px] text-sm ${sides ? "" : "max-sm:min-w-0"} ${narrow && !sides ? "!min-w-0 [&_th[scope=row]]:!whitespace-normal" : ""}`}>
             <thead>
               <tr className="border-b border-border text-xs text-ink-muted">
                 <th className="py-1.5 text-left font-normal"><span className="sr-only">Metric</span></th>
@@ -1423,10 +1428,10 @@ export function GlanceStats({ bt, model }: { bt: Backtest & { metrics: BacktestM
 }
 
 /** Performance: every metric beside P&L by period and by signal; then declines and exposure. */
-function PerformanceView({ bt, model, trades, wide }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; trades: readonly Trade[]; wide: boolean }) {
+function PerformanceView({ bt, model, trades, wide, narrow = false }: { bt: Backtest & { metrics: BacktestMetrics }; model: ReportModel; trades: readonly Trade[]; wide: boolean; narrow?: boolean }) {
   return (
     <div className={`grid gap-3 ${wide ? "grid-cols-[minmax(0,1fr)_minmax(0,1fr)]" : "grid-cols-1"}`} data-performance-analysis="">
-      <ReportCard className="min-w-0 px-4 pb-2 pt-3"><MetricsTable bt={bt} model={model} /></ReportCard>
+      <ReportCard className={`min-w-0 pb-2 pt-3 ${narrow ? "px-3" : "px-4"}`}><MetricsTable bt={bt} model={model} narrow={narrow} /></ReportCard>
       <div className="flex min-w-0 flex-col gap-3">
         <ReportCard className="min-w-0 p-3"><Periodic model={model} /></ReportCard>
         <ReportCard className="min-w-0 p-3"><Breakdown model={model} trades={trades} /></ReportCard>
@@ -1554,7 +1559,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
   }
   return (
     <div className="space-y-3 p-2" data-report-view={tab}>
-      {tab === "performance" && <PerformanceView key={`perf-${bt.id}`} bt={bt} model={model} trades={trades} wide={width >= 940} />}
+      {tab === "performance" && <PerformanceView key={`perf-${bt.id}`} bt={bt} model={model} trades={trades} wide={width >= 940} narrow={phone} />}
       {tab === "analysis" && <AnalysisView key={`analysis-${bt.id}`} model={model} wide={width >= 900} />}
       {tab === "assumptions" && (
         <section aria-label="Settings and assumptions" className="space-y-2" data-run-assumptions-section="">

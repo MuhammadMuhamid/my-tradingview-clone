@@ -79,6 +79,8 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
   const [view, setView] = useState({ top: 0, height: 600 });
   const withheld = useMemo(() => unreliableExcursionLegs(trades, excursionAllowance), [trades, excursionAllowance]);
   const hasShort = trades.some((t) => t.direction === "short");
+  /* R25 re-review: with the inspector open beside the table, the columns it already shows (qty, fees, excursions) step aside. */
+  const lean = wide && selected !== null;
   const rows = useMemo(() => {
     const xs = trades.filter((t) => filter === "all" || (filter === "win" ? (t.pnl ?? 0) > 0 : t.exitTime !== null && (t.pnl ?? 0) <= 0));
     return [...xs].sort((a, b) => (sortValue(a, sort.key) - sortValue(b, sort.key)) * sort.dir || a.tradeNo - b.tradeNo);
@@ -143,7 +145,7 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
         if (e.key === "Escape") onSelect(null);
       }}
       className="min-h-0 overflow-x-auto overflow-y-auto rounded-md border border-border focus-visible:outline focus-visible:outline-1 focus-visible:outline-border-strong">
-      <table className="w-full min-w-[960px] whitespace-nowrap text-[12.5px] tabular" data-trade-table="">
+      <table className={`w-full whitespace-nowrap text-[12.5px] tabular ${lean ? "min-w-[640px]" : "min-w-[960px]"}`} data-trade-table="">
         <thead>
           <tr className="border-b border-border text-xs text-ink-muted">
             {th("#", "no")}
@@ -153,14 +155,14 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
             {th("Signal", null, false, "The exit's reason, as the strategy named it")}
             {th("P&L", "pnl", true, "Net of commission, slippage and spread")}
             {th("P&L %", "pct", true, "Net of costs, over what this leg's entry cost")}
-            {th("Cumulative", null, true)}
+            {!lean && th("Cumulative", null, true)}
             {th("Entry price", null, true)}
             {th("Exit price", null, true)}
-            {th("Qty", "qty", true)}
-            {commissionPct !== null && th("Fees", null, true, "Commission on this leg's entry share and its exit, from the fills")}
+            {!lean && th("Qty", "qty", true)}
+            {!lean && commissionPct !== null && th("Fees", null, true, "Commission on this leg's entry share and its exit, from the fills")}
             {th("Held", "held", true)}
-            {th("Run-up", "runup", true, "Bar-based: the best price reached while held, % above entry")}
-            {th("Adverse", "adverse", true, "Bar-based: the worst price reached while held, % below entry")}
+            {!lean && th("Run-up", "runup", true, "Bar-based: the best price reached while held, % above entry")}
+            {!lean && th("Adverse", "adverse", true, "Bar-based: the worst price reached while held, % below entry")}
           </tr>
         </thead>
         <tbody>
@@ -188,14 +190,14 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
                 </td>
                 <td className={`px-2 py-1.5 text-right font-medium ${signClass(t.pnl)}`}>{t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}</td>
                 <td className={`px-2 py-1.5 text-right ${signClass(pct)}`}>{fmtPct(pct)}</td>
-                <td className={`px-2 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>
+                {!lean && <td className={`px-2 py-1.5 text-right ${signClass(t.cumProfit)}`}>{fmtNum(t.cumProfit)}</td>}
                 <td className="px-2 py-1.5 text-right">{fmtPrice(t.entryPrice)}</td>
                 <td className="px-2 py-1.5 text-right">{open ? "—" : fmtPrice(t.exitPrice)}</td>
-                <td className="px-2 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>
-                {commissionPct !== null && <td className="px-2 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>}
+                {!lean && <td className="px-2 py-1.5 text-right text-ink-muted">{fmtQty(t.qty)}</td>}
+                {!lean && commissionPct !== null && <td className="px-2 py-1.5 text-right text-ink-muted">{open ? "—" : fmtNum(tradeFees(t, commissionPct))}</td>}
                 <td className="px-2 py-1.5 text-right text-ink-muted">{durationText(held(t))}</td>
-                <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.runUpPct === null ? "—" : `+${fmtNum(t.runUpPct)}%`}</td>
-                <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>
+                {!lean && <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.runUpPct === null ? "—" : `+${fmtNum(t.runUpPct)}%`}</td>}
+                {!lean && <td className="px-2 py-1.5 text-right text-ink-muted" data-excursion-cell="" title={bad ? unreliable : undefined}>{bad || t.drawdownPct === null ? "—" : `${fmtNum(-Math.abs(t.drawdownPct))}%`}</td>}
               </tr>
             );
           })}
@@ -350,7 +352,8 @@ function TradeInspector({ t, trades, commissionPct, currency, unreliable, onClos
   return (
     <section aria-label={`Trade ${t.tradeNo}`} data-trade-inspector={t.tradeNo}
       className="flex min-h-0 flex-col gap-2 overflow-y-auto rounded-md border border-border bg-surface p-3 text-xs">
-      {head}
+      {/* R25 re-review: the header (trade number, ‹ › ×) stays in view while the details scroll. */}
+      <div className="sticky -top-3 z-10 -mx-3 -mt-3 bg-surface px-3 pb-1 pt-3">{head}</div>
       <div className={`text-xl font-semibold tabular ${signClass(t.pnl)}`}>
         {t.pnl === null ? "—" : `${t.pnl > 0 ? "+" : ""}${fmtNum(t.pnl)}`}<span className="ml-1 text-xs font-normal text-ink-muted">{currency ?? ""}</span>
         <span className={`ml-2 text-sm ${signClass(pct)}`}>{fmtPct(pct)}</span>

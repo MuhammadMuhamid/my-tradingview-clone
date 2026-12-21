@@ -287,7 +287,13 @@ export function StrategyTester({
         // A range applied upstream (layout, optimizer) wins: its dates stay,
         // and a run over other dates is not passed off as its result.
         const asked = requestedRangeRef.current;
-        if (asked && (asked.start !== found.startTime.slice(0, 10) || asked.end !== found.endTime.slice(0, 10))) return;
+        if (asked && (asked.start !== found.startTime.slice(0, 10) || asked.end !== found.endTime.slice(0, 10))) {
+          // R25 re-review: the layout's own dates win, but the latest completed run is one click away, not hidden.
+          const latestDone = found.status === "done" ? found : rows.find((r) => r.symbol === backtestSymbol && r.timeframe === backtestTimeframe
+            && r.strategyId === strategyId && !r.stressRunId && r.status === "done") ?? null;
+          setLastDone(latestDone);
+          return;
+        }
         await show(found, token);
       } catch { /* no history read: the tester starts empty, as before */ }
     })();
@@ -819,8 +825,9 @@ export function StrategyTester({
       {!(m && run && model) ? (
         <div className="min-h-0 flex-1 overflow-y-auto" data-tester-body="">
           <TesterState running={running} run={run} err={err} name={selectedName} cancelled={cancelled} strategyChosen={pineMode || strategy !== null}
-            listFailed={strategiesFailed} {...(onRetryStrategies ? { onRetry: onRetryStrategies } : {})}
-            lastDone={lastDone && run?.status === "error" ? { label: `${lastDone.startTime.slice(0, 10)} → ${lastDone.endTime.slice(0, 10)}`,
+            listFailed={strategiesFailed} listLoading={!strategiesFailed && strategies.length === 0}
+            {...(onRetryStrategies ? { onRetry: onRetryStrategies } : {})}
+            lastDone={lastDone && (run?.status === "error" || run === null) ? { label: `${lastDone.startTime.slice(0, 10)} → ${lastDone.endTime.slice(0, 10)}`,
               open: () => { const token = ++attachSeq.current; setErr(null); setLastDone(null); void show(lastDone, token).catch(() => {}); } } : null}
             market={market} planned={planned} pine={pineMode} />
         </div>
@@ -947,8 +954,8 @@ const CoinGlyph = () => (
  * keeps the engine's words one hover away; with no run yet, the planned run
  * is spelled out so Run is not a leap.
  */
-function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true, lastDone = null, listFailed = false, onRetry }: {
-  listFailed?: boolean; onRetry?: () => void;
+function TesterState({ running, run, err, name, market, planned, pine, cancelled = false, strategyChosen = true, lastDone = null, listFailed = false, onRetry, listLoading = false }: {
+  listFailed?: boolean; onRetry?: () => void; listLoading?: boolean;
   running: boolean; run: Backtest | null; err: FailureCopy | null;
   name: string; market: string; planned: string; pine: boolean; cancelled?: boolean; strategyChosen?: boolean;
   /** R25: the newest completed run of this market and strategy, when the newest one did not finish. */
@@ -1020,6 +1027,11 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
               </button>
             )}
           </>
+        ) : listLoading ? (
+          <>
+            <p role="status" className="text-sm text-ink" data-strategies-loading="">Loading the strategy list…</p>
+            <p className="max-w-[640px] text-xs text-ink-muted">Asked again automatically if the server is slow; this says so if it cannot be read.</p>
+          </>
         ) : (
           <>
             <p className="text-sm text-ink">No strategy is selected for {market}.</p>
@@ -1031,12 +1043,13 @@ function TesterState({ running, run, err, name, market, planned, pine, cancelled
   }
   return (
     <div className="flex h-full min-h-[140px] flex-col items-center justify-center gap-1.5 px-6 text-center" data-tester-state="empty">
-      <p className="text-sm text-ink">No result yet for <span className="font-medium">{name}</span> on {market}.</p>
+      <p className="text-sm text-ink">No result yet for <span className="font-medium">{name}</span> on {market}{lastDone ? " over these dates" : ""}.</p>
       <p className="max-w-[760px] text-xs text-ink-muted" data-planned-run="">Planned: {planned}.</p>
       <p className="text-xs text-ink-faint">
         {pine ? "A Pine strategy runs on the Pine engine for this chart; its result is not stored."
           : "Run backtest queues a stored run; the report opens here and in Research."}
       </p>
+      {offer}
     </div>
   );
 }
