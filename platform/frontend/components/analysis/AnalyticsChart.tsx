@@ -62,7 +62,9 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
   switch (unit) {
     case "USD":
       if (a >= 1e5 || (!precise && a >= 1e4)) return `${sign}$${compact(a, precise ? 2 : 1)}`;
-      return `${sign}$${a.toLocaleString("en-US", { maximumFractionDigits: a >= 100 ? (precise ? 2 : 0) : a >= 1 ? 2 : 4 })}`;
+      return `${sign}$${a.toLocaleString("en-US", precise && a >= 1
+        ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+        : { maximumFractionDigits: a >= 100 ? 0 : a >= 1 ? 2 : 4 })}`;
     case "%": return `${sign}${a.toFixed(precise || a < 10 ? 2 : 1)}%`;
     case "ratio": return `${sign}${a.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : 2)}`;
     case "count": return `${sign}${precise && a < 1e7 ? Math.round(a).toLocaleString("en-US") : compact(a, precise ? 2 : 1)}`;
