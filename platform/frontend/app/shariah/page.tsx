@@ -535,7 +535,8 @@ export default function ShariahPage() {
         some point" was the only recoverable fact about the control that
         governs religious compliance for the whole installation.
       */}
-      {modeHistory !== null && modeHistory.length > 0 && (
+      {/* R25 (pages review F4): the enforcement record belongs to Status; on Research and Screened assets it pushed the work ~340–780px down. */}
+      {view === "status" && modeHistory !== null && modeHistory.length > 0 && (
         <Disclosure summary={<>Enforcement history — {modeHistory.length} change{modeHistory.length === 1 ? "" : "s"}</>}>
           <ul className="text-xs text-ink-muted">
             {modeHistory.slice(0, 20).map((change) => (

@@ -21,6 +21,8 @@ interface Props {
   row: ScreenerRow;
   /** The series this column's value came from — the indicator's own timeframe. */
   series?: SeriesInfo;
+  /** R25 mobile: a column a phone drops in the purpose views (Symbol, Price, 24h % and Shariah stay). */
+  phoneLow?: boolean;
 }
 
 /**
@@ -32,11 +34,12 @@ interface Props {
  * hover and to screen readers; and every cell exposes the close time of the bar
  * its value came from, with stale cells visibly greyed rather than hidden.
  */
-export function Cell({ spec, row, series }: Props) {
+export function Cell({ spec, row, series, phoneLow = false }: Props) {
+  const phone = phoneLow ? " max-sm:hidden" : "";
   const err = spec.indicator ? row.errors[spec.indicator] : undefined;
   if (err) {
     return (
-      <td className="num text-ink-muted" title={err}>
+      <td className={`num text-ink-muted${phone}`} title={err}>
         Error
       </td>
     );
@@ -110,9 +113,9 @@ export function Cell({ spec, row, series }: Props) {
 
   const align = isNumericKind(spec.kind) ? "num" : "text-left";
   return (
-    <td className={`${align} ${tone} ${stale ? "stale" : ""}`.replace(/\s+/g, " ").trim()} title={title}>
+    <td className={`${align} ${tone} ${stale ? "stale" : ""}${phone}`.replace(/\s+/g, " ").trim()} title={title}>
       {precise ? <><span aria-hidden="true">{text}</span><span className="sr-only">{precise}</span></> : text}
-      {unit && text !== "—" && <span className="ml-1 text-[10px] text-ink-faint">{unit}</span>}
+      {unit && text !== "—" && <span className="ml-1 text-[11px] text-ink-faint">{unit}</span>}
     </td>
   );
 }

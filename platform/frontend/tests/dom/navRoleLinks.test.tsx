@@ -52,11 +52,12 @@ test("an ordinary account on /journal sees the Trading tabs, the same as every a
   assert.deepEqual(tabHrefs(), ["/trading", "/journal", "/bot"], "the section tabs depend on the account");
 });
 
-test("a Standard account on /research sees no section tabs either", async () => {
+// R25 (intentional, owner addendum §3): Research's tasks are the top bar's tabs, as every section's are — the page no longer draws its own strip.
+test("a Standard account on /research gets Research's task tabs in the top bar, like every account", async () => {
   account("user");
   render(<AppRoute path="/research"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), []);
+  assert.deepEqual(tabHrefs(), ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"]);
 });
 
 // OWNER17:ACCT-A superseded policy: a Standard account's menu had Research alone (no Optimize/Stress/Results rows,
@@ -101,11 +102,12 @@ test("the administrator keeps the tabs, with the page's own tab current", async 
   assert.equal(journal?.getAttribute("aria-current"), "page");
 });
 
-test("JOURNEYS-C: the administrator's /research draws one tab strip, the page's own", async () => {
+test("JOURNEYS-C: the administrator's /research draws one tab strip — R25: the top bar's (the page draws none)", async () => {
   account("admin");
   render(<AppRoute path="/research"><Nav /></AppRoute>);
   await settle(6);
-  assert.deepEqual(tabHrefs(), [], "the header repeats the page's Backtest/Optimize/Stress/Results tabs");
+  assert.deepEqual(tabHrefs(), ["/research", "/research?tab=optimize", "/stress", "/research?tab=results", "/research?tab=computers"], "one strip, in the top bar");
+  assert.equal(document.querySelectorAll('[role="tablist"][aria-label="Research tasks"]').length, 0, "no second strip");
   assert.ok(strip().textContent?.includes("Research"), "the page lost its title");
 });
 

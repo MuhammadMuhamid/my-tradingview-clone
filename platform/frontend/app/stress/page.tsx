@@ -17,7 +17,7 @@ import type {
   StressRunDetail, StressWindow, SymbolInfo,
 } from "@/lib/types";
 import { displayTicker } from "@/lib/instrument";
-import { runSymbolLabel, runSymbolTitle } from "@/lib/backtestFigures";
+import { runSymbolLabel, runSymbolTitle, tradeFigures } from "@/lib/backtestFigures";
 import { fmtNum, fmtPct, signClass, UTC_DATE_NOTE } from "@/lib/format";
 import {
   benchmarkSource, discoveryCompleteness, exposureNote, integritySummary, qualifiedBy, shortRunId,
@@ -918,8 +918,11 @@ function StressWorkspace() {
                 <StatusBadge status={r.status} />
                 {/* R25 (pages review F3): what the run came to — the strategy's worst window, from the window backtests. */}
                 {(() => {
-                  const nets = r.windows.map((w) => recent.find((b) => b.id === w.backtestId))
-                    .filter((b): b is Backtest => !!b && b.status === "done" && !!b.metrics).map((b) => b.metrics!.netProfitPct);
+                  const done = r.windows.map((w) => recent.find((b) => b.id === w.backtestId))
+                    .filter((b): b is Backtest => !!b && b.status === "done" && !!b.metrics);
+                  // A window with no trade has no result to sign ("+0.00%" read as a flat win).
+                  const nets = done.filter((b) => tradeFigures(b.metrics!).count > 0).map((b) => b.metrics!.netProfitPct);
+                  if (done.length > 0 && nets.length === 0) return <span data-stress-outcome className="text-ink-muted">Strategy: no trades in any window</span>;
                   if (nets.length === 0) return null;
                   const worst = Math.min(...nets);
                   return <span data-stress-outcome className="tabular text-ink-muted">

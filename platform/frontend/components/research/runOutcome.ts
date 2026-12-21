@@ -29,6 +29,8 @@ export function runOutcome(r: RunHistoryItem, src: OutcomeSources): RunOutcome {
     const m = b?.status === "done" ? b.metrics : null;
     if (!m) return { net: null, detail: "" };
     const f = tradeFigures(m);
+    // R25 (pages review F3): a run with no trade has no result to sign — "+0.00%" in green read as a flat win.
+    if (f.count === 0) return { net: null, detail: "no trades" };
     return { net: m.netProfitPct, detail: `PF ${profitFactorText(f)} · ${f.count} trade${f.count === 1 ? "" : "s"} · DD ${fmtNum(m.maxDrawdownPct, 1)}%` };
   }
   if (r.kind === "search") {
@@ -43,10 +45,11 @@ export function runOutcome(r: RunHistoryItem, src: OutcomeSources): RunOutcome {
   if (r.kind === "stress") {
     const run = src.stress.get(r.id);
     if (!run) return { net: null, detail: "" };
-    const nets = run.windows
+    const done = run.windows
       .map((w) => src.backtests.get(w.backtestId))
-      .filter((b): b is Backtest => !!b && b.status === "done" && !!b.metrics)
-      .map((b) => b.metrics!.netProfitPct);
+      .filter((b): b is Backtest => !!b && b.status === "done" && !!b.metrics);
+    const nets = done.filter((b) => tradeFigures(b.metrics!).count > 0).map((b) => b.metrics!.netProfitPct);
+    if (done.length > 0 && nets.length === 0) return { net: null, detail: "no trades in any window" };
     if (nets.length === 0) return { net: null, detail: `${run.windows.length} window${run.windows.length === 1 ? "" : "s"}` };
     const worst = Math.min(...nets);
     return { net: worst, detail: `worst of ${nets.length}/${run.windows.length} window${run.windows.length === 1 ? "" : "s"}` };

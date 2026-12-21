@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, Chip, Notice, Segmented } from "@/components/ui";
+import { Button, Card, Chip, Notice, PAGE_TAB } from "@/components/ui";
 import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
@@ -115,6 +115,8 @@ export default function ScannerPage() {
   const [pickNote, setPickNote] = useState<string | null>(null);
   /** Exact listing identity (Binance pair or canonical id) -> this account's status (OWNER17 SH-01C). */
   const [shariahStatuses, setShariahStatuses] = useState<Map<string, ShariahSymbolStatus> | null>(null);
+  /** The row identities the statuses above answer (R25: rows outside it are "not read yet", not UNKNOWN). */
+  const [shariahLoadedFor, setShariahLoadedFor] = useState<string | null>(null);
   const [shariahError, setShariahError] = useState<string | null>(null);
   const [shariahMode, setShariahMode] = useState<ShariahMode | null>(null);
   const [category, setCategory] = useState<WorkstationCategory>("crypto_spot");
@@ -214,6 +216,7 @@ export default function ScannerPage() {
       // A newer set of rows was asked for meanwhile: its answer wins.
       if (!current()) return;
       setShariahStatuses(new Map(statuses.map((status) => [status.symbol, status])));
+      setShariahLoadedFor(identities);
       setShariahMode(mode.mode);
       setShariahError(null);
     } catch (e) {
@@ -488,16 +491,27 @@ export default function ScannerPage() {
    * answer, reads UNKNOWN — never another venue's classification.
    */
   const shariahSnapshot = useMemo(() => {
-    if (!viewSnapshot || !shariahStatuses) return viewSnapshot;
+    if (!viewSnapshot) return viewSnapshot;
+    /*
+     * R25 (pages review F5, P-54): while this set of rows' statuses is still being read, a row
+     * shows "—" (not read yet), never UNKNOWN — UNKNOWN is a status with a meaning ("no
+     * registry identity"), and flashing it on every row after a view switch said something false.
+     */
+    if (!shariahStatuses) {
+      if (shariahError) return viewSnapshot;
+      return { ...viewSnapshot, rows: viewSnapshot.rows.map((row) => ({ ...row, shariah: null, shariah_reason: null })) };
+    }
+    const pending = shariahLoadedFor !== shariahIdentities;
     return {
       ...viewSnapshot,
       rows: viewSnapshot.rows.map((row) => {
         const identity = screenerShariahIdentity(row, viewSnapshot);
         const status = identity ? shariahStatuses.get(identity) : undefined;
+        if (!status && identity && pending) return { ...row, shariah: null, shariah_reason: null };
         return { ...row, shariah: screenerShariahStatus(status), shariah_reason: status?.buyBlockedReason ?? null };
       }),
     };
-  }, [viewSnapshot, shariahStatuses]);
+  }, [viewSnapshot, shariahStatuses, shariahError, shariahLoadedFor, shariahIdentities]);
 
   /*
    * DATA-06 / SH-01C: Shariah decisions belong to one exact listing (a ticker
@@ -740,9 +754,16 @@ export default function ScannerPage() {
 
         {spotCategory && (
           <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm" data-screener-toolbar="view">
-            <Segmented label="Screener view" value={columnSet} disabled={preferences === null}
-              options={VIEWS.map((view) => ({ value: view, label: COLUMN_SET_LABELS[view] }))}
-              onChange={(view) => void savePreferences({ columnSet: view })} />
+            {/* R25 (pages review F2): the views are the page's underline tabs; pills stay for filters and presets. */}
+            <span role="group" aria-label="Screener view" className="no-scrollbar flex max-w-full gap-5 overflow-x-auto border-b border-border">
+              {VIEWS.map((view) => (
+                <button key={view} type="button" aria-pressed={columnSet === view} disabled={preferences === null}
+                  onClick={() => { if (columnSet !== view) void savePreferences({ columnSet: view }); }}
+                  className={`${PAGE_TAB} disabled:cursor-not-allowed disabled:opacity-50`}>
+                  {COLUMN_SET_LABELS[view]}
+                </button>
+              ))}
+            </span>
             {columnSet === "checklist" && <button onClick={() => setShowExtras((value) => !value)} className="scanner-control"
               data-help="Show or hide the secondary columns each group keeps folded. Only your view changes.">
               {showExtras ? "Fewer columns" : "More columns"}
@@ -982,7 +1003,8 @@ export default function ScannerPage() {
           onClose={() => setShowFilters(false)} />}
       </div>
 
-      <footer className="border-t border-border bg-surface px-3 py-1 text-[11px] text-ink-muted">
+      {/* R25 mobile: the checklist note is pinned only where checklist percentages are on screen; on a phone's purpose views it gave four lines to a column that is not shown. */}
+      <footer className={`border-t border-border bg-surface px-3 py-1 text-[12px] text-ink-muted ${spotCategory && columnSet !== "checklist" ? "max-sm:hidden" : ""}`}>
         {spotCategory
           ? "Checklist percentages are the share of conditions passing, not probabilities. Confluence Score is not a probability. Empirical calibration is separate and appears only when its sample fingerprint matches current settings."
           : `${categoryLabel} does not reuse Spot fields. A compatible category snapshot is required before rows or filters appear.`}

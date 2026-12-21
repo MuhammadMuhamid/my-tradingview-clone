@@ -148,7 +148,7 @@ export default function ProfilePage() {
         description={<>{user.displayName}{user.email ? ` · ${user.email}` : ""}</>}
         actions={<Button variant="ghost" className="text-down hover:bg-down/10" onClick={() => void signOut()}>Sign out</Button>}
         tabs={
-      <nav className="no-scrollbar flex gap-6 overflow-x-auto border-b border-border" aria-label="Profile sections">
+      <nav className="flex flex-wrap gap-x-6 border-b border-border max-sm:gap-x-4" aria-label="Profile sections">
         {SECTIONS.map((s) => (
           <button key={s.id} type="button" onClick={() => setSection(s.id)}
             aria-current={section === s.id ? "page" : undefined}
@@ -199,22 +199,24 @@ export default function ProfilePage() {
                     This account&apos;s password is set on the server (ADMIN_PASSWORD_HASH), not here.
                   </p>
                 ) : (
-                  <form onSubmit={(e) => { e.preventDefault(); void savePassword(); }} className="max-w-sm">
+                  <form onSubmit={(e) => { e.preventDefault(); void savePassword(); }}>
+                    {/* R25 (review F7): the settings-row grammar, as on Public profile. */}
+                    <div className="-my-3.5">
                     {user.hasPassword ? (
-                      <>
-                        <label className="block text-[13px] text-ink-muted" htmlFor="current">Current password</label>
+                      <FormRow label="Current password" htmlFor="current">
                         <TextInput id="current" type="password" autoComplete="current-password" value={current}
-                          onChange={(e) => setCurrent(e.target.value)} className="mt-1.5 block w-full" />
-                      </>
+                          onChange={(e) => setCurrent(e.target.value)} className="block w-full max-w-sm" />
+                      </FormRow>
                     ) : (
-                      <p className="text-[13px] text-ink-muted">
+                      <p className="py-3.5 text-[13px] text-ink-muted">
                         You sign in with a linked account. Set a password to sign in with your email too.
                       </p>
                     )}
-                    <label className="mt-4 block text-[13px] text-ink-muted" htmlFor="new">New password</label>
-                    <TextInput id="new" type="password" autoComplete="new-password" value={fresh}
-                      onChange={(e) => setFresh(e.target.value)} className="mt-1.5 block w-full" />
-                    <p className="mt-1.5 text-[12px] text-ink-faint">At least 8 characters.</p>
+                    <FormRow label="New password" htmlFor="new" help="At least 8 characters.">
+                      <TextInput id="new" type="password" autoComplete="new-password" value={fresh}
+                        onChange={(e) => setFresh(e.target.value)} className="block w-full max-w-sm" />
+                    </FormRow>
+                    </div>
                     <div className="mt-4">
                       <Button type="submit" variant="primary" disabled={busy || fresh.length < 8 || (user.hasPassword && !current)}>
                         {user.hasPassword ? "Change password" : "Set password"}
