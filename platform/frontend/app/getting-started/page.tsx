@@ -100,10 +100,10 @@ const SECTIONS: readonly SectionSpec[] = [
 const QUICK_START: ReadonlyArray<{ step: string; where: string; href: string }> = [
   { step: "Find a market", where: "Chart — press / for symbol search, or add it to the watchlist", href: "/chart" },
   { step: "Inspect it", where: "Chart — timeframe strip, Indicators, drawings; the feed badge says whether prices are live", href: "/chart" },
-  { step: "Arm an alert", where: "Chart → Alert, or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
+  { step: "Arm an alert", where: "Chart → Create alert (the bell), or the bell beside a moving average. Alerts notify only; they never trade", href: "/alerts" },
   { step: "Paper first", where: "Trading → Automations → New automation → Paper. Simulated fills, no orders", href: "/trading" },
   // OWNER17:ACCT-C: the chart's Trade ticket is every signed-in account's own (its own exchange accounts).
-  { step: "Trade by hand when you mean to", where: "Chart → Trade. The ticket stages, you confirm, the execution bot sends", href: "/chart" },
+  { step: "Trade by hand when you mean to", where: "Chart → Manual order. The ticket stages, you confirm, the execution bot sends", href: "/chart" },
   { step: "Review", where: "Chart → Positions & Orders for now; Trading → Journal for what accumulated", href: "/journal" },
 ];
 

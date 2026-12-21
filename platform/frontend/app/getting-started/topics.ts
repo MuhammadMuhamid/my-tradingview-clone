@@ -71,16 +71,16 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "start",
     what: "The analysis workspace gathers everything Trading Scene knows about one market on one page.",
     steps: [
-      "On the Chart, select a market in the watchlist so its details panel opens.",
-      "Click the round Analysis button beside the symbol name (hover it: it says Analysis). The Technicals panel's Full analysis button opens the same page.",
-      "Choose a view: Chart, Technicals, Seasonality, Financials, Derivatives, Network, Ownership, News, Social or Community.",
-      "Use the back link at the top to return to the Chart or Screener you came from.",
+      "On the Chart, look at the symbol name at the top-left. The small round chip at its right end is Instrument views.",
+      "Click the chip and choose a view: Chart, Technicals, Seasonality, Financials, Derivatives, Network, Ownership, News, Social or Community. Only the views this market actually has are listed.",
+      "The chart area shows that view. The chart keeps its state meanwhile; choose Chart in the same menu to go back.",
+      "For everything on one page, use the round Analysis button beside the symbol in the watchlist's details panel, or Full analysis in the Technicals panel. Use the back link at the top to return.",
     ],
     example: "To see whether a coin usually rises in a particular month, open its analysis workspace and choose Seasonality.",
     more: [
       "Technicals summarises many standard indicators into one rating, with standard pivot levels. It is a summary, not a recommendation.",
       "Seasonality shows how the market moved in each calendar month and year in the past. It is history, not a forecast.",
-      "Financials, Derivatives, Network, Ownership and Social exist only where a data source covers that market. When one is not available, the view says why instead of showing empty numbers.",
+      "Financials, Derivatives, Network, Ownership and Social exist only where a data source covers that market. A view the market does not have is simply not offered; its Not covered note lists the missing views and why, instead of showing empty numbers.",
     ],
     advanced: [
       "Every analysis view is read-only: nothing in the workspace places an order or changes a setting.",

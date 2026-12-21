@@ -22,6 +22,8 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["components/tv/PineEditor.tsx", ["Add to chart"]],
   ["components/tv/TechnicalsPanel.tsx", ["Full analysis"]],
   ["components/tv/WatchlistDetails.tsx", ["title=\"Analysis\""]],
+  ["components/analysis/InstrumentViewSwitcher.tsx", ["\"Instrument views\""]],
+  ["components/analysis/InstrumentViewHost.tsx", ["Not covered"]],
   ["components/bot/PersonalControlsCard.tsx", ["Pause my new entries…", "Halt all my automation…", "Resume my entries…",
     "Resume my automation…", "Dry run · nothing reaches an exchange", "Edit my limits…", "Your risk limits",
     "\"Max total exposure\"", "\"Max open trades\"", "\"Daily-loss limit\"", "installation value"]],
