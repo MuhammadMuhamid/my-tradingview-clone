@@ -366,8 +366,8 @@ async function main(): Promise<void> {
     oldPine.proc!.kill("SIGTERM");
     const pineCode = await oldPine.exit;
     check("E2: a helper on an older Pine engine only: stays connected for native runs, logs that it takes native runs only",
-      pineRow?.engineMatch === true && pineCode === 0
-      && (readFileSync(oldPine.log, "utf8").match(/Pine engine differs/g) ?? []).length === 1, `engineMatch ${String(pineRow?.engineMatch)}, exit ${String(pineCode)}`);
+      pineRow?.engineMatch === true && pineRow?.pineMatch === false && pineCode === 0
+      && (readFileSync(oldPine.log, "utf8").match(/Pine engine differs/g) ?? []).length === 1, `engineMatch ${String(pineRow?.engineMatch)}, pineMatch ${String(pineRow?.pineMatch)}, exit ${String(pineCode)}`);
 
     // F — disconnect (revoke) a running helper.
     const del = await http("DELETE", `/api/compute/devices/${one.id}`);

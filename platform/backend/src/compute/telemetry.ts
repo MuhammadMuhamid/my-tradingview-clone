@@ -36,13 +36,16 @@ export async function recordReport(deviceId: string, raw: unknown): Promise<bool
 }
 
 /** The result of a computer's engine check at claim time (always written: it changes rarely). */
-export async function recordEngineCheck(deviceId: string, match: boolean): Promise<void> {
+export async function recordEngineCheck(deviceId: string, match: boolean, pineMatch: boolean | null = null): Promise<void> {
+  // R25: pine_match only means something when the native engine matches (otherwise the claim is refused).
+  const pine = match ? pineMatch : null;
   await query(
-    `INSERT INTO compute_device_reports AS d (device_id, reported_at, engine_match, engine_checked_at)
-     VALUES ($1, now(), $2, now())
-     ON CONFLICT (device_id) DO UPDATE SET engine_match = $2, engine_checked_at = now()
-      WHERE d.engine_match IS DISTINCT FROM $2 OR d.engine_checked_at < now() - interval '1 minute'`,
-    [deviceId, match]);
+    `INSERT INTO compute_device_reports AS d (device_id, reported_at, engine_match, pine_match, engine_checked_at)
+     VALUES ($1, now(), $2, $3, now())
+     ON CONFLICT (device_id) DO UPDATE SET engine_match = $2, pine_match = $3, engine_checked_at = now()
+      WHERE d.engine_match IS DISTINCT FROM $2 OR d.pine_match IS DISTINCT FROM $3
+         OR d.engine_checked_at < now() - interval '1 minute'`,
+    [deviceId, match, pine]);
 }
 
 /** One computer as the account's pages describe it. */
@@ -63,12 +66,14 @@ export interface ComputerView {
   runner: string | null;
   /** null: no claim checked yet. */
   engineMatch: boolean | null;
+  /** R25: the last claim's Pine engine check (false: native runs only); null before a claim or when engineMatch is false. */
+  pineMatch: boolean | null;
 }
 
 interface Row {
   id: string; name: string; created_at: Date; expires_at: Date; last_used_at: Date | null;
   revoked: boolean; expired: boolean; ended: boolean;
-  reported_at: Date | null; sample: DeviceSample | null; runner: string | null; engine_match: boolean | null; online: boolean;
+  reported_at: Date | null; sample: DeviceSample | null; runner: string | null; engine_match: boolean | null; pine_match: boolean | null; online: boolean;
 }
 
 /**
@@ -81,7 +86,7 @@ export async function listComputers(userId: string, alsoIds: readonly string[] =
   const { rows } = await query<Row>(
     `SELECT t.id, t.name, t.created_at, t.expires_at, t.last_used_at, t.revoked_at IS NOT NULL AS revoked,
             t.expires_at <= now() AS expired, t.session_version <> u.session_version AS ended,
-            r.reported_at, r.sample, r.runner, r.engine_match,
+            r.reported_at, r.sample, r.runner, r.engine_match, r.pine_match,
             COALESCE(r.reported_at > now() - make_interval(secs => $3::double precision / 1000), false) AS online
        FROM ai_tokens t JOIN users u ON u.id = t.user_id
        LEFT JOIN compute_device_reports r ON r.device_id = t.id
@@ -97,7 +102,7 @@ export async function listComputers(userId: string, alsoIds: readonly string[] =
       lastSeenAt: seen ? seen.toISOString() : null,
       online: status === "active" && r.online,
       reportedAt: r.reported_at ? r.reported_at.toISOString() : null,
-      sample: r.sample, runner: r.runner, engineMatch: r.engine_match,
+      sample: r.sample, runner: r.runner, engineMatch: r.engine_match, pineMatch: r.engine_match === true ? r.pine_match : null,
     };
   });
 }

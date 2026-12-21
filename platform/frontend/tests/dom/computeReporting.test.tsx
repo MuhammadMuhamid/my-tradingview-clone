@@ -149,6 +149,7 @@ function computer(over: Partial<Computer>): Computer {
 test("Research → Computers: online and offline computers, refused engine, a sample only when fresh", async () => {
   server.routes.set("GET /api/compute/devices", () => ({ mode: "devices", limit: 10, engine: "native:0123456789ab · pine:0123456789ab", devices: [
     computer({}),
+    computer({ id: "c3", name: "Pine-old Mac", running: 0, pineMatch: false }),
     computer({ id: "c2", name: "Old iMac", online: false, lastSeenAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
       engineMatch: false, running: 0, finished: 0 }),
   ] }));
@@ -158,6 +159,11 @@ test("Research → Computers: online and offline computers, refused engine, a sa
   assert.match(mine.querySelector("[data-computer-status]")!.textContent ?? "", /^busy · running 1$/);
   assert.equal(mine.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "busy");
   assert.match(mine.textContent ?? "", /running 1 now · 12 finished · engine matches · node v22\.11\.0 · darwin arm64/);
+  // R25 review: native engine matches, Pine does not — said, and "engine matches" is not.
+  const pineOld = document.querySelector('[data-computer="Pine-old Mac"]')!;
+  assert.match(pineOld.querySelector("[data-computer-pine-differs]")!.textContent ?? "", /Pine engine differs \(native runs only\)/);
+  assert.doesNotMatch(pineOld.textContent ?? "", /engine matches/);
+  assert.equal(pineOld.querySelector("[data-computer-status]")!.getAttribute("data-computer-state"), "idle");
   assert.match(mine.querySelector("[data-computer-sample]")!.textContent ?? "", /CPU 62 % of 10 cores/);
   const old = document.querySelector('[data-computer="Old iMac"]')!;
   // R25: a computer refused for its engine reads "incompatible", not merely offline.

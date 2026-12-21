@@ -120,7 +120,7 @@ test("reporting on the account's own computers", async (t) => {
   const ageReports = (seconds: number) => query(
     "UPDATE compute_device_reports SET reported_at = now() - make_interval(secs => $1)", [seconds]);
   type Computer = { id: string; name: string; online: boolean; authorized: boolean; status: string; sample: typeof SAMPLE | null;
-    runner: string | null; engineMatch: boolean | null; running: number; finished: number; lastSeenAt: string | null; reportedAt: string | null };
+    runner: string | null; engineMatch: boolean | null; pineMatch?: boolean | null; running: number; finished: number; lastSeenAt: string | null; reportedAt: string | null };
   const computers = async (who: { cookie: string }) => {
     const res = await call(who.cookie, "GET", "/api/compute/devices");
     assert.equal(res.statusCode, 200, res.body);
@@ -200,6 +200,11 @@ test("reporting on the account's own computers", async (t) => {
     assert.equal(first.sample?.cpuPct, 10, "polls inside the period do not write");
     assert.equal(first.online, true);
     assert.equal(first.engineMatch, true);
+    // R25 review: this claim stated no Pine engine — listed as native runs only.
+    assert.equal(first.pineMatch, false);
+    const { runnerEngine } = await import("../src/compute/deviceRunner");
+    await bearer(adaMac.token, "POST", "/api/compute/claim", { engine: runnerEngine(), take: false });
+    assert.equal((await computers(ada)).devices[0]!.pineMatch, true, "a claim on this site's Pine engine clears it");
     assert.equal(first.runner, "node v22.11.0 · darwin arm64");
     await ageReports(20);
     await claim(adaMac, reportBody({ ...SAMPLE, cpuPct: 55, injected: "x".repeat(10_000) }));
@@ -234,6 +239,7 @@ test("reporting on the account's own computers", async (t) => {
     const refused = await bearer(adaMac.token, "POST", "/api/compute/claim", { engine: { code: "x", corrections: "y", merge: "z" } });
     assert.equal(refused.statusCode, 409);
     assert.equal((await computers(ada)).devices[0]!.engineMatch, false);
+    assert.equal((await computers(ada)).devices[0]!.pineMatch, null, "no Pine verdict for a refused engine");
     a = await activity(ada, id);
     assert.match(a.sentence, /"Ada's Mac" runs a different engine version/);
     // OWNER17:CMP-09: a real runner's refused claim carries its report, so the computer is online;
