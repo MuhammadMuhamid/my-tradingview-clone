@@ -496,6 +496,21 @@ User-supplied Pine runs on a **worker thread**, not this one
 by terminating the thread, and a bounded number of concurrent runs. A heavy
 script can no longer stall live evaluation.
 
+## Subsystems added since the 2026-10 text (R21-R26)
+
+Short pointers; each has an owning document.
+
+| Subsystem | Code | What it is | Owner doc |
+|---|---|---|---|
+| Computer Helper | `platform/backend/src/compute/` (`npm run compute-device`) | Research jobs (backtest, optimize, stress, recipes) run on the account's own paired computers, never as hosted heavy execution. The Platform queues and relays; the helper pulls jobs over its own authenticated channel. | [COMPUTE_HELPER.md](COMPUTE_HELPER.md) |
+| MCP server | `platform/backend/src/mcp/` (`npm run mcp`) | Local stdio server for Claude/Codex with a per-account, ability-scoped key. Read tools only for trading: no order, deployment or safety-setting route. | [MCP_CLIENTS.md](MCP_CLIENTS.md) |
+| Shariah gate | `platform/backend/src/shariah/` | One server-side gate on every BUY path, a signed context the Bot re-checks, per-account Mode, third-party automation attestation, strict compliance. | [SAFETY_POLICY.md](SAFETY_POLICY.md), [SHARIAH-UNIVERSE.md](SHARIAH-UNIVERSE.md) |
+| Analysis data | `platform/backend/src/analysis/` | One cached, stale-on-failure adapter per external source behind the chart's Financials/Network/Ownership/Derivatives/Social/News views; private-use sources gated by `ANALYSIS_PERSONAL_USE`. | [ANALYSIS_DATA_SOURCES.md](ANALYSIS_DATA_SOURCES.md) |
+| Per-account ownership | everywhere | Rows are owned by an account; the Bot's data is per Platform account and the Platform signs every control call for the account. | [ACCOUNTS.md](ACCOUNTS.md) |
+
+Trading safety (halts, daily-loss exits, dry run) is stated once in
+[SAFETY_POLICY.md](SAFETY_POLICY.md).
+
 ## Research trees
 
 Optimizer, walk-forward, holdout and analysis trees live only in the separate
