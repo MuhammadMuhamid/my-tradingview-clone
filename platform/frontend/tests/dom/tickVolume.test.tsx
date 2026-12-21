@@ -1,17 +1,18 @@
 /*
- * R20-10: OANDA FX and metals carry a tick COUNT in the bar's volume field.
- * The chart does not draw it as traded volume: the histogram is empty for them
- * until the user turns on `Tick volume`, which is offered only for them and is
- * named as what it is. Crypto and stock volume is unchanged.
+ * R20-10 → R24c (owner round 3): volume is TradingView's `Volume` INDICATOR.
+ * No chart draws a volume histogram until the indicator is added
+ * (`settings.volume`), crypto and stocks included — the owner: "volume is being
+ * shown by default on our charts". OANDA FX and metals carry a tick COUNT in
+ * the bar's volume field; added there, the same indicator draws it and its
+ * legend row says `Tick vol` (never `Vol`). A stored R20-10 `tickVolume: true`
+ * was an explicit choice to see volume and migrates to `volume: true`.
  */
 import { after, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { fireEvent, screen } from "@testing-library/react";
-import { assertAbsent, closeBrowser, compactSeries, render, resetBrowser, server, settle } from "./harness/env";
+import { screen } from "@testing-library/react";
+import { closeBrowser, compactSeries, render, resetBrowser, server, settle } from "./harness/env";
 import { CandleChart } from "@/components/CandleChart";
-import { ChartSettingsModal } from "@/components/tv/ChartSettingsModal";
 import { DEFAULT_CHART_SETTINGS, normalizeChartSettings, type ChartSettings } from "@/lib/chartSettings";
-import { DEFAULT_PRICE_SCALE } from "@/lib/priceScale";
 
 const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
 const XAUUSD = "instrument:v1:OANDA:commodity:XAU:USD:USD:cash";
@@ -49,46 +50,40 @@ function volumeBars(container: Element): number {
   throw new Error("no volume histogram found");
 }
 
-test("an FX or metals chart draws no histogram from tick counts until Tick volume is on", async () => {
-  for (const symbol of [EURUSD, XAUUSD]) {
+test("no chart draws volume until the Volume indicator is added — crypto, stocks, FX, metals", async () => {
+  for (const symbol of ["BTCUSDT", EURUSD, XAUUSD]) {
     const view = render(<CandleChart symbol={symbol} interval="1h" candles={bars(symbol)} live={false} />);
     await settle(3);
-    assert.equal(volumeBars(view.container), 0, `${symbol}: tick counts drawn as volume`);
-    const on: ChartSettings = { ...DEFAULT_CHART_SETTINGS, tickVolume: true };
+    assert.equal(volumeBars(view.container), 0, `${symbol}: volume drawn by default`);
+    const on: ChartSettings = { ...DEFAULT_CHART_SETTINGS, volume: true };
     view.rerender(<CandleChart symbol={symbol} interval="1h" candles={bars(symbol)} live={false} chartSettings={on} />);
     await settle(3);
-    assert.equal(volumeBars(view.container), 60, `${symbol}: Tick volume on draws the histogram`);
+    assert.equal(volumeBars(view.container), 60, `${symbol}: the Volume indicator draws the histogram`);
+    view.rerender(<CandleChart symbol={symbol} interval="1h" candles={bars(symbol)} live={false}
+      chartSettings={{ ...on, volumeVisible: false }} />);
+    await settle(3);
+    assert.equal(volumeBars(view.container), 0, `${symbol}: the legend eye hides the columns`);
     view.unmount();
   }
 });
 
-test("crypto volume is unchanged", async () => {
-  const view = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars("BTCUSDT")} live={false} />);
+test("the Volume legend row names what it counts", async () => {
+  const on: ChartSettings = { ...DEFAULT_CHART_SETTINGS, volume: true };
+  const crypto = render(<CandleChart symbol="BTCUSDT" interval="1h" candles={bars("BTCUSDT")} live={false} chartSettings={on} />);
   await settle(3);
-  assert.equal(volumeBars(view.container), 60);
+  assert.ok(screen.getByText("Vol · BTC"), "crypto: Vol · <base>");
+  crypto.unmount();
+  const fx = render(<CandleChart symbol={EURUSD} interval="1h" candles={bars(EURUSD)} live={false} chartSettings={on} />);
+  await settle(3);
+  assert.ok(screen.getByText("Tick vol"), "FX: Tick vol");
+  assert.equal(screen.queryByText("Vol"), null);
+  fx.unmount();
 });
 
-test("Tick volume is off for an existing saved preference and is offered only where it applies", async () => {
-  assert.equal(normalizeChartSettings({}).tickVolume, false);
-  assert.equal(normalizeChartSettings({ tickVolume: true }).tickVolume, true);
-
-  const changes: ChartSettings[] = [];
-  const dialog = (symbol: string) => (
-    <ChartSettingsModal open onClose={() => {}} symbol={symbol} interval="1h" chartType="candles"
-      scale={DEFAULT_PRICE_SCALE} onScale={() => {}} onReset={() => {}}
-      settings={DEFAULT_CHART_SETTINGS} onSettings={(next) => changes.push(next)} />
-  );
-  const crypto = render(dialog("BTCUSDT"));
-  await settle();
-  assertAbsent(screen.queryByRole("checkbox", { name: "Tick volume" }), "Tick volume on a crypto chart");
-  crypto.unmount();
-
-  render(dialog(EURUSD));
-  await settle();
-  const box = screen.getByRole("checkbox", { name: "Tick volume" });
-  assert.equal((box as HTMLInputElement).checked ?? box.getAttribute("aria-checked") === "true", false);
-  assert.ok(screen.getByText(/price updates per bar, not traded volume/));
-  fireEvent.click(box);
-  await settle();
-  assert.equal(changes.at(-1)?.tickVolume, true);
+test("off for saved preferences that never chose it; a stored Tick volume choice keeps volume on", () => {
+  assert.equal(normalizeChartSettings({}).volume, false);
+  assert.equal(normalizeChartSettings({ upColor: "#2ebd85" }).volume, false);
+  assert.equal(normalizeChartSettings({ tickVolume: true }).volume, true);
+  assert.equal(normalizeChartSettings({ appearanceVersion: 4, volume: true }).volume, true);
+  assert.equal(DEFAULT_CHART_SETTINGS.volume, false);
 });

@@ -1,6 +1,7 @@
 /** Exact-bar view models for the canonical server-side candlestick detector. */
 import type { ChartMarker } from "@/components/CandleChart";
 import type { Candle } from "@/lib/types";
+import { CHART_DOWN, CHART_UP } from "@/lib/chartTheme";
 
 export const CANDLE_OVERLAY_KEY = "tv.candleOverlay.v2";
 
@@ -97,8 +98,9 @@ export function patternMarker({ pattern, time }: PlacedPattern): ChartMarker {
     category: "event" as const,
     time,
     position: pattern.direction === "bear" ? "aboveBar" : "belowBar",
-    color: pattern.direction === "bull" ? "#2ebd85"
-      : pattern.direction === "bear" ? "#f6465d" : PATTERN_NEUTRAL_COLOR,
+    // R24c: the candles' own default pair (TradingView's), not the retired mint/pink.
+    color: pattern.direction === "bull" ? CHART_UP
+      : pattern.direction === "bear" ? CHART_DOWN : PATTERN_NEUTRAL_COLOR,
     text: `${pattern.name} · ${(pattern.strength * 100).toFixed(0)}% fit`,
     shape: pattern.direction === "bull" ? "arrowUp"
       : pattern.direction === "bear" ? "arrowDown" : "circle",

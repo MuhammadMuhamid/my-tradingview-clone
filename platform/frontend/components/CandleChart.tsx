@@ -10,6 +10,9 @@ import {
 } from "@/lib/barCountdown";
 import { PointFigurePrimitive } from "@/lib/pointFigurePrimitive";
 import { VolumeCandlePrimitive } from "@/lib/volumeCandlePrimitive";
+import {
+  VOLUME_INSTANCE_ID, formatVolume, opaqueOf, rgbaOf, volumeLegendNote, volumeLegendTitle, volumeSma,
+} from "@/lib/volumeIndicator";
 import type { PointFigureColumn } from "@/lib/chartTransforms";
 import {
   createChart, IChartApi, ISeriesApi, Logical, Time, UTCTimestamp,
@@ -34,7 +37,7 @@ import { useWatchlistTickers } from "@/lib/useWatchlistTickers";
 import { datasetKey as datasetKeyOf, LiveTickGate, type DatasetIdentity } from "@/lib/liveDataset";
 import {
   baseChartOptions, CHART_ACCENT, CHART_CAUTION, CHART_DOWN, CHART_UP, chartGridColor, chartMuted,
-  nearBlackCanvas, volumePalette,
+  nearBlackCanvas,
   chartWatermarkColor, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import {
@@ -145,7 +148,7 @@ import {
   togglePriceScaleMode, type PriceScaleState,
 } from "@/lib/priceScale";
 import {
-  DEFAULT_CHART_SETTINGS, resolveBackgroundGradient, scaleMarginsFor, type ChartSettings,
+  DEFAULT_CHART_SETTINGS, resolveBackgroundGradient, scaleMarginsFor, VOLUME_MA, type ChartSettings,
 } from "@/lib/chartSettings";
 import {
   loadedWindow, rangeShortcutChoices, resolveRangeShortcut, sameViewport,
@@ -678,11 +681,12 @@ function addMainSeries(
     return chart.addBaselineSeries({
       baseValue: { type: "price", price: baselineValue },
       topLineColor: CHART_UP,
-      topFillColor1: "rgba(46,189,133,0.28)",
-      topFillColor2: "rgba(46,189,133,0.02)",
+      // R24c: the fills are the candle pair's own (TradingView's #089981 / #F23645), not the retired mint/pink.
+      topFillColor1: "rgba(8,153,129,0.28)",
+      topFillColor2: "rgba(8,153,129,0.05)",
       bottomLineColor: CHART_DOWN,
-      bottomFillColor1: "rgba(246,70,93,0.02)",
-      bottomFillColor2: "rgba(246,70,93,0.28)",
+      bottomFillColor1: "rgba(242,54,69,0.05)",
+      bottomFillColor2: "rgba(242,54,69,0.28)",
       lineWidth: 2,
       priceLineVisible: false,
     });
@@ -1279,6 +1283,10 @@ export function CandleChart({
    */
   const volumeDrawnRef = useRef(false);
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
+  /** R24c: the Volume indicator's optional `Volume MA` line, on the volume's own scale. */
+  const volMaRef = useRef<ISeriesApi<"Line"> | null>(null);
+  /** The MA's value per canonical bar time (seconds), for the legend. */
+  const volMaValuesRef = useRef<Map<number, number>>(new Map());
   /**
    * The newest bar time the VOLUME series has been given.
    *
@@ -1469,12 +1477,13 @@ export function CandleChart({
    */
   const settings = chartSettings ?? DEFAULT_CHART_SETTINGS;
   /*
-   * R20-10: OANDA FX and metals carry a tick COUNT where other markets carry
-   * traded volume. It is not drawn unless the user asked for it (`tickVolume`),
-   * and wherever it is shown it is called tick volume.
+   * R24c: the bottom volume is TradingView's `Volume` indicator — drawn only
+   * once the user has added it (`settings.volume`) and while its legend eye is
+   * open. OANDA FX and metals carry a tick COUNT where other markets carry
+   * traded volume (R20-10); added there, the row says `Tick vol`.
    */
   const tickCountVolume = volumeIsTickCount(heldSymbol);
-  const volumeHidden = tickCountVolume && !settings.tickVolume;
+  const volumeHidden = !settings.volume || !settings.volumeVisible;
   /*
    * R20-10: the canvas the user asked for. A pinned background or grid colour
    * wins; otherwise the near-black tone's (dark theme only), otherwise the
@@ -1899,14 +1908,16 @@ export function CandleChart({
       },
       crosshair: {
         mode: settings.showCrosshair ? CrosshairMode.Normal : CrosshairMode.Hidden,
+        /* R24c: the reference's dashed crosshair is 6 on / 6 off (measured at
+           2048×1058), the library's LargeDashed — `Dashed` drew 2 / 2. */
         vertLine: {
           width: settings.crosshairWidth as 1 | 2 | 3 | 4,
-          style: lineStyleOf(settings.crosshairStyle),
+          style: settings.crosshairStyle === "dashed" ? LineStyle.LargeDashed : lineStyleOf(settings.crosshairStyle),
           ...(settings.crosshairColor ? { color: settings.crosshairColor } : {}),
         },
         horzLine: {
           width: settings.crosshairWidth as 1 | 2 | 3 | 4,
-          style: lineStyleOf(settings.crosshairStyle),
+          style: settings.crosshairStyle === "dashed" ? LineStyle.LargeDashed : lineStyleOf(settings.crosshairStyle),
           ...(settings.crosshairColor ? { color: settings.crosshairColor } : {}),
         },
       },
@@ -1940,11 +1951,13 @@ export function CandleChart({
       rightPriceScale: {
         visible: placement === "right" || placement === "both",
         alignLabels: settings.noOverlappingLabels,
+        borderVisible: Boolean(settings.scaleLineColor),
         ...(settings.scaleLineColor ? { borderColor: settings.scaleLineColor } : {}),
       },
       leftPriceScale: {
         visible: placement === "left" || placement === "both",
         alignLabels: settings.noOverlappingLabels,
+        borderVisible: Boolean(settings.scaleLineColor),
         ...(settings.scaleLineColor ? { borderColor: settings.scaleLineColor } : {}),
       },
       // `both` shows the axis on both sides; which side the SERIES is bound to
@@ -1953,6 +1966,7 @@ export function CandleChart({
       timeScale: {
         ...(rightOffsetChanged ? { rightOffset: settings.rightOffsetBars } : {}),
         timeVisible: true,
+        borderVisible: Boolean(settings.scaleLineColor),
         ...(settings.scaleLineColor ? { borderColor: settings.scaleLineColor } : {}),
         /*
          * R6 SC-5(d): `Mon 29`, not `29`.
@@ -2700,7 +2714,13 @@ export function CandleChart({
       lastValueVisible: false,
       priceLineVisible: false,
     });
-    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
+    const volMa = chart.addLineSeries({
+      priceScaleId: "vol", lineWidth: 1, color: VOLUME_MA,
+      lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false,
+      priceFormat: { type: "volume" },
+    });
+    // R24c: the reference's Volume sits in the bottom fifth of the price pane.
+    chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
 
     /*
      * The crosshair, and the one place a synthetic time could escape.
@@ -2802,6 +2822,7 @@ export function CandleChart({
 
     chartRef.current = chart;
     volRef.current = vol;
+    volMaRef.current = volMa;
     setChartCreated((n) => n + 1);
     return () => {
       // Nothing that was already in flight — a queued frame, a pending
@@ -2896,12 +2917,19 @@ export function CandleChart({
    * a white chart. `themeTick` is the dependency that makes the second half of
    * that true — the tokens it reads live on the document, not in React.
    */
-  const volumeBarColor = useMemo(
-    // R22-03: mixed toward the ground actually painted (near-black, pinned), not the panel surface.
-    () => volumePalette(upColor, downColor, canvas.ground),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- themeTick IS the input
-    [upColor, downColor, canvas.ground, themeTick]
-  );
+  /*
+   * R24c: the Volume indicator's OWN colours (the reference's #26A69A /
+   * #EF5350 at 50 %), not the candles' — composited as rgba over whatever the
+   * plot is, which is what the reference measures as (19,83,77) / (120,42,40)
+   * on black. `Color based on previous close` compares with the prior close.
+   */
+  const { volumeUpColor, volumeDownColor, volumePreviousClose } = settings;
+  const volumeBarColor = useMemo(() => {
+    const upBar = rgbaOf(volumeUpColor);
+    const downBar = rgbaOf(volumeDownColor);
+    return (open: number, close: number, previousClose?: number | null): string =>
+      (volumePreviousClose && previousClose != null ? close >= previousClose : close >= open) ? upBar : downBar;
+  }, [volumeUpColor, volumeDownColor, volumePreviousClose]);
   /*
    * The live tick path reads the palette through a ref, not a closure.
    *
@@ -3199,11 +3227,32 @@ export function CandleChart({
     // Pine's, is painted by `VolumeCandlePrimitive` from `barColorRef`.
     const candleDatum = (c: Candle) =>
       mainSeriesDatum(kind, c, isVolumeCandle(kind) ? null : nextColors.get(c.openTime / 1000) ?? null);
-    const volumeDatum = (c: Candle) => ({
+    const volumeDatum = (c: Candle, i: number) => ({
       time: (c.openTime / 1000) as UTCTimestamp,
       value: c.volume,
-      color: volumeBarColor(c.open, c.close),
+      color: volumeBarColor(c.open, c.close, i > 0 ? candles[i - 1]!.close : null),
     });
+    /* R24c: the optional Volume MA, recomputed with the columns it averages. */
+    const volMa = volMaRef.current;
+    const drawVolumeMa = (): void => {
+      if (!volMa) return;
+      const values = new Map<number, number>();
+      if (!settings.volumeMa || isSyntheticTimeBase(kind) || volumeHidden) {
+        volMa.setData([]);
+      } else {
+        const sma = volumeSma(candles.map((c) => c.volume), settings.volumeMaLength);
+        const rows: { time: UTCTimestamp; value: number }[] = [];
+        candles.forEach((c, i) => {
+          const v = sma[i]!;
+          if (!Number.isFinite(v)) return;
+          values.set(c.openTime / 1000, v);
+          rows.push({ time: (c.openTime / 1000) as UTCTimestamp, value: v });
+        });
+        volMa.applyOptions({ color: opaqueOf(settings.volumeMaColor) });
+        volMa.setData(rows);
+      }
+      volMaValuesRef.current = values;
+    };
 
     /*
      * Volume is canonical and stays canonical: it is the exchange's own figure
@@ -3232,9 +3281,10 @@ export function CandleChart({
       // A bar behind what volume already holds is a repaint of the window, not
       // an increment of it — the same rule the price series follows, applied to
       // the one series that had no head of its own.
-      updateVolumeSeries(vol, volumeDatum(candles[candles.length - 1]!), volHeadRef,
+      updateVolumeSeries(vol, volumeDatum(candles[candles.length - 1]!, candles.length - 1), volHeadRef,
         () => setVolumeData(vol, candles.map(volumeDatum), volHeadRef));
     }
+    drawVolumeMa();
 
     if (transform === null && (kind === "range" || kind === "footprint")) {
       // These presentations have a stricter input contract than ordinary
@@ -3428,7 +3478,7 @@ export function CandleChart({
   }, [candles, heldSymbol, heldInterval, latestLegend, legendAtCanonical, barColors, chartReady,
     marketTrades, priceTick, interval, settings.rangeTicks, settings.rangeAuto, transformSettings,
     volumeBarColor, settings.colorBarsBasedOnPreviousClose, settings.upColor, settings.downColor,
-    chartType, volumeHidden]);
+    chartType, volumeHidden, settings.volumeMa, settings.volumeMaLength, settings.volumeMaColor]);
 
 
   /**
@@ -3436,6 +3486,54 @@ export function CandleChart({
    * presentation at all. False under sparse transforms — see `lib/chartType`.
    */
   const timeAnchored = timeAnchoredVisualsTruthful(chartType);
+
+  /*
+   * R24c: the Volume indicator's legend row — `Vol · BTC 1.64K` — read from
+   * the SAME bar the status line reads (`legend`: the crosshair's bar, or the
+   * forming one), so it follows the pointer and the live tick alike. Handed to
+   * the study legend as one more instance, so it wears the same row, the same
+   * hover box and the same eye / settings / remove / ⋯ as every study; its
+   * key is answered by the pane, which owns the setting. The single point is
+   * stamped at the time the legend asks about, so the legend's own lookup
+   * always lands on it.
+   */
+  const volumeTitle = volumeLegendTitle(heldSymbol);
+  const volumeLegendOverlays = useMemo<ChartOverlay[]>(() => {
+    if (!settings.volume || !settings.volumeVisible || isSyntheticTimeBase(chartType)) return [];
+    const at = indicatorHoverTime ?? 0;
+    const value = legend?.volume ?? null;
+    const up = legend
+      ? (settings.volumePreviousClose ? legend.chg >= 0 : legend.close >= legend.open) : true;
+    const colour = opaqueOf(up ? settings.volumeUpColor : settings.volumeDownColor);
+    const base = {
+      instanceId: VOLUME_INSTANCE_ID, instanceTitle: volumeTitle,
+      instanceParams: settings.volumeMa ? String(settings.volumeMaLength) : "",
+      instanceNote: tickCountVolume ? volumeLegendNote(heldSymbol) : undefined,
+      paneId: "price", valueFormat: "volume" as const,
+    };
+    const rows: ChartOverlay[] = [{
+      ...base, id: `${VOLUME_INSTANCE_ID}:volume`, title: tickCountVolume ? "Tick volume" : "Volume", color: colour,
+      data: value === null ? [] : [{ time: at, value }],
+    }];
+    if (settings.volumeMa) {
+      const lastTime = candles.length > 0 ? candles[candles.length - 1]!.openTime / 1000 : null;
+      const ma = volMaValuesRef.current.get(indicatorHoverTime ?? lastTime ?? -1) ?? null;
+      rows.push({
+        ...base, id: `${VOLUME_INSTANCE_ID}:ma`, title: "Volume MA", color: opaqueOf(settings.volumeMaColor),
+        data: ma === null ? [] : [{ time: at, value: ma }],
+      });
+    }
+    return rows;
+  }, [settings.volume, settings.volumeVisible, settings.volumePreviousClose, settings.volumeUpColor,
+    settings.volumeDownColor, settings.volumeMa, settings.volumeMaLength, settings.volumeMaColor,
+    chartType, indicatorHoverTime, legend, volumeTitle, tickCountVolume, heldSymbol, candles]);
+  const legendOverlays = useMemo(
+    () => (volumeLegendOverlays.length > 0 ? [...volumeLegendOverlays, ...groupedOverlays.price] : groupedOverlays.price),
+    [volumeLegendOverlays, groupedOverlays.price]);
+  const legendHidden = useMemo(
+    () => (settings.volume && !settings.volumeVisible
+      ? [{ id: VOLUME_INSTANCE_ID, title: volumeTitle }, ...(hiddenStudies ?? [])] : hiddenStudies),
+    [settings.volume, settings.volumeVisible, volumeTitle, hiddenStudies]);
 
   // Markers update independently: adding an indicator must not reset zoom.
   useEffect(() => {
@@ -4161,9 +4259,12 @@ export function CandleChart({
        * Renko is the same omission and was the only one this branch knew about.
        */
       if (transform !== "renko" && volumeDrawnRef.current) {
+        const held = candlesRef.current;
+        const at = timeIndexRef.current.get(timeSec);
+        const previousClose = at !== undefined ? held[at - 1]?.close ?? null : held[held.length - 1]?.close ?? null;
         updateVolumeSeries(vol, {
           time, value: tick.volume,
-          color: volumeBarColorRef.current(tick.open, tick.close),
+          color: volumeBarColorRef.current(tick.open, tick.close, previousClose),
         }, volHeadRef);
       }
 
@@ -5454,12 +5555,12 @@ export function CandleChart({
           /* R3b-25: the reference's `Background` plate, behind the text runs. */
           background={settings.statusLegendBackground}
           backgroundOpacity={settings.statusLegendBackgroundOpacity}
-          overlays={groupedOverlays.price}
+          overlays={legendOverlays}
           time={indicatorHoverTime}
           /* Counted in legend ROWS (instances), not plots: one chart-pattern
              row carries four plots per pattern and must not collapse the
              legend on its own (CH-04). */
-          startCollapsed={compact || legendRowCount > 6}
+          startCollapsed={compact || legendRowCount + (volumeLegendOverlays.length > 0 ? 1 : 0) > 6}
           /* R3-10: no fill. The study rows are type on the plot, like the
              reference's — the `bg-surface/75` box made them a second bar. */
           className="max-w-full"
@@ -5470,7 +5571,7 @@ export function CandleChart({
           canAction={canIndicatorAction}
           onDisplayMenu={openLegendMenu}
           alertFor={indicatorAlertFor}
-          hidden={hiddenStudies}
+          hidden={legendHidden}
         />
       ) : (groupedOverlays.price.length > 0 || groupedOverlays.panes.length > 0
         || (visibleMarkers?.length ?? 0) > 0 || (visibleTrades?.length ?? 0) > 0
@@ -5860,7 +5961,10 @@ export function CandleChart({
                     : `${shortcut.hint} — shows all the ${heldInterval} history this pane has loaded`}
                 /* R1c-07/R1c-19: pitch = label + 14, and the 18px line box
                    the toolbar's own chips use — ours inked a pixel high. */
-                className={`tvc-control flex h-[28px] items-center px-[7px] text-[13px] leading-[18px] text-ink ${
+                /* R24c: measured on the reference at 2048×1058 the range chips
+                   and the clock are its secondary grey (~183), not the 226 of
+                   the status line — the muted ink, full ink on hover. */
+                className={`tvc-control flex h-[28px] items-center px-[7px] text-[13px] leading-[18px] text-ink-muted hover:text-ink ${
                   activeRange === shortcut.id ? "font-semibold" : ""
                 }`}
               >
@@ -5932,7 +6036,7 @@ export function CandleChart({
           */}
           {clock !== null && (
             <span
-              className="ml-auto hidden pr-1 text-[13px] leading-[18px] tabular text-ink lg:inline"
+              className="ml-auto hidden pr-1 text-[13px] leading-[18px] tabular text-ink-muted lg:inline"
               title={`Chart times are displayed in ${chartTimeZoneLabel(settings.timeZone)}; candle timestamps stay unchanged.`}
             >
               {clock} {chartTimeZoneLabel(settings.timeZone)}

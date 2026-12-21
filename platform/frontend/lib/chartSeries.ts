@@ -42,6 +42,8 @@ export interface ChartOverlay {
    */
   instanceNote?: string;
   precision?: number | null;
+  /** R24c: how the legend prints the reading — `volume` is the compact `1.64K` / `40.06M` form. */
+  valueFormat?: "volume";
   /** Per-study display switches from the study's Style tab. */
   priceScaleLabelVisible?: boolean;
   statusValueVisible?: boolean;

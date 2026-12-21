@@ -184,12 +184,26 @@ export interface ChartSettings {
   /** The bar's volume. */
   statusVolume: boolean;
   /**
-   * R20-10: draw the volume histogram for a market whose bar volume is a tick
-   * count (OANDA FX and metals — `volumeIsTickCount`). Off by default: a count
-   * of price updates is not traded volume and is not drawn as if it were.
-   * Labelled `Tick volume` wherever it is shown. No effect on other markets.
+   * R24c (owner round 3): TradingView's `Volume` indicator — columns at the
+   * foot of the price pane on their own hidden scale, with a legend row
+   * `Vol · BTC 1.64K` carrying eye / settings / remove. OFF by default, as on
+   * the reference: it is an indicator the user adds, not part of every chart.
+   * It replaces R20-10's `tickVolume` switch: on a market whose bar volume is
+   * a tick count (OANDA FX and metals — `volumeIsTickCount`) the same row is
+   * labelled `Tick vol` and says what it counts; it is still off until added.
    */
-  tickVolume: boolean;
+  volume: boolean;
+  /** The legend eye: applied but not drawn. */
+  volumeVisible: boolean;
+  /** Growing / falling column colours, `#rrggbbaa` (the reference's #26A69A / #EF5350 at 50 %). */
+  volumeUpColor: string;
+  volumeDownColor: string;
+  /** The reference's `Color based on previous close` input (off). */
+  volumePreviousClose: boolean;
+  /** The optional `Volume MA` plot (off by default, as on the reference). */
+  volumeMa: boolean;
+  volumeMaLength: number;
+  volumeMaColor: string;
   /**
    * R20-10: the best bid, the spread and the best ask in the status line, from
    * the same authorised feed the bid/ask price lines read (`lib/chartQuote`:
@@ -528,10 +542,29 @@ export const NEUTRAL_LINE = "#8b8883";
  * are moved; any other colour was chosen and is kept. Each replaced value is
  * recorded in `appearanceBackup` so Chart settings can restore it.
  */
-export const APPEARANCE_VERSION = 3;
-const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#15967e", "#1aa385"];
-const LEGACY_DOWN = ["#ef5350", "#f6465d", "#e8414e", "#eb4452"];
+export const APPEARANCE_VERSION = 4;
+/*
+ * R24c: EVERY candle default this frontend ever shipped, mined from the full
+ * git history of every file that seeded a stored chart colour (`chartSettings`
+ * DEFAULT_CHART_SETTINGS + CANDLE_*, `chartTheme` CHART_*, the series created
+ * in `CandleChart`, the settings dialog; no template, layout preset or study
+ * ever wrote `upColor`/`downColor`), plus the chart library's own pair:
+ *   #26a69a / #ef5350  lightweight-charts' built-in candlestick default
+ *   #2ebd85 / #f6465d  2026-09-12 … 2026-12-19 (the first stored defaults)
+ *   #22ab94 / #f23645  R22-03 b2ec5b57 (#f23645 is today's default again)
+ *   #15967e / #e8414e  R23 2059b36d
+ *   #1aa385 / #eb4452  R24 A 1ac25d9b (interim)
+ * `tests/appearanceMigration.test.ts` clones each generation and pins that it
+ * lands on #089981 / #f23645 while any other colour is kept.
+ */
+export const LEGACY_UP = ["#26a69a", "#2ebd85", "#22ab94", "#15967e", "#1aa385"] as const;
+export const LEGACY_DOWN = ["#ef5350", "#f6465d", "#e8414e", "#eb4452"] as const;
 const LEGACY_LINE = ["#758696"];
+
+/** R24c: TradingView's Volume indicator defaults — #26A69A / #EF5350 at 50 %, MA #2196F3, MA length 20. */
+export const VOLUME_UP = "#26a69a80";
+export const VOLUME_DOWN = "#ef535080";
+export const VOLUME_MA = "#2196f3";
 const APPEARANCE_KEYS: Record<string, "up" | "down" | "line"> = {
   upColor: "up", borderUpColor: "up", wickUpColor: "up", bidColor: "up",
   downColor: "down", borderDownColor: "down", wickDownColor: "down", askColor: "down",
@@ -553,7 +586,7 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
     const v = raw[key];
     if (typeof v !== "string") continue;
     const lower = v.toLowerCase();
-    const legacy = role === "up" ? LEGACY_UP : role === "down" ? LEGACY_DOWN : LEGACY_LINE;
+    const legacy: readonly string[] = role === "up" ? LEGACY_UP : role === "down" ? LEGACY_DOWN : LEGACY_LINE;
     if (!legacy.includes(lower)) continue;
     next[key] = role === "up" ? CANDLE_UP : role === "down" ? CANDLE_DOWN : NEUTRAL_LINE;
     backup[key] = v;
@@ -565,6 +598,13 @@ export function migrateLegacyAppearance(raw: Record<string, unknown>): Record<st
   const earlier = raw.appearanceBackup && typeof raw.appearanceBackup === "object"
     ? raw.appearanceBackup as Record<string, string> : {};
   if (Object.keys(backup).length > 0 || Object.keys(earlier).length > 0) next.appearanceBackup = { ...backup, ...earlier };
+  /*
+   * v4: the volume histogram stopped being part of every chart and became the
+   * `Volume` indicator, off unless chosen. A blob written before v4 never
+   * chose it (it was simply always drawn), EXCEPT one that had switched R20-10's
+   * `Tick volume` on — that user asked to see volume, and keeps seeing it.
+   */
+  if (typeof raw.volume !== "boolean") next.volume = raw.tickVolume === true;
   return next;
 }
 
@@ -625,7 +665,14 @@ export const DEFAULT_CHART_SETTINGS: ChartSettings = {
    * changed is which way it points before anybody has chosen.
    */
   statusVolume: false,
-  tickVolume: false,
+  volume: false,
+  volumeVisible: true,
+  volumeUpColor: VOLUME_UP,
+  volumeDownColor: VOLUME_DOWN,
+  volumePreviousClose: false,
+  volumeMa: false,
+  volumeMaLength: 20,
+  volumeMaColor: VOLUME_MA,
   statusBidAsk: false,
   statusBuySell: true,
   // The reference's `Last day change values` is off before anybody chooses.
@@ -745,6 +792,11 @@ function lineStyle(value: unknown, fallback: LineStyleName): LineStyleName {
 }
 
 /** A hex colour, or the fallback. `""` is a legal value meaning "the theme's". */
+/** A `#rrggbb` or `#rrggbbaa` colour (the Swatch's opacity form), lower-cased; else the fallback. */
+function hexAlpha(value: unknown, fallback: string): string {
+  return typeof value === "string" && /^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$/.test(value) ? value.toLowerCase() : fallback;
+}
+
 function hex(value: unknown, fallback: string): string {
   if (value === "") return "";
   return typeof value === "string" && HEX.test(value) ? value : fallback;
@@ -905,7 +957,14 @@ export function normalizeChartSettings(raw: unknown): ChartSettings {
     statusOhlc: bool(value.statusOhlc, true),
     statusBarChange: bool(value.statusBarChange, true),
     statusVolume: bool(value.statusVolume, false),
-    tickVolume: bool(value.tickVolume, false),
+    volume: bool(value.volume, false),
+    volumeVisible: bool(value.volumeVisible, true),
+    volumeUpColor: hexAlpha(value.volumeUpColor, VOLUME_UP),
+    volumeDownColor: hexAlpha(value.volumeDownColor, VOLUME_DOWN),
+    volumePreviousClose: bool(value.volumePreviousClose, false),
+    volumeMa: bool(value.volumeMa, false),
+    volumeMaLength: Math.round(num(value.volumeMaLength, 20, 1, 500)),
+    volumeMaColor: hexAlpha(value.volumeMaColor, VOLUME_MA),
     statusBidAsk: bool(value.statusBidAsk, false),
     statusBuySell: bool(value.statusBuySell, true),
     statusDayChange: bool(value.statusDayChange, false),

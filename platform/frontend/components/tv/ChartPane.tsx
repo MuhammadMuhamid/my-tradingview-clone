@@ -130,6 +130,7 @@ import { usePriceTick } from "@/lib/instrumentTick";
 import { autoPriceDigits, fmtPriceAt } from "@/lib/format";
 import { sessionProfileDecorations as sessionProfiles } from "@/lib/sessionProfiles";
 import { DEFAULT_CHART_SETTINGS, userDefaultChartSettings } from "@/lib/chartSettings";
+import { isVolumeInstance } from "@/lib/volumeIndicator";
 import type { TradeSide } from "@/lib/chartQuote";
 import {
   drawingSeriesMismatch, paneEquityAdjustment, requestAdjustment, stampDrawingSeries, type EquityAdjustment,
@@ -298,6 +299,8 @@ export interface ChartPaneProps {
    * `settings` opens the panel, `remove` switches every line off.
    */
   onMaAction?: (paneId: string, action: "hide" | "settings" | "remove") => void;
+  /** R24c: the Volume indicator's legend verbs — its state is this pane's chart settings, which the workspace owns. */
+  onVolumeAction?: (paneId: string, action: "hide" | "settings" | "remove") => void;
   /** A5: `Add alert on …` from a study's legend menu, by alert family. */
   onStudyAlert?: (paneId: string, kind: IndicatorKind, seed: IndicatorAlertSeed | null) => void;
   /**
@@ -987,6 +990,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
      * dialog the MA panel's own rows open. A target that is no longer a
      * visible line (the set changed under an open menu) arms nothing.
      */
+    if (isVolumeInstance(key)) {
+      if (action !== "alert") props.onVolumeAction?.(paneId, action);
+      return;
+    }
     if (key === MA_INSTANCE_ID) {
       if (action !== "alert") { props.onMaAction?.(paneId, action); return; }
       const line = maLinesRef.current.find((l) => l.visible && maId(l.type, l.length) === target);
@@ -1024,7 +1031,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
     // `props.onMaAction` and `props.onStudyAlert` are stable in the workspace.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [paneId, props.onFocusIndicator, props.onEditNative, props.onEditPine,
-    props.onMaAction, props.onStudyAlert, props.onMaAlert, props.onCompareChange]);
+    props.onMaAction, props.onStudyAlert, props.onMaAlert, props.onCompareChange, props.onVolumeAction]);
 
   /*
    * The other half of `paneAction`: whether a key names a study at all.
@@ -1035,13 +1042,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
    * only where the workspace has wired something to act with.
    */
   const hasMaAction = props.onMaAction !== undefined;
+  const hasVolumeAction = props.onVolumeAction !== undefined;
   const studyActionable = useCallback((key: string) =>
     (patternKindOfLegend(key) === "candle" && candleOverlayRef.current !== undefined)
     || (patternKindOfLegend(key) === "chart" && classicalOverlayRef.current !== undefined)
     || (key === MA_INSTANCE_ID && hasMaAction)
+    || (isVolumeInstance(key) && hasVolumeAction)
     || (isCompareInstance(key) && compareRef.current !== null)
     || nativeRef.current.list.some((study) => study.key === key)
-    || indicatorsRef.current.list.some((study) => study.key === key), [hasMaAction]);
+    || indicatorsRef.current.list.some((study) => study.key === key), [hasMaAction, hasVolumeAction]);
 
   /** A5: whether a study's menu offers `Add alert on …`. */
   const studyAlertFor = useCallback((key: string): LegendStudyAlert | null => {

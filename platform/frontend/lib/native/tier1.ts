@@ -442,7 +442,8 @@ export const volumeStudy: NativeStudyDef = {
           const up = c.close === c.open
             ? prev === undefined || c.close >= prev
             : c.close > c.open;
-          return up ? "rgba(46,189,133,0.5)" : "rgba(246,70,93,0.5)";
+          // R24c: TradingView's Volume colours (#26A69A / #EF5350 at 50 %).
+          return up ? "rgba(38,166,154,0.5)" : "rgba(239,83,80,0.5)";
         }),
       },
     };
