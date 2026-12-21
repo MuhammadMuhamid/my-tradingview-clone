@@ -103,7 +103,7 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
   const n = rows.length;
   const figures: KeyFigure[] = [
     { key: "oi", label: "Open interest", value: oiN ? `$${compact(oi)}` : "—",
-      sub: oiN ? `${oiN} of ${n} contracts, USD notional` : "no USD-exact figure", help: "Sum of the contracts whose open interest converts exactly to USD; the rest are named below the table." },
+      sub: oiN ? `${oiN} of ${n} contracts` : "no USD-exact figure", help: "USD notional: the sum of the contracts whose open interest converts exactly to USD; the rest are named below the table." },
     { key: "volume", label: "24h volume", value: volN ? `$${compact(vol)}` : "—", sub: volN ? `${volN} of ${n} contracts` : "not reported" },
     { key: "oi_volume", label: "Open interest ÷ volume", value: pairedVol > 0 ? (pairedOi / pairedVol).toFixed(2) : "—",
       sub: "contracts reporting both", help: "Over the contracts that report both, in USD." },

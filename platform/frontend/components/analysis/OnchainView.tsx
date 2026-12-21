@@ -33,7 +33,7 @@ export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyF
   const on = new Date(s.t0 + i * 86_400_000).toISOString().slice(0, 10);
   return { key: `${p.key}:${s.key}`, label: label ?? s.label, value: formatValue(v, s.unit),
     // Short enough for one line under the number; the exact comparison is in the tooltip.
-    sub: change === null ? `on ${on}` : `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs 30 days earlier`,
+    sub: change === null ? `on ${on}` : `${change >= 0 ? "+" : "−"}${Math.abs(change).toFixed(1)}% vs 30 d ago`,
     help: change === null ? `${s.label} on ${on} (daily).`
       : `${s.label} on ${on} (daily). Change: the 7-day average to ${on} against the 7-day average 30 days earlier (daily counts swing with the weekday).` };
 }
