@@ -407,7 +407,7 @@ export default function GettingStarted() {
               </p>
               <p>
                 Inside Trading Scene, <A href="/research?tab=results">Research → Results</A> (the old{" "}
-                <C>/optimizers</C> address opens it) shows the recipe leaderboards the research trees produced. If no
+                <A href="/optimizers">/optimizers</A> address opens it too) shows the recipe leaderboards the research trees produced. If no
                 research recipe is registered on the server, it says so rather than pretending the research lives here.
               </p>
             </Detail>
