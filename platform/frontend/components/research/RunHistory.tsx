@@ -90,6 +90,8 @@ export function whereWords(r: RunHistoryItem): string {
   if (r.where === "server") return "On this server";
   // Review L1: the Research service does not report which computers a recipe ran on yet (CMP-08).
   if (r.kind === "recipe") return "Not reported yet";
+  // R25 (pages review F11): a run that ended without being picked up did not run anywhere — not "not started".
+  if (r.state === "failed" || r.state === "cancelled" || r.state === "interrupted" || r.state === "stopped") return "Did not run";
   return "Not started";
 }
 
@@ -274,7 +276,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                 return (
                   <tr key={`${r.kind}:${r.id}`} data-run-ref={`${r.kind}:${r.id}`} className={`border-b border-border/50 hover:bg-state-hover ${STACK.row}`}>
                     <td className={`whitespace-nowrap px-2 py-2 pl-1 text-ink-muted ${STACK.cell}`}>{kindWords(r)}</td>
-                    <td className={`min-w-[200px] max-w-[340px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="line-clamp-2" title={whatRan(r)}>{whatRan(r)}</span></td>
+                    <td className={`min-w-[200px] max-w-[340px] px-2 py-2 text-ink ${STACK.cell} ${STACK.lead}`}><span className="block truncate" title={whatRan(r)}>{whatRan(r)}</span></td>
                     <td className={`whitespace-nowrap px-2 py-2 font-medium text-ink ${STACK.cell}`} title={[r.symbol, ...(r.symbols ?? [])].filter((s): s is string => !!s && /^instrument:v1:/i.test(s)).join(", ") || undefined}>{marketWords(r)}</td>
                     <td className={`px-2 py-2 text-ink-muted ${STACK.cell}`}>{r.timeframe ?? "—"}</td>
                     <td className={`whitespace-nowrap px-2 py-2 text-ink-muted ${STACK.cell}`}>
@@ -286,7 +288,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
                         {progress && <span className="whitespace-nowrap text-[12.5px] text-ink-faint">{progress}</span>}
                       </span>
                       {r.reason && (r.state === "failed" || r.state === "interrupted" || r.state === "stopped" || r.state === "waiting") && (
-                        <div className="mt-1 line-clamp-2 max-w-[260px] text-xs text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
+                        <div className="mt-0.5 max-w-[260px] truncate text-[12px] text-ink-muted" title={r.reason}>{reasonWords(r)}</div>
                       )}
                     </td>
                     <td className={`whitespace-nowrap px-2 py-2 text-right ${STACK.cell}`} data-run-outcome>

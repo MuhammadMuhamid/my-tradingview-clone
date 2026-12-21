@@ -229,7 +229,7 @@ export function PersonalControlsCard({ disabledReason, dryRunChip = true }: {
                 return <div key={key}><dt className="text-[13px] text-ink-muted">{label}{key === "maxDailyLossQuote" ? ` (rolling ${risk.limits.dailyLossWindowHours} h)` : ""}</dt>
                   {/* R25 review F12: "0 of no limit" read as a typo — with no limit the figure is what is used, with its unit. */}
                   <dd className="mt-0.5 text-[14px] tabular text-ink">{value === null
-                    ? `${usd(used)}${unit === "USDT" ? " USDT" : key === "maxConcurrentTrades" ? " open" : ""} · no limit`
+                    ? `${usd(used)}${unit === "USDT" ? " USDT" : key === "maxConcurrentTrades" ? " open" : ""} used · no limit`
                     : `${usd(used)} of ${usd(value)}${unit === "USDT" ? " USDT" : ""}`}
                     <span className="text-ink-faint">{risk.limits.own[key] === null ? " · installation value" : " · yours"}</span></dd>
                   {share !== null && <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-surface-3">
