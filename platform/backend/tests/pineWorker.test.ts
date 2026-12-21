@@ -37,6 +37,24 @@ function makeBars(n: number): Bars {
 
 const BARS = makeBars(300);
 
+/*
+ * R25: a thread announces `{ kind: "loaded" }` once its modules are loaded and is
+ * terminated only from then on (Node 26 can abort the whole process when a thread
+ * is terminated mid-load: scripts/repro_worker_abort.ts). An aborted caller is
+ * still answered at once, but the thread's pool place is kept until the thread has
+ * really gone — so "the pool drained" is now awaited, never assumed instantly.
+ */
+async function drained(state: () => { running: number; queued: number }, ms = 15_000): Promise<void> {
+  const until = Date.now() + ms;
+  while ((state().running > 0 || state().queued > 0) && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual([state().running, state().queued], [0, 0], "every thread left the pool");
+}
+/** The first message that is not the load announcement. */
+const answer = (worker: Worker) => new Promise<{ kind: string; message?: string }>((resolve, reject) => {
+  worker.on("message", (msg: { kind: string }) => { if (msg.kind !== "loaded") resolve(msg); });
+  worker.once("error", reject);
+});
+
 const request = (source: string, timeBudgetMs = 10_000) => ({
   source, bars: BARS, startIdx: 0, endIdx: BARS.length - 1,
   broker: null, timeBudgetMs,
@@ -91,10 +109,7 @@ test("interactive strategy workers quarantine partial engines while indicators r
           } : null,
         },
       });
-      const out = await new Promise<{ kind: string; message?: string }>((resolve, reject) => {
-        worker.once("message", resolve);
-        worker.once("error", reject);
-      });
+      const out = await answer(worker);
       assert.equal(out.kind, strategy ? "crash" : "ok", selector);
       if (strategy) assert.match(out.message ?? "", /quarantined/);
       await worker.terminate();
@@ -181,8 +196,7 @@ plot(acc)
   );
   assert.equal(refused.length, 1, "the run past the queue limit must be refused, not queued");
   // Everything else completed one way or another, and the pool drained.
-  assert.equal(poolState().running, 0);
-  assert.equal(poolState().queued, 0);
+  await drained(poolState);
 });
 
 /*
@@ -229,7 +243,7 @@ test("W2D-01: a QUEUED run whose caller aborts leaves the queue and never takes 
   const outs = await Promise.all(busy);
   assert.deepEqual(outs.map((o) => o.kind), holders.map(() => "aborted"));
   assert.ok(Date.now() - stopping < 2_000, "a cancelled RUNNING run must free its worker at once");
-  assert.equal(poolState().running, 0);
+  await drained(poolState);
 });
 
 test("W2D-01: a cancelled run hands its worker straight to the next waiter", async () => {
@@ -252,8 +266,7 @@ plot(close)
     "the wanted run waited for a superseded run to finish instead of taking its worker");
   for (const c of holders) c.abort();
   await Promise.all(busy);
-  assert.equal(poolState().running, 0);
-  assert.equal(poolState().queued, 0);
+  await drained(poolState);
 });
 
 test("W2D-01: an already-aborted signal never starts a run", async () => {
@@ -261,7 +274,7 @@ test("W2D-01: an already-aborted signal never starts a run", async () => {
   caller.abort();
   const out = await runPineInWorker(request("//@version=5\nindicator(\"x\")\nplot(close)"), caller.signal);
   assert.equal(out.kind, "aborted");
-  assert.equal(poolState().running, 0);
+  await drained(poolState);
 });
 
 test("the worker entry starts without inheriting this thread's TypeScript loader", async () => {
@@ -277,7 +290,7 @@ test("the worker entry starts without inheriting this thread's TypeScript loader
       workerData: { ...request("//@version=5\nindicator(\"entry\")\nplot(close)", 5_000) },
       execArgv: [],
     });
-    worker.on("message", (msg) => resolve(msg as { kind: string }));
+    worker.on("message", (msg: { kind: string }) => { if (msg.kind !== "loaded") resolve(msg); });
     worker.on("error", (err) => resolve({ kind: "crash", message: err.message }));
     worker.on("exit", () => resolve({ kind: "crash", message: "exited without answering" }));
   });
@@ -345,7 +358,7 @@ test("MCP F1: POST /api/pine/compile runs off this thread, bounded, and refuses 
   } finally {
     await app.close();
   }
-  assert.equal(poolState().running, 0);
+  await drained(poolState);
 });
 
 test("MCP F1: a compile that exhausts its worker's heap costs only that thread", async () => {
@@ -357,7 +370,7 @@ test("MCP F1: a compile that exhausts its worker's heap costs only that thread",
   assert.ok(Date.now() - started < 15_000, `took ${Date.now() - started}ms`);
   assert.equal(out.errors.length, 1);
   assert.match(out.errors[0]!.message, /the script exhausted its memory limit/);
-  assert.equal(poolState().running, 0);
+  await drained(poolState);
 });
 
 // ── MCP review R1: checks have their own lane ────────────────────────────────
@@ -390,7 +403,8 @@ test("MCP R1: a compile is not queued behind long runs that fill the run pool", 
     caller.abort();
     await Promise.all(runs);
   }
-  assert.deepEqual([poolState().running, compilePoolState().running], [0, 0]);
+  await drained(poolState);
+  await drained(compilePoolState);
 });
 
 test("MCP R1: one account holds at most two checks; a cancelled check leaves the lane", async () => {
@@ -409,5 +423,5 @@ test("MCP R1: one account holds at most two checks; a cancelled check leaves the
   const gone = new AbortController();
   gone.abort();
   assert.equal(await compilePineInWorker("//@version=5\nindicator(\"x\")\nplot(close)", undefined, gone.signal), null);
-  assert.equal(compilePoolState().running, 0);
+  await drained(compilePoolState);
 });

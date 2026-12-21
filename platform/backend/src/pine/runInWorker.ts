@@ -460,13 +460,15 @@ async function inWorker(
       let failed = false;
       /*
        * OWNER17:CMP-02: a thread terminated while it is still loading its
-       * modules can take the whole process down (seen once on Node 26 under
-       * the tsx loader: FATAL ERROR in `cjs_lexer::Parse`). The native thread
-       * says when its modules are loaded, and is terminated only from then
-       * on; the caller is answered at once either way. The Pine thread does
-       * not announce, and is terminated as before.
+       * modules can take the whole process down (Node 26: FATAL ERROR
+       * v8::ToLocalChecked in `cjs_lexer::Parse`). Every thread — native, Pine
+       * run and Pine compile (R25: the Pine ones were not guarded, and a chart
+       * aborting its studies on a symbol switch killed the preview backend) —
+       * says when its modules are loaded, and is terminated only from then on;
+       * the caller is answered at once either way, and the pool place is kept
+       * until the thread has really gone.
        */
-      let loaded = !("mode" in payload && payload.mode === "native");
+      let loaded = false;
       let killWhenLoaded = false;
       let exited = false;
       const kill = (): void => {
