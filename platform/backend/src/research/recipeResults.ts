@@ -44,6 +44,8 @@ export interface FoldResult {
   fold: string; symbol: string; skipped: string | null;
   train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
   test: { start: string | null; end: string | null } | null;
+  /** R25: the fee the engine applied for this fold's market (its `market.fee`), % per side; null when not written. */
+  fee: { appliedPct: number | null; basis: string | null } | null;
   rules: { rule: string; trainScore: number | null; train: Metrics; test: Metrics | null; inputs: Record<string, unknown> }[];
 }
 export interface RetestResult {
@@ -179,6 +181,8 @@ export function summarise(kind: string, provisional: boolean, files: readonly st
         fold: str(rec.fold) ?? fold, symbol, skipped: str(rec.skipped),
         train: rec.train ? { start: str(rec.train.start), end: str(rec.train.end), evaluations: num(rec.train.evals), valid: num(rec.train.valid) } : null,
         test: rec.test ? { start: str(rec.test.start), end: str(rec.test.end) } : null,
+        fee: rec.market?.fee && typeof rec.market.fee === "object"
+          ? { appliedPct: num(rec.market.fee.appliedPct), basis: str(rec.market.fee.basis) } : null,
         rules: rules.slice(0, 10).map(([rule, r]) => ({
           rule: rule.slice(0, 40), trainScore: num(r?.train_score), train: metricsOf(r?.train_metrics),
           test: r?.test_metrics ? metricsOf(r.test_metrics) : null, inputs: inputsOf(r?.inputs_to_apply),

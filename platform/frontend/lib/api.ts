@@ -2919,6 +2919,8 @@ export interface ResearchRecipeResults {
     fold: string; symbol: string; skipped: string | null;
     train: { start: string | null; end: string | null; evaluations: number | null; valid: number | null } | null;
     test: { start: string | null; end: string | null } | null;
+    /** R25: the fee the engine applied for this fold's market, % per side (absent/null: not written). */
+    fee?: { appliedPct: number | null; basis: string | null } | null;
     rules: { rule: string; trainScore: number | null; train: ResearchRecipeMetrics; test: ResearchRecipeMetrics | null; inputs: Record<string, unknown> }[];
   }[];
   retests?: {

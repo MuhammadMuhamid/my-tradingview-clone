@@ -109,3 +109,11 @@ test("R25: a stopped run's results are partial and say how far it got; a finishe
   assert.deepEqual(r.folds![0]!.train, { start: "2024-08-01", end: "2025-08-01", evaluations: 420, valid: 420 });
   assert.equal(summarise("search", false, [], () => null).partial, null);
 });
+
+test("R25: a walk-forward fold carries the fee the engine applied for its market, as written", () => {
+  const r = summarise("walk-forward", false, ["artifacts/output/folds/F1/BTC.json", "artifacts/output/folds/F2/BTC.json"], (p) => ({ format: "json",
+    content: p.includes("F1")
+      ? { fold: "F1", market: { venueId: "COINBASE", fee: { venueId: "COINBASE", appliedPct: 0.6, basis: "venue_default_taker" } }, rules: {} }
+      : { fold: "F2", rules: {} } }));
+  assert.deepEqual(r.folds!.map((f) => f.fee), [{ appliedPct: 0.6, basis: "venue_default_taker" }, null]);
+});

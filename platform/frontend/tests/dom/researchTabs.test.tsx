@@ -1185,7 +1185,7 @@ test("R25: a stopped walk-forward says its results are partial and how far it go
     results: { kind: "walk-forward", provisional: false, readAt: "2026-12-21T12:30:00Z", partial: NOTE,
       folds: [{ fold: "F1", symbol: "BTCUSDT", skipped: null,
         train: { start: "2024-08-01T00:00:00.000Z", end: "2025-08-01T00:00:00Z", evaluations: 420, valid: 420 },
-        test: { start: "2025-08-01T00:00:00Z", end: "2025-10-01T00:00:00Z" },
+        test: { start: "2025-08-01T00:00:00Z", end: "2025-10-01T00:00:00Z" }, fee: { appliedPct: 0.6, basis: "venue_default_taker" },
         rules: [{ rule: "peak", trainScore: 1, train: { netPct: -21.59, ddPct: 22, winRate: 30, trades: 40, profitFactor: 0.4 },
           test: { netPct: -17.4, ddPct: 17.4, winRate: 25, trades: 12, profitFactor: 0.1 }, inputs: {} }] }] },
   }));
@@ -1195,6 +1195,8 @@ test("R25: a stopped walk-forward says its results are partial and how far it go
   assert.equal(document.querySelector("[data-recipe-results-partial]")?.textContent, NOTE);
   const row = within(document.querySelector("[data-recipe-results-folds]") as HTMLElement).getByText("peak").closest("tr")!;
   assert.match(row.textContent ?? "", /F1.*BTCUSDT.*420 evaluations.*peak.*-21\.59%.*-17\.40%/);
+  // The fee the engine applied for the venue, as the fold recorded it (not the recipe's 0.1% default).
+  assert.equal(document.querySelector("[data-recipe-results-fees]")?.textContent, ". Fee applied per side: BTCUSDT 0.60% (venue default taker)");
 });
 
 // ── OWNER17:D1: recipes on the account's own computers (a hosted site) ──

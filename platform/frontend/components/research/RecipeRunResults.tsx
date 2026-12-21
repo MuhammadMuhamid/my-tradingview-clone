@@ -12,7 +12,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Notice } from "@/components/ui";
-import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeRunResults } from "@/lib/api";
+import { ApiError, researchApi, type ResearchRecipeMetrics, type ResearchRecipeResults, type ResearchRecipeRunResults } from "@/lib/api";
 import { describeAction } from "@/lib/errorCopy";
 import { displayTicker } from "@/lib/instrument";
 import { fmtDate, fmtNum, fmtPct } from "@/lib/format";
@@ -28,6 +28,17 @@ function trainedOn(t: { evaluations: number | null; valid: number | null } | nul
   if (!t || t.evaluations === null) return "—";
   const n = `${t.evaluations.toLocaleString("en-US")} evaluations`;
   return t.valid !== null && t.valid !== t.evaluations ? `${n} (${t.valid.toLocaleString("en-US")} valid)` : n;
+}
+
+/** R25: the fee the engine applied per market, as its fold results record it (never the recipe's default). */
+function foldFees(folds: NonNullable<ResearchRecipeResults["folds"]>): string | null {
+  const bySymbol = new Map<string, string>();
+  for (const f of folds) {
+    if (f.fee?.appliedPct == null || bySymbol.has(f.symbol)) continue;
+    const basis = f.fee.basis ? ` (${f.fee.basis.replaceAll("_", " ")})` : "";
+    bySymbol.set(f.symbol, `${displayTicker(f.symbol)} ${fmtNum(f.fee.appliedPct, 2)}%${basis}`);
+  }
+  return bySymbol.size > 0 ? `Fee applied per side: ${[...bySymbol.values()].join(", ")}` : null;
 }
 
 function MetricCells({ m }: { m: ResearchRecipeMetrics | null }) {
@@ -141,7 +152,10 @@ export function RecipeRunResults({ runId }: { runId: string }) {
       {r.folds && r.folds.length > 0 && (
         <div className="overflow-x-auto">
         <table data-recipe-results-folds className="w-full min-w-[680px] text-left">
-          <caption className="pb-1 text-left text-ink-muted">Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)</caption>
+          <caption className="pb-1 text-left text-ink-muted">
+            Walk-forward: trained on earlier data, tested on the data after it (out-of-sample)
+            {foldFees(r.folds) && <span data-recipe-results-fees>. {foldFees(r.folds)}</span>}
+          </caption>
           <thead><tr className="text-ink-faint">
             <th className="px-2 py-1">Fold</th><th className="px-2 py-1">Symbol</th>
             <th className="px-2 py-1 text-right" title="Settings evaluated on the training window (valid of evaluated)">Trained on</th>
