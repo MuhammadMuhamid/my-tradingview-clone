@@ -92,10 +92,10 @@ test("THE RANGE ROW IS ALWAYS NINE CHIPS, NONE OF THEM DEAD", async () => {
       `${c.textContent} is painted at full ink`);
   }
 
-  // 300 bars of 15m is about three days: `5Y` cannot be filled, so pressing
-  // it shows the whole loaded window — and SAYS so — instead of doing nothing.
-  assert.match(chip("5Y").title, /shows all the 15m history/);
-  assert.match(chip("1D").title, /the visible range only/);
+  // R24 (owner, round 2): a range chip switches the INTERVAL the way TradingView's does
+  // (5Y → 1W bars, 1D → 1m bars) and fits that range — and its title says so.
+  assert.match(chip("5Y").title, /switches the chart to 1W bars/);
+  assert.match(chip("1D").title, /switches the chart to 1m bars/);
   fireEvent.click(chip("5Y"));
   await settle();
   assert.equal(chip("5Y").getAttribute("aria-pressed"), "true",
