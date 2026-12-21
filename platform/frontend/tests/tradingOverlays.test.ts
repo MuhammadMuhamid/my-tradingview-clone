@@ -108,3 +108,25 @@ test("OWNER17 console: overlays are asked only where the route answers (Binance 
   assert.equal(tradingOverlaysAvailableFor("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), false);
   assert.equal(tradingOverlaysAvailableFor(""), false);
 });
+
+test("R26: a trading mark names its environment in words and its bot; dry run is never drawn in live colours", async () => {
+  const mod = await import("../lib/tradingOverlays");
+  const { overlayMarkerText, overlayColor, NOT_LIVE_OVERLAY_COLOR, PAPER_OVERLAY_COLOR } = mod as unknown as {
+    overlayMarkerText?: (i: TradingOverlayItem, e: string) => string;
+    overlayColor?: (i: TradingOverlayItem, live: string) => string;
+    NOT_LIVE_OVERLAY_COLOR?: string; PAPER_OVERLAY_COLOR?: string;
+  };
+  assert.ok(overlayMarkerText && overlayColor, "no labelling helpers: marks read `A·DRY_RUN · BUY` in live colours");
+  const dry = item({ environment: "DRY_RUN" });
+  assert.equal(overlayMarkerText(dry, "BUY"), "DRY RUN · MA · BUY");
+  assert.equal(overlayMarkerText(item(), "SELL"), "LIVE · MA · SELL");
+  assert.equal(overlayMarkerText(item({ source: "MANUAL" }), "BUY"), "LIVE · Manual · BUY");
+  assert.equal(overlayMarkerText(item({ environment: "UNKNOWN",
+    provenance: { deploymentId: null, strategy: null, config: null } }), "BUY"), "UNVERIFIED · Bot · BUY");
+  assert.equal(overlayColor(item(), "#089981"), "#089981");
+  for (const environment of ["DRY_RUN", "TESTNET", "UNKNOWN"] as const) {
+    assert.equal(overlayColor(item({ environment }), "#089981"), NOT_LIVE_OVERLAY_COLOR,
+      `${environment} evidence drawn in the live colour`);
+  }
+  assert.equal(overlayColor(item({ environment: "PAPER", source: "PAPER" }), "#089981"), PAPER_OVERLAY_COLOR);
+});

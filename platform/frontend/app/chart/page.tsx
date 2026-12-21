@@ -657,6 +657,25 @@ export default function TvWorkspace() {
   const [inspectedTrade, setInspectedTrade] = useState<Trade | null>(null);
   /** R25 review: the chart names the strategy whose trades it draws from the tester. */
   const [testerLabel, setTesterLabel] = useState<string | null>(null);
+  /*
+   * R26 owner report ("even with no indicators or strategies deployed, I see
+   * arrows on my chart"): the tester is mounted hidden on every load and
+   * reattaches the newest STORED run of the layout's strategy (OWNER17:BT-03),
+   * so its trades reached the chart with nothing on screen saying why. A
+   * run's trades, open-trade levels and legend item are drawn only once the
+   * user has had the Strategy Tester in front of them this session (or applied
+   * an optimizer result to the chart). A stored run is still reattached — the
+   * tester shows it — it is simply not painted on a chart nobody asked about.
+   */
+  const [testerOnChart, setTesterOnChart] = useState(false);
+  const showTesterOnChart = useCallback(() => setTesterOnChart(true), []);
+  /** R26: the "Tester: …" legend item's eye — hide/show strategy trade marks on this pane (saved with the layout). */
+  const toggleTesterMarks = useCallback((paneId: string) => {
+    setWorkspace((ws) => {
+      const current = paneChartSettings(ws, paneId);
+      return setPaneChartSettings(ws, paneId, { ...current, showExecutionMarks: !current.showExecutionMarks });
+    });
+  }, []);
 
   /** Live SL / TP / entry levels for a still-running position. */
   const priceLines = useMemo<ChartPriceLine[]>(() => {
@@ -1783,6 +1802,8 @@ export default function TvWorkspace() {
       setStrategyKey(best.strategyKey);
       setParams(best.params); setProperties(appliedProperties);
       setBestRange(optimizerRange(best.properties, { run: true }));
+      // R26: applying an optimizer result to this chart is asking to see its trades.
+      setTesterOnChart(true);
       setTrades([]);
       if (request.layoutName) {
         // createLayout is an atomic name-based upsert, making this safe when
@@ -2319,7 +2340,8 @@ export default function TvWorkspace() {
       const lines: ChartPriceLine[] = [];
       // The tester runs one strategy on one chart; its levels belong only to
       // the pane that matches what was tested.
-      if (onEvidenceSymbol && pane.interval === interval) lines.push(...priceLines);
+      const testerHere = testerOnChart && onEvidenceSymbol && pane.interval === interval;
+      if (testerHere && paneChartSettings(workspace, pane.id).showExecutionMarks) lines.push(...priceLines);
       if (onEvidenceSymbol) {
         lines.push(...alertLinesFor(
           pane.interval, paneChartSettings(workspace, pane.id).onlyActiveAlerts));
@@ -2329,13 +2351,13 @@ export default function TvWorkspace() {
       map.set(pane.id, {
         markers,
         priceLines: lines.length > 0 ? lines : NO_PRICE_LINES,
-        trades: onEvidenceSymbol && pane.interval === interval ? trades : NO_TRADES,
+        trades: testerHere ? trades : NO_TRADES,
       });
     }
     heldDecorations.current = stableDecorations(heldDecorations.current, map);
     return heldDecorations.current;
   }, [workspace, symbol, tradingSymbol, interval, replayActive, overlays.markers, inspectedMarkers,
-    overlays.priceLines, priceLines, alertLinesFor, manualPriceLines, trades]);
+    overlays.priceLines, priceLines, alertLinesFor, manualPriceLines, trades, testerOnChart]);
 
   /** One definition, rendered twice: as the desktop column and the phone drawer. */
 
@@ -3504,6 +3526,7 @@ export default function TvWorkspace() {
         priceLines={decorations?.priceLines ?? NO_PRICE_LINES}
         strategyTrades={decorations?.trades ?? NO_TRADES}
         strategyLabel={(decorations?.trades?.length ?? 0) > 0 ? testerLabel : null}
+        onToggleTesterMarks={toggleTesterMarks}
         tradeSpan={(decorations?.trades?.length ?? 0) > 0 ? inspectedSpan : null}
         onAnnotationSelect={overlays.select}
         onPriceSelect={pickingLevel && isActive ? pickLevel : undefined}
@@ -3565,7 +3588,10 @@ export default function TvWorkspace() {
     paneScale, setPaneScale, setPaneWindow, setPaneStack, paneResets, goTo, paneStyleFocus, changePaneCompare,
     occurrenceInScope, scannerOccurrence, clearScannerOccurrence, goToPaneTime,
     maAlerts, candleOverlays, classicalOverlays, resolutions, replayPickerOpen, beginReplay,
-    replayActive, replayStrip, paneHandlers, openGoTo, openObjectTree, manualState?.dryRun]);
+    replayActive, replayStrip, paneHandlers, openGoTo, openObjectTree, manualState?.dryRun,
+    // R26: these were missing — the pane kept the FIRST render's (null) tester label and inspected span,
+    // so a run's trades were drawn with no legend item naming them.
+    testerLabel, inspectedSpan, toggleTesterMarks]);
 
   return (
     <div ref={fullscreen.ref} className="flex min-h-0 flex-1 flex-col bg-bg pb-[52px] md:pb-0 tv-workstation">
@@ -3882,6 +3908,7 @@ export default function TvWorkspace() {
           onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
           onInspectTrade={setInspectedTrade}
           onTesterLabel={setTesterLabel}
+          onTesterShown={showTesterOnChart}
           strategiesFailed={strategiesFailed}
           onRetryStrategies={() => setStrategiesNonce((n) => n + 1)}
           startTime={pineStartTime}

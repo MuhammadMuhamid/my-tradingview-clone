@@ -30,8 +30,8 @@ import { CancellableRequest, isAbortError, LatestRequest } from "./requestGuard"
 import { useExclusivePopover } from "./useExclusivePopover";
 import { type Candle } from "./types";
 import {
-  anchorTradingOverlays, compactOverlaySource, DEFAULT_OVERLAY_PREFERENCES, loadOverlayPreferences,
-  mergeOverlayResponses, overlayChartContextKey, overlayItemVisible, overlayRequestKey,
+  anchorTradingOverlays, DEFAULT_OVERLAY_PREFERENCES, loadOverlayPreferences,
+  mergeOverlayResponses, overlayChartContextKey, overlayColor, overlayItemVisible, overlayMarkerText, overlayRequestKey,
   requestedOverlayRange, saveOverlayPreferences, splitOverlayResponse, TradingOverlayCache, tradingOverlaysAvailableFor,
   type TradingOverlayItem, type TradingOverlayPreferences, type TradingOverlayResponse,
 } from "./tradingOverlays";
@@ -235,14 +235,14 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
     [tradingOverlayData, overlayPrefs]);
   const tradingMarkers = useMemo<ChartMarker[]>(() =>
     anchorTradingOverlays(visibleTradingOverlays, visibleCandles).map((item) => {
-      const paper = item.environment === "PAPER";
       const realization = item.kind === "REALIZATION_MARKER";
       return { id: item.id, time: item.anchorTime,
         position: item.side === "BUY" && !realization ? "belowBar" : "aboveBar",
-        color: paper ? "#f0b90b" : item.source === "MANUAL" ? "#4f8cff"
-          : item.side === "SELL" ? "#f23645" : "#089981",
+        // R26: dry-run / testnet / unverified never in the live colours; paper keeps its own.
+        color: overlayColor(item, item.source === "MANUAL" ? "#4f8cff"
+          : item.side === "SELL" ? "#f23645" : "#089981"),
         shape: realization ? "square" : item.side === "BUY" ? "arrowUp" : "arrowDown",
-        text: `${compactOverlaySource(item)} · ${realization ? "REALIZE" : item.side ?? "EVENT"}` };
+        text: overlayMarkerText(item, realization ? "REALIZE" : item.side ?? "EVENT") };
     }), [visibleTradingOverlays, visibleCandles]);
   const manualPnl = useMemo(() => new Map((input.manualPositions ?? []).map((position) =>
     [position.id, position])), [input.manualPositions]);
@@ -252,12 +252,11 @@ export function useTradingOverlays(input: TradingOverlaysInput): TradingOverlays
       const position = item.kind === "POSITION_LINE"
         ? manualPnl.get(item.identifiers.manualPositionId ?? "") : undefined;
       return { id: item.id, price: item.price,
-        color: item.environment === "PAPER" ? "#f0b90b"
-          : item.source === "MANUAL" ? "#4f8cff" : item.kind === "ACTIVE_ORDER_LINE"
-            ? "#a78bfa" : "#089981",
+        color: overlayColor(item, item.source === "MANUAL" ? "#4f8cff" : item.kind === "ACTIVE_ORDER_LINE"
+          ? "#a78bfa" : "#089981"),
         title: item.kind === "ACTIVE_ORDER_LINE"
-          ? `${compactOverlaySource(item)} ${item.side ?? ""} ACTIVE`
-          : `${compactOverlaySource(item)} POSITION`,
+          ? overlayMarkerText(item, `${item.side ?? ""} ACTIVE`.trim())
+          : overlayMarkerText(item, "POSITION"),
         dashed: item.kind === "ACTIVE_ORDER_LINE",
         ...(position && Number.isFinite(position.pnlUsdt) ? {
           pnl: `${position.pnlUsdt >= 0 ? "+" : "−"}${Math.abs(position.pnlUsdt)

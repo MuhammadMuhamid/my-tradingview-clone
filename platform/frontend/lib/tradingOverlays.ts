@@ -75,6 +75,39 @@ export function compactOverlaySource(item: TradingOverlayItem): string {
   return `${source}·${item.environment}`;
 }
 
+/**
+ * R26: what a trading mark says on the chart — the environment in words, then
+ * WHICH bot/strategy (or manual / paper), then the event. `A·DRY_RUN` was a
+ * code to decode, and a dry-run fill drawn in the live green/red read as a
+ * live trade. Dry-run, testnet and unverified evidence are never drawn in the
+ * live colours.
+ */
+export function overlayEnvironmentLabel(environment: TradingOverlayEnvironment): string {
+  return environment === "REAL" ? "LIVE" : environment === "DRY_RUN" ? "DRY RUN"
+    : environment === "UNKNOWN" ? "UNVERIFIED" : environment;
+}
+
+export function overlayOriginLabel(item: TradingOverlayItem): string {
+  if (item.source === "MANUAL") return "Manual";
+  const named = item.provenance.strategy?.name ?? item.provenance.strategy?.key ?? item.provenance.config?.name ?? null;
+  if (named) return named;
+  return item.source === "PAPER" ? "Paper" : "Bot";
+}
+
+export function overlayMarkerText(item: TradingOverlayItem, event: string): string {
+  return `${overlayEnvironmentLabel(item.environment)} · ${overlayOriginLabel(item)} · ${event}`;
+}
+
+/** Neutral ink for evidence that is not a live fill (dry run, testnet, unverified). */
+export const NOT_LIVE_OVERLAY_COLOR = "#9598a1";
+export const PAPER_OVERLAY_COLOR = "#f0b90b";
+
+export function overlayColor(item: TradingOverlayItem, liveColor: string): string {
+  if (item.environment === "PAPER") return PAPER_OVERLAY_COLOR;
+  if (item.environment !== "REAL") return NOT_LIVE_OVERLAY_COLOR;
+  return liveColor;
+}
+
 export interface AnchoredTradingOverlay extends TradingOverlayItem { anchorTime: number }
 
 /**

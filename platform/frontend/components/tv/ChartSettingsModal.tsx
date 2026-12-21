@@ -1139,9 +1139,14 @@ export function ChartSettingsModal(props: {
                 thing on the chart from the position and order LINES, and were
                 gated together under one switch.
               */}
-              <CheckRow label="Execution marks" checked={settings.showExecutionMarks}
-                onChange={(v) => set("showExecutionMarks", v)} />
-              <CheckRow label="Execution labels" checked={settings.showExecutionLabels} indent
+              {/*
+                R26: these marks are a strategy's BACKTEST trades (the Strategy Tester's run, a strategy study's
+                trades) — never executions — and the same switch is the eye on the "Tester: …" legend item.
+              */}
+              <CheckRow label="Strategy trade marks" checked={settings.showExecutionMarks}
+                onChange={(v) => set("showExecutionMarks", v)}
+                note="Backtest trades from the Strategy Tester or a strategy on the chart — not executions." />
+              <CheckRow label="Trade labels" checked={settings.showExecutionLabels} indent
                 disabled={!settings.showExecutionMarks}
                 onChange={(v) => set("showExecutionLabels", v)}
                 note={`Labels hide when more than ${TRADE_LABEL_LIMIT} marks are in view.`} />

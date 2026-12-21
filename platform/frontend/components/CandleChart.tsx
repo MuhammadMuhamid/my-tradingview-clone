@@ -5313,7 +5313,9 @@ export function CandleChart({
           : legend?.kind === "lineBreakLine" ? "Line break" : null;
 
   return (
-    <div className={`flex ${fill ? "h-full" : "h-[520px]"} w-full flex-col overflow-hidden`}>
+    /* R26: how many strategy trades this chart draws — read by the DOM suite and the E2E probes. */
+    <div data-trade-marks={visibleTrades.length}
+      className={`flex ${fill ? "h-full" : "h-[520px]"} w-full flex-col overflow-hidden`}>
       <div
         className={`relative bg-surface ${priceHidden ? "hidden" : "min-h-0 flex-1"}`}
         {...(priceHidden ? { "aria-hidden": true } : {})}

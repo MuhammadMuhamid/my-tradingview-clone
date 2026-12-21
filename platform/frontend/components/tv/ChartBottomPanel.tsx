@@ -174,6 +174,13 @@ export interface ChartBottomPanelProps {
   onRetryStrategies?: () => void;
   /** R25: the tester's label for the trades the chart draws. */
   onTesterLabel?: (label: string | null) => void;
+  /**
+   * R26 (owner: "arrows with no strategy added"): the user has the Strategy
+   * Tester in front of them. The tester is mounted hidden on load (it
+   * reattaches stored runs), so mounting is not consent to draw a run's
+   * trades on the chart; being SHOWN is.
+   */
+  onTesterShown?: () => void;
 
   /** Pine run window, which follows the workspace replay horizon. */
   startTime: string;
@@ -249,6 +256,8 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
   const [tab, setTab] = useState<BottomTab>("trading");
   /** Collapsed to just its tab strip, so the chart gets the full height. */
   const [collapsed, setCollapsed] = useState(false);
+  /** R26: the stored open/closed state has been applied (see `testerShown`). */
+  const [dockRestored, setDockRestored] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   /** The height to restore to when maximize is turned off. */
   const [restoreHeight, setRestoreHeight] = useState<number | null>(null);
@@ -322,7 +331,15 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
      * the handle, and once a user opens it the preference is theirs.
      */
     setCollapsed(stored === null ? true : stored === "1");
+    setDockRestored(true);
   }, []);
+  /*
+   * R26: `collapsed` starts false and the stored value lands one commit later,
+   * so "open on the tester" is believed only after the restore.
+   */
+  const { onTesterShown } = props;
+  const testerShown = dockRestored && !collapsed && shownTab(tab, props.canTrade) === "tester" && !props.replayActive;
+  useEffect(() => { if (testerShown) onTesterShown?.(); }, [testerShown, onTesterShown]);
 
   /**
    * Persist on the user's action rather than in an effect on the value.

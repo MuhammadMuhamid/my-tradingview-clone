@@ -191,6 +191,8 @@ export interface ChartPaneProps {
   strategyTrades: Trade[];
   /** R25 review: names the Strategy Tester strategy whose trades are drawn here (null: none drawn). */
   strategyLabel?: string | null;
+  /** R26: the "Tester: …" legend item's eye — hide/show this pane's strategy trade marks (a chart setting). */
+  onToggleTesterMarks?: (paneId: string) => void;
   /** R25: the tester's inspected trade, drawn entry → exit. */
   tradeSpan?: { from: number; to: number | null; entryPrice: number; exitPrice: number | null; win: boolean } | null;
   onAnnotationSelect?: (id: string) => void;
@@ -1837,20 +1839,39 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 onToggleMaximize={props.onToggleMaximize}
                 onClose={props.onClose}
               />
-              {props.strategyLabel && !replayActive && (
-                /* R25 re-review: sized to its content within the row (not a fixed 220 px), the hidden-study note its own chip. */
-                <span className="pointer-events-none hidden min-w-0 max-w-[40%] shrink items-center gap-1 sm:inline-flex" data-tester-legend=""
-                  title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}${indicators.trades && indicators.trades.length > 0
-                    ? ". A strategy study on this chart has its own trade marks; they are hidden while the tester's run is drawn." : ""}`}>
-                  <span className="inline-flex min-w-0 items-center gap-1 rounded border border-border px-1.5 text-[11px] text-ink-muted">
-                    <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
-                    <span className="truncate">Tester: {props.strategyLabel}</span>
+              {props.strategyLabel && !replayActive && (() => {
+                /*
+                 * R25 re-review: sized to its content within the row (not a fixed 220 px), the hidden-study note its own chip.
+                 * R26: says what the marks ARE (a backtest, not executions) and carries the eye that takes them off this
+                 * pane — saved with the layout as the pane's "Strategy trade marks" chart setting.
+                 */
+                const marksShown = pane.chartSettings?.showExecutionMarks !== false;
+                return (
+                  <span className="pointer-events-none hidden min-w-0 max-w-[40%] shrink items-center gap-1 sm:inline-flex" data-tester-legend=""
+                    data-marks-shown={marksShown ? "true" : "false"}
+                    title={`Backtest trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}. Not executions — nothing was traded.${indicators.trades && indicators.trades.length > 0
+                      ? " A strategy study on this chart has its own trade marks; they are hidden while the tester's run is drawn." : ""}`}>
+                    <span className={`inline-flex min-w-0 items-center gap-1 rounded border border-border px-1.5 text-[11px] ${marksShown ? "text-ink-muted" : "text-ink-faint"}`}>
+                      <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true" className="shrink-0"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
+                      <span className={`truncate ${marksShown ? "" : "line-through"}`}>Tester: {props.strategyLabel} · backtest</span>
+                      {props.onToggleTesterMarks && (
+                        <button type="button" className="pointer-events-auto -mr-1 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded hover:text-ink"
+                          aria-label={marksShown ? "Hide Strategy Tester trades on this chart" : "Show Strategy Tester trades on this chart"}
+                          aria-pressed={!marksShown}
+                          onClick={(event) => { event.stopPropagation(); props.onToggleTesterMarks?.(paneId); }}>
+                          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" aria-hidden="true">
+                            <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" />
+                            {!marksShown && <path d="M2.5 13.5l11-11" />}
+                          </svg>
+                        </button>
+                      )}
+                    </span>
+                    {marksShown && indicators.trades && indicators.trades.length > 0 && (
+                      <span className="shrink-0 rounded border border-border px-1 text-[10px] text-ink-faint" data-study-marks-hidden="">study marks hidden</span>
+                    )}
                   </span>
-                  {indicators.trades && indicators.trades.length > 0 && (
-                    <span className="shrink-0 rounded border border-border px-1 text-[10px] text-ink-faint" data-study-marks-hidden="">study marks hidden</span>
-                  )}
-                </span>
-              )}
+                );
+              })()}
             </>}
             candles={visibleCandles}
             dataset={history.dataset}
@@ -1863,8 +1884,12 @@ function ChartPaneImpl(props: ChartPaneProps) {
              * trades (named in the status-line chip), not a strategy study's — the study's own marks
              * replaced the tester's and looked like them. Without a tester run, a study's trades show as before.
              */
+            /*
+             * R26: the tester's trades are drawn ONLY under their named legend item. The fallback that drew
+             * `props.strategyTrades` with no label put a stored run's arrows on a chart with nothing added to it.
+             */
             trades={!replayActive && props.strategyLabel && props.strategyTrades.length > 0 ? props.strategyTrades
-              : indicators.trades ?? (replayActive ? NO_TRADES : props.strategyTrades)}
+              : indicators.trades ?? NO_TRADES}
             tradeSpan={replayActive ? null : props.tradeSpan ?? null}
             marketTrades={tradesThroughHorizon(marketTrades.trades, replay?.horizonCloseTime ?? null)}
             marketTradesError={marketTrades.error}
