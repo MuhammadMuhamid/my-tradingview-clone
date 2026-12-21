@@ -11,16 +11,17 @@ readable; where they were not, that is said, and the item is an owner decision b
 | Source | Used for | Access / limits | Licence (as published) | Commercial use |
 |---|---|---|---|---|
 | CoinGecko public API | current cap, FDV, supplies, ATH, dominance now; SOL 365-day cap | keyless, IP rate-limited; history > 365 d is paid (HTTP 401) | API terms: visible "Powered by CoinGecko" attribution near the data; refresh ≤ 24 h | **Owner decision D-4** (keyless use for a product) |
-| Coin Metrics Community API | BTC/ETH cap, supply, MVRV, addresses, tx, fees, issuance, hash rate, exchange holdings/flows; SOL price + estimated cap | keyless; 10 req / 6 s; one request per asset per 12 h here | **CC BY-NC 4.0** (non-commercial, attribution) | **Not permitted** without a Coin Metrics licence → `COINMETRICS_COMMUNITY=off` |
+| Coin Metrics Community API | BTC/ETH cap, supply, MVRV, addresses, tx, fees, issuance, hash rate, exchange holdings/flows; SOL price + estimated cap | keyless; 10 req / 6 s; one request per asset per 12 h here | **CC BY-NC 4.0** (non-commercial, attribution) | **Not permitted** without a Coin Metrics licence → read only with `ANALYSIS_PERSONAL_USE=1` (R26-B2; code default OFF); `COINMETRICS_COMMUNITY=off` also disables |
 | BGeometrics (bitcoin-data.com) — **OFF by default** | when enabled: BTC supply in profit, SOPR, dominance history, difficulty (NVT not shown: undocumented definition) | terms (updated 2026-10-14): the API "is available with a free API key"; free tier 10 req/h, 15/day; history from 2022-12-21; SOPR delayed 7 days; disk cache, honours its rate headers | free tier for "personal projects, research, and evaluation"; non-commercial display with attribution; serving its data "through an API or data feed" is commercial redistribution (Professional plan) | **Owner decision**: register a free key and set `BGEOMETRICS=on`; never served over MCP until decided |
 | DefiLlama API | chain TVL, chain fees (chain chosen by its `gecko_id`) | keyless | free, open API; attribution shown | Owner to confirm (no restrictive term found) |
 | OKX, Gate, Kraken Futures, Hyperliquid, Deribit public market data | per-venue OI, volume, funding history, Gate liquidations | keyless public endpoints; ≤ 1 h caches | each venue's API terms were not reviewed clause by clause in R25 | **Owner decision** before redistributing venue data |
+| mempool.space public REST (R26-B2) | Bitcoin difficulty (every retarget since 2009) and the hash-rate fallback | keyless; one request / 12 h here; in-memory only; `ANALYSIS_PERSONAL_USE=1` | ToS has no API clause; no licence stated | **Owner decision** before any public use |
 | SEC EDGAR (data.sec.gov) | company facts (10 FY + 12 quarters), filings feed | keyless; fair-access policy asks for a contact User-Agent | U.S. public-domain filings | Permitted; **D-3** (contact) unlocks all tickers, not only 29 |
 | Publisher RSS (Cointelegraph, Decrypt, Yahoo Finance; CoinDesk opt-in) | headline + link + time | OFF unless `NEWS_PERSONAL_USE=1` (§4) | per-feed terms in §4 | **Not for public/commercial use** |
 | GDELT DOC 2.0 API | news index (headline + link): crypto BTC/ETH/SOL and curated stocks AAPL/MSFT/NVDA/TSLA/AMZN/META (R25 OR-B: OR'd aliases, 30-day window, newest first) | keyless; 1 request / 5 s (server spaces ≥ 6 s; one query per subject, raw answer 3 h on disk; long 429 stretches → honest empty state with next try) | "free and open for any use, commercial or non-commercial, with citation"; headlines belong to publishers (linked, not reproduced) | Permitted with citation |
 | Wikimedia pageviews REST | public attention (Social) | keyless, identifying User-Agent | pageview data CC0 | Permitted |
 
-Switches: `COINMETRICS_COMMUNITY=off` removes Coin Metrics; BGeometrics is off unless `BGEOMETRICS=on`. Missing panels say why.
+Switches: Coin Metrics and mempool.space are read only with `ANALYSIS_PERSONAL_USE=1` (§5); `COINMETRICS_COMMUNITY=off` removes Coin Metrics; BGeometrics is off unless `BGEOMETRICS=on`. Missing panels say why.
 (R25 used BGeometrics' endpoints without a key during evaluation; its terms ask for a free key — that is why it is now off.)
 `ANALYSIS_CACHE_DIR` places BGeometrics' disk cache (default: OS temp dir).
 
@@ -110,3 +111,43 @@ market word). A symbol feed's market wraps ("Stock markets firmer …") are not 
 Measured 2026-12-21 15:1x UTC with `NEWS_PERSONAL_USE=1` — see C/R26/REPORTS/news.md. Not used: Google News, scraping of any site,
 paywalled content. Still open for the owner: written permission or a licence from CoinDesk (to enable it with confidence), or a
 CryptoPanic/Messari key (§3 item 2).
+
+## 5. R26-B2 — personal-use enablement and per-metric gaps (2026-12-21)
+
+Owner approval (READ_FIRST §3): enable eligible, authorised, FREE access for private personal use; no payment, key sign-up or
+personal-contact disclosure on the owner's behalf; blocked adapters stay disabled and documented; never synthetic data.
+
+**Flag.** `ANALYSIS_PERSONAL_USE=1` (backend `analysis/personalUse.ts`; **default OFF in code**, same pattern as `NEWS_PERSONAL_USE`
+but a separate flag so the news and analysis scopes never widen each other) enables the sources whose terms allow only private,
+non-commercial use or state nothing: **Coin Metrics Community** (was default-on in R25; now flag-gated) and **mempool.space**.
+Unset → neither is requested; panels say "…only when ANALYSIS_PERSONAL_USE=1 is set on the owner's own workstation".
+`NEWS_PERSONAL_USE` is unchanged. Keep both unset on any public/commercial deployment.
+
+### Terms read 2026-12-21 (what could and could not be read is stated)
+
+| Source / endpoint | Terms clause (as read) | Personal-use eligible | Attribution | Storage / caching | Rate limit | State |
+|---|---|---|---|---|---|---|
+| Coin Metrics Community `community-api.coinmetrics.io/v4` | CC BY-NC 4.0 (R25 reading; docs.coinmetrics.io now redirects to Talos' portal behind a login, so the licence page could not be re-read — unchanged, treat as unconfirmed-by-re-read) | yes, non-commercial | "Source: Coin Metrics Community Data" chip | memory 12 h, stale ≤ 72 h | 10 req/6 s; 1 req/asset/12 h | **enabled with flag** |
+| mempool.space `/api/v1/mining/hashrate/all` | open-source ToS (read in the project's GitHub): operator disclaimer, acceleration service; **no API-use, attribution, caching or rate clause**; API documented as public, higher limits sold as "enterprise sponsorship" | no restriction found; gated anyway (no licence stated) | "Source: mempool.space" | memory 12 h, stale ≤ 72 h | none stated; 1 req/12 h | **enabled with flag** (new) |
+| CoinGecko public / Demo | API terms §4.3 "Powered by Coingecko" prominent; §6.1 "do not encourage caching or storage", refresh ≥ daily, no re-distribution/sub-licensing (§4.1.6/6.2); scope depends on the selected plan (§4.1.1) — keyless access not addressed; Demo = free key (sign-up, not done) 100 calls/min | keyless read for display: in use (owner decision D-4 stays); history > 365 d, `global/market_cap_chart`: **401 paid** (re-probed today) | chip "Powered by CoinGecko" | memory only, 10 min–6 h | public: shared per IP (429 seen today after 4 probes); no numbers published | in use, unchanged |
+| BGeometrics `bitcoin-data.com` | free tier needs a registered API key (header); terms page `charts.bgeometrics.com/terms.html` | needs key sign-up → **not permitted for the agent** | chip | n/a | 10 req/h, 15/day | **blocked** (needs `BGEOMETRICS=on` + `BGEOMETRICS_API_KEY`; no key present) |
+| DefiLlama `api.llama.fi` | free API; site docs refused automated fetch (HTTP 403); no restrictive term found earlier | yes | "TVL/fees data: DefiLlama" chip | memory 6 h | not published | in use, unchanged |
+| Blockchain.com charts API | API terms page 404 today; R25 reading: forbids caching | **no** | — | forbidden | — | **blocked**, not used (mempool.space covers difficulty) |
+| OKX / Gate / Kraken Futures / Hyperliquid / Deribit public market data | OKX: public REST per-IP limits, API Agreement not readable; Hyperliquid: info endpoint 1,200 weight/min/IP, no data-use terms found; Deribit: public per-IP limits, usage policy linked; Kraken: market data needs no key, terms not readable | read-only display for the owner only; no redistribution (unchanged owner decision 5) | venue named in each card | ≤ 1 h cache | per above | in use, unchanged |
+| SEC EDGAR | fair access ≤ 10 req/s per user, no "unclassified" bots (declared User-Agent); public information | yes | cite SEC | cache | 10 req/s (we use ≪1) | in use; D-3 contact unchanged |
+| Logos | no logo source is fetched by the backend; the UI draws its own marks/initials | n/a | n/a | n/a | n/a | none to enable |
+| CoinPaprika / CoinLore / Alternative.me global | keyless; CoinPaprika `ohlcv/historical` returns 402 (plan); no history endpoints | current share only | — | — | — | **not used** (definitions disagree: BTC dominance 51.4 % / 54.0 % / 60.3 % the same hour) |
+
+### Per missing metric: source, definition, coverage, alternative tried, licence gate, honest gap
+
+| Metric | Best free source & definition | Measured coverage (daily) | Alternative tried | Licence gate | Honest gap |
+|---|---|---|---|---|---|
+| Dominance **history** (BTC/ETH/SOL) | none. A real series needs the total crypto market cap's history | today only | CoinGecko `global/market_cap_chart` 401; CoinPaprika `/global` current only (402 for history); CoinLore, Alternative.me current only; Coin Metrics Community has per-asset caps but **no total** — summing 125 assets is an incomplete total and is not done | BGeometrics (BTC only) needs a key | Today's share only; no history for any asset. Optional later: record CoinGecko's `/global` daily — rejected now (CoinGecko §6.1 storage terms; history would start empty) |
+| FDV / supply history | CoinGecko current FDV (price × max/total supply); Coin Metrics `SplyCur` | FDV today only; supply BTC 2009→, ETH 2015→; SOL none | CoinGecko history paid; CM `CapMrktFFUSD` paid | — | FDV history unavailable; SOL supply history unavailable |
+| Cost basis / MVRV / realized price | Coin Metrics `CapMVRVCur` (market cap ÷ realized cap); realized price = price ÷ MVRV | BTC 2010-07-18→, ETH 2015-08-08→; **SOL none** (community tier has only price and an estimated cap) | CM `CapRealUSD` paid; BGeometrics BTC key; Glassnode paid | NC | SOL gap. The community catalogue lists MVRV for 125+ assets (ADA, XRP, LTC, DOGE, LINK …) but this product only analyses assets with a verified identity (BTC, ETH, SOL), so none is added by ticker |
+| Difficulty (BTC) | mempool.space retarget events; value in effect at each UTC day's end | 2009-01-03→2026-12-21, 472 retargets, forward-filled daily | CM `DiffMean` paid; blockchain.com forbids caching; BGeometrics key | flag | **closed** by R26-B2 (ETH/SOL: proof of stake, not applicable) |
+| Supply in profit, SOPR | BGeometrics only (BTC, key) | off | CM paid | key sign-up | gap for all three |
+| Address activity, transactions | Coin Metrics Community | BTC 2009→, ETH 2015→; SOL none | Solana RPC current values only | NC | SOL gap |
+| Transfer value USD, large transactions, balance bands, active supply, concentration | none free | — | CM paid; Glassnode/Dune/Whale Alert keys or paid | — | gap, nothing estimated |
+| Social volume/sentiment | none free without a key | Wikipedia attention only | Santiment/LunarCrush keys | key | gap |
+
