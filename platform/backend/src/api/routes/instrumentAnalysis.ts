@@ -3,6 +3,9 @@
  *
  *   GET /api/market/v1/analysis/crypto/:canonicalId   asset facts (CoinGecko, DefiLlama)
  *   GET /api/market/v1/analysis/filings/:canonicalId  company filings (SEC EDGAR)
+ *   GET /api/market/v1/analysis/network/:canonicalId  R25 on-chain activity, fees, mining (Coin Metrics, DefiLlama)
+ *   GET /api/market/v1/analysis/ownership/:canonicalId R25 addresses with balance, exchange holdings (Coin Metrics)
+ *   GET /api/market/v1/analysis/derivatives/:canonicalId R25 OI / funding / liquidation history per venue
  *
  * Under `/api/market/v1/` so every signed-in account reaches them exactly as
  * it reaches candles (`security/requestUser.ts`), with no new permission.
@@ -14,10 +17,13 @@ import type { FastifyInstance } from "fastify";
 import { createCryptoFundamentals, resolveCryptoAsset } from "../../analysis/cryptoFundamentals";
 import { createSecFilings, FilingsRefusal } from "../../analysis/secFilings";
 import { SourceError, type Fetcher } from "../../analysis/sourceCache";
+import { createDerivativesHistory } from "../../analysis/derivativesHistory";
 
-export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => number; edgarUserAgent?: string } = {}) {
+export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => number; edgarUserAgent?: string;
+  env?: Record<string, string | undefined> } = {}) {
   return async function register(app: FastifyInstance): Promise<void> {
     const crypto = createCryptoFundamentals(deps);
+    const derivatives = createDerivativesHistory(deps);
     /*
      * SEC's fair-access policy asks automated clients to declare a company
      * name and a contact address. The project never invents one: without an
@@ -32,6 +38,31 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       const identity = resolveCryptoAsset(canonicalId);
       if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
       return crypto.analyse(canonicalId, identity);
+    });
+
+    // R25: Network / Ownership for a verified asset. A family no free source covers is refused (422) with the reason.
+    for (const kind of ["network", "ownership"] as const) {
+      app.get(`/api/market/v1/analysis/${kind}/:canonicalId`, async (req, reply) => {
+        const { canonicalId } = req.params as { canonicalId: string };
+        const identity = resolveCryptoAsset(canonicalId);
+        if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
+        try {
+          return await (kind === "network" ? crypto.network(canonicalId, identity) : crypto.ownership(canonicalId, identity));
+        } catch (error) {
+          if (error instanceof SourceError) return reply.code(error.code === "refused" ? 422 : 502).send({ code: error.code, error: error.message });
+          throw error;
+        }
+      });
+    }
+
+    app.get("/api/market/v1/analysis/derivatives/:canonicalId", async (req, reply) => {
+      const { canonicalId } = req.params as { canonicalId: string };
+      const identity = resolveCryptoAsset(canonicalId);
+      if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
+      if (!derivatives.supports(identity.entryId)) {
+        return reply.code(422).send({ code: "no_history_source", error: `No venue history mapping covers ${identity.entryName}.` });
+      }
+      return derivatives.read(identity.entryId, identity.entryName);
     });
 
     app.get("/api/market/v1/analysis/filings/:canonicalId", async (req, reply) => {

@@ -216,7 +216,11 @@ export function registerAnalysisTools(server: McpServer, api: PlatformApi, ctx: 
       // Daily history can run to thousands of points: the newest 400 of each, with the total said.
       const series = Object.fromEntries(Object.entries(body.series ?? {}).map(([k, v]) => [k, v
         ? { ...v, points: (v.points ?? []).slice(-400), total_points: (v.points ?? []).length } : null]));
-      return { section, ...body, series, untrusted: ["identity.entryName", "facts[].note"] };
+      // R25 panels: full daily histories (thousands of values) — the newest 400 days of each, t0 moved to match.
+      const panels = Array.isArray(body.panels) ? (body.panels as Array<{ series?: Array<{ t0: number; values: unknown[] }> }>).map((p) => ({ ...p,
+        series: (p.series ?? []).map((x) => ({ ...x, t0: x.t0 + Math.max(0, x.values.length - 400) * 86_400_000,
+          values: x.values.slice(-400), total_days: x.values.length })) })) : undefined;
+      return { section, ...body, series, ...(panels ? { panels } : {}), untrusted: ["identity.entryName", "facts[].note"] };
     }
     // derivatives
     const contract = /^instrument:v1:[^:]+:(perpetual|future):/.test(instrument_id);

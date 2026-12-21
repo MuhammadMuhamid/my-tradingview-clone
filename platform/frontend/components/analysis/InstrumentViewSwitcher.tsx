@@ -26,6 +26,7 @@ export function ViewGlyph({ id, size = 16 }: { id: InstrumentViewId; size?: numb
     fundamentals: <><path d="M2.5 13.5h11" /><rect x="3.5" y="8" width="2.5" height="5.5" /><rect x="7" y="5" width="2.5" height="8.5" /><rect x="10.5" y="2.5" width="2.5" height="11" /></>,
     network: <><circle cx="4" cy="4" r="1.6" /><circle cx="12" cy="4" r="1.6" /><circle cx="8" cy="12" r="1.6" /><path d="M5.6 4h4.8M4.8 5.4l2.4 5.2M11.2 5.4l-2.4 5.2" /></>,
     derivatives: <><path d="M8 2.5l5.5 3-5.5 3-5.5-3z" /><path d="M2.5 8.5l5.5 3 5.5-3" /><path d="M2.5 11l5.5 3 5.5-3" /></>,
+    ownership: <><circle cx="8" cy="8" r="5.5" /><path d="M8 8V2.5M8 8l4.7 2.8" /></>,
     social: <><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /><path d="M5.5 6.5h5M5.5 8.5h3" /></>,
     technicals: <><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0" /><path d="M8 11.5l2.6-3.6" /><circle cx="8" cy="11.5" r=".9" /></>,
     seasonality: <><rect x="2.5" y="3.5" width="11" height="10" rx="1" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3M5 9h1.5M7.5 9H9M10 11h1.5M5 11h1.5" /></>,
