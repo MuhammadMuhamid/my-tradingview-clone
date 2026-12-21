@@ -5,7 +5,7 @@ import type { CanonicalInstrument } from "./model";
 import type { Candle, Interval } from "../types/market";
 import { INTERVAL_MS } from "../types/market";
 import { ProviderCandleCache, type CandleCacheOptions, type CandleCacheResult } from "./candleCache";
-import { ProviderUnavailableError } from "./retry";
+import { CandleRangeTooLargeError, ProviderUnavailableError } from "./retry";
 
 interface MutableHealth {
   consecutiveFailures: number;
@@ -74,6 +74,8 @@ export class ProviderRegistry {
       // the provider; counting it would mark a healthy venue unavailable after
       // three quick switches.
       if (error instanceof Error && error.name === "AbortError") throw error;
+      // Likewise a request that asked for more than can be paged is the caller's error.
+      if (error instanceof CandleRangeTooLargeError) throw error;
       health.consecutiveFailures += 1;
       health.lastFailureAt = now;
       health.unavailable = error instanceof ProviderUnavailableError ? { kind: error.kind, reason: error.reason } : null;

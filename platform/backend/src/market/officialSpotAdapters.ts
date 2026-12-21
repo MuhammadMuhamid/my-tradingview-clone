@@ -7,7 +7,7 @@ import type {
   MarketDataProviderAdapter, ProviderAccess, ProviderDocumentationSource, StreamContract,
   TickerObservation,
 } from "./provider";
-import { ProviderHttpError, ProviderNetworkError, RATE_LIMIT_BACKOFF, isTransientNetworkError, locationRefusal, withProviderRetry } from "./retry";
+import { CandleRangeTooLargeError, ProviderHttpError, ProviderNetworkError, RATE_LIMIT_BACKOFF, isTransientNetworkError, locationRefusal, withProviderRetry } from "./retry";
 
 export interface NormalizedSpotListing {
   symbol: string;
@@ -467,7 +467,7 @@ export async function pageByTime(input: {
   const pageSpan = step * input.pageSize;
   const requiredPages = Math.ceil((input.endMs - input.startMs + step) / pageSpan);
   if (requiredPages > 512) {
-    throw new Error(`requested candle range needs ${requiredPages} pages; maximum is 512`);
+    throw new CandleRangeTooLargeError(requiredPages, 512);
   }
   const out: Candle[] = [];
   let cursor = input.startMs;

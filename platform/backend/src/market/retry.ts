@@ -75,6 +75,19 @@ export async function withProviderRetry<T>(
  * `not_supported` are declarations the adapter makes before any request.
  * `reason` is one plain sentence a reader can be shown as it is.
  */
+/**
+ * The requested candle range cannot be paged within the per-request bound. The
+ * CALLER asked for too much (a client error, HTTP 400) — not a provider fault,
+ * so it never counts against the provider's health.
+ */
+export class CandleRangeTooLargeError extends Error {
+  override readonly name = "CandleRangeTooLargeError";
+  readonly statusCode = 400;
+  constructor(readonly requiredPages: number, readonly maximumPages: number) {
+    super(`requested candle range needs ${requiredPages} pages; maximum is ${maximumPages}`);
+  }
+}
+
 export class ProviderUnavailableError extends Error {
   override readonly name = "ProviderUnavailableError";
   /**

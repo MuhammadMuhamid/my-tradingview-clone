@@ -7,7 +7,7 @@ import { venueRegistry } from "../../market/venues";
 import { INTERVAL_MS, type Candle, type Interval } from "../../types/market";
 import { observationFreshness } from "../../market/provider";
 import type { ProviderRegistry } from "../../market/registry";
-import { ProviderUnavailableError } from "../../market/retry";
+import { CandleRangeTooLargeError, ProviderUnavailableError } from "../../market/retry";
 import {
   calendarPeriod, calendarWireFields, EVERY_DAY, foldBars, isEmptyIntervalFiller, parseResolution, shortOfSourceBars, tradingDaysFromDates, UTC_CALENDAR, weekdayTradingDays,
   type CalendarConvention, type ResolutionPlan, type TradingDays,
@@ -839,6 +839,10 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       continuousAdjustment?: string; rollSchedule?: string };
     const requestedInterval = query.interval ?? "";
     if (!parseResolution(requestedInterval)) return reply.code(400).send({ error: "a canonical interval is required" });
+    // An explicit limit above the account bound is a client error (as on /api/symbols/:symbol/candles), not clamped.
+    if (query.limit !== undefined && Number(query.limit) > 200_000) {
+      return reply.code(400).send({ error: "limit must be 1..200000" });
+    }
     const limit = Math.min(Math.max(Number(query.limit ?? 1000) || 1000, 1), 200_000);
     let mapping;
     try { mapping = await resolveCanonical(registry, canonicalId); }
@@ -1016,6 +1020,10 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
       if (error instanceof ProviderUnavailableError) {
         return reply.code(422).send({ error: error.reason, providerId: provider.id,
           unavailable: { kind: error.kind, reason: error.reason } });
+      }
+      // A range the caller asked for that cannot be paged is a client error, not a provider fault.
+      if (error instanceof CandleRangeTooLargeError) {
+        return reply.code(400).send({ error: `${error.message}. Ask for a shorter range (a smaller limit, or from/to closer together) or a larger interval.` });
       }
       return reply.code(502).send({ error: safeError(error), providerId: provider.id,
         health: registry.health(provider.id) });
