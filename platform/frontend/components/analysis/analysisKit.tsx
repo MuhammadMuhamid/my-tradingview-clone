@@ -85,7 +85,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
             <p className="border-t border-border pt-2 text-ink-faint">Reference data only — not advice, and not a Shariah decision.</p>
           </div>
         )}>
-        {flagged ? "⚠ details" : "details"}
+        {flagged ? "stale or missing · details" : "details"}
       </PopoverButton>
     </span>
   );

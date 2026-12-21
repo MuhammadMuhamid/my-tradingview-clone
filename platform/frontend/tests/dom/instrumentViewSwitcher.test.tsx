@@ -51,9 +51,9 @@ test("the switcher is labelled with the active view, groups its rows and marks t
   assert.equal(menu.querySelector('[data-view="fundamentals"]')!.textContent, "Financials");
   // R25: only what SOL genuinely has is offered — no inert "Not connected" rows mixed in.
   assert.deepEqual([...menu.querySelectorAll("[data-view]")].map((el) => el.getAttribute("data-view")),
-    ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+    ["chart", "fundamentals", "network", "derivatives", "technicals", "seasonality"]);
   assert.equal(menu.querySelector("[aria-disabled]"), null);
-  assert.doesNotMatch(menu.textContent ?? "", /Not connected|Network|Social|News|Community|Ownership/);
+  assert.doesNotMatch(menu.textContent ?? "", /Not connected|Social|News|Community|Ownership/);
   assert.equal(document.querySelector("[data-instrument-view-host]"), null);
 });
 
@@ -91,13 +91,13 @@ test("the workspace answers 'why is X not here?' from the registry, without offe
   render(<HostOnly symbol={SOL} v="technicals" />);
   const host = document.querySelector<HTMLElement>("[data-instrument-view-host]")!;
   assert.deepEqual([...host.querySelectorAll("[data-view-chip]")].map((el) => el.getAttribute("data-view-chip")),
-    ["fundamentals", "derivatives", "technicals", "seasonality"]);
+    ["fundamentals", "network", "derivatives", "technicals", "seasonality"]);
   assert.equal(host.querySelector('[data-view-chip="technicals"]')!.getAttribute("aria-selected"), "true");
-  fireEvent.click(within(host).getByRole("button", { name: /Not covered \(5\)/ }));
+  fireEvent.click(within(host).getByRole("button", { name: /Not covered \(4\)/ }));
   const note = within(host).getByRole("region", { name: /Views not available for SOLUSDT/ });
   assert.deepEqual([...note.querySelectorAll("[data-coverage-view]")].map((el) => el.getAttribute("data-coverage-view")),
-    ["network", "ownership", "social", "news", "community"]);
-  assert.match(note.textContent ?? "", /No on-chain data provider connected/);
+    ["ownership", "social", "news", "community"]);
+  assert.match(note.textContent ?? "", /No free holder data for this asset/);
   assert.equal(note.querySelectorAll("button").length, 0, "nothing in the note opens a view");
 });
 

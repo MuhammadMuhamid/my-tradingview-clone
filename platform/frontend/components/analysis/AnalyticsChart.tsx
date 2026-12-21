@@ -95,7 +95,9 @@ export function timeTicks(t0: number, t1: number, maxTicks: number): Array<{ t: 
     const step = Math.max(months, Math.ceil(spanDays / 30.4 / maxTicks));
     const d = new Date(t0);
     let y = d.getUTCFullYear(), m = d.getUTCMonth() + 1;
-    if (m > 11) { m = 0; y += 1; }
+    // Align to the step (quarters start Jan/Apr/Jul/Oct), so labels read as a calendar.
+    while (m % step !== 0) m += 1;
+    while (m > 11) { m -= 12; y += 1; }
     for (; Date.UTC(y, m, 1) <= t1; m += step) {
       while (m > 11) { m -= 12; y += 1; }
       const t = Date.UTC(y, m, 1);
@@ -120,8 +122,9 @@ export function logTicks(lo: number, hi: number, count = 5): number[] {
     for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (v >= lo && v <= hi) out.push(v); }
   }
   if (out.length <= count) return out;
-  const decades = out.filter((v) => Math.abs(Math.log10(v) % 1) < 1e-9);
+  const decades = out.filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9);
   if (decades.length >= 2 && decades.length <= count) return decades;
+  if (decades.length > count) { const k = Math.ceil(decades.length / count); return decades.filter((_, i) => i % k === 0); }
   const step = Math.ceil(out.length / count);
   return out.filter((_, i) => i % step === 0);
 }
@@ -442,7 +445,8 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
           );
         })}
       </div>
-      <table id={tableId} className="sr-only">
+      {/* Visually hidden table view (screen readers); in its own scroll container like every table. */}
+      <div className="sr-only overflow-x-auto"><table id={tableId} className="min-w-[320px]">
         <caption>{panel.title}: last 30 days of each series</caption>
         <thead><tr><th scope="col">Day</th>{panel.series.map((s) => <th key={s.key} scope="col">{s.label}</th>)}</tr></thead>
         <tbody>
@@ -450,7 +454,7 @@ export function AnalyticsChart({ panel, height = 300, toolbar }: {
             <tr key={t}><th scope="row">{dayLabel(t)}</th>{panel.series.map((s) => <td key={s.key}>{formatValue(valueAt(s, t), s.unit, true)}</td>)}</tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </figure>
   );
 }
