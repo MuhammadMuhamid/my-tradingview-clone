@@ -365,6 +365,21 @@ test("a run manifest hashes every input, so a changed search space changes its i
   );
 });
 
+test("E-10: two runs with different out-of-sample ends get different run ids; no window keeps the old id", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ga-tree-"));
+  fs.writeFileSync(path.join(dir, "params.json"), JSON.stringify({ parameters: SPACE }));
+  const info = { objective: { min_trades: 50 }, search: CFG, coins: ["DEXEUSDT"], roundSize: 50 };
+  const plain = buildRunManifest(dir, info);
+  assert.equal(plain.window, undefined);
+  const w1 = { start_ms: 1, split_ms: 2, oos_end_ms: 3 };
+  const a = buildRunManifest(dir, { ...info, window: w1 });
+  const b = buildRunManifest(dir, { ...info, window: { ...w1, oos_end_ms: 4 } });
+  assert.deepEqual(a.window, w1);
+  assert.notEqual(a.id, b.id, "a run scored to a later 'now' is a different run");
+  assert.equal(buildRunManifest(dir, { ...info, window: { ...w1 } }).id, a.id, "the same window resumes the same run id");
+  assert.notEqual(a.id, plain.id);
+});
+
 test("the manifest is appended, so a tree's run history accumulates", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ga-tree-"));
   const info = { objective: {}, search: {}, coins: ["A"], roundSize: 1 };

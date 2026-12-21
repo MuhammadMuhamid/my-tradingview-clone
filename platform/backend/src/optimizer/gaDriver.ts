@@ -264,6 +264,13 @@ export interface RunManifest {
   coins: string[];
   roundSize: number;
   engine: { node: string; revision: string | null };
+  /**
+   * E-10: the evaluated window, resolved once per run (`range.end: "now"` is a
+   * different window every run). Part of the id, so two runs over identical
+   * inputs but different out-of-sample ends no longer share one. Absent for a
+   * caller that does not pass it, which keeps that caller's ids unchanged.
+   */
+  window?: { start_ms: number; split_ms: number | null; oos_end_ms: number };
 }
 
 function sha256File(file: string): string | null {
@@ -312,6 +319,7 @@ export function buildRunManifest(
     coins: string[];
     roundSize: number;
     startedAt?: string;
+    window?: RunManifest["window"];
   }
 ): RunManifest {
   const inputs: Record<string, string | null> = {};
@@ -328,6 +336,7 @@ export function buildRunManifest(
     coins: info.coins,
     roundSize: info.roundSize,
     engine: { node: process.version, revision: repoRevision(treeDir) },
+    ...(info.window ? { window: info.window } : {}),
   };
   // The id covers everything EXCEPT the timestamp, so two runs over identical
   // inputs share an id and a changed search space produces a different one.
