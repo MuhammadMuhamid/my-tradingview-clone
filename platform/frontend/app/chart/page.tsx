@@ -36,6 +36,7 @@ import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
 import { InstrumentViewHost } from "@/components/analysis/InstrumentViewHost";
 import type { InstrumentViewId } from "@/lib/analysis/workspace";
+import { chartChrome } from "@/lib/analysis/chartChrome";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { ChartWorkspace } from "@/components/tv/ChartWorkspace";
 import { ChartBottomPanel } from "@/components/tv/ChartBottomPanel";
@@ -275,6 +276,20 @@ export default function TvWorkspace() {
    * to exactly the same chart; nothing here is written to the layout.
    */
   const [instrumentView, setInstrumentView] = useState<InstrumentViewId>("chart");
+  /** R25: which chart chrome this view keeps — one decision every surface reads. */
+  const chrome = chartChrome(instrumentView);
+  /*
+   * What an analysis view covers is also INERT (no focus, no clicks, out of
+   * the accessibility tree) — set on the element rather than as a JSX prop,
+   * because React 18 (tests) and 19 (the app) disagree on how `inert` is
+   * written and a wrong spelling silently leaves the chart focusable.
+   */
+  const chartRegionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    for (const el of Array.from(chartRegionRef.current?.children ?? [])) {
+      if (!el.hasAttribute("data-instrument-view-host")) el.toggleAttribute("inert", chrome.analysis);
+    }
+  }, [chrome.analysis]);
 
   /*
    * B-08: each pane's last window, kept BESIDE the workspace state.
@@ -3031,7 +3046,7 @@ export default function TvWorkspace() {
      * open the shortcut sheet, and once Replay had a key of its own, `b` could
      * open the picker but never close it.
      */
-  }, { replayActive });
+  }, { replayActive, enabled: chrome.chartShortcuts });
   activeIdRef.current = active.id;
 
   /**
@@ -3441,13 +3456,21 @@ export default function TvWorkspace() {
         At phone widths the desktop column is omitted so the chart can use the
         available width; the Draw tab opens the same wired toolbar as a sheet.
       */}
+      {/*
+        R25 (owner addendum §2): the chart REGION — drawing rail, panes, the
+        date-range rows and the lower dock. In an analysis view the shared
+        workspace (`InstrumentViewHost`) covers this whole region and what it
+        covers is inert, as `chartChrome(view)` decides; nothing underneath is
+        unmounted or resized, so Back to chart is exactly the chart that was.
+      */}
+      <div data-chart-region="" ref={chartRegionRef} className="relative flex min-w-0 flex-1 gap-1">
       {!isMobile && (
         <div className="hidden md:flex">
           <DrawingToolbar {...drawingToolbarProps} />
         </div>
       )}
 
-      {toolsOpen && (
+      {toolsOpen && chrome.drawingRail && (
         <div
           role="dialog"
           aria-label="Drawing tools"
@@ -3544,9 +3567,6 @@ export default function TvWorkspace() {
           )}
           {overlays.selected && <TradingOverlayDetails item={overlays.selected}
             onClose={() => overlays.select(null)} />}
-          {instrumentView !== "chart" && (
-            <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
-          )}
         </div>
 
         {/* R24c: the reference's 4px seam between the chart and its dock — the row's seam colour showing through. */}
@@ -3590,6 +3610,10 @@ export default function TvWorkspace() {
           onOpenTicket={() => setPanel("manual")}
           canTrade={canTrade}
         />
+      </div>
+      {instrumentView !== "chart" && (
+        <InstrumentViewHost symbol={symbol} interval={interval} view={instrumentView} onView={setInstrumentView} />
+      )}
       </div>
 
       <ChartSidePanel

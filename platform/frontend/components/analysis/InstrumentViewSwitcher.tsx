@@ -5,16 +5,17 @@
  * them. Separate from the account menu: this is about the INSTRUMENT, not
  * about where in the product you are.
  *
- * The menu is the shared `.tvc-menu` grammar. An unavailable view is a
- * disabled row that says why (missing provider — an owner decision — or a
- * market type the view does not apply to); it never opens an empty page.
+ * The menu is the shared `.tvc-menu` grammar. R25 (owner §3C): it offers
+ * ONLY the views this listing genuinely has (`offeredViews`); a category
+ * that is not available is not a row at all — the analysis workspace's
+ * "Not covered" note says why, from the same registry.
  */
 import { useEffect, useRef, type ReactNode } from "react";
 import { useExclusivePopover } from "@/lib/useExclusivePopover";
 import { useEdgeClamp } from "@/lib/useEdgeClamp";
 import { menuItems, moveMenuFocus } from "@/lib/menuKeyboard";
 import {
-  INSTRUMENT_VIEW_GROUP_LABEL, instrumentView, instrumentViews,
+  INSTRUMENT_VIEW_GROUP_LABEL, instrumentView, offeredViews,
   type InstrumentViewEntry, type InstrumentViewGroup, type InstrumentViewId,
 } from "@/lib/analysis/workspace";
 import { displayTicker } from "@/lib/instrument";
@@ -26,6 +27,7 @@ export function ViewGlyph({ id, size = 16 }: { id: InstrumentViewId; size?: numb
     fundamentals: <><path d="M2.5 13.5h11" /><rect x="3.5" y="8" width="2.5" height="5.5" /><rect x="7" y="5" width="2.5" height="8.5" /><rect x="10.5" y="2.5" width="2.5" height="11" /></>,
     network: <><circle cx="4" cy="4" r="1.6" /><circle cx="12" cy="4" r="1.6" /><circle cx="8" cy="12" r="1.6" /><path d="M5.6 4h4.8M4.8 5.4l2.4 5.2M11.2 5.4l-2.4 5.2" /></>,
     derivatives: <><path d="M8 2.5l5.5 3-5.5 3-5.5-3z" /><path d="M2.5 8.5l5.5 3 5.5-3" /><path d="M2.5 11l5.5 3 5.5-3" /></>,
+    ownership: <><rect x="2.5" y="4" width="11" height="9" rx="1.2" /><path d="M2.5 6.5h8.5a1 1 0 0 1 1 1v0" /><circle cx="10.8" cy="9.3" r=".8" /><path d="M4.5 4l6-1.5.6 1.5" /></>,
     social: <><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" /><path d="M5.5 6.5h5M5.5 8.5h3" /></>,
     technicals: <><path d="M2.5 11.5a5.5 5.5 0 0 1 11 0" /><path d="M8 11.5l2.6-3.6" /><circle cx="8" cy="11.5" r=".9" /></>,
     seasonality: <><rect x="2.5" y="3.5" width="11" height="10" rx="1" /><path d="M2.5 6.5h11M5.5 2v3M10.5 2v3M5 9h1.5M7.5 9H9M10 11h1.5M5 11h1.5" /></>,
@@ -53,7 +55,7 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const edgeClamp = useEdgeClamp(menuRef, open);
-  const views = instrumentViews(symbol);
+  const views = offeredViews(symbol);
   const current = instrumentView(symbol, view);
   const ticker = displayTicker(symbol);
 
@@ -73,7 +75,7 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
 
   const close = (refocus: boolean) => { setOpen(false); if (refocus) buttonRef.current?.focus(); };
   const choose = (entry: InstrumentViewEntry) => {
-    if (entry.reason) return;
+    if (!entry.available) return;
     onView(entry.id);
     close(true);
   };
@@ -119,34 +121,23 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
         <div ref={menuRef} role="menu" aria-label={`Views of ${ticker}`} onKeyDown={onMenuKeyDown} style={edgeClamp}
           className="tvc-menu absolute left-0 top-full z-50 mt-1.5 max-h-[calc(100vh-56px)] w-[248px] overflow-y-auto"
           data-instrument-view-menu="">
-          {GROUPS.map((group, gi) => (
+          {GROUPS.map((group) => ({ group, rows: views.filter((v) => v.group === group) }))
+            .filter(({ rows }) => rows.length > 0)
+            .map(({ group, rows }, gi) => (
             <div key={group} role="group" aria-label={INSTRUMENT_VIEW_GROUP_LABEL[group]}>
               {gi > 0 && <div role="separator" className="tvc-menu-sep" />}
               {group !== "chart" && <div className="tvc-menu-heading" aria-hidden="true">{INSTRUMENT_VIEW_GROUP_LABEL[group]}</div>}
-              {views.filter((v) => v.group === group).map((v) => {
-                const disabled = v.reason !== null;
-                const descId = `instrument-view-why-${v.id}`;
-                return (
-                  <button key={v.id} type="button" role="menuitemradio"
-                    aria-checked={v.id === view}
-                    aria-disabled={disabled || undefined}
-                    aria-describedby={disabled ? descId : undefined}
-                    data-view={v.id}
-                    data-unavailable={disabled ? "" : undefined}
-                    data-tooltip={v.detail ?? undefined}
-                    onClick={() => choose(v)}
-                    /* R24b: one line per view, as the reference draws them — a larger
-                       glyph, a 15px label on a ~40px row, and for an unavailable view a
-                       short muted tag; the full reason is the tooltip and the row's
-                       description, never a second line. */
-                    className={`tvc-menu-row min-h-[40px] gap-3 px-3 text-left text-[15px] ${disabled ? "cursor-default text-ink-faint" : "text-ink"}`}>
-                    <ViewGlyph id={v.id} size={22} />
-                    <span className="min-w-0 flex-1 truncate">{v.label}</span>
-                    {disabled && <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-faint">{v.tag}</span>}
-                    {disabled && <span id={descId} className="sr-only">{v.reason}</span>}
-                  </button>
-                );
-              })}
+              {rows.map((v) => (
+                <button key={v.id} type="button" role="menuitemradio"
+                  aria-checked={v.id === view}
+                  data-view={v.id}
+                  onClick={() => choose(v)}
+                  /* One line per view: a larger glyph and a 15px label on a 40px row. */
+                  className="tvc-menu-row min-h-[40px] gap-3 px-3 text-left text-[15px] text-ink">
+                  <ViewGlyph id={v.id} size={22} />
+                  <span className="min-w-0 flex-1 truncate">{v.label}</span>
+                </button>
+              ))}
             </div>
           ))}
         </div>
