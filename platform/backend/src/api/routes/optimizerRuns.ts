@@ -597,6 +597,17 @@ async function childStates(id: string): Promise<ChildState[]> {
   return rows;
 }
 
+/**
+ * R25 perf: what the ranking reads of each combination (`rankResults`: params, state, segments) and no more —
+ * for the search list's rank-1 summary, which runs for every listed search on every poll.
+ */
+async function rankInputs(id: string): Promise<Pick<DbChild, "id" | "params" | "status" | "end_reason" | "error" | "segments">[]> {
+  const { rows } = await query<Pick<DbChild, "id" | "params" | "status" | "end_reason" | "error" | "segments">>(
+    `SELECT id, params, status, end_reason, error, segments FROM backtests
+      WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [id]);
+  return rows;
+}
+
 /** In plan order: the worker's order, and every ranking tie's order. */
 async function children(id: string): Promise<DbChild[]> {
   const { rows } = await query<DbChild>(
@@ -875,7 +886,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
       `SELECT * FROM optimization_runs WHERE ${own.sql} ORDER BY created_at DESC LIMIT 20`, own.params);
     return {
       runs: await Promise.all(rows.map(async (r) => {
-        const kids = await childStates(r.id);
+        const kids = await rankInputs(r.id);
         const run = await settle(r, kids);
         /*
          * R25 (pages review): the list states each search's OUTCOME — its rank-1 setting's in-sample
@@ -884,7 +895,7 @@ async function registerOptimizerRunRoutes(app: FastifyInstance, registry: Provid
          */
         const top = rankResults(kids.map((c) => ({
           backtestId: c.id, params: c.params, status: c.status, endReason: c.end_reason,
-          metrics: c.metrics, segments: c.segments, error: c.error,
+          segments: c.segments, error: c.error,
         })), run.varied, run.objective)[0];
         const best = top && top.rank === 1 ? {
           backtestId: top.backtestId, score: top.score, infinite: top.infinite,

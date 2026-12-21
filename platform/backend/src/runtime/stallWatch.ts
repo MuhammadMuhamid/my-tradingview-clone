@@ -51,7 +51,7 @@ export function watchStalls(app: FastifyInstance, log: Pick<FastifyBaseLogger, "
     for (const entry of list.getEntries()) {
       gcMs += entry.duration;
       if (entry.duration >= GC_LOG_MS) {
-        const kind = (entry.detail as { kind?: number } | undefined)?.kind;
+        const kind = ((entry as unknown as { detail?: { kind?: number } }).detail)?.kind;
         log.warn({ gcMs: Math.round(entry.duration), kind: kind !== undefined ? gcKinds[kind] ?? kind : null,
           heapUsedMb: Math.round(process.memoryUsage().heapUsed / 1048576) }, "long garbage collection on the API thread");
       }
