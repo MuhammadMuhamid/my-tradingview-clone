@@ -169,6 +169,12 @@ export const CONCEPTS = {
   longTermDebtNoncurrent: { label: "Long-term debt (non-current)", kind: "instant", unit: "USD", tags: ["LongTermDebtNoncurrent"] },
   currentAssets: { label: "Current assets", kind: "instant", unit: "USD", tags: ["AssetsCurrent"] },
   currentLiabilities: { label: "Current liabilities", kind: "instant", unit: "USD", tags: ["LiabilitiesCurrent"] },
+  // R25: balance sheet and shareholder figures from the same company facts.
+  totalAssets: { label: "Total assets", kind: "instant", unit: "USD", tags: ["Assets"] },
+  totalLiabilities: { label: "Total liabilities", kind: "instant", unit: "USD", tags: ["Liabilities"] },
+  equity: { label: "Shareholders' equity", kind: "instant", unit: "USD",
+    tags: ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"] },
+  dividendsPerShare: { label: "Dividends declared per share", kind: "duration", unit: "USD/shares", tags: ["CommonStockDividendsPerShareDeclared"] },
 } as const;
 export type ConceptKey = keyof typeof CONCEPTS;
 
@@ -176,7 +182,11 @@ export interface FiscalYear {
   periodEnd: string;
   values: Partial<Record<ConceptKey, FiledValue>>;
   derived: { grossMargin: number | null; operatingMargin: number | null; netMargin: number | null;
-    freeCashFlow: number | null; currentRatio: number | null };
+    freeCashFlow: number | null; currentRatio: number | null;
+    /** R25: net income ÷ shareholders' equity at the same fiscal year end (year-end, not average, equity). */
+    returnOnEquity: number | null;
+    /** R25: long-term debt (incl. current portion) ÷ shareholders' equity, same balance-sheet date. */
+    debtToEquity: number | null };
 }
 
 export interface FilingsOverview {
@@ -219,7 +229,10 @@ export function normalizeCompanyFacts(raw: unknown, yearsWanted = 4): FilingsOve
     return { periodEnd: end, values, derived: {
       grossMargin: ratio(values.grossProfit, values.revenue), operatingMargin: ratio(values.operatingIncome, values.revenue),
       netMargin: ratio(values.netIncome, values.revenue), freeCashFlow: fcf,
-      currentRatio: ratio(values.currentAssets, values.currentLiabilities) } };
+      currentRatio: ratio(values.currentAssets, values.currentLiabilities),
+      // Ratios to equity only when equity is positive: a negative book value makes them meaningless, not large.
+      returnOnEquity: values.equity && values.equity.value > 0 ? ratio(values.netIncome, values.equity) : null,
+      debtToEquity: values.equity && values.equity.value > 0 ? ratio(values.longTermDebt, values.equity) : null } };
   });
 
   // Cover-page shares outstanding: the latest date, only when ONE value is reported for it.

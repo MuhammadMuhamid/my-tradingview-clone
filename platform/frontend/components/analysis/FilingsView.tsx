@@ -34,6 +34,10 @@ const ROWS: Array<{ key: ConceptKey; label: string; eps?: boolean }> = [
   { key: "longTermDebtNoncurrent", label: "Long-term debt (non-current)" },
   { key: "currentAssets", label: "Current assets" },
   { key: "currentLiabilities", label: "Current liabilities" },
+  { key: "totalAssets", label: "Total assets" },
+  { key: "totalLiabilities", label: "Total liabilities" },
+  { key: "equity", label: "Shareholders' equity" },
+  { key: "dividendsPerShare", label: "Dividends declared per share", eps: true },
 ];
 
 const money = (v: number) => `${v < 0 ? "−" : ""}$${compact(Math.abs(v))}`;
@@ -109,6 +113,8 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     { label: "Net margin", get: (y) => pct(y.derived.netMargin), title: "Net income ÷ revenue, same fiscal year" },
     { label: "Free cash flow", get: (y) => y.derived.freeCashFlow === null ? "—" : money(y.derived.freeCashFlow), title: "Operating cash flow − capital expenditure, same fiscal year" },
     { label: "Current ratio", get: (y) => y.derived.currentRatio === null ? "—" : `${y.derived.currentRatio.toFixed(2)}×`, title: "Current assets ÷ current liabilities, same balance-sheet date" },
+    { label: "Return on equity", get: (y) => pct(y.derived.returnOnEquity ?? null), title: "Net income ÷ shareholders' equity at the same fiscal year end (year-end equity; withheld when equity is not positive)" },
+    { label: "Debt to equity", get: (y) => y.derived.debtToEquity == null ? "—" : `${y.derived.debtToEquity.toFixed(2)}×`, title: "Long-term debt (incl. current portion) ÷ shareholders' equity, same balance-sheet date (withheld when equity is not positive)" },
   ];
 
   const tableYears = years.slice(0, 5);
@@ -116,6 +122,7 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
     values: {
       revenue: y.values.revenue?.value ?? null, operatingIncome: y.values.operatingIncome?.value ?? null,
       netIncome: y.values.netIncome?.value ?? null, fcf: y.derived.freeCashFlow,
+      assets: y.values.totalAssets?.value ?? null, liabilities: y.values.totalLiabilities?.value ?? null, equity: y.values.equity?.value ?? null,
       gross: y.derived.grossMargin === null ? null : y.derived.grossMargin * 100,
       operating: y.derived.operatingMargin === null ? null : y.derived.operatingMargin * 100,
       net: y.derived.netMargin === null ? null : y.derived.netMargin * 100,
@@ -178,6 +185,17 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
               measures={[{ key: "gross", label: "Gross margin", colour: "var(--ts-viz-1)" }, { key: "operating", label: "Operating margin", colour: "var(--ts-viz-3)" },
                 { key: "net", label: "Net margin", colour: SLOT4 }]} />
           </figure>
+          {chartYears.some((y) => y.values.assets !== null || y.values.equity !== null) && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Balance sheet</h3>
+                <p className="text-[13px] text-ink-muted">Total assets, total liabilities and shareholders&apos; equity at each fiscal year end, as filed.</p>
+              </figcaption>
+              <AnnualBars label="Total assets, total liabilities and shareholders' equity by fiscal year" years={chartYears} format={money}
+                measures={[{ key: "assets", label: "Total assets", colour: "var(--ts-viz-1)" }, { key: "liabilities", label: "Total liabilities", colour: "var(--ts-viz-3)" },
+                  { key: "equity", label: "Shareholders' equity", colour: SLOT4 }]} />
+            </figure>
+          )}
         </div>
       )}
 

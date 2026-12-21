@@ -144,7 +144,7 @@ test("derivatives history: venues side by side (never summed), partial days of f
   assert.deepEqual(liq.series.find((s) => s.key === "liq_short")!.values, [-4, -4, -4]);
   const ratio = h.panels.find((p) => p.key === "oi_volume")!.series[0]!;
   assert.deepEqual(ratio.values, [0.5, 1], "OI ÷ volume on complete days only");
-  assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000 });
+  assert.deepEqual(h.fundingIntervals, { okx: 8 * 3_600_000, gate: null, kraken: null, hyperliquid: 3_600_000, deribit: null });
   assert.match(h.sources.find((s) => s.id === "gate")!.error ?? "", /HTTP 500/);
   assert.ok(h.unavailable.some((u) => u.key === "binance_bybit"));
 });
@@ -248,4 +248,12 @@ test("BGeometrics (Bitcoin): supply in profit = BTC in profit ÷ supply the same
   const eth = buildFinancialPanels({ entryId: "ETH", entryName: "Ether", symbol: "ETH", cmEntry: CM_ASSETS.ETH!, cm, cmWhy: null,
     marketCap365: null, maxSupply: null, tvl: null, tvlWhy: null });
   assert.ok(eth.unavailable.some((u) => u.key === "sopr" && /Bitcoin only/.test(u.reason)));
+});
+
+test("Deribit funding: hourly interest_1h rows, annualised on the measured 1 h interval", async () => {
+  const { parseDeribitFunding } = await import("../src/analysis/derivativesHistory");
+  const ev = parseDeribitFunding({ result: [{ timestamp: D0, interest_1h: 0.00001, interest_8h: 0.00008 }, { timestamp: D0 + 3_600_000, interest_1h: 0.00002 }] });
+  assert.equal(fundingIntervalMs(ev), 3_600_000);
+  assert.ok(Math.abs(annualise(ev, 3_600_000)[0]![1] - 0.00001 * 8760 * 100) < 1e-9);
+  assert.throws(() => parseDeribitFunding({ error: { message: "x" } }), /no funding rows/);
 });

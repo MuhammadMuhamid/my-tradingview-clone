@@ -70,13 +70,16 @@ export interface FiledValue {
 }
 
 export type ConceptKey = "revenue" | "grossProfit" | "operatingIncome" | "netIncome" | "epsDiluted" |
-  "operatingCashFlow" | "capex" | "cash" | "longTermDebt" | "longTermDebtNoncurrent" | "currentAssets" | "currentLiabilities";
+  "operatingCashFlow" | "capex" | "cash" | "longTermDebt" | "longTermDebtNoncurrent" | "currentAssets" | "currentLiabilities"
+  | "totalAssets" | "totalLiabilities" | "equity" | "dividendsPerShare";
 
 export interface FiscalYear {
   periodEnd: string;
   values: Partial<Record<ConceptKey, FiledValue>>;
   derived: { grossMargin: number | null; operatingMargin: number | null; netMargin: number | null;
-    freeCashFlow: number | null; currentRatio: number | null };
+    freeCashFlow: number | null; currentRatio: number | null;
+    /** R25 (absent from an older server). */
+    returnOnEquity?: number | null; debtToEquity?: number | null };
 }
 
 export interface FilingsAnalysis {

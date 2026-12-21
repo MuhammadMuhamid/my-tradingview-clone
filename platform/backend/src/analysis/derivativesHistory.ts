@@ -24,6 +24,7 @@
  *        and /api/v4/futures/usdt/funding_rate (≤1000 rows).
  *  Kraken /derivatives/api/v4/historicalfundingrates (hourly, ~1 year).
  *  Hyperliquid POST /info {type:"fundingHistory"} (hourly, 500 per call).
+ *  Deribit /api/v2/public/get_funding_rate_history (hourly interest_1h, ≤744 rows per call).
  * Binance and Bybit refuse this server's location (HTTP 451 / 403) and are
  * listed as unavailable. Cache: 1 h; a failed refresh serves the last copy
  * marked stale.
@@ -34,11 +35,11 @@ import type { AnalysisSource } from "./cryptoFundamentals";
 
 /** Curated contract per venue for each verified underlying (venue codes as each venue lists them). */
 export const DERIVATIVE_HISTORY_CONTRACTS: Readonly<Record<string, {
-  okx: { ccy: string; swap: string }; gate: string; kraken: string; hyperliquid: string;
+  okx: { ccy: string; swap: string }; gate: string; kraken: string; hyperliquid: string; deribit: string;
 }>> = Object.freeze({
-  BTC: { okx: { ccy: "BTC", swap: "BTC-USDT-SWAP" }, gate: "BTC_USDT", kraken: "PF_XBTUSD", hyperliquid: "BTC" },
-  ETH: { okx: { ccy: "ETH", swap: "ETH-USDT-SWAP" }, gate: "ETH_USDT", kraken: "PF_ETHUSD", hyperliquid: "ETH" },
-  SOL: { okx: { ccy: "SOL", swap: "SOL-USDT-SWAP" }, gate: "SOL_USDT", kraken: "PF_SOLUSD", hyperliquid: "SOL" },
+  BTC: { okx: { ccy: "BTC", swap: "BTC-USDT-SWAP" }, gate: "BTC_USDT", kraken: "PF_XBTUSD", hyperliquid: "BTC", deribit: "BTC-PERPETUAL" },
+  ETH: { okx: { ccy: "ETH", swap: "ETH-USDT-SWAP" }, gate: "ETH_USDT", kraken: "PF_ETHUSD", hyperliquid: "ETH", deribit: "ETH-PERPETUAL" },
+  SOL: { okx: { ccy: "SOL", swap: "SOL-USDT-SWAP" }, gate: "SOL_USDT", kraken: "PF_SOLUSD", hyperliquid: "SOL", deribit: "SOL_USDC-PERPETUAL" },
 });
 
 const YEAR_MS = 365 * DAY_MS;
@@ -110,6 +111,13 @@ export const parseKrakenFunding = (raw: unknown): FundingEvent[] => {
   return rates.map((x) => ({ at: Date.parse(String((x as Record<string, unknown>).timestamp)), rate: num((x as Record<string, unknown>).relativeFundingRate) }))
     .filter((e) => Number.isFinite(e.at) && Number.isFinite(e.rate));
 };
+/** Deribit `get_funding_rate_history`: hourly rows; `interest_1h` is that hour's funding as a fraction. */
+export const parseDeribitFunding = (raw: unknown): FundingEvent[] => {
+  const list = (raw as { result?: unknown } | null)?.result;
+  if (!Array.isArray(list)) throw new Error("Deribit sent no funding rows");
+  return list.map((x) => ({ at: num((x as Record<string, unknown>).timestamp), rate: num((x as Record<string, unknown>).interest_1h) }))
+    .filter((e) => Number.isFinite(e.at) && Number.isFinite(e.rate));
+};
 export const parseHyperliquidFunding = (raw: unknown): FundingEvent[] => {
   if (!Array.isArray(raw)) throw new Error("Hyperliquid sent no funding rows");
   return raw.map((x) => ({ at: num((x as Record<string, unknown>).time), rate: num((x as Record<string, unknown>).fundingRate) }))
@@ -125,7 +133,7 @@ export interface DerivativesHistoryInputs {
   now: number;
   okxOi: Read<{ oi: Point[]; volume: Point[] }>;
   gate: Read<{ oi: Point[]; longLiq: Point[]; shortLiq: Point[]; mark: Point[] }>;
-  funding: Record<"okx" | "gate" | "kraken" | "hyperliquid", Read<FundingEvent[]>>;
+  funding: Record<"okx" | "gate" | "kraken" | "hyperliquid", Read<FundingEvent[]>> & { deribit?: Read<FundingEvent[]> };
 }
 
 export interface DerivativesHistory {
@@ -138,7 +146,7 @@ export interface DerivativesHistory {
   sources: AnalysisSource[];
 }
 
-const VENUE_NAME = { okx: "OKX", gate: "Gate", kraken: "Kraken", hyperliquid: "Hyperliquid" } as const;
+const VENUE_NAME = { okx: "OKX", gate: "Gate", kraken: "Kraken", hyperliquid: "Hyperliquid", deribit: "Deribit" } as const;
 
 export function buildDerivativesHistory(i: DerivativesHistoryInputs): DerivativesHistory {
   const c = DERIVATIVE_HISTORY_CONTRACTS[i.entryId]!;
@@ -174,8 +182,9 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
 
   const fundingIntervals: Record<string, number | null> = {};
   const fundingLines: DailySeries[] = [];
-  for (const venue of ["okx", "gate", "kraken", "hyperliquid"] as const) {
-    const events = ok(i.funding[venue]);
+  for (const venue of ["okx", "gate", "kraken", "hyperliquid", "deribit"] as const) {
+    const r = i.funding[venue];
+    const events = r ? ok(r) : null;
     const interval = events ? fundingIntervalMs(events) : null;
     fundingIntervals[venue] = interval;
     if (!events || !interval) continue;
@@ -186,7 +195,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   }
   if (fundingLines.length) panels.push({ key: "funding", title: "Funding rate, annualised", logAllowed: false, scale: "linear", defaultRange: "3M",
     description: "What longs paid shorts (positive) or shorts paid longs (negative), per year, at each venue.",
-    definition: "Each venue's funding events, annualised: rate × (365 days ÷ the venue's funding interval) × 100, then averaged per UTC day. The interval is measured from the venue's own timestamps (OKX and Gate usually 8h; Kraken and Hyperliquid 1h), so venues with different intervals are comparable. Not compounded.",
+    definition: "Each venue's funding events, annualised: rate × (365 days ÷ the venue's funding interval) × 100, then averaged per UTC day. The interval is measured from the venue's own timestamps (OKX and Gate usually 8h; Kraken, Hyperliquid and Deribit 1h — Deribit's hourly figure is its interest_1h), so venues with different intervals are comparable. Not compounded.",
     refLines: [{ value: 0, label: "", axis: "left" }],
     series: fundingLines, sources: fundingLines.map((s) => s.key.replace("funding_", "")) });
   else unavailable.push({ key: "funding", title: "Funding history", reason: "No venue's funding history could be read." });
@@ -223,6 +232,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
       src("gate", "https://www.gate.com/futures/USDT", [i.gate, i.funding.gate]),
       src("kraken", "https://futures.kraken.com/", [i.funding.kraken]),
       src("hyperliquid", "https://app.hyperliquid.xyz/", [i.funding.hyperliquid]),
+      ...(i.funding.deribit ? [src("deribit", "https://www.deribit.com/", [i.funding.deribit])] : []),
     ],
   };
 }
@@ -245,7 +255,7 @@ export function createDerivativesHistory(deps: { fetcher?: Fetcher; now?: () => 
     async read(entryId: string, entryName: string): Promise<DerivativesHistory> {
       const c = DERIVATIVE_HISTORY_CONTRACTS[entryId]!;
       const t = now();
-      const [okxOi, gate, okxF, gateF, krakenF, hlF] = await Promise.all([
+      const [okxOi, gate, okxF, gateF, krakenF, hlF, deribitF] = await Promise.all([
         settle(oiCache.get(c.okx.ccy, async () => parseOkxOiVolume(await getJson(fetcher, "OKX",
           `https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=${c.okx.ccy}&period=1D`, HEADERS)))),
         settle(gateCache.get(c.gate, async () => parseGateStats(await getJson(fetcher, "Gate",
@@ -281,9 +291,19 @@ export function createDerivativesHistory(deps: { fetcher?: Fetcher; now?: () => 
           }
           return rows;
         })),
+        settle(fundingCache.get(`deribit:${c.deribit}`, async () => {
+          // ≤ 744 hourly rows per query: three 30-day windows ≈ 90 days.
+          let rows: FundingEvent[] = [];
+          for (let k = 2; k >= 0; k--) {
+            const end = t - k * 30 * DAY_MS, start = end - 30 * DAY_MS;
+            rows = rows.concat(parseDeribitFunding(await getJson(fetcher, "Deribit",
+              `https://www.deribit.com/api/v2/public/get_funding_rate_history?instrument_name=${c.deribit}&start_timestamp=${start}&end_timestamp=${end}`, HEADERS)));
+          }
+          return rows;
+        })),
       ]);
       return buildDerivativesHistory({ entryId, entryName, now: now(), okxOi, gate,
-        funding: { okx: okxF, gate: gateF, kraken: krakenF, hyperliquid: hlF } });
+        funding: { okx: okxF, gate: gateF, kraken: krakenF, hyperliquid: hlF, deribit: deribitF } });
     },
     clear(): void { oiCache.clear(); gateCache.clear(); fundingCache.clear(); },
   };

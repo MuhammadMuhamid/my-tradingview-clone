@@ -389,3 +389,19 @@ test("routes: an unreachable source is a 502 with the reason, not a guessed valu
     assert.match(res.json().error, /SEC EDGAR answered HTTP 503/);
   } finally { await app.close(); }
 });
+
+test("R25 SEC: return on equity and debt to equity from the same fiscal year end; withheld when equity is not positive", () => {
+  const base = (equity: number) => ({ facts: { "us-gaap": {
+    NetIncomeLoss: { units: { USD: [fy("2025-09-28", "2026-09-26", 100)] } },
+    StockholdersEquity: { units: { USD: [inst("2026-09-26", equity)] } },
+    LongTermDebt: { units: { USD: [inst("2026-09-26", 50)] } },
+    Assets: { units: { USD: [inst("2026-09-26", 900)] } },
+  } } });
+  const y = normalizeCompanyFacts(base(400), 10).years[0]!;
+  assert.equal(y.derived.returnOnEquity, 0.25);
+  assert.equal(y.derived.debtToEquity, 0.125);
+  assert.equal(y.values.totalAssets?.value, 900);
+  const neg = normalizeCompanyFacts(base(-10), 10).years[0]!;
+  assert.equal(neg.derived.returnOnEquity, null);
+  assert.equal(neg.derived.debtToEquity, null);
+});

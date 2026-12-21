@@ -42,6 +42,8 @@ const FIXED_SLOT: Record<string, number> = {
 };
 
 export function seriesColour(s: DailySeries, index: number): string {
+  // A funding panel never carries a price line, so its fifth venue may wear slot 2.
+  if (s.key === "funding_deribit") return PRICE;
   if (s.tone === "up") return "var(--ts-positive)";
   if (s.tone === "down") return "var(--ts-negative)";
   if (s.role === "price") return PRICE;
