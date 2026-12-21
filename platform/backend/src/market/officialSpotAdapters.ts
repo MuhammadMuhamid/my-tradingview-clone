@@ -7,7 +7,7 @@ import type {
   MarketDataProviderAdapter, ProviderAccess, ProviderDocumentationSource, StreamContract,
   TickerObservation,
 } from "./provider";
-import { ProviderHttpError, ProviderNetworkError, isTransientNetworkError, locationRefusal, withProviderRetry } from "./retry";
+import { ProviderHttpError, ProviderNetworkError, RATE_LIMIT_BACKOFF, isTransientNetworkError, locationRefusal, withProviderRetry } from "./retry";
 
 export interface NormalizedSpotListing {
   symbol: string;
@@ -215,6 +215,7 @@ export function createOfficialSpotAdapter(definition: OfficialSpotDefinition,
 const retry = {
   maxAttempts: 4, baseDelayMs: 300, maximumDelayMs: 5_000,
   retryableStatuses: Object.freeze([429, 500, 502, 503, 504]),
+  rateLimit: RATE_LIMIT_BACKOFF,
 };
 
 function source(title: string, url: string,
@@ -418,7 +419,12 @@ async function json(url: string, init: RequestInit = {}, signal?: AbortSignal): 
     if (refusal) throw refusal;
     if (!response.ok) {
       const retryAfter = Number(response.headers.get("retry-after"));
-      throw new ProviderHttpError(`official provider returned HTTP ${response.status}`, response.status,
+      // R25 finish-2 m3: a rate limit is said in words a run's error can show.
+      let host = "The provider";
+      try { host = new URL(url).hostname; } catch { /* keep the generic name */ }
+      throw new ProviderHttpError(response.status === 429
+        ? `${host} rate-limited the history request (HTTP 429) after repeated waits; try again in a minute.`
+        : `official provider returned HTTP ${response.status}`, response.status,
         Number.isFinite(retryAfter) ? retryAfter * 1000 : null);
     }
     return await response.json() as Json;

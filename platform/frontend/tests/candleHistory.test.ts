@@ -235,3 +235,18 @@ test("THE PANES AND THE PAGE SHARE ONE HISTORY PATH", () => {
     assert.ok(!/api\.candles\(/.test(source), `${name} still loads its own candles`);
   }
 });
+
+test("R25 finish-2 m2: two hook instances polling the same tail share one read", async () => {
+  const { sharedTailRead } = await import("../lib/useCandleHistory");
+  let calls = 0;
+  const read = () => { calls += 1; return Promise.resolve([]); };
+  const t = 1_000_000;
+  const a = sharedTailRead("X|1m|", read, t);
+  const b = sharedTailRead("X|1m|", read, t + 1);
+  assert.equal(a, b, "the second caller joins the first read");
+  assert.equal(calls, 1);
+  sharedTailRead("X|1m|", read, t + 5_000);
+  assert.equal(calls, 2, "the next poll (5 s later) reads again");
+  sharedTailRead("Y|1m|", read, t + 5_001);
+  assert.equal(calls, 3, "another dataset is its own read");
+});

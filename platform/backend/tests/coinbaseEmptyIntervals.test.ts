@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { foldBars, isEmptyIntervalFiller, shortOfSourceBars, type FoldableBar } from "../src/data/resolution";
-import { candleCompleteness, providerResolutionPlan } from "../src/api/routes/marketCatalog";
+import { candleCompleteness, normalizeEmptyIntervalPrices, providerResolutionPlan } from "../src/api/routes/marketCatalog";
 
 const M15 = 15 * 60_000;
 const at = (iso: string) => Date.parse(iso);
@@ -83,4 +83,83 @@ test("review m1: filler plus a MISSING sub-bar is still a hole (short), never a 
   assert.equal(b!.sourceBarCount, 1);
   assert.equal(shortOfSourceBars(b!), true, "the missing 15m keeps the bucket short");
   assert.equal(b!.complete, false);
+});
+
+/*
+ * R25 data-3: recorded Coinbase BTC-USDT 1m rows, 2026-12-21 10:30–10:36 UTC
+ * (`/products/BTC-USDT/candles?granularity=60&start=…&end=…`, rows are
+ * [time, low, high, open, close, volume]). The no-trade rows carry the PREVIOUS
+ * BAR'S OPEN (45,176.42), not its close (45,125.94).
+ */
+const RECORDED: [number, number, number, number, number, number][] = [
+  [1797849000, 45177.26, 45177.26, 45177.26, 45177.26, 0],
+  [1797849060, 45125.94, 45176.42, 45176.42, 45125.94, 0.01150642],
+  [1797849120, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849180, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849240, 45176.42, 45176.42, 45176.42, 45176.42, 0],
+  [1797849300, 45212.81, 45212.81, 45212.81, 45212.81, 0.04406272],
+  [1797849360, 45212.81, 45212.81, 45212.81, 45212.81, 0],
+];
+const M1 = 60_000;
+const recorded = RECORDED.map(([t, low, high, open, close, volume]) => ({
+  symbol: "BTC-USDT", interval: "1m" as const, openTime: t * 1000, closeTime: t * 1000 + M1 - 1, open, high, low, close, volume,
+}));
+
+test("data-3: no-trade rows are served at the LAST CLOSE, not the provider's previous-bar open; nothing added or removed", () => {
+  const out = normalizeEmptyIntervalPrices(recorded as never, null);
+  assert.equal(out.length, recorded.length, "bar count is the venue's");
+  const at = (iso: string) => out.find((b) => b.openTime === Date.parse(iso))!;
+  assert.equal(at("2026-12-21T10:30:00Z").close, 45177.26, "a leading filler with no known close keeps the provider's price");
+  for (const minute of ["10:32", "10:33", "10:34"]) {
+    const b = at(`2026-12-21T${minute}:00Z`);
+    assert.deepEqual([b.open, b.high, b.low, b.close, b.volume], [45125.94, 45125.94, 45125.94, 45125.94, 0], minute);
+  }
+  assert.equal(at("2026-12-21T10:35:00Z").close, 45212.81, "a traded one-price bar is untouched");
+  assert.equal(at("2026-12-21T10:36:00Z").close, 45212.81);
+  // With the close before the window known (a tail read), the leading filler takes it.
+  assert.equal(normalizeEmptyIntervalPrices(recorded as never, 45180)[0]!.close, 45180);
+});
+
+test("data-3: the 5m bar over those rows closes at the last trade, and an all-filler 5m is flat at the last close", () => {
+  const plan5 = providerResolutionPlan("5m", ["1m"])!;
+  const rows = normalizeEmptyIntervalPrices(recorded as never, 45180);
+  const five = foldBars(rows as never, { ...plan5, source: "1m", factor: 5, native: false } as never, { asOfMs: LATER, emptyFiller: true });
+  const b = five.find((x) => x.openTime === Date.parse("2026-12-21T10:30:00Z"))!;
+  assert.deepEqual([b.open, b.close, b.volume], [45176.42, 45125.94, 0.01150642]);
+  const quiet = normalizeEmptyIntervalPrices([filler(Date.parse("2026-12-21T11:00:00Z"), 45176.42)] as never, 45125.94);
+  assert.equal(quiet[0]!.close, 45125.94);
+});
+
+test("finish-2 m3: a 429 is waited out longer (more attempts, 1 s floor) than a blip", async () => {
+  const { withProviderRetry, ProviderHttpError, RATE_LIMIT_BACKOFF } = await import("../src/market/retry");
+  const waits: number[] = [];
+  let calls = 0;
+  await assert.rejects(withProviderRetry(async () => {
+    calls += 1;
+    throw new ProviderHttpError("x.example rate-limited the history request (HTTP 429)", 429, null);
+  }, { maxAttempts: 4, baseDelayMs: 300, maximumDelayMs: 5_000, retryableStatuses: [429, 503], rateLimit: RATE_LIMIT_BACKOFF },
+  async (ms) => { waits.push(ms); }), /rate-limited/);
+  assert.equal(calls, 6, "two attempts beyond the policy's four");
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 15000]);
+  waits.length = 0; calls = 0;
+  await assert.rejects(withProviderRetry(async () => { calls += 1; throw new ProviderHttpError("503", 503, null); },
+    { maxAttempts: 4, baseDelayMs: 300, maximumDelayMs: 5_000, retryableStatuses: [429, 503], rateLimit: RATE_LIMIT_BACKOFF }, async (ms) => { waits.push(ms); }));
+  assert.equal(calls, 4, "a 503 keeps the policy");
+  assert.deepEqual(waits, [300, 600, 1200]);
+});
+
+test("finish-2 note 7: an unaligned window start does not report a phantom missing bar", () => {
+  const step = 60_000;
+  const now = Date.parse("2026-12-21T10:40:20Z");
+  const limit = 10;
+  const start = now - (limit - 1) * step; // 10:31:20, off the grid
+  const rows = Array.from({ length: limit }, (_, i) => {
+    const t = Date.parse("2026-12-21T10:31:00Z") + i * step;
+    return { symbol: "X", interval: "1m", openTime: t, closeTime: t + step - 1, open: 1, high: 1, low: 1, close: 1, volume: 1 };
+  });
+  const c = candleCompleteness(rows as never, start, now, step, false, undefined, undefined, now);
+  assert.equal(c.missingBars, 0);
+  assert.equal(c.complete, true);
+  const holed = rows.filter((_, i) => i !== 4);
+  assert.equal(candleCompleteness(holed as never, start, now, step, false, undefined, undefined, now).missingBars, 1, "a real hole still counts");
 });
