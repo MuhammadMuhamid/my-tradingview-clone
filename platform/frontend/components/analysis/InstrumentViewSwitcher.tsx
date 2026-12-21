@@ -105,10 +105,14 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
         data-tooltip="Instrument views"
         data-help="Switch the chart area between the chart and this instrument's technicals, seasonality, fundamentals and derivatives. The chart keeps its state while another view is shown."
         data-active-view={view}
-        className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink hover:bg-ink/20 ${
-          open || view !== "chart" ? "bg-ink/20" : "bg-ink/[0.12]"}`}
+        /* The chip is painted on an inner span: on a phone the touch rule
+           makes the BUTTON 44px, and the chip must stay the pill's 24px. */
+        className="group flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink"
       >
-        <ViewGlyph id={view} size={16} />
+        <span className={`flex h-6 w-6 items-center justify-center rounded-full group-hover:bg-ink/20 ${
+          open || view !== "chart" ? "bg-ink/20" : "bg-ink/[0.12]"}`}>
+          <ViewGlyph id={view} size={16} />
+        </span>
       </button>
 
       {open && (
@@ -136,7 +140,7 @@ export function InstrumentViewSwitcher({ symbol, view, onView, className = "" }:
                        short muted tag; the full reason is the tooltip and the row's
                        description, never a second line. */
                     className={`tvc-menu-row min-h-[40px] gap-3 px-3 text-left text-[15px] ${disabled ? "cursor-default text-ink-faint" : "text-ink"}`}>
-                    <ViewGlyph id={v.id} size={20} />
+                    <ViewGlyph id={v.id} size={22} />
                     <span className="min-w-0 flex-1 truncate">{v.label}</span>
                     {disabled && <span aria-hidden="true" className="shrink-0 text-[11px] text-ink-faint">{v.tag}</span>}
                     {disabled && <span id={descId} className="sr-only">{v.reason}</span>}

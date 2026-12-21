@@ -234,7 +234,7 @@ export function Modal({
         className={`relative flex max-h-[92vh] w-full ${wide ? "max-w-[750px]" : "max-w-lg"} flex-col rounded-[var(--ts-dialog-radius)] ts-dialog bg-popover outline-none ${panelClassName}`}
       >
         <div className={`flex items-center justify-between px-5 py-3 ${headerClassName}`}>
-          <h2 id={titleId} className="text-[20px] font-semibold leading-8 text-ink">{title}</h2>
+          <h2 id={titleId} className="text-[20px] font-medium leading-8 text-ink">{title}</h2>
           <button
             onClick={onClose}
             aria-label="Close"
