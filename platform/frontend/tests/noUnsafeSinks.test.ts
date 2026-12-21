@@ -80,3 +80,46 @@ test("only next dev may permit eval(); the production CSP never does", async () 
   assert.equal(scriptSrc(contentSecurityPolicy(false)), "script-src 'self' 'unsafe-inline'");
   assert.ok(scriptSrc(contentSecurityPolicy(true)).includes("'unsafe-eval'"), "React dev needs eval for call stacks");
 });
+
+/**
+ * R26-C7: an outbound (`target="_blank"`) anchor whose href is data must be
+ * scheme-checked in the browser too: `httpHref(...)` or an explicit
+ * `/^https?:\/\//` test on the same or previous line. A few hrefs are fixed
+ * by this codebase or by the operator's own configuration and are listed here.
+ */
+const OPERATOR_OR_STATIC_HREFS = new Set([
+  "components/research/OptimizeTab.tsx:loaded.controller", // the operator's own Research service URL
+  "components/technicals/TechnicalsView.tsx:METHOD.primarySource", // a constant in this file
+  "components/shariah/EquityMethodology.tsx:profile.sourceUrl", // a fixed methodology profile
+]);
+
+test("every outbound link built from data is scheme-checked in the browser", async () => {
+  const { httpHref } = await import("../lib/externalLink");
+  assert.equal(httpHref("https://example.com/a?b=1"), "https://example.com/a?b=1");
+  assert.equal(httpHref("HTTP://example.com/"), "http://example.com/");
+  for (const bad of ["javascript:alert(1)", " javascript:alert(1)", "data:text/html,x", "//evil.test/x",
+    "/relative", "vbscript:x", "", null, undefined, "https://", "http:\\\\evil"]) {
+    assert.equal(httpHref(bad as string | null | undefined), undefined, String(bad));
+  }
+
+  const files = SCAN_DIRS.flatMap((d) => {
+    try { return walk(join(ROOT, d)); } catch { return []; }
+  }).filter((f) => f.endsWith(".tsx"));
+  const hits: string[] = [];
+  for (const file of files) {
+    const rel = file.slice(ROOT.length + 1);
+    const lines = readFileSync(file, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/target="_blank"/.test(line)) return;
+      for (const m of line.matchAll(/href=\{([^}]+)\}/g)) {
+        const expr = m[1]!.trim();
+        if (/^httpHref\(/.test(expr)) continue;
+        const guarded = /\^https\??:\\\/\\\//.test(line) || /\^https\??:\\\/\\\//.test(lines[i - 1] ?? "")
+          || /\^https\??:\\\/\\\//.test(lines[i - 2] ?? "");
+        if (guarded || OPERATOR_OR_STATIC_HREFS.has(`${rel}:${expr}`)) continue;
+        hits.push(`${rel}:${i + 1} href={${expr}} opens in a new tab without a scheme check`);
+      }
+    });
+  }
+  assert.deepEqual(hits, []);
+});

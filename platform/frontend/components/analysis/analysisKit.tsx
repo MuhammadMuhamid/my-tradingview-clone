@@ -18,6 +18,7 @@ import { useState, type ReactNode } from "react";
 import type { AnalysisSource, Panel, Unavailable } from "@/lib/analysis/types";
 import { Disclosure, Notice, PopoverButton, Segmented } from "@/components/ui";
 import { AnalyticsChart } from "@/components/analysis/AnalyticsChart";
+import { httpHref } from "@/lib/externalLink";
 
 export interface KeyFigure {
   key: string;
@@ -116,7 +117,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
       {/* Phone: the first attribution stays visible (CoinGecko's terms ask for it near the data); the rest fold into "+N" — all are in details. */}
       {sources.map((s, i) => (
         <span key={s.id ?? s.name} className={`${i > 0 ? "hidden sm:inline-flex" : "inline-flex"} items-center whitespace-nowrap`}>
-          <a href={s.url} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
+          <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="text-ink-muted underline underline-offset-2 hover:text-ink">
             {s.attribution}
           </a>
         </span>
@@ -131,7 +132,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
           <div className="ts-app w-[min(320px,calc(100vw-32px))] space-y-2 whitespace-normal px-3 py-2.5 text-[12.5px] leading-[18px] text-ink">
             {sources.map((s) => (
               <div key={s.id ?? s.name}>
-                <a href={s.url} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>
+                <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="font-medium underline underline-offset-2">{s.attribution}</a>
                 {s.licence && <div className="text-ink-muted">Licence: {s.licence}</div>}
                 <div className="text-ink-muted">Read {when(s.fetchedAt)}</div>
                 {s.note && <div className="text-warn">{s.note}</div>}
@@ -160,7 +161,7 @@ function PanelSources({ panel, sources }: { panel: Panel; sources: AnalysisSourc
     <p className="mt-1 text-[11.5px] text-ink-faint" data-panel-sources="">
       {mine.map((s, i) => (
         <span key={s.id}>{i > 0 && " · "}
-          <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink-muted">
+          <a href={httpHref(s.url)} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-ink-muted">
             {s.attribution}{s.licence?.startsWith("CC") ? ` (${s.licence.split(" —")[0]})` : ""}
           </a>
           {s.stale && <span className="text-warn"> · older copy</span>}

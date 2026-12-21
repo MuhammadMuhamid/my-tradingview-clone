@@ -17,6 +17,7 @@ import { failureReason } from "@/lib/errorCopy";
 import { Button, Notice, Segmented } from "@/components/ui";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { SourceChip } from "@/components/analysis/analysisKit";
+import { httpHref } from "@/lib/externalLink";
 
 const ago = (iso: string | null, now = Date.now()) => {
   if (!iso) return "";
@@ -56,7 +57,7 @@ export function HeadlineRow({ n, now }: { n: NewsArticle; now: number }): ReactN
         ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="w-[64px] shrink-0 tabular text-[12px] text-ink-faint">{ago(n.seen, now)}</time>
         : <span className="w-[64px] shrink-0 text-[12px] text-ink-faint">—</span>}
       <span className="min-w-0 flex-1">
-        <a href={n.url} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
+        <a href={httpHref(n.url)} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline">{n.title}</a>
         <span className="mt-0.5 block text-[12px] text-ink-faint">{[n.domain, rel].filter(Boolean).join(" · ")}</span>
       </span>
     </li>
@@ -174,7 +175,7 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
               <li key={f.url + f.filed} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-2.5">
                 <span className="w-[92px] shrink-0 tabular text-[12px] text-ink-faint">{f.filed}</span>
                 <span className="min-w-0 flex-1">
-                  <a href={f.url} target="_blank" rel="noopener noreferrer" className="text-[14px] font-medium text-ink hover:underline">
+                  <a href={httpHref(f.url)} target="_blank" rel="noopener noreferrer" className="text-[14px] font-medium text-ink hover:underline">
                     {FORM_WORDS[f.form] ?? f.description ?? f.form}
                   </a>
                   <span className="ml-2 whitespace-nowrap rounded border border-border px-1 text-[11px] text-ink-muted">{f.form}</span>
