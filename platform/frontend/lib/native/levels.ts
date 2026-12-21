@@ -30,6 +30,7 @@ import type { PineDrawings } from "@/lib/api";
 import { fluxSrStudy } from "@/lib/native/fluxSr";
 import { liquiditySwingsStudy, msbObStudy } from "@/lib/native/structureStudies";
 import { INTERVAL_MS, type Candle } from "@/lib/types";
+import { parseResolution } from "@/lib/resolution";
 import {
   ACCENT, DOWN, MUTED, UP, VIOLET, bool, num, ohlcv, quotedDecimals, str,
 } from "@/lib/native/shared";
@@ -101,17 +102,26 @@ const PIVOT_TIMEFRAMES = [
 ] as const;
 
 /**
- * "Auto", resolved as the public Pivot Points Standard help documents it
- * (43000521824, checked 2026-12-20): chart resolutions up to and including
- * 15 minutes take daily pivots, above 15 minutes and below a day weekly, and
- * "1 day and above" monthly — weekly and monthly charts included (R23: was
- * yearly for those, which the help does not say).
+ * "Auto", resolved as TradingView's built-in Pivot Points Standard SOURCE does
+ * it (the owner's `indicators2.rtf` copy of `indicator("Pivot Points Standard",
+ * "Pivots")`, `autoAnchor`):
+ *
+ *     timeframe.isintraday => multiplier <= 15 ? "1D" : "1W"
+ *     timeframe.isdaily    => "1M"
+ *     =>                      "12M"          // weekly and monthly charts
+ *
+ * R26-D1. The public help page (43000521824) summarises the last two rows as
+ * "1M for chart resolutions from 1 day and above"; the script is the executable
+ * definition and is followed. (R25 had followed the help sentence, which drew
+ * one monthly pivot per bar on a monthly chart.) This chart's only day
+ * resolution is 1D; 1W/2W and 1M…12M bars are calendar resolutions.
  */
 export function pivotPeriodFor(choice: string, intervalMs: number): string {
   if (choice !== "auto") return choice;
   if (intervalMs <= 15 * 60_000) return "1d";
   if (intervalMs < DAY_MS) return "1w";
-  return "1M";
+  if (intervalMs < 7 * DAY_MS) return "1M";
+  return "12M";
 }
 
 /** The UTC start of the period containing `t`, and of the one after it. */
@@ -191,7 +201,9 @@ export const pivotPointsStudy: NativeStudyDef = {
   compute: ({ candles, params, interval, styles }) => {
     const typeName = str(params, "type", "Traditional");
     const type: PivotType = isPivotType(typeName) ? typeName : "Traditional";
-    const intervalMs = (INTERVAL_MS as Record<string, number>)[interval] ?? 60_000;
+    // A calendar (1W, 1M…) or folded (45m, 2h…) chart has no INTERVAL_MS entry;
+    // reading it as one minute drew Daily "Auto" pivots on a weekly chart.
+    const intervalMs = parseResolution(interval)?.ms ?? (INTERVAL_MS as Record<string, number>)[interval] ?? 60_000;
     const period = pivotPeriodFor(str(params, "anchor", "auto"), intervalMs);
     const lookBack = Math.max(1, Math.round(num(params, "lookBack", 15)));
     const showLabels = bool(params, "showLabels", true);

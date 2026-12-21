@@ -10,7 +10,9 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adx } from "@/lib/ta/core";
+import { adx, pivotLevels } from "@/lib/ta/core";
+import { pivotPointsStudy } from "@/lib/native/levels";
+import { runNativeStudy, newNativeStudy } from "@/lib/native/compute";
 import { studyById } from "@/lib/native/catalog";
 import { defaultParams, normalizeParams } from "@/lib/native/registry";
 import type { Candle } from "@/lib/types";
@@ -99,4 +101,43 @@ test("R26-D1 — a saved Moving Average keeps its own length; only a missing len
   assert.equal(normalizeParams(def, { maType: "EMA", length: 50, source: "close" }).length, 50);
   assert.equal(normalizeParams(def, { maType: "SMA", length: 200, source: "hl2" }).length, 200);
   assert.equal(normalizeParams(def, { maType: "SMA" }).length, 9);
+});
+
+// ── Pivot Points Standard "Auto" on daily and longer charts ────────────────
+
+/** One bar per UTC day from 2023-01-01 to 2025-03-31; price = year·100 + month. */
+const DAILY: Candle[] = [];
+for (let t = Date.UTC(2023, 0, 1); t < Date.UTC(2025, 3, 1); t += 86_400_000) {
+  const d = new Date(t);
+  const base = d.getUTCFullYear() * 100 + d.getUTCMonth();
+  DAILY.push({ openTime: t, closeTime: t + 86_399_999, open: base, high: base + 1 + d.getUTCDate() / 100,
+    low: base - 1, close: base + 0.5, volume: 1 } as Candle);
+}
+
+function drawnSpans(bars: Candle[], interval: string): { x1: number; x2: number; y1: number }[] {
+  const study = { ...newNativeStudy(pivotPointsStudy, "pv"), params: { ...defaultParams(pivotPointsStudy), lookBack: 50 } };
+  return runNativeStudy(pivotPointsStudy, study, bars, interval, 2).drawings!.lines;
+}
+
+test("R26-D1 — Auto on a 1D chart draws MONTHLY pivots, on 1W and 1M charts YEARLY pivots", () => {
+  // 1D: the March 2025 segment comes from February 2025 (high = base + 1 + 28/100).
+  const daily = drawnSpans(DAILY, "1d");
+  const march = daily.filter((l) => l.x1 === Date.UTC(2025, 2, 1) / 1000);
+  assert.ok(march.length > 0, "a segment for March 2025");
+  assert.equal(march[0]!.x2, Date.UTC(2025, 3, 1) / 1000);
+  const feb = { open: 202501, high: 202501 + 1 + 0.28, low: 202500, close: 202501.5 };
+  assert.ok(march.some((l) => Math.abs(l.y1 - (feb.high + feb.low + feb.close) / 3) < 1e-9),
+    "P of March = (H+L+C)/3 of February");
+  assert.equal(pivotLevels(feb, "Traditional")[0]!.name, "P");
+  // 1W / 1M (calendar resolutions; fold the same days into ISO weeks / months):
+  // 2025 is governed by calendar 2024: H = 202411 + 1.31, L = 202399, C = 202411.5.
+  const y2024 = { open: 202400, high: 202411 + 1 + 0.31, low: 202399, close: 202411.5 };
+  const wantP = (y2024.high + y2024.low + y2024.close) / 3;
+  for (const interval of ["1W", "1M"]) {
+    const lines = drawnSpans(DAILY, interval);
+    const y2025 = lines.filter((l) => l.x1 === Date.UTC(2025, 0, 1) / 1000);
+    assert.ok(y2025.length > 0, `${interval}: a segment starting 2025-01-01`);
+    assert.equal(y2025[0]!.x2, Date.UTC(2026, 0, 1) / 1000, `${interval}: the segment spans the year`);
+    assert.ok(y2025.some((l) => Math.abs(l.y1 - wantP) < 1e-9), `${interval}: P = (H+L+C)/3 of 2024`);
+  }
 });

@@ -396,6 +396,7 @@ function pivotPeriodName(symbol: string, prev: { openTime: number; closeTime: nu
   const dd = day.getUTCDate(), mon = day.toLocaleString("en-GB", { month: "short", timeZone: "UTC" });
   if (period === "1d") return `${day.toLocaleString("en-GB", { weekday: "short", timeZone: "UTC" })} ${dd} ${mon} session`;
   if (period === "1W") return `week of ${dd} ${mon}`;
+  if (period === "12M") return String(day.getUTCFullYear());
   return day.toLocaleString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 

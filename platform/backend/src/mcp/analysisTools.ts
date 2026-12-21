@@ -49,7 +49,7 @@ const TECHNICALS_INTERVALS = ["1m", "5m", "15m", "30m", "1h", "2h", "4h", "1d", 
 /** Bars loaded for the ratings: SMA/EMA 200 plus room for EMA convergence (browser `TECHNICALS_BARS`). */
 const TECHNICALS_BARS = 1000;
 /** Bars of the pivot period to request (browser `pivotBarsFor`). */
-const pivotBarsFor = (period: string): number => period === "1d" ? 30 : period === "1W" ? 12 : 6;
+const pivotBarsFor = (period: string): number => period === "1d" ? 30 : period === "1W" ? 12 : period === "12M" ? 3 : 6;
 
 interface Compact {
   count: number; bars: number[][]; stepMs: number; closeTimes?: number[];

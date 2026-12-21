@@ -11,8 +11,11 @@
  * period's open, and is unavailable until that open exists. DeMark has only
  * P, R1 and S1; its other rows are undefined and shown as such.
  *
- * Auto period, as documented: chart timeframe ≤ 15 minutes → daily pivots;
- * above 15 minutes and below a day → weekly; a day and above → monthly.
+ * Auto period, as TradingView's built-in Pivot Points Standard source resolves
+ * it (`autoAnchor`; the chart study's `pivotPeriodFor` uses the same rule):
+ * chart timeframe ≤ 15 minutes → daily pivots; above 15 minutes and below a
+ * day → weekly; 1D → monthly; weekly and monthly → yearly (R26-D1; was
+ * monthly, from the help page's "1 day and above" summary).
  */
 import { pivotLevels, type Period } from "../ta/core";
 
@@ -62,14 +65,17 @@ export function standardPivotTable(prev: Period, currentOpen: number | null): Pi
   });
 }
 
-export type PivotPeriod = "1d" | "1W" | "1M";
-export const PIVOT_PERIOD_LABEL: Record<PivotPeriod, string> = { "1d": "Daily", "1W": "Weekly", "1M": "Monthly" };
+export type PivotPeriod = "1d" | "1W" | "1M" | "12M";
+export const PIVOT_PERIOD_LABEL: Record<PivotPeriod, string> = {
+  "1d": "Daily", "1W": "Weekly", "1M": "Monthly", "12M": "Yearly",
+};
 
 /** The documented Auto pivot period for a chart timeframe of `intervalMs`. */
 export function autoPivotPeriod(intervalMs: number): PivotPeriod {
   if (intervalMs <= 15 * 60_000) return "1d";
   if (intervalMs < 86_400_000) return "1W";
-  return "1M";
+  if (intervalMs < 7 * 86_400_000) return "1M";
+  return "12M";
 }
 
 export interface PeriodBar {

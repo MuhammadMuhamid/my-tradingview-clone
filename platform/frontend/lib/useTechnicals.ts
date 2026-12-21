@@ -31,7 +31,7 @@ export const TECHNICALS_BARS = 1000;
  * always reach the last completed period and still cost a handful of bars.
  */
 export function pivotBarsFor(period: Resolution): number {
-  return period === "1d" ? 30 : period === "1W" ? 12 : 6;
+  return period === "1d" ? 30 : period === "1W" ? 12 : period === "12M" ? 3 : 6;
 }
 const MEMO_MS = 60_000;
 
