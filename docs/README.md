@@ -6,6 +6,8 @@
 
 **Production state:** [Operations §10](OPERATIONS.md) records what runs now. [BOT-DEPLOY.md](../platform/deployment/aws/BOT-DEPLOY.md) is the execution Bot runbook.
 
+**User manual (in the app):** the Manual page, `/getting-started`. It opens with a searchable Quick guide for non-technical users. Each topic says what a feature does, gives How-to steps and an example, and folds More detail and Advanced underneath. The full reference follows. The topics are in `platform/frontend/app/getting-started/topics.ts`. `tests/manualTopics.test.ts` fails when a control the Manual names is renamed, so update the Manual when you rename a control.
+
 **Owner's feature guide:** [TRADING_SCENE_OWNER_GUIDE.md](TRADING_SCENE_OWNER_GUIDE.md) — what a user can actually do, where, with which options, and how much of it is verified (campaign of 2026-11-01).
 
 **Canonical handoff for Mahamid (V3, 2026-11-09):** [MAHAMID_FINAL_HANDOFF_2026-11-09.md](MAHAMID_FINAL_HANDOFF_2026-11-09.md) — Bot parity, OD-1 to OD-7, contract changes, deployment order, production checklist and honest open items. It supersedes the earlier same-day handoff.

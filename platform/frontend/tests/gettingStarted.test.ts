@@ -191,12 +191,17 @@ test("the chart types it names are the chart types that exist", () => {
     assert.ok(prose.includes(label), `the page stopped naming the ${label} chart type`);
   }
 
-  // Renko's label carries its fixed period, and the page prints that number.
+  // Renko's menu entry carries its default period, and the page prints that number.
+  // R25: the menu's label is now plain "Renko"; the period moved into its hint
+  // (`Bricks of one ATR(${DEFAULT_RENKO_ATR_PERIOD}) — display only, no time axis`),
+  // so the page quotes the hint, with the same number, rather than the retired label.
   const period = read("lib/chartTransforms.ts").match(/DEFAULT_RENKO_ATR_PERIOD = (\d+)/)?.[1];
   assert.ok(period, "the Renko ATR period is no longer a named constant");
+  assert.ok(chartType.includes("hint: `Bricks of one ATR(${DEFAULT_RENKO_ATR_PERIOD}) — display only, no time axis`"),
+    "the Renko menu hint changed — update the page's quote of it");
   assert.ok(
-    prose.includes(`Renko · ATR(${period})`),
-    `the page must print Renko · ATR(${period}), matching the menu`
+    prose.includes(`Bricks of one ATR(${period}) — display only, no time axis`),
+    `the page must print the Renko hint with ATR(${period}), matching the menu`
   );
 
   for (const implemented of ["Range", "Volume footprint"]) {
