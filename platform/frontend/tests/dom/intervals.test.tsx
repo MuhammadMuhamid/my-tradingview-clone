@@ -79,6 +79,11 @@ test("the toolbar shows six favourites and reaches thirty resolutions behind one
    * `aria-haspopup` is what separates a favourite from the way into the
    * catalogue whatever it happens to be printing.
    */
+  // R25: below `sm` only the ARMED favourite stays on the bar; the others carry `max-sm:hidden`.
+  const armedChip = strip.querySelector<HTMLElement>('button[data-resolution][aria-pressed="true"]');
+  assert.ok(armedChip && !armedChip.className.includes("max-sm:hidden"), "a phone bar always names the armed interval");
+  assert.ok([...strip.querySelectorAll<HTMLElement>('button[data-resolution][aria-pressed="false"]')]
+    .every((b) => b.className.includes("max-sm:hidden")), "the other favourites stand down on a phone");
   const stripButtons = [...strip.querySelectorAll<HTMLElement>("button")]
     .filter((b) => b.getAttribute("aria-haspopup") !== "menu")
     .map((b) => (b.textContent ?? "").trim())

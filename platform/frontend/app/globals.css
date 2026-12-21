@@ -895,6 +895,15 @@ body {
     align-self: center;
   }
   /*
+   * R25 (final-2 follow-up): the toolbar's two menu CARETS sit beside the
+   * control they open (the interval chip, the chart-style icon), which is the
+   * 44px target; at 44px wide each they pushed ⋯ off a 360px phone. 28px.
+   */
+  [data-toolbar-row] button[aria-label^="Chart interval"],
+  [data-toolbar-row] button[aria-label="Chart style"] {
+    min-width: 28px;
+  }
+  /*
    * R22-03: the chart status line's Sell / Buy. At 44px tall they covered the
    * top of the plot on a phone; 28px keeps them well above the 24px target
    * minimum (WCAG 2.5.8) while 44px wide, and leaves the candles visible.

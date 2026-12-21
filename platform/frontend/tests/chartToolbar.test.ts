@@ -283,8 +283,11 @@ test("the primary row never wraps — the timeframe strip absorbs the pressure",
   const picker = read("components/tv/TimeframePicker.tsx");
   assert.match(picker, /overflow-x-auto/, "a narrow tablet still scrolls rather than overlaps");
   assert.match(picker, /md:overflow-x-visible/, "the scroller must stop at `md`");
-  assert.match(picker, /shrink-0 items-center overflow-x-auto sm:flex/,
+  // R25: the strip renders at every width now (below `sm` only the armed chip shows, the rest `max-sm:hidden`).
+  assert.match(picker, /flex min-w-0 shrink-0 items-center overflow-x-auto/,
     "the favourites strip must not be shrinkable at `sm` and above");
+  assert.match(picker, /className=\{interval === i \? "" : "max-sm:hidden"\}/,
+    "below `sm` the armed interval stays on the bar; the other favourites stand down");
   assert.doesNotMatch(picker, /sm:flex-initial|sm:min-w-0/,
     "nothing in the timeframe control may be given permission to shrink below "
     + "its content — that is what clipped `4h` and hid `1d` at 1440");
