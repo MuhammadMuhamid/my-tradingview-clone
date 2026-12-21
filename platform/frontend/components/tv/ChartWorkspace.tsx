@@ -205,13 +205,14 @@ export function ChartWorkspace({ workspace, renderPane, compact = false, onActiv
         from 4 to 5, and — on the light theme — drew a visible rgb(225) line
         around the entire chart column that the reference does not have at all.
 
-        `gap-1 bg-bg p-0`: 4px of the workstation's own ground between panes,
-        which is what the reference puts there, and nothing at the edges. A
+        `gap-1 bg-border p-0`: a 4px seam between panes in the reference's
+        seam grey (R24c: rgb 31–35 measured; it was the page black, so panes
+        ran into each other), and nothing at the edges. A
         single-pane workspace has no gap to show, so its canvas starts exactly
         where the gutters end. The study panes keep their own `border-t`
         hairlines — those are inside a pane, not between two of them.
       */
-      className="relative grid min-h-0 flex-1 gap-1 bg-bg"
+      className="relative grid min-h-0 flex-1 gap-1 bg-border"
       style={maximized
         ? presetGridStyle({ ...preset, cols: 1, rows: 1, cells: [SOLO_CELL] })
         : presetGridStyle(preset, fractions)}

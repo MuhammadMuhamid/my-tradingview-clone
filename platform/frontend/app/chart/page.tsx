@@ -3418,13 +3418,15 @@ export default function TvWorkspace() {
       {/*
         ── row 2: the desktop rail, the chart column and the side panel ──
 
-        TVP8 R1b-02: the reference separates its regions with 4px gutters of
-        the page background — under the toolbar, right of the rail, either side
-        of the watchlist — not with hairlines. The gutter is the `gap` and the
+        TVP8 R1b-02: the reference separates its regions with 4px gutters —
+        under the toolbar, right of the rail, either side of the watchlist —
+        not with hairlines. R24c: measured at 2048×1058 those gutters are the
+        reference's seam grey (rgb 31–35), not the page black, so the row
+        paints `bg-border` (--ts-line) and every region paints its own ground. The gutter is the `gap` and the
         `pt`; the regions draw no borders of their own on those edges. The
         rails' first cell lands at y=48 (38 + 4 + 6px of rail padding).
       */}
-      <div className="flex min-h-0 flex-1 gap-1 bg-bg pt-1">
+      <div className="flex min-h-0 flex-1 gap-1 bg-border pt-1">
       {/*
         ── left drawing rail — desktop column; phone uses the Draw sheet ──
 
@@ -3547,6 +3549,8 @@ export default function TvWorkspace() {
           )}
         </div>
 
+        {/* R24c: the reference's 4px seam between the chart and its dock — the row's seam colour showing through. */}
+        <div aria-hidden="true" data-dock-seam="" className="h-1 shrink-0" />
         <ChartBottomPanel
           toggleSignal={bottomToggle}
           symbol={symbol}
