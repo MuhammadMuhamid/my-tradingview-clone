@@ -53,3 +53,19 @@ test("history start: inception is claimed only once an older read came back empt
   const line = view.container.querySelector("[data-seasonality-start]")?.textContent ?? "";
   assert.match(line, /History starts .* the first daily bar this listing's provider has \(a read before it came back empty\)/);
 });
+
+test("seasonality-2: a badge per shown year (+ Average) on the scale; the range window moves as a whole by its grip", async () => {
+  server.setCandles("BTCUSDT", "1d", compactSeries(3000, { intervalMs: D, base: 100 }));
+  const view = render(<SeasonalityView symbol="BTCUSDT" />);
+  await settle(10);
+  const paths = view.container.querySelectorAll("[data-seasonal-chart] path[data-year]").length;
+  const badges = [...view.container.querySelectorAll("[data-year-badge]")].map((b) => b.getAttribute("data-year-badge"));
+  assert.equal(badges.filter((b) => b !== "average").length, paths, "every drawn year has its badge");
+  const sliders = view.getAllByRole("slider");
+  const before = sliders.map((s) => Number(s.getAttribute("aria-valuenow")));
+  const grip = view.container.querySelector<HTMLElement>("[data-range-grip]")!;
+  assert.ok(grip, "a narrower window than the history has a grip");
+  fireEvent.keyDown(grip, { key: "ArrowLeft" });
+  const after = view.getAllByRole("slider").map((s) => Number(s.getAttribute("aria-valuenow")));
+  assert.deepEqual(after, [before[0]! - 1, before[1]! - 1], "both ends move together");
+});
