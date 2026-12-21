@@ -41,6 +41,8 @@ test("headlines: time + publisher + link; Load more appends the next page once; 
   assert.ok(!document.body.textContent!.includes("China"), "GDELT's source country is not shown");
   const t = document.querySelector("time")!;
   assert.match(t.getAttribute("title") ?? "", /^First seen by GDELT \d{4}-\d\d-\d\d \d\d:\d\d UTC$/);
+  // R26 N3: a "first seen" time says so in the row itself (touch screens have no hover).
+  assert.equal(t.querySelector("[data-time-kind]")?.textContent, "first seen");
   fireEvent.click(screen.getByRole("button", { name: "Load more (2 of 3)" }));
   await settle(6);
   assert.deepEqual([...document.querySelectorAll("[data-news-list] a")].map((a) => a.textContent), ["Bitcoin headline 0", "Bitcoin headline 1", "Bitcoin headline 2"]);

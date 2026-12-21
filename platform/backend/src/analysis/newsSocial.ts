@@ -41,6 +41,17 @@ export const NEWS_SOCIAL_SUBJECTS: Readonly<Record<string, { wikipedia: string }
 
 export interface Article { title: string; url: string; domain: string | null; seen: string | null; country: string | null }
 
+/**
+ * R26 N2: GDELT tokenises titles, so numbers come back split — "$18, 930", "14, 600 BTC", "$2. 5 billion".
+ * Rejoin ONLY those number shapes: a 1–3 digit group followed by ", ddd" groups (thousands; a 4-digit year
+ * followed by ", 300" is left alone) and a 1–3 digit integer followed by ". d" (a decimal). Nothing else changes.
+ */
+export function cleanGdeltTitle(title: string): string {
+  return title
+    .replace(/\b(\d{1,3})((?:, \d{3})+)(?!\d)/g, (_, head: string, groups: string) => head + groups.replace(/, /g, ","))
+    .replace(/\b(\d{1,3})\. (\d)/g, "$1.$2");
+}
+
 /** GDELT `artlist` JSON → articles (http(s) links only; titles trimmed; duplicates by URL dropped). */
 export function parseGdeltArticles(raw: unknown): Article[] {
   const list = (raw as { articles?: unknown } | null)?.articles;
@@ -55,7 +66,7 @@ export function parseGdeltArticles(raw: unknown): Article[] {
     if (!a || typeof a !== "object") continue;
     const r = a as Record<string, unknown>;
     const url = typeof r.url === "string" && /^https?:\/\//.test(r.url) ? r.url : null;
-    const title = typeof r.title === "string" ? r.title.replace(/\s+/g, " ").replace(/ ([:?!,.;])/g, "$1").trim() : "";
+    const title = typeof r.title === "string" ? cleanGdeltTitle(r.title.replace(/\s+/g, " ").replace(/ ([:?!,.;])/g, "$1").trim()) : "";
     if (!url || !title || seen.has(url)) continue;
     seen.add(url);
     const d = typeof r.seendate === "string" ? r.seendate.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/) : null;

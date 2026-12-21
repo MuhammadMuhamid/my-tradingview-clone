@@ -205,7 +205,7 @@ test("routes: Coin Metrics switched off → Bitcoin network shows only DefiLlama
 
 // ── news / social (second investigation) ───────────────────────────────────
 
-import { createNewsSocial, parseGdeltArticles, parseWikiViews } from "../src/analysis/newsSocial";
+import { cleanGdeltTitle, createNewsSocial, parseGdeltArticles, parseWikiViews } from "../src/analysis/newsSocial";
 
 test("GDELT articles: http(s) links only, titles tidied, duplicates dropped, empty answer = no articles", () => {
   const list = parseGdeltArticles({ articles: [
@@ -354,4 +354,13 @@ test("disk cache: the last good answer survives a restart", async () => {
   assert.equal(called, 0, "read from disk, not the source");
   t += 20_000;
   await assert.rejects(b.get("k", async () => { throw new Error("down"); }), /down and the last copy is too old to show; next try after/);
+});
+
+test("R26 N2: GDELT number-spacing artefacts are rejoined; other text is untouched", () => {
+  assert.equal(cleanGdeltTitle("Bitcoin between $18, 930 and $31, 550"), "Bitcoin between $18,930 and $31,550");
+  assert.equal(cleanGdeltTitle("Binance Loss Inflows Hit 14, 600 BTC"), "Binance Loss Inflows Hit 14,600 BTC");
+  assert.equal(cleanGdeltTitle("raises $2. 5 billion and 1, 234, 567 users"), "raises $2.5 billion and 1,234,567 users");
+  assert.equal(cleanGdeltTitle("In 2025, 300 firms joined. 5 left"), "In 2025, 300 firms joined. 5 left", "a year, then a count; a sentence end");
+  assert.equal(cleanGdeltTitle("Fed, SEC and ETFs: what next?"), "Fed, SEC and ETFs: what next?");
+  assert.equal(parseGdeltArticles({ articles: [{ url: "https://x.test/a", title: "BTC at $45, 000", seendate: "20261221T120000Z" }] })[0]!.title, "BTC at $45,000");
 });
