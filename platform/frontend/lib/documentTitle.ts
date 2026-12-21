@@ -4,7 +4,8 @@
  * On the chart it names the ACTIVE pane's instrument with its last-known price
  * and that price's change since the previous UTC day's last close — the same
  * basis as the chart's own "Previous day close" line, taken from the loaded
- * bars, so no extra feed is opened for it. Anything not known is omitted
+ * bars, so no extra feed is opened for it. R25 C2: that `1D` methodology and
+ * its formula are `lib/changeMetric`'s. Anything not known is omitted
  * rather than guessed: no price before the bars arrive, no change on weekly
  * or monthly bars (their previous bar is not "the previous day") or when the
  * window holds no earlier day. A price that is not current says so (`delayed`,
@@ -12,37 +13,18 @@
  * Other pages carry their page name. Nothing personal is ever put in a title.
  */
 import { useEffect, useRef } from "react";
-import type { Candle } from "./types";
-import { isCalendarResolution, resolutionMs, type Resolution } from "./resolution";
 import { fmtPrice } from "./format";
+import { formatSignedPercent, percentChange, previousDayClose } from "./changeMetric";
+
+/** R25 C2: the baseline lives in the shared change module; re-exported for existing callers. */
+export { previousDayClose };
 
 export const APP_TITLE = "Trading Scene";
-const DAY_MS = 86_400_000;
 
 /** The page's own title: `Screener · Trading Scene`, or the product name alone. */
 export function pageTitle(name: string | null | undefined): string {
   const clean = name?.trim();
   return clean ? `${clean} · ${APP_TITLE}` : APP_TITLE;
-}
-
-/**
- * The close of the newest loaded bar from an EARLIER UTC day than the newest
- * bar, or null where that is not "the previous day's close" (calendar bars,
- * intervals over a day, a window holding a single day).
- */
-export function previousDayClose(candles: readonly Candle[], interval: Resolution): number | null {
-  if (candles.length < 2 || isCalendarResolution(interval)) return null;
-  let step: number;
-  try { step = resolutionMs(interval); } catch { return null; }
-  if (step > DAY_MS) return null;
-  const day = Math.floor(candles[candles.length - 1]!.openTime / DAY_MS);
-  for (let i = candles.length - 2; i >= 0; i -= 1) {
-    if (Math.floor(candles[i]!.openTime / DAY_MS) < day) {
-      const close = candles[i]!.close;
-      return Number.isFinite(close) && close !== 0 ? close : null;
-    }
-  }
-  return null;
 }
 
 /** How current the last-known price is. */
@@ -62,11 +44,11 @@ export function chartTabTitle(input: {
   if (input.last === null || !Number.isFinite(input.last)) return `${ticker} · ${APP_TITLE}`;
   const format = input.format ?? fmtPrice;
   const parts = [ticker, format(input.last)];
-  if (input.previousClose !== null && Number.isFinite(input.previousClose) && input.previousClose !== 0) {
-    const pct = ((input.last - input.previousClose) / input.previousClose) * 100;
-    const rounded = Math.abs(pct) < 0.005 ? 0 : pct;
-    parts.push(rounded > 0 ? `▲ +${rounded.toFixed(2)}%` : rounded < 0 ? `▼ −${Math.abs(rounded).toFixed(2)}%`
-      : "0.00%");
+  // R25 C2: the `1D` day change of `lib/changeMetric` — the status line's `1D` figure.
+  const pct = percentChange(input.last, input.previousClose);
+  if (pct !== null) {
+    const text = formatSignedPercent(pct);
+    parts.push(text.startsWith("+") ? `▲ ${text}` : text.startsWith("−") ? `▼ ${text}` : text);
   }
   const note = input.state === "delayed" ? " · delayed" : input.state === "closed" ? " · closed" : "";
   return `${parts.join(" ")}${note} · ${APP_TITLE}`;

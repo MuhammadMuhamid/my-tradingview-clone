@@ -26,6 +26,7 @@ import {
 } from "./marketStream";
 import { canonicalDisplayParts, isCanonicalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
+import { percentChange } from "./changeMetric";
 import type { SymbolInfo } from "./types";
 
 export interface WatchlistTicker {
@@ -70,7 +71,8 @@ export function watchlistStreamKey(symbols: readonly string[]): string {
 }
 
 export function tickerFrom(last: number, open: number, source: WatchlistTicker["source"]): WatchlistTicker {
-  return { last, chg: last - open, chgPct: open ? ((last - open) / open) * 100 : 0,
+  // R25 C2: the `24h` basis of `lib/changeMetric`, by its one formula.
+  return { last, chg: last - open, chgPct: percentChange(last, open) ?? 0,
     source, changeKnown: true };
 }
 

@@ -31,6 +31,7 @@ import {
   displayTicker, instrumentTypeLabel, isCanonicalInstrumentId, type AssetClass,
 } from "@/lib/instrument";
 import { changedSuffix, quoteDigits } from "@/lib/format";
+import { CHANGE_BASIS_HINT } from "@/lib/changeMetric";
 import { fitDecimals, fontOf, numericMeasurer } from "@/lib/fitNumeric";
 import { resolvePriceTick } from "@/lib/priceTick";
 import { usePriceTicks } from "@/lib/instrumentTick";
@@ -1410,6 +1411,8 @@ export function Watchlist({
                   ? `Sorted by ${COLUMN_LABEL[column]}, ${sort.direction === "asc" ? "ascending" : "descending"}. Click to change.`
                   : `Sort by ${COLUMN_LABEL[column]}`}
                 style={{ gridColumnStart: columnStart(column) }}
+                /* R25 C2: the change columns are the venue's ROLLING 24h figure, not the tab's 1D. */
+                title={column === "change" || column === "changePct" ? CHANGE_BASIS_HINT["24h"] : undefined}
                 /* F-01: no `pr-[2px]` — the gutter is the grid's now, and the
                    last column's right edge is the panel's inner right. */
                 className={`overflow-hidden whitespace-nowrap text-right hover:text-ink ${
