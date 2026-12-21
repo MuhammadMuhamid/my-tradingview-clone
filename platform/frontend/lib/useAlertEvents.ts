@@ -15,6 +15,7 @@
 import { useEffect, useState } from "react";
 import { api, type MaAlertEvent } from "@/lib/api";
 import type { Resolution } from "@/lib/resolution";
+import { startVisiblePolling } from "./visiblePolling";
 
 const POLL_MS = 60_000;
 const NONE: MaAlertEvent[] = [];
@@ -35,8 +36,8 @@ export function useAlertEvents(
         .catch(() => { if (live) setEvents(NONE); });
     };
     load();
-    const timer = setInterval(load, POLL_MS);
-    return () => { live = false; clearInterval(timer); };
+    const stop = startVisiblePolling(load, POLL_MS);
+    return () => { live = false; stop(); };
   }, [symbol, timeframe, enabled]);
 
   return events;

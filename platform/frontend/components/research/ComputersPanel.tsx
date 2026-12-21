@@ -20,6 +20,7 @@ import { Button, Card, CardHeader, Disclosure, Section, TextInput } from "@/comp
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { Code } from "@/app/profile/ConnectedApps";
 import { ago, pressureSource, sampleWords } from "@/components/research/SearchActivityPanel";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 const TOKEN_FILE = "$HOME/.trading-scene/device-token";
 const POLL_MS = 15_000;
@@ -128,8 +129,7 @@ export function ComputersPanel() {
   }, []);
   useEffect(() => {
     void load();
-    const t = window.setInterval(() => void load(), POLL_MS);
-    return () => window.clearInterval(t);
+    return startVisiblePolling(() => void load(), POLL_MS);
   }, [load]);
 
   const enroll = async (withCode = code): Promise<void> => {

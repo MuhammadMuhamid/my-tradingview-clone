@@ -135,10 +135,12 @@ export function useResolutionPreferences(): ResolutionPreferences {
     });
   }, [favourites]);
 
-  return {
+  // R26 E-14: one object per change, not per render — the chart page's pane
+  // renderer depends on it, and a fresh object re-rendered every pane per tick.
+  return useMemo(() => ({
     favourites, recents, custom,
     toggleFavourite: toggle, addCustom: add, removeCustom: remove, noteUsed,
-  };
+  }), [favourites, recents, custom, toggle, add, remove, noteUsed]);
 }
 
 /*

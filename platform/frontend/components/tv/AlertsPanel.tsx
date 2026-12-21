@@ -14,6 +14,7 @@ import { automationsRailCount, RUNNER_OFF_NOTICE, runnerOff } from "@/lib/evalua
 import { useStrategyRunner } from "@/lib/useEvaluationState";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
 import { EditAlertModal } from "./EditAlertModal";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 /**
  * The automation sidebar: running strategy deployments with
@@ -59,8 +60,7 @@ export function AlertsPanel({ onCreateAlert }: { onCreateAlert: () => void }) {
 
   useEffect(() => {
     void refresh();
-    const t = setInterval(() => void refresh(), 10_000);
-    return () => clearInterval(t);
+    return startVisiblePolling(() => void refresh(), 10_000);
   }, [refresh]);
 
   const depSymbol = (id: string): string => deps.find((d) => d.id === id)?.symbol ?? "";

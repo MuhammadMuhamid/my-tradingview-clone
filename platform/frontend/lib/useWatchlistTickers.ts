@@ -27,6 +27,7 @@ import {
 import { canonicalDisplayParts, isCanonicalInstrumentId } from "./instrument";
 import { subscribeCanonicalMarket } from "./canonicalMarketStream";
 import { percentChange } from "./changeMetric";
+import { startVisiblePolling } from "./visiblePolling";
 import type { SymbolInfo } from "./types";
 
 export interface WatchlistTicker {
@@ -75,6 +76,12 @@ export function tickerFrom(last: number, open: number, source: WatchlistTicker["
   return { last, chg: last - open, chgPct: percentChange(last, open) ?? 0,
     source, changeKnown: true };
 }
+
+/** R26 E-13: the REST refresh cadence the header promises ("refresh every 15 seconds"). */
+export const WATCHLIST_POLL_MS = 15_000;
+let watchlistPollMs = WATCHLIST_POLL_MS;
+/** Tests only: refresh faster than every 15 s. */
+export function setWatchlistPollMsForTests(ms: number | null): void { watchlistPollMs = ms ?? WATCHLIST_POLL_MS; }
 
 const IDLE: StreamState = { status: "idle", origin: null, attempt: 0, everLive: false, refused: [] };
 export const MAX_CANONICAL_WATCHLIST_STREAMS = 12;
@@ -216,6 +223,7 @@ export function useWatchlistTickers(symbols: readonly string[]): {
   const [stream, setStream] = useState<StreamState>(IDLE);
   const [canonicalStates, setCanonicalStates] = useState<Record<string, StreamState>>({});
   const [issues, setIssues] = useState<string[]>([]);
+  const [binancePollIssue, setBinancePollIssue] = useState<string | null>(null);
   const [canonicalStreamEligible, setCanonicalStreamEligible] = useState<string[]>([]);
   /*
    * DATA-06: the Binance rows' seed answer gates their socket. Where Binance
@@ -372,6 +380,23 @@ export function useWatchlistTickers(symbols: readonly string[]): {
           `Stream unavailable for ${instrument}. ${failureReason(cause)}`])]);
       });
     }
+    return () => { stopped = true; controller.abort(); for (const release of releases) release();
+      setCanonicalStates({}); };
+  }, [directCanonical, canonicalLive]);
+
+  /*
+   * ── R26 E-13: the provider snapshot is refreshed on a real schedule ───────
+   *
+   * This poll used to live inside the effect above, which returns early when
+   * no row is direct-streamable. A list of stocks, ETFs, FX, metals or
+   * Hyperliquid rows was therefore read once at mount and never again, under
+   * a header that said "refresh every 15 seconds". It is now its own loop,
+   * gated only on there being provider-snapshot rows, and paused while the
+   * tab is hidden (`lib/visiblePolling`; one read at once on return).
+   */
+  useEffect(() => {
+    if (canonicalRemote.length === 0) return;
+    const controller = new AbortController();
     const poll = () => void api.marketTickers(canonicalRemote, controller.signal).then((market) => {
       setIssues([...market.errors.map((item) => `${item.providerId}: ${item.error}`),
         ...(market.missing.length ? [`${market.missing.length} saved instrument(s) unavailable`] : [])]);
@@ -410,10 +435,46 @@ export function useWatchlistTickers(symbols: readonly string[]): {
       if (isAbortError(cause) || controller.signal.aborted) return;
       setIssues([describeFailure(cause, "Quotes").headline]);
     });
-    const timer = window.setInterval(poll, 15_000);
-    return () => { stopped = true; controller.abort(); for (const release of releases) release();
-      setCanonicalStates({}); window.clearInterval(timer); };
-  }, [canonicalRemote, directCanonical, canonicalLive]);
+    const stop = startVisiblePolling(poll, watchlistPollMs);
+    return () => { controller.abort(); stop(); };
+  }, [canonicalRemote]);
+
+  /*
+   * R26 E-13: Binance rows get a REST fallback while their mini-ticker socket
+   * is not live (connecting, reconnecting, stalled or closed). The 24h seed
+   * route is re-read on the same 15 s schedule, visible tab only, and stops
+   * the moment the socket delivers again. Never where Binance refused this
+   * location: that answer is remembered and the rows already say why.
+   */
+  const binanceStreamLive = stream.status === "live";
+  useEffect(() => {
+    if (combined.length === 0 || !binanceAnswered || binanceRefused !== null || binanceStreamLive) {
+      setBinancePollIssue(null);
+      return;
+    }
+    const controller = new AbortController();
+    const symbols = combined.map((item) => item.providerSymbol);
+    const poll = () => void binanceSeedTickers(symbols, controller.signal).then((rows) => {
+      if (controller.signal.aborted) return;
+      setBinancePollIssue(null);
+      setTickers((current) => {
+        const next = { ...current };
+        for (const row of rows) {
+          const storageKey = combinedByProviderSymbol.get(row.symbol) ?? row.symbol;
+          next[storageKey] = { ...tickerFrom(row.last, row.open, "poll"),
+            volume: row.volume, quoteVolume: row.quoteVolume, high: row.high, low: row.low };
+        }
+        return next;
+      });
+    }).catch((cause) => {
+      if (isAbortError(cause) || controller.signal.aborted) return;
+      const refusal = binanceRefusal(cause);
+      if (refusal !== null) { setBinanceSeed({ key, refusal }); return; }
+      setBinancePollIssue(describeFailure(cause, "Binance quotes").headline);
+    });
+    const stop = startVisiblePolling(poll, watchlistPollMs);
+    return () => { controller.abort(); stop(); };
+  }, [key, combined, combinedByProviderSymbol, binanceAnswered, binanceRefused, binanceStreamLive]);
 
   const states = [
     ...(combined.length > 0 && stream.status !== "idle" ? [stream] : []),
@@ -426,7 +487,7 @@ export function useWatchlistTickers(symbols: readonly string[]): {
       : states.some((state) => state.status === "connecting" || state.status === "open")
         ? states.find((state) => state.status === "connecting" || state.status === "open")!
         : states.some((state) => state.status === "live") ? states.find((state) => state.status === "live")! : IDLE;
-  const refusalIssues = binanceRefused === null ? []
+  const refusalIssues = binanceRefused === null ? (binancePollIssue === null ? [] : [binancePollIssue])
     : [binanceRowsUnavailableIssue(binanceRefused, combined.map((item) => item.providerSymbol))];
   const boundedIssues = directCanonical.length > MAX_CANONICAL_WATCHLIST_STREAMS
     ? [...refusalIssues, ...issues, `${directCanonical.length - MAX_CANONICAL_WATCHLIST_STREAMS} additional instruments use the shared 15-second provider snapshot to avoid excess subscriptions.`]

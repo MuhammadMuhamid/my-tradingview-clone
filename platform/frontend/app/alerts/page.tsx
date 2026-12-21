@@ -33,6 +33,7 @@ import {
 } from "@/lib/evaluationState";
 import { useAlertEvaluatorOff } from "@/lib/useEvaluationState";
 import { useIsOperator } from "@/lib/session";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 /**
  * Every alert across every coin, in one place.
  *
@@ -123,8 +124,7 @@ export default function AlertsPage() {
   }, []);
   // A fired alert should show up here without a manual reload.
   useEffect(() => {
-    const t = setInterval(() => void refresh(), 15_000);
-    return () => clearInterval(t);
+    return startVisiblePolling(() => void refresh(), 15_000);
   }, [refresh]);
 
   useEffect(() => {

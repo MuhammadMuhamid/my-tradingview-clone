@@ -5,6 +5,7 @@ import { api, type DerivativeCompareResponse, type DerivativeSnapshotResponse, t
 import { canonicalDisplayParts, instrumentTypeLabel, isDerivativeInstrumentId, isTraditionalInstrumentId } from "@/lib/instrument";
 import { fmtPrice } from "@/lib/format";
 import { CloseGlyph } from "@/components/ui";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 function compact(value: number): string {
   return Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 2 }).format(value);
@@ -34,8 +35,8 @@ export function DerivativeIdentity({ symbol, dense }: { symbol: string; dense: b
       .then((value) => { setSnapshot(value); setError(null); })
       .catch((cause) => { if (!controller.signal.aborted) setError((cause as Error).message); });
     refresh();
-    const timer = window.setInterval(refresh, 15_000);
-    return () => { controller.abort(); window.clearInterval(timer); };
+    const stop = startVisiblePolling(refresh, 15_000);
+    return () => { controller.abort(); stop(); };
   }, [symbol]);
 
   useEffect(() => {

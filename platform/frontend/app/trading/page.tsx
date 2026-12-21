@@ -22,6 +22,7 @@ import { useStrategyRunner } from "@/lib/useEvaluationState";
 import {
   ActivationDialog, DeploymentStatusBadge, RunnerOffRowNote, type ActivationOutcome,
 } from "@/components/DeploymentStatus";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 function AutomationsView() {
   const [symbols, setSymbols] = useState<SymbolInfo[]>([]);
@@ -116,8 +117,7 @@ function AutomationsView() {
 
   // Live telemetry: poll alerts + deployment state.
   useEffect(() => {
-    const t = setInterval(() => void refresh(), 5000);
-    return () => clearInterval(t);
+    return startVisiblePolling(() => void refresh(), 5000);
   }, [refresh]);
 
   /** Load a paper deployment's simulated fills into the panel. */

@@ -69,6 +69,20 @@ function scannerTarget(search: string): URLSearchParams | null {
   return scannerSymbol(params) ? params : null;
 }
 
+/**
+ * R26: a plain instrument link — `/chart?symbol=X` (optionally `&view=Y`) with
+ * no `source`. It names the instrument the page must open on THIS load, over
+ * the restored layout's focused pane. Only an exact canonical id or a compact
+ * Binance pair is accepted; anything else is no link at all, and the restored
+ * layout stands. Links that carry a `source` (scanner, pine-search) have their
+ * own parsers.
+ */
+export function parseChartSymbolLink(search: string): string | null {
+  const params = new URLSearchParams(search);
+  if (params.has("source")) return null;
+  return scannerSymbol(params);
+}
+
 /** A Bot account or manual position id as it may appear in a deep link: plain, short, nothing else. */
 const DEEP_LINK_ID = /^[A-Za-z0-9_-]{1,64}$/;
 

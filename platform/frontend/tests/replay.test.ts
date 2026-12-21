@@ -454,9 +454,10 @@ test("IO-A2 — the page tells reconcileReplay which event it is, and gates the 
   assert.match(page, /const sameWindow = reconciledDataset\.current === dataset;/,
     "and it must decide that from the dataset, not from the array identity");
 
-  assert.match(page, /\{ live: !replayActive[,\s}]/,
+  // R26 E-14: outside replay the page FOLLOWS the pane's window rather than streaming its own copy.
+  assert.match(page, /\{ live: replayActive \? false : "follow"[,\s}]/,
     "a replay is a window onto history — it must not be streamed into");
-  assert.match(hook, /const live = enabled && options\.live !== false;/,
+  assert.match(hook, /const live = enabled && options\.live !== false && !follow;/,
     "the hook must have a flag separate from `enabled`");
   for (const guard of [/if \(!live \|\| typeof window === "undefined"/, /if \(!live \|\| !isCanonicalInstrumentId/]) {
     assert.match(hook, guard, `both live paths must be gated: ${guard}`);

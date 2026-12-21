@@ -9,6 +9,7 @@ import { autoPriceDigits, fmtNum, fmtPrice, fmtPriceAt } from "@/lib/format";
 import { usePriceTick } from "@/lib/instrumentTick";
 import { Button, TextInput } from "@/components/ui";
 import type { TicketSideRequest } from "@/lib/chartQuote";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 
 /**
  * R20-Q1 (owner decision 2026-12-20 §3): a MANUAL PAPER order for the chart's
@@ -92,8 +93,8 @@ export function PaperOrderTicket({ instrument, requestedSide = null, onSideUsed 
       });
     setQuote(null); setQuoteRefusal(null);
     void read();
-    const timer = setInterval(() => { void read(); }, QUOTE_REFRESH_MS);
-    return () => { live = false; controller.abort(); clearInterval(timer); };
+    const stop = startVisiblePolling(() => { void read(); }, QUOTE_REFRESH_MS);
+    return () => { live = false; controller.abort(); stop(); };
   }, [instrument, side]);
 
   const terms = (next: () => void) => () => { next(); key.current = newKey(); setResult(null); setFailure(null); };

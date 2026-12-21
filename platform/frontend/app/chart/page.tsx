@@ -137,7 +137,7 @@ import {
   togglePriceScaleAuto, togglePriceScaleInvert, togglePriceScaleMode,
   type PriceScaleState,
 } from "@/lib/priceScale";
-import { parseScannerChartTarget, type ScannerSellTarget } from "@/lib/spotScene";
+import { parseChartSymbolLink, parseScannerChartTarget, type ScannerSellTarget } from "@/lib/spotScene";
 import {
   OPEN_PATTERN_MANAGER_EVENT, findPattern, hasPatternOccurrence, parsePatternChartLink,
   patternBlockReason, patternEntries, setCandlePatternOn, setPatternOn,
@@ -185,6 +185,7 @@ import {
 import { useCanTrade, useIsInstallationOwner } from "@/lib/session";
 import { manualProtectionLines } from "@/components/tv/positionProtection";
 import type { DockView } from "@/lib/commandPalette";
+import { startVisiblePolling } from "@/lib/visiblePolling";
 /*
  * R25 perf: the instrument-analysis views (Technicals, Financials, Seasonality,
  * Filings, Derivatives, …) render only when a pane leaves the chart view, so
@@ -248,6 +249,25 @@ interface PaneDecorations {
   markers: ChartMarker[];
   priceLines: ChartPriceLine[];
   trades: Trade[];
+}
+
+const sameItems = <T,>(a: readonly T[], b: readonly T[]): boolean =>
+  a === b || (a.length === b.length && a.every((item, i) => item === b[i]));
+
+/**
+ * R26 E-14: keep a pane's decorations object when its contents did not change,
+ * so `ChartPane`'s `memo` holds. The map is rebuilt whenever any input moves
+ * (a tick on the focused pane, an alert, a trade), and every entry used to be
+ * new — with fresh arrays — so every pane re-rendered with it.
+ */
+function stableDecorations(previous: Map<string, PaneDecorations>, next: Map<string, PaneDecorations>):
+  Map<string, PaneDecorations> {
+  for (const [id, entry] of next) {
+    const held = previous.get(id);
+    if (held && sameItems(held.markers, entry.markers) && sameItems(held.priceLines, entry.priceLines)
+      && sameItems(held.trades, entry.trades)) next.set(id, held);
+  }
+  return next;
 }
 
 /**
@@ -494,8 +514,12 @@ export default function TvWorkspace() {
     // IO-A2: loaded, not streamed, while a replay is running — the same rule
     // `useLivePrice` below has always followed. Replay outranks live absolutely.
     // UX-03: and nothing at all before the opening symbol is known.
-    { live: !replayActive, enabled: symbolSettled });
+    // R26 E-14: outside replay it FOLLOWS the focused pane's window (the pane
+    // merges each tick once and publishes it) instead of streaming a second copy.
+    { live: replayActive ? false : "follow", enabled: symbolSettled });
   const candles = activeHistory.candles;
+  const candlesRef = useRef(candles);
+  candlesRef.current = candles;
   const visibleCandles = useMemo(() => replayCandles(candles, replay), [candles, replay]);
   const replayLast = visibleCandles[visibleCandles.length - 1];
   const replayFirst = visibleCandles[0];
@@ -722,6 +746,8 @@ export default function TvWorkspace() {
   const tradingNotice = tradingTarget ? tradingTargetNotice(tradingTarget, workspace) : null;
 
   const [manualState, setManualState] = useState<ManualTradingState | null>(null);
+  /** The right-rail ticket is mounted and polls `manualState` itself (R26 E-17). */
+  const manualPanelPolls = sidePanel === "manual" && !replayActive;
   /** When `manualState` was last read successfully (ms since epoch); null until then. */
   const [manualReadAt, setManualReadAt] = useState<number | null>(null);
   /*
@@ -813,10 +839,17 @@ export default function TvWorkspace() {
         if (live) setManualUnavailable(message);
       }
     };
+    /*
+     * R26 E-17: while the ticket (ManualTradingPanel) is open it reads the
+     * same state every 10 s and hands each read to `recordManualState`, so
+     * this 30 s poll would only duplicate it. It stands down while the panel
+     * is mounted and reads at once when the panel closes.
+     */
+    if (manualPanelPolls) return () => { live = false; };
     void refreshManual();
-    const timer = window.setInterval(() => void refreshManual(), 30_000);
-    return () => { live = false; window.clearInterval(timer); };
-  }, [tradingSymbol, replayActive, recordManualState, canTrade]);
+    const stop = startVisiblePolling(() => void refreshManual(), 30_000);
+    return () => { live = false; stop(); };
+  }, [tradingSymbol, replayActive, recordManualState, canTrade, manualPanelPolls]);
 
   // ── authoritative read-only trading evidence, for the focused instrument ──
   const overlays = useTradingOverlays({
@@ -1640,6 +1673,7 @@ export default function TvWorkspace() {
   const [deepLinkOwnsLoad] = useState(() => typeof window !== "undefined"
     && (parseApplyLink(window.location.search) !== null
       || parseScannerChartTarget(window.location.search) !== null
+      || parseChartSymbolLink(window.location.search) !== null
       || parsePineApplyLink(window.location.search) !== null));
 
   const savedLayouts = useSavedLayouts({
@@ -1961,7 +1995,7 @@ export default function TvWorkspace() {
     // "the session began" is meaningless, and the previous session's steps
     // must not be reachable from this one.
     drawingStore.resetReplay(symbol, []);
-    const next = startReplay(candles, requestedTime);
+    const next = startReplay(candlesRef.current, requestedTime);
     if (!next) { setErr({ headline: "No completed candle exists at or before that replay point.", detail: "" }); return; }
     setReplay(next);
     setReplayPickerOpen(false);
@@ -1989,8 +2023,10 @@ export default function TvWorkspace() {
       return current;
     });
     // `symbol` because the Replay history is scoped to it: a session begun on
-    // one instrument must not seed another's scope.
-  }, [candles, symbol]);
+    // one instrument must not seed another's scope. The bars are read through
+    // a ref (R26 E-14): a callback that changed on every live tick re-rendered
+    // every pane through `renderPane`.
+  }, [symbol]);
 
   const exitReplay = useCallback(() => {
     setReplay(null); setReplayPickerOpen(false); setReplayDrawings([]);
@@ -2121,7 +2157,22 @@ export default function TvWorkspace() {
     scannerPrefilled.current = true;
     const search = window.location.search;
     const target = parseScannerChartTarget(search);
-    if (!target) return;
+    if (!target) {
+      /*
+       * R26: a plain `/chart?symbol=X` (often with `&view=Y`) names the
+       * instrument for this load. It was read only with `source=scanner`, so
+       * the restored layout's instrument showed under a URL that said X — and
+       * the view effect then rewrote the URL to the layout's symbol. Without
+       * a `symbol` param nothing here runs and the restored layout stands.
+       */
+      const linked = parseChartSymbolLink(search);
+      if (linked && !sameSymbol(linked, focusedPane(workspace).symbol)) {
+        const paneId = workspace.activePaneId;
+        setWorkspace((ws) => applyPaneSymbol(ws, paneId, linked, { ...DEFAULT_SYNC, symbol: true }));
+        setTrades([]);
+      }
+      return;
+    }
     const paneId = workspace.activePaneId;
     // Preserve the existing symbol/panel prefill, including OD-7. No order or
     // alert is submitted. Only the originating pane gets the pattern interval.
@@ -2226,6 +2277,7 @@ export default function TvWorkspace() {
    * a price series they were never about. Panes on an instrument the workspace
    * has no evidence for simply get nothing.
    */
+  const heldDecorations = useRef(new Map<string, PaneDecorations>());
   const paneDecorations = useMemo(() => {
     const map = new Map<string, PaneDecorations>();
     for (const pane of workspace.panes) {
@@ -2263,7 +2315,8 @@ export default function TvWorkspace() {
         trades: onEvidenceSymbol && pane.interval === interval ? trades : NO_TRADES,
       });
     }
-    return map;
+    heldDecorations.current = stableDecorations(heldDecorations.current, map);
+    return heldDecorations.current;
   }, [workspace, symbol, tradingSymbol, interval, replayActive, overlays.markers, inspectedMarkers,
     overlays.priceLines, priceLines, alertLinesFor, manualPriceLines, trades]);
 
@@ -3341,8 +3394,64 @@ export default function TvWorkspace() {
   const [rangeRowHost, setRangeRowHost] = useState<HTMLDivElement | null>(null);
   const sharedRangeRow = paneCount > 1 && workspace.maximizedPaneId === null && !isMobile;
 
+  /*
+   * ── R26 E-14: props that are the same from one render to the next ────────
+   *
+   * `ChartPane` is memoised, and `renderPane` used to hand it new inline
+   * closures and a new `ReplayControls` element on every call, so the memo
+   * never held and a tick on one pane re-rendered all of them. Per-pane
+   * handlers are cached by pane id (rebuilt only when what they close over
+   * changes), the pane-independent ones are plain callbacks, and the replay
+   * strip is one memoised element for the focused pane — `null` while no
+   * session or picker exists (`ReplayControls` renders nothing then).
+   */
+  const tradeSideAllowed = canTrade && !replayActive;
+  const paneHandlers = useMemo(() => {
+    const cache = new Map<string, {
+      onTradeSide: ((paneSymbol: string, side: TradeSide) => void) | undefined;
+      onDrawingSettings: (id: string) => void;
+    }>();
+    return (paneId: string) => {
+      let held = cache.get(paneId);
+      if (!held) {
+        held = {
+          onTradeSide: tradeSideAllowed
+            ? (paneSymbol: string, side: TradeSide) => openTicketSide(paneId, paneSymbol, side) : undefined,
+          onDrawingSettings: (id: string) => { noteDrawingSelection(paneId, id); setDrawingSettingsOpen(true); },
+        };
+        cache.set(paneId, held);
+      }
+      return held;
+    };
+  }, [tradeSideAllowed, openTicketSide, noteDrawingSelection]);
+  const openGoTo = useCallback(() => setGoToOpen(true), []);
+  const openObjectTree = useCallback(() => setPanel("objects"), []);
+  const activeStripPane = workspace.panes.find((p) => p.id === workspace.activePaneId) ?? null;
+  const stripTimeZone = activeStripPane ? paneChartSettings(workspace, activeStripPane.id).timeZone : undefined;
+  const replayStrip = useMemo(() => (activeStripPane && (replay || replayPickerOpen) ? (
+    <ReplayControls
+      candles={candles}
+      interval={activeStripPane.interval}
+      bars={activeStripPane.bars}
+      session={replay}
+      pickerOpen={replayPickerOpen}
+      onStart={beginReplay}
+      onCancel={() => setReplayPickerOpen(false)}
+      onPrevious={() => setReplay((current) => current ? stepReplay(current, candles, -1) : null)}
+      onNext={() => setReplay((current) => current ? stepReplay(current, candles, 1) : null)}
+      onPlaying={setReplayPlaying}
+      onSpeed={setReplaySpeed}
+      onDeepen={changeBars}
+      onRepick={() => setReplayPickerOpen(true)}
+      onExit={exitReplay}
+      timeZone={stripTimeZone}
+    />
+  ) : null), [activeStripPane, replay, replayPickerOpen, candles, beginReplay, setReplayPlaying, setReplaySpeed,
+    changeBars, exitReplay, stripTimeZone]);
+
   const renderPane = useCallback((pane: PaneState, context: { maximized: boolean }) => {
     const decorations = paneDecorations.get(pane.id);
+    const handlers = paneHandlers(pane.id);
     const isActive = pane.id === workspace.activePaneId;
     return (
       <ChartPane
@@ -3351,8 +3460,7 @@ export default function TvWorkspace() {
         maximized={context.maximized}
         canMaximize={paneCount > 1}
         canClose={paneCount > 1}
-        onTradeSide={canTrade && !replayActive
-          ? (paneSymbol, side) => openTicketSide(pane.id, paneSymbol, side) : undefined}
+        onTradeSide={handlers.onTradeSide}
         // The Bot's dry run is a fact about every Binance ticket; anything else the ticket itself says.
         botMode={manualState?.dryRun ? "Dry run" : null}
         onActivate={activatePane}
@@ -3400,9 +3508,9 @@ export default function TvWorkspace() {
         scannerOccurrence={occurrenceInScope && scannerOccurrence.paneId === pane.id ? scannerOccurrence.target : null}
         onDismissScannerOccurrence={clearScannerOccurrence}
         onLocateScannerOccurrence={goToPaneTime}
-        onGoToDate={() => setGoToOpen(true)}
+        onGoToDate={openGoTo}
         drawingStyleFocusSignal={paneStyleFocus[pane.id] ?? 0}
-        onDrawingSettings={(id) => { noteDrawingSelection(pane.id, id); setDrawingSettingsOpen(true); }}
+        onDrawingSettings={handlers.onDrawingSettings}
         onCompareChange={changePaneCompare}
         onEquityAdjustment={changePaneAdjustment}
         comparePaneId={comparePaneId}
@@ -3416,29 +3524,11 @@ export default function TvWorkspace() {
         onBarSelect={replayPickerOpen && isActive ? beginReplay : undefined}
         onAxisAlert={isActive && !replayActive && alertCapability(pane.symbol).supported
           ? pickLevel : undefined}
-        replayStrip={isActive ? (
-          <ReplayControls
-            candles={candles}
-            interval={pane.interval}
-            bars={pane.bars}
-            session={replay}
-            pickerOpen={replayPickerOpen}
-            onStart={beginReplay}
-            onCancel={() => setReplayPickerOpen(false)}
-            onPrevious={() => setReplay((current) => current ? stepReplay(current, candles, -1) : null)}
-            onNext={() => setReplay((current) => current ? stepReplay(current, candles, 1) : null)}
-            onPlaying={setReplayPlaying}
-            onSpeed={setReplaySpeed}
-            onDeepen={changeBars}
-            onRepick={() => setReplayPickerOpen(true)}
-            onExit={exitReplay}
-            timeZone={paneChartSettings(workspace, pane.id).timeZone}
-          />
-        ) : null}
+        replayStrip={isActive ? replayStrip : null}
         onIndicatorList={registerIndicatorList}
         onFocusIndicator={focusIndicator}
         /* The same destination the chart menu's own `Object tree` row uses. */
-        onOpenObjectTree={() => setPanel("objects")}
+        onOpenObjectTree={openObjectTree}
         onEditNative={setEditingNativeKey}
         onEditPine={editPine}
         onMaAction={maAction}
@@ -3458,8 +3548,7 @@ export default function TvWorkspace() {
     paneScale, setPaneScale, setPaneWindow, setPaneStack, paneResets, goTo, paneStyleFocus, changePaneCompare,
     occurrenceInScope, scannerOccurrence, clearScannerOccurrence, goToPaneTime,
     maAlerts, candleOverlays, classicalOverlays, resolutions, replayPickerOpen, beginReplay,
-    replayActive, candles, setReplayPlaying, setReplaySpeed, changeBars,
-    exitReplay, canTrade, openTicketSide, manualState?.dryRun]);
+    replayActive, replayStrip, paneHandlers, openGoTo, openObjectTree, manualState?.dryRun]);
 
   return (
     <div ref={fullscreen.ref} className="flex min-h-0 flex-1 flex-col bg-bg pb-[52px] md:pb-0 tv-workstation">
