@@ -1258,9 +1258,10 @@ export function ChartToolbar(props: ChartToolbarProps) {
                   onClick={() => { onMoreOpen(!moreOpen); }}
                   aria-expanded={moreOpen}
                   aria-controls="chart-toolbar-more"
-                  className="flex h-[38px] w-full items-center gap-2 rounded-md px-2.5 text-left text-sm text-ink hover:bg-state-hover"
+                  /* R25 review m8: wraps instead of truncating in the 248px menu. */
+                  className="flex min-h-[38px] w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm leading-5 text-ink hover:bg-state-hover"
                 >
-                  <span className="min-w-0 flex-1 truncate">
+                  <span className="min-w-0 flex-1">
                     {/* Until the account is known the strip holds the history depth alone. */}
                     {(props.canTrade !== false)
                       ? (moreOpen ? "Hide price history, my trades & automation" : "Price history, my trades & automation")
