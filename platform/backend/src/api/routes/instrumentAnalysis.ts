@@ -56,11 +56,25 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
     app.get("/api/market/v1/analysis/identity/:canonicalId", async (req) => {
       const { canonicalId } = req.params as { canonicalId: string };
       const asset = resolveCryptoAsset(canonicalId);
+      /*
+       * A U.S. stock: the SEC registrant's own name for the header (review A-9). One cached SEC read
+       * shared with Financials/News; unreachable SEC → no name, never a guessed one.
+       */
+      let equity: { ok: true; name: string } | { ok: false; code: string; reason: string } | null = null;
+      if (parseStockListing(canonicalId).ok) {
+        try {
+          const r = await filings.registrant(canonicalId);
+          equity = r.ok ? { ok: true, name: r.name } : { ok: false, code: r.code, reason: r.reason };
+        } catch (cause) {
+          equity = { ok: false, code: "source_unavailable", reason: cause instanceof Error ? cause.message : String(cause) };
+        }
+      }
       return {
         contractVersion: "analysis.v1", instrumentId: canonicalId,
         crypto: asset.ok
           ? { ok: true, entryId: asset.entryId, entryName: asset.entryName }
           : { ok: false, code: asset.code, reason: asset.reason },
+        equity,
       };
     });
 

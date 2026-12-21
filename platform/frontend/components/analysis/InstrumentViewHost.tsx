@@ -28,7 +28,7 @@ import {
 import { Notice } from "@/components/ui";
 import { InstrumentSection } from "@/components/analysis/InstrumentSection";
 import { ViewGlyph } from "@/components/analysis/InstrumentViewSwitcher";
-import { useViewContext } from "@/lib/analysis/useViewContext";
+import { useIssuerName, useViewContext } from "@/lib/analysis/useViewContext";
 import type { ViewContext } from "@/lib/analysis/workspace";
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 
@@ -47,7 +47,8 @@ export function InstrumentIdentity({ symbol, view }: { symbol: string; view?: st
   const parts = canonicalDisplayParts(symbol);
   const venue = displayVenue(symbol);
   const ticker = displayTicker(symbol);
-  const name = displayName(symbol);
+  const issuer = useIssuerName(symbol, parts?.type === "stock" || parts?.type === "etf");
+  const name = issuer ?? displayName(symbol);
   return (
     <span className="flex min-w-0 items-baseline gap-x-2" data-analysis-identity="">
       <b className="shrink-0 text-[16px] font-semibold text-ink">{ticker}</b>

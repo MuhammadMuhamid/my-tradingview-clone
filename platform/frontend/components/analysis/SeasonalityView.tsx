@@ -7,23 +7,48 @@
  * cache), only while this section is open. History, never a forecast.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEdgeFade } from "@/lib/useEdgeFade";
 import type { Candle } from "@/lib/types";
 import { loadCandleWindow } from "@/lib/useCandleHistory";
+import { api } from "@/lib/api";
 import { CancellableRequest, LatestRequest, isAbortError } from "@/lib/requestGuard";
 import { causeText, failureReason } from "@/lib/errorCopy";
 import { isEquityInstrumentId, isSessionMarketId, marketCalendarFor } from "@/lib/instrument";
 import {
-  MONTHS, SEASONALITY_BARS, averageEligible, averagePath, seasonality, templateLabel, valueAt,
+  MONTHS, SEASONALITY_BARS, averageEligible, averagePath, seasonalReadout, seasonality, templateLabel,
   type MonthCell, type Seasonality, type YearPath,
 } from "@/lib/analysis/seasonality";
 import { niceTicks, useWidth } from "@/components/analysis/charts";
 import { Notice } from "@/components/ui";
 
 const MEMO_MS = 60_000;
-const memo = new Map<string, { at: number; bars: Candle[] }>();
+/** true: proven first bar · false: bounded, more exists · "unknown": the older read failed · null: checking. */
+type Inception = boolean | "unknown" | null;
+const memo = new Map<string, { at: number; bars: Candle[]; inception: Inception }>();
+const DAY_MS = 86_400_000;
+/** Older reads per listing, each up to this many days: about 22 more years at most. */
+const PAGE_DAYS = 2000, MAX_PAGES = 4;
+
+/**
+ * Review A2-3: the first window is bounded (SEASONALITY_BARS), so its first bar is NOT the listing's
+ * inception. Page back until the provider returns nothing (inception proven) or the bound is reached.
+ */
+export async function pageToInception(symbol: string, bars: Candle[], adjustment: "split" | undefined,
+  signal: AbortSignal): Promise<{ bars: Candle[]; inception: boolean }> {
+  let out = bars;
+  for (let i = 0; i < MAX_PAGES; i++) {
+    if (out.length === 0) return { bars: out, inception: true };
+    const first = out[0]!.openTime;
+    const older = (await api.candlesRange(symbol, "1d", first - PAGE_DAYS * DAY_MS, first - 1, PAGE_DAYS, signal, "chart",
+      adjustment ?? "raw")).filter((c) => c.openTime < first);
+    if (older.length === 0) return { bars: out, inception: true };
+    out = [...older, ...out];
+  }
+  return { bars: out, inception: false };
+}
 export function clearSeasonalityMemo(): void { memo.clear(); }
 
-type Load = { status: "loading" } | { status: "ready"; bars: Candle[]; at: number }
+type Load = { status: "loading" } | { status: "ready"; bars: Candle[]; at: number; inception: Inception }
   | { status: "error"; error: string; detail: string | null };
 
 function useDailyBars(symbol: string): [Load, () => void] {
@@ -37,15 +62,21 @@ function useDailyBars(symbol: string): [Load, () => void] {
     const adjustment = isEquityInstrumentId(symbol) ? "split" as const : undefined;
     const key = `${symbol}|${adjustment ?? ""}`;
     const hit = memo.get(key);
-    if (hit && Date.now() - hit.at < MEMO_MS) { setState({ status: "ready", bars: hit.bars, at: hit.at }); return; }
+    if (hit && Date.now() - hit.at < MEMO_MS) { setState({ status: "ready", bars: hit.bars, at: hit.at, inception: hit.inception }); return; }
     setState({ status: "loading" });
     void loadCandleWindow({ symbol, interval: "1d", bars: SEASONALITY_BARS, ...(adjustment ? { adjustment } : {}) }, signal)
-      .then((bars) => {
+      .then(async (bars) => {
+        if (!seq.current.isCurrent(token)) return;
+        // The bounded window shows at once; older years join when the inception read answers.
+        setState({ status: "ready", bars, at: Date.now(), inception: null });
+        let deep: { bars: Candle[]; inception: Inception };
+        try { deep = await pageToInception(symbol, bars, adjustment, signal); }
+        catch (cause) { if (isAbortError(cause)) return; deep = { bars, inception: "unknown" }; }
         if (!seq.current.isCurrent(token)) return;
         const at = Date.now();
-        memo.set(key, { at, bars });
+        memo.set(key, { at, bars: deep.bars, inception: deep.inception });
         if (memo.size > 8) memo.delete(memo.keys().next().value!);
-        setState({ status: "ready", bars, at });
+        setState({ status: "ready", bars: deep.bars, at, inception: deep.inception });
       })
       .catch((cause) => {
         if (isAbortError(cause) || !seq.current.isCurrent(token)) return;
@@ -107,7 +138,8 @@ export function SeasonalityView({ symbol, nowMs }: { symbol: string; nowMs?: num
   if (!model || model.years.length === 0) {
     return <Notice tone="info">No completed daily bars are available for this listing yet, so there is no seasonality to show.</Notice>;
   }
-  return <SeasonalityBody key={symbol} model={model} equity={isEquityInstrumentId(symbol)} session={isSessionMarketId(symbol)} />;
+  return <SeasonalityBody key={symbol} model={model} equity={isEquityInstrumentId(symbol)} session={isSessionMarketId(symbol)}
+    inception={load.inception} />;
 }
 
 /*
@@ -131,7 +163,30 @@ function colourOf(year: number, newest: number): string {
   return YEAR_COLOURS[((newest - year) % YEAR_COLOURS.length + YEAR_COLOURS.length) % YEAR_COLOURS.length]!;
 }
 
-function SeasonalityBody({ model, equity, session }: { model: Seasonality; equity: boolean; session: boolean }): ReactNode {
+/*
+ * Review A2-5: past ten years the colours repeat, so the older cycle is dotted (2016 and 2026 are both
+ * blue — 2016 dotted). Part-years keep their dash; the year in progress is solid and thicker.
+ */
+function dashOf(v: YearPath, newest: number): string | undefined {
+  if (v.flags.includes("current_year")) return undefined;
+  const older = Math.floor((newest - v.year) / YEAR_COLOURS.length) >= 1;
+  const part = v.flags.length > 0;
+  return older && part ? "6 2 1.5 2" : older ? "1.5 2.5" : part ? "5 3" : undefined;
+}
+
+function Swatch({ colour, dash, faded = false }: { colour: string; dash?: string; faded?: boolean }): ReactNode {
+  return (
+    <svg aria-hidden="true" width="16" height="4" className="shrink-0" style={{ opacity: faded ? 0.4 : 1 }}>
+      <line x1="0" x2="16" y1="2" y2="2" stroke={colour} strokeWidth="3" strokeDasharray={dash} strokeLinecap={dash ? "butt" : "round"} />
+    </svg>
+  );
+}
+
+function SeasonalityBody({ model, equity, session, inception }: {
+  model: Seasonality; equity: boolean; session: boolean;
+  /** True: a read before the first bar came back empty. False: still more beyond the bounded read. Null: checking. */
+  inception: Inception;
+}): ReactNode {
   const allYears = model.years.filter((y) => y.points.length > 0);
   const first = allYears[0]!.year, last = allYears[allYears.length - 1]!.year;
   const [mode, setMode] = useState<"chart" | "table">("chart");
@@ -202,7 +257,7 @@ function SeasonalityBody({ model, equity, session }: { model: Seasonality; equit
         </summary>
         <ul className="mt-2 list-disc space-y-1 rounded-lg border border-border bg-surface-2 p-4 pl-8 leading-5">
           <li>Completed daily closes of this listing only{equity ? " (split-adjusted; dividends not included)" : ""}; today&apos;s forming bar is left out{model.formingExcluded ? " (it exists and was excluded)" : ""}.</li>
-          <li>Each year is the cumulative change from the previous year&apos;s last close. A year without that close (the listing&apos;s first year, or a gap across the year end) starts from its own first close and is drawn dashed; so is the year in progress.</li>
+          <li>Each year is the cumulative change from the previous year&apos;s last close. A year without that close (the listing&apos;s first year, or a gap across the year end) starts from its own first close and is drawn dashed. The year in progress is drawn solid and thicker, with a dot at its latest close. Past ten years the colours repeat, so the older years are dotted.</li>
           <li>Years share one Jan–Dec axis by calendar date. 29 February is its own day; in other years the value there is 28 February&apos;s close — nothing is interpolated or filled{session ? "; closed market days simply have no bar" : ""}.</li>
           <li>The average uses only COMPLETE calendar years inside the chosen range — never the year in progress or a part-year — and at least two of them; on each date it is the mean of those years&apos; values as of that date.</li>
           <li>Units are percent change only — price levels are not comparable across years. The Log scale plots the growth
@@ -211,7 +266,14 @@ function SeasonalityBody({ model, equity, session }: { model: Seasonality; equit
             {missing > 0 && ` ${missing} day${missing === 1 ? "" : "s"} without a bar (not filled).`}
             {excluded > 0 && ` ${excluded} month${excluded === 1 ? "" : "s"} excluded.`}
             {model.droppedBars > 0 && ` ${model.droppedBars} unusable bar${model.droppedBars === 1 ? "" : "s"} ignored.`}</li>
-          <li>History starts {model.start}{allYears[0]!.flags.includes("starts_late") ? " — the first bar this listing's provider has, so that year is a part-year" : ""}. Past patterns describe the past; they are not a forecast.</li>
+          <li data-seasonality-start="">{inception === true
+            ? <>History starts {model.start} — the first daily bar this listing&apos;s provider has (a read before it came back empty){allYears[0]!.flags.includes("starts_late") ? ", so that year is a part-year" : ""}.</>
+            : inception === false
+              ? <>Loaded from {model.start}: the read is bounded, and earlier history exists that is not shown{allYears[0]!.flags.includes("starts_late") ? `; ${allYears[0]!.year} is a part-year only because of that bound` : ""}.</>
+              : inception === "unknown"
+                ? <>Loaded from {model.start}; whether earlier history exists could not be checked (the older read failed).</>
+                : <>Loaded from {model.start}; checking for earlier history…</>}
+            {" "}Past patterns describe the past; they are not a forecast.</li>
         </ul>
       </details>
     </div>
@@ -300,8 +362,7 @@ function Legend({ years, newest, hidden, onToggle, onAll, onNone, average, eligi
               title={note ? `${y.year}: ${note}` : `${y.year}: full year ${pct(y.returnPct, 2)}`}
               className={`tvc-control flex h-9 items-center gap-2 rounded-md border px-2.5 text-[13px] ${
                 on ? "border-border-strong text-ink" : "border-border text-ink-faint"}`}>
-              <span aria-hidden="true" className="inline-block h-[3px] w-4 rounded-full"
-                style={{ background: on ? colourOf(y.year, newest) : "currentColor", opacity: on ? 1 : 0.4 }} />
+              <Swatch colour={on ? colourOf(y.year, newest) : "currentColor"} dash={dashOf(y, newest)} faded={!on} />
               <span className="tabular-nums font-medium">{y.year}</span>
               <span className={`tabular-nums ${on ? (end.pct >= 0 ? "text-up" : "text-down") : ""}`}>{pct(end.pct)}</span>
               {note && <span className="text-[11px] text-ink-faint">{y.flags.includes("current_year") ? "YTD" : "part"}</span>}
@@ -347,6 +408,14 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
 }): ReactNode {
   const [ref, width] = useWidth<HTMLDivElement>();
   const [hover, setHover] = useState<number | null>(null);
+  /* Review A2-2: a tap pins the readout (a tap outside clears it); a drag scrubs; arrow keys move it. */
+  const [pinned, setPinned] = useState(false);
+  useEffect(() => {
+    if (!pinned) return;
+    const onDown = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) { setPinned(false); setHover(null); } };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [pinned, ref]);
   const w = Math.max(280, width);
   const height = Math.round(Math.max(280, Math.min(520, w * 0.46)));
   const log = scale === "log";
@@ -372,31 +441,49 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
       return kept;
     })()
     : niceTicks(yMin, yMax, Math.max(3, Math.round(plotH / 70)));
-  /* A year is listed only over the dates it covers: a part-year before its first close, or the year in
-     progress after its latest close, has no value there. */
-  const covers = (v: YearPath, at: number) =>
-    at >= (v.basis === "prior_year_close" ? 0 : v.points[0]!.x) && (v.flags.length === 0 || at <= v.points[v.points.length - 1]!.x);
-  const tip = hover === null ? null : [
-    ...years.filter((v) => covers(v, hover)).map((v) => ({
-      key: String(v.year), label: String(v.year), colour: colourOf(v.year, newest), value: valueAt(v, hover)?.pct ?? null })),
-    ...(average ? [{ key: "avg", label: "Average", colour: "var(--ts-ink)", value: average[Math.round(hover)]!.pct as number | null }] : []),
-  ].filter((r) => r.value !== null).sort((a, b) => b.value! - a.value!);
-  // End labels: year + last value, nudged apart, kept inside the plot.
-  const ends = years.map((v) => ({ year: v.year, last: v.points[v.points.length - 1]! }))
+  // Review A2-1: `hover` is always a whole calendar day — rows, Average, label and crosshair share it.
+  const byYear = new Map(years.map((v) => [v.year, v]));
+  const tip = hover === null ? null : seasonalReadout(years, average, hover).rows.map((r) => r.year === "average"
+    ? { key: "avg", label: "Average", colour: "var(--ts-ink)", dash: "4 2", value: r.pct }
+    : { key: String(r.year), label: String(r.year), colour: colourOf(r.year, newest), dash: dashOf(byYear.get(r.year)!, newest), value: r.pct })
+    .sort((a, b) => b.value - a.value);
+  // End labels: nudged apart downward, then back up from the bottom edge, so none piles up at either edge.
+  const GAP = 13, top = SP.top + 4, bottom = SP.top + plotH;
+  const placed = years.map((v) => ({ year: v.year, last: v.points[v.points.length - 1]!, ly: 0 }))
     .sort((a, b) => y(a.last.pct) - y(b.last.pct));
-  let prev = -Infinity;
-  const placed = ends.map((l) => { const ly = Math.min(SP.top + plotH, Math.max(y(l.last.pct), prev + 13)); prev = ly; return { ...l, ly }; });
+  placed.forEach((l, i) => { l.ly = Math.max(y(l.last.pct), top, i ? placed[i - 1]!.ly + GAP : -Infinity); });
+  for (let i = placed.length - 1; i >= 0; i--) {
+    placed[i]!.ly = Math.min(placed[i]!.ly, i === placed.length - 1 ? bottom : placed[i + 1]!.ly - GAP);
+  }
+  // More labels than fit: keep every other one rather than print them over each other.
+  const crowded = placed.length * GAP > bottom - top;
+  const dayAt = (clientX: number, box: DOMRect) => Math.max(0, Math.min(365, Math.round(((clientX - box.left - SP.left) / plotW) * 365)));
+  const newestPath = years.find((v) => v.year === newest) ?? years[years.length - 1];
 
   return (
     <div ref={ref} className="relative w-full select-none">
-      <svg width={w} height={height} role="img" className="block touch-pan-y" data-seasonal-chart=""
+      <svg width={w} height={height} role="img" data-seasonal-chart=""
         aria-label={`Seasonal performance: cumulative percent change from the previous year's close, by date. ${
           years.map((v) => `${v.year} ${pct(v.points.at(-1)!.pct)}`).join(", ") || "No year shown"}${average ? `; ${averageLabel}` : ""}.`}
-        onPointerMove={(e) => {
-          const box = e.currentTarget.getBoundingClientRect();
-          setHover(Math.max(0, Math.min(365, ((e.clientX - box.left - SP.left) / plotW) * 365)));
+        tabIndex={0} aria-keyshortcuts="ArrowLeft ArrowRight Home End Escape"
+        className="block touch-pan-y outline-none focus-visible:ring-2 focus-visible:ring-accent/60 rounded-sm"
+        onPointerDown={(e) => {
+          setHover(dayAt(e.clientX, e.currentTarget.getBoundingClientRect()));
+          if (e.pointerType !== "mouse") setPinned(true);
         }}
-        onPointerLeave={() => setHover(null)}>
+        onPointerMove={(e) => setHover(dayAt(e.clientX, e.currentTarget.getBoundingClientRect()))}
+        onPointerLeave={(e) => { if (e.pointerType === "mouse" && !pinned) setHover(null); }}
+        onKeyDown={(e) => {
+          const start = hover ?? (newestPath ? newestPath.points[newestPath.points.length - 1]!.x : 0);
+          const step = e.shiftKey ? 7 : 1;
+          const next = e.key === "ArrowLeft" ? start - step : e.key === "ArrowRight" ? start + step
+            : e.key === "Home" ? 0 : e.key === "End" ? 365 : e.key === "PageUp" ? start - 30 : e.key === "PageDown" ? start + 30 : null;
+          if (e.key === "Escape" && hover !== null) { e.stopPropagation(); setHover(null); setPinned(false); return; }
+          if (next === null) return;
+          e.preventDefault();
+          setHover(Math.max(0, Math.min(365, next))); setPinned(true);
+        }}
+        onBlur={() => { setPinned(false); setHover(null); }}>
         {ticks.map((v) => (
           <g key={v}>
             <line x1={SP.left} x2={w - SP.right} y1={y(v)} y2={y(v)} stroke="var(--ts-chart-grid)" />
@@ -419,7 +506,7 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
             return (
               <path key={v.year} d={line(v.points)} fill="none" stroke={colourOf(v.year, newest)} data-year={v.year}
                 strokeWidth={current ? 2.5 : 1.5} strokeLinejoin="round"
-                strokeDasharray={v.flags.length && !current ? "5 3" : undefined}
+                strokeDasharray={dashOf(v, newest)}
                 strokeOpacity={hover === null ? 1 : 0.85} />
             );
           })}
@@ -432,7 +519,7 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
             return <circle key={v.year} cx={x(l.x)} cy={y(l.pct)} r={4} fill={colourOf(v.year, newest)} />;
           })}
         </g>
-        {placed.map((l) => (
+        {placed.filter((_, i) => !crowded || i % 2 === 0 || i === placed.length - 1).map((l) => (
           <text key={l.year} x={Math.min(x(l.last.x) + 6, w - SP.right - 34)} y={l.ly + 4} fontSize={11} fontWeight={600}
             fill={colourOf(l.year, newest)} style={{ paintOrder: "stroke" }} stroke="var(--ts-surface)" strokeWidth={3}>
             {l.year}
@@ -444,11 +531,11 @@ function SeasonalChart({ years, newest, average, averageLabel, scale = "linear" 
         <div role="status" data-seasonal-tooltip=""
           className="tvc-popover pointer-events-none absolute top-2 z-10 min-w-[150px] px-2.5 py-2 text-[12px] text-ink"
           style={{ left: x(hover!) > w / 2 ? Math.max(0, x(hover!) - 170) : Math.min(x(hover!) + 12, w - 170) }}>
-          <div className="mb-1 font-medium">{templateLabel(Math.round(hover!))}</div>
+          <div className="mb-1 font-medium">{templateLabel(hover!)}</div>
           {tip.map((t) => (
             <div key={t.key} className="flex items-center justify-between gap-3 leading-5">
               <span className="flex items-center gap-1.5">
-                <span aria-hidden="true" className="inline-block h-[3px] w-3 rounded-full" style={{ background: t.colour }} />
+                <Swatch colour={t.colour} dash={t.dash} />
                 {t.label}
               </span>
               <b className="tabular-nums font-medium">{pct(t.value, 2)}</b>
@@ -468,23 +555,26 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
   const cap = Math.max(1, sizes[Math.floor(sizes.length * 0.9)] ?? 10);
   const cell = (year: number, month: number) => model.cells.find((c) => c.year === year && c.month === month);
   const yearPath = (year: number) => model.years.find((y) => y.year === year);
+  // Review A2-6: the Year total stays in view (sticky right); while months are hidden behind it, its edge casts a shadow.
+  const [scrollRef, , onScroll, more] = useEdgeFade<HTMLDivElement>();
+  const yearCol = `sticky right-0 bg-surface ${more ? "shadow-[-10px_0_10px_-8px_rgba(0,0,0,0.45)]" : ""}`;
   const stat = (label: string, value: (m: Seasonality["stats"][number]) => string, title: string) => (
     <tr className="border-t border-border">
       <th scope="row" title={title} className="sticky left-0 bg-surface px-2 py-1 text-left font-medium text-ink-muted">{label}</th>
-      {model.stats.map((m) => <td key={m.month} className="whitespace-nowrap px-1.5 py-1 text-right tabular text-ink">{value(m)}</td>)}
-      <td />
+      {model.stats.map((m) => <td key={m.month} className="whitespace-nowrap px-1 py-1 text-right tabular text-ink">{value(m)}</td>)}
+      <td className={yearCol} />
     </tr>
   );
   return (
     <section aria-label="Monthly returns">
       <h3 className="mb-1 text-[13px] font-semibold text-ink">Monthly returns</h3>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" ref={scrollRef} onScroll={onScroll} data-more={more ? "" : undefined}>
         <table className="w-full min-w-[760px] border-collapse text-[12px]">
           <thead>
             <tr className="text-ink-muted">
               <th scope="col" className="sticky left-0 bg-surface px-2 py-1 text-left font-medium">Year</th>
-              {MONTHS.map((m) => <th key={m} scope="col" className="px-1.5 py-1 text-right font-medium">{m}</th>)}
-              <th scope="col" className="px-1.5 py-1 text-right font-medium">Year</th>
+              {MONTHS.map((m) => <th key={m} scope="col" className="px-1 py-1 text-right font-medium">{m}</th>)}
+              <th scope="col" className={`${yearCol} px-1.5 py-1 text-right font-medium`}>Year</th>
             </tr>
           </thead>
           <tbody>
@@ -495,18 +585,18 @@ function MonthTable({ model }: { model: Seasonality }): ReactNode {
                   <th scope="row" className="sticky left-0 bg-surface px-2 py-1 text-left font-medium tabular text-ink">{year}</th>
                   {MONTHS.map((_, m) => {
                     const c = cell(year, m);
-                    if (!c) return <td key={m} className="px-1.5 py-1" />;
+                    if (!c) return <td key={m} className="px-1 py-1" />;
                     const label = c.status === "excluded" ? "—" : `${pct(c.returnPct)}${c.status === "partial" ? "*" : ""}`;
                     return (
                       <td key={m} style={cellStyle(c, cap)} data-status={c.status}
                         title={c.reason ?? `${MONTHS[m]} ${year}: ${pct(c.returnPct, 2)}`}
-                        className={`px-1.5 py-1 text-right tabular ${c.status === "excluded" ? "text-ink-faint" : "text-ink"} ${c.status === "partial" ? "italic" : ""}`}>
+                        className={`whitespace-nowrap px-1 py-1 text-right tabular ${c.status === "excluded" ? "text-ink-faint" : "text-ink"} ${c.status === "partial" ? "italic" : ""}`}>
                         {label}
                         {c.reason && <span className="sr-only"> ({c.reason})</span>}
                       </td>
                     );
                   })}
-                  <td className="px-1.5 py-1 text-right tabular text-ink-muted"
+                  <td className={`${yearCol} px-1.5 py-1 text-right tabular text-ink-muted`}
                     title={yp?.returnPct === null ? `Not a full year: ${yp ? yearNote(yp) : "no bars"}` : "Full calendar year"}>
                     {yp?.returnPct != null ? pct(yp.returnPct) : "—"}
                   </td>

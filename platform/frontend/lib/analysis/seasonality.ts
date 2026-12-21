@@ -273,6 +273,31 @@ export const SEASONALITY_BARS = 3700;
 // last close, which is where every complete year starts.
 
 /** A year's cumulative change as of template day `x`, with the market date it comes from. */
+/** A year has a value at `day` only over the dates it covers (not before a part-year's first close, not after the year in progress). */
+export function yearCovers(v: YearPath, day: number): boolean {
+  return day >= (v.basis === "prior_year_close" ? 0 : v.points[0]!.x) && (v.flags.length === 0 || day <= v.points[v.points.length - 1]!.x);
+}
+
+/**
+ * R25 review A2-1: the crosshair readout at ONE calendar day. The pointer is snapped once, and that
+ * day is used for every year row, the Average and the label — never the raw fractional position for
+ * some rows and the rounded day for others.
+ */
+export function seasonalReadout(years: readonly YearPath[], average: readonly { x: number; pct: number }[] | null, pointerDay: number): {
+  day: number; rows: Array<{ year: number | "average"; pct: number }>;
+} {
+  const day = Math.max(0, Math.min(365, Math.round(pointerDay)));
+  const rows: Array<{ year: number | "average"; pct: number }> = [];
+  for (const v of years) {
+    if (!yearCovers(v, day)) continue;
+    const at = valueAt(v, day);
+    if (at) rows.push({ year: v.year, pct: at.pct });
+  }
+  const avg = average?.[day];
+  if (avg) rows.push({ year: "average", pct: avg.pct });
+  return { day, rows };
+}
+
 export function valueAt(year: YearPath, x: number): { pct: number; date: string | null } | null {
   let found: YearPath["points"][number] | null = null;
   for (const p of year.points) { if (p.x <= x) found = p; else break; }

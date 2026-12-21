@@ -42,6 +42,7 @@ created and no key requested (agents may not sign up). Results marked with an HT
 | Social (rank, posts, dominance, sentiment) | public attention (Wikipedia views) | LunarCrush (paid), Santiment (free tier needs **key**, limited history), X/Reddit APIs (paid commercial), CoinGecko community data (null) | Santiment free key (owner) for social volume/sentiment |
 | News | GDELT index (crypto), SEC filings (stocks) | Publisher RSS (per-publisher terms), CryptoPanic (key), Messari news (key) | CryptoPanic or Messari key (owner) for curated crypto news |
 | Equity financials | SEC facts: 10 FY, 12 quarters (derived Q4 marked), balance sheet, ROE, D/E, dividends | SEC frames API (cross-company; not needed per company) | D-3 SEC contact for all U.S. tickers; ETF holdings need N-PORT parsing or a provider |
+| Equity ownership | none built — News lists the company's own Form 4 filings | SEC Form 4 (insider transactions) and 13F-HR (institutional, quarterly, 45-day lag): public, same EDGAR source; needs parsing per filer | Build a holdings table from SEC (engineering); consolidated ownership % needs a licensed provider (owner) |
 
 ## 3. Owner decisions (none is decided in code)
 

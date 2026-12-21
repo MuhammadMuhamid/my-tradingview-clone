@@ -367,6 +367,20 @@ export function createSecFilings(deps: { fetcher?: Fetcher; now?: () => number; 
   }
 
   return {
+    /**
+     * R25 review A-9: the registrant's own name for a U.S. stock listing ("Apple Inc."), from the same
+     * identity-checked submissions record Financials and News read (cached) — or why there is none.
+     */
+    async registrant(instrumentId: string): Promise<FilingIdentity> {
+      const listing = parseStockListing(instrumentId);
+      if (!listing.ok) return listing;
+      const found = await cikFor(listing);
+      if (!found) return { ok: false, code: "no_cik", reason: `${listing.ticker} is not in the SEC registrant list this installation can read.` };
+      const padded = String(found.cik).padStart(10, "0");
+      const sub = await submissions.get(padded, () => getJson(fetcher, "SEC EDGAR",
+        `https://data.sec.gov/submissions/CIK${padded}.json`, headers));
+      return verifyRegistrant(sub.value, listing, found.cik);
+    },
     async analyse(instrumentId: string): Promise<FilingsAnalysis> {
       const listing = parseStockListing(instrumentId);
       if (!listing.ok) throw new FilingsRefusal(listing.code, listing.reason);

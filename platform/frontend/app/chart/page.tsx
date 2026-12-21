@@ -325,6 +325,21 @@ export default function TvWorkspace() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
   const setInstrumentView = openInstrumentView;
+  /*
+   * R25 review A-8: a view's URL names the instrument it shows. Entered with `?symbol=X` and then
+   * switched to Y inside a view, the link (and a reload) must open Y, not X. Waits until the URL's
+   * own symbol has been applied once, so the page's initial default never overwrites a deep link.
+   */
+  const urlSymbolApplied = useRef(false);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const fromUrl = url.searchParams.get("symbol");
+    if (!fromUrl) return;
+    if (!urlSymbolApplied.current) { if (fromUrl === symbol) urlSymbolApplied.current = true; return; }
+    if (instrumentView === "chart" || fromUrl === symbol) return;
+    url.searchParams.set("symbol", symbol);
+    window.history.replaceState(window.history.state, "", url);
+  }, [symbol, instrumentView]);
   /** R25: which chart chrome this view keeps — one decision every surface reads. */
   const chrome = chartChrome(instrumentView);
   /*
