@@ -21,6 +21,7 @@ import { createSecFilings, FilingsRefusal } from "../../analysis/secFilings";
 import { SourceError, type Fetcher } from "../../analysis/sourceCache";
 import { createDerivativesHistory } from "../../analysis/derivativesHistory";
 import { createNewsSocial } from "../../analysis/newsSocial";
+import { foldShared } from "../../analysis/panels";
 import { parseStockListing } from "../../analysis/secFilings";
 
 export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => number; edgarUserAgent?: string;
@@ -42,7 +43,7 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       const { canonicalId } = req.params as { canonicalId: string };
       const identity = resolveCryptoAsset(canonicalId);
       if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
-      return crypto.analyse(canonicalId, identity);
+      return foldShared(await crypto.analyse(canonicalId, identity));
     });
 
     // R25: Network / Ownership for a verified asset. A family no free source covers is refused (422) with the reason.
@@ -52,7 +53,7 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
         const identity = resolveCryptoAsset(canonicalId);
         if (!identity.ok) return reply.code(422).send({ code: identity.code, error: identity.reason });
         try {
-          return await (kind === "network" ? crypto.network(canonicalId, identity) : crypto.ownership(canonicalId, identity));
+          return foldShared(await (kind === "network" ? crypto.network(canonicalId, identity) : crypto.ownership(canonicalId, identity)));
         } catch (error) {
           if (error instanceof SourceError) return reply.code(error.code === "refused" ? 422 : 502).send({ code: error.code, error: error.message });
           throw error;
@@ -67,7 +68,7 @@ export function instrumentAnalysisRoutes(deps: { fetcher?: Fetcher; now?: () => 
       if (!derivatives.supports(identity.entryId)) {
         return reply.code(422).send({ code: "no_history_source", error: `No venue history mapping covers ${identity.entryName}.` });
       }
-      return derivatives.read(identity.entryId, identity.entryName);
+      return foldShared(await derivatives.read(identity.entryId, identity.entryName));
     });
 
     app.get("/api/market/v1/analysis/news/:canonicalId", async (req, reply) => {

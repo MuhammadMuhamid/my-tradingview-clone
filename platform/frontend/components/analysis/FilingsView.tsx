@@ -146,6 +146,13 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
   const source = { id: "sec", name: "SEC EDGAR", url: a.source.filingUrl ?? a.source.url, attribution: "Source: SEC EDGAR company facts",
     licence: "U.S. public-domain filings; SEC fair-access policy", fetchedAt: a.source.fetchedAt, stale: a.source.stale, note: a.source.note, error: null };
   const SLOT4 = "var(--ts-viz-4, light-dark(#8a5ae0, #a477f2))", SLOT5 = "var(--ts-viz-5, light-dark(#b08000, #c99400))";
+  // Fiscal quarter label from the period end ("Jun 26"); * marks a derived fourth quarter.
+  const quarterBars = [...(a.overview.quarters ?? [])].reverse().map((q) => {
+    const d = new Date(`${q.periodEnd}T00:00:00Z`);
+    const derived = Object.values(q.values).some((v) => v?.derived);
+    return { key: q.periodEnd, label: `${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${String(d.getUTCFullYear()).slice(2)}${derived ? "*" : ""}`,
+      values: { revenue: q.values.revenue?.value ?? null, operatingIncome: q.values.operatingIncome?.value ?? null, netIncome: q.values.netIncome?.value ?? null } };
+  });
 
   return (
     <div className="space-y-8 pb-6" data-financials="company">
@@ -185,6 +192,18 @@ export function FilingsView({ symbol }: { symbol: string }): ReactNode {
               measures={[{ key: "gross", label: "Gross margin", colour: "var(--ts-viz-1)" }, { key: "operating", label: "Operating margin", colour: "var(--ts-viz-3)" },
                 { key: "net", label: "Net margin", colour: SLOT4 }]} />
           </figure>
+          {quarterBars.length > 1 && (
+            <figure className="min-w-0">
+              <figcaption className="mb-2">
+                <h3 className="text-[15px] font-semibold text-ink">Quarterly revenue and profit</h3>
+                <p className="text-[13px] text-ink-muted">Three-month figures from quarterly reports, USD.{quarterBars.some((q) => q.label.endsWith("*")) && " * Fourth quarter = annual figure − the year's first three quarters (not filed on its own)."}</p>
+              </figcaption>
+              <AnnualBars label="Quarterly revenue, operating income and net income" years={quarterBars} format={money}
+                period={(l) => l.endsWith("*") ? `Quarter ending ${l.slice(0, -1)} (derived: annual − Q1..Q3)` : `Quarter ending ${l}`}
+                measures={[{ key: "revenue", label: "Revenue", colour: "var(--ts-viz-1)" }, { key: "operatingIncome", label: "Operating income", colour: "var(--ts-viz-3)" },
+                  { key: "netIncome", label: "Net income", colour: SLOT4 }]} />
+            </figure>
+          )}
           {chartYears.some((y) => y.values.assets !== null || y.values.equity !== null) && (
             <figure className="min-w-0">
               <figcaption className="mb-2">

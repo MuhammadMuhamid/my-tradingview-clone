@@ -141,3 +141,40 @@ export function trailingMean(points: readonly Point[], window: number): Point[] 
   }
   return out;
 }
+
+/**
+ * R25 performance: the same context series (the asset's price) is drawn on up
+ * to six panels of one view. It is sent ONCE, under `shared`, and each panel's
+ * copy carries `shared: "<key>"` with no values — measured on BTC: Financials
+ * 646 KB → ~330 KB, Network 660 KB → ~430 KB before gzip. Only byte-identical
+ * copies are folded; anything else is sent as is. Readers call `hydrate`.
+ */
+export type SharedSeries = Record<string, { t0: number; values: Array<number | null> }>;
+
+export function foldShared<T extends { panels: Panel[] }>(answer: T): T & { shared: SharedSeries } {
+  const shared: SharedSeries = {};
+  const sig = (s: DailySeries) => `${s.t0}|${s.values.length}|${s.values.join(",")}`;
+  const sigs = new Map<string, string>();
+  const panels = answer.panels.map((p) => ({ ...p, series: p.series.map((s) => {
+    if (s.role !== "price") return s;
+    const key = sig(s);
+    let name = sigs.get(key);
+    if (!name) {
+      name = Object.keys(shared).length === 0 ? "price" : `price${Object.keys(shared).length + 1}`;
+      sigs.set(key, name);
+      shared[name] = { t0: s.t0, values: s.values };
+    }
+    return { ...s, values: [], shared: name };
+  }) }));
+  return { ...answer, panels, shared };
+}
+
+/** The inverse of `foldShared` (MCP and tests read whole series). */
+export function hydrateShared<T extends { panels: Panel[]; shared?: SharedSeries }>(answer: T): T {
+  if (!answer.shared) return answer;
+  const shared = answer.shared;
+  return { ...answer, panels: answer.panels.map((p) => ({ ...p, series: p.series.map((s) => {
+    const name = (s as DailySeries & { shared?: string }).shared;
+    return name && shared[name] ? { ...s, t0: shared[name]!.t0, values: shared[name]!.values } : s;
+  }) })) };
+}

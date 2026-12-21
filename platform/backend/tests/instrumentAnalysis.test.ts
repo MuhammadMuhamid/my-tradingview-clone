@@ -405,3 +405,18 @@ test("R25 SEC: return on equity and debt to equity from the same fiscal year end
   assert.equal(neg.derived.returnOnEquity, null);
   assert.equal(neg.derived.debtToEquity, null);
 });
+
+test("R25 SEC quarters: three-month values only; Q4 = annual − Q1..Q3 only when they tile the year, marked derived", async () => {
+  const { quarterlyOverview } = await import("../src/analysis/secFilings");
+  const q = (start: string, end: string, val: number, form = "10-Q") => ({ start, end, val, form, filed: "2026-08-01", accn: "a", fp: "Q", fy: 2026 });
+  const gaap = { RevenueFromContractWithCustomerExcludingAssessedTax: { units: { USD: [
+    q("2025-09-28", "2025-12-27", 100), q("2025-12-28", "2026-03-28", 90), q("2026-03-29", "2026-06-27", 80),
+    q("2025-09-28", "2026-06-27", 270), // nine-month year-to-date: not a quarter
+    fy("2025-09-28", "2026-09-26", 400),
+  ] } }, NetIncomeLoss: { units: { USD: [q("2026-03-29", "2026-06-27", 20), fy("2025-09-28", "2026-09-26", 90)] } } };
+  const out = quarterlyOverview(gaap);
+  assert.deepEqual(out.map((x) => x.periodEnd), ["2026-09-26", "2026-06-27", "2026-03-28", "2025-12-27"]);
+  assert.deepEqual(out[0]!.values.revenue, { value: 130, form: "10-K", filed: "2026-11-03", derived: true });
+  assert.equal(out[0]!.values.netIncome, undefined, "net income lacks Q1–Q3: no Q4 is derived");
+  assert.equal(out[1]!.values.revenue!.value, 80);
+});

@@ -93,6 +93,9 @@ export interface FilingsAnalysis {
     sharesOutstanding: { value: number; asOf: string; filed: string; form: string } | null;
     sharesNote: string | null;
     latestFiling: { form: string; filed: string; accession: string } | null;
+    /** R25: up to 12 fiscal quarters, newest first; a Q4 computed as annual − Q1..Q3 is `derived` (absent from an older server). */
+    quarters?: Array<{ periodEnd: string; periodStart: string | null;
+      values: Partial<Record<"revenue" | "operatingIncome" | "netIncome", { value: number; form: string; filed: string; derived: boolean }>> }>;
   };
   source: { name: "SEC EDGAR"; url: string; filingUrl: string | null; fetchedAt: string; stale: boolean; note: string | null };
 }

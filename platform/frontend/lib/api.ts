@@ -16,6 +16,7 @@ export interface StressDiscoveryRequest {
   minSeparationBars?: number;
   manualWindows?: { startMs: number; endMs: number; label?: string }[];
 }
+import { hydratePanels } from "./analysis/panels";
 import type { Resolution } from "./resolution";
 import type { TradingOverlayResponse } from "./tradingOverlays";
 import { canonicalCandleSemantics } from "./instrument";
@@ -2075,18 +2076,18 @@ export const api = {
       signal ? { signal } : undefined),
   /** R23 C3: asset-level reference facts for a crypto spot listing (422 when no verified identity). */
   analysisCrypto: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").CryptoAnalysis>(
-    `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+    `/api/market/v1/analysis/crypto/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined).then(hydratePanels),
   /** R25: on-chain Network / Ownership panels for a verified crypto asset (422 when no free source covers it). */
   analysisOnchain: (kind: "network" | "ownership" | "social", instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").OnchainAnalysis>(
-      `/api/market/v1/analysis/${kind}/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+      `/api/market/v1/analysis/${kind}/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined).then(hydratePanels),
   /** R25: news — GDELT article index (crypto) or the company's own SEC filings (U.S. stock). */
   analysisNews: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").NewsAnalysis>(
     `/api/market/v1/analysis/news/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R25: open-interest / funding / liquidation history per venue for a verified underlying. */
   analysisDerivativesHistory: (instrument: string, signal?: AbortSignal) =>
     req<import("./analysis/types").DerivativesHistory>(
-      `/api/market/v1/analysis/derivatives/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
+      `/api/market/v1/analysis/derivatives/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined).then(hydratePanels),
   /** R23 C3: SEC filing overview for a U.S. stock listing (422 when the registrant is not confirmed). */
   analysisFilings: (instrument: string, signal?: AbortSignal) => req<import("./analysis/types").FilingsAnalysis>(
     `/api/market/v1/analysis/filings/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),

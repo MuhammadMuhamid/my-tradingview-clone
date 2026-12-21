@@ -29,6 +29,7 @@
  */
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
+import { hydrateShared } from "../analysis/panels";
 import { ToolError, type PlatformApi } from "./platformApi";
 import { run } from "./tools";
 import { parseResolution, type CalendarConvention } from "../data/resolution";
@@ -212,7 +213,8 @@ export function registerAnalysisTools(server: McpServer, api: PlatformApi, ctx: 
       series: Record<string, { points?: unknown[] } | null>; sources: unknown[] } & Record<string, unknown>>(
       "GET", `/api/market/v1/analysis/crypto/${id}`)).body;
     if (section === "asset_facts") {
-      const body = await asset();
+      // R25: the HTTP answer sends the shared price line once; MCP readers get whole series.
+      const body = hydrateShared(await asset() as never) as Awaited<ReturnType<typeof asset>>;
       // Daily history can run to thousands of points: the newest 400 of each, with the total said.
       const series = Object.fromEntries(Object.entries(body.series ?? {}).map(([k, v]) => [k, v
         ? { ...v, points: (v.points ?? []).slice(-400), total_points: (v.points ?? []).length } : null]));

@@ -257,3 +257,18 @@ test("Deribit funding: hourly interest_1h rows, annualised on the measured 1 h i
   assert.ok(Math.abs(annualise(ev, 3_600_000)[0]![1] - 0.00001 * 8760 * 100) < 1e-9);
   assert.throws(() => parseDeribitFunding({ error: { message: "x" } }), /no funding rows/);
 });
+
+test("shared price line: sent once, every panel's copy restored exactly; differing copies are not folded", async () => {
+  const { foldShared, hydrateShared } = await import("../src/analysis/panels");
+  const price = { key: "price", label: "Price", unit: "USD", axis: "right" as const, kind: "line" as const, role: "price" as const, t0: D0, values: [1, 2, null, 4] };
+  const other = { ...price, values: [9, 9] };
+  const metric = { ...price, key: "m", role: "metric" as const, axis: "left" as const, values: [5, 6] };
+  const panel = (key: string, s: typeof price[]) => ({ key, title: key, description: "", definition: "", logAllowed: false, scale: "linear" as const,
+    defaultRange: "All" as const, series: s, sources: [] });
+  const answer = { panels: [panel("a", [metric, { ...price }]), panel("b", [{ ...price, values: [...price.values] }]), panel("c", [other])] };
+  const folded = foldShared(answer);
+  assert.deepEqual(Object.keys(folded.shared), ["price", "price2"]);
+  assert.deepEqual(folded.panels[0]!.series[1]!.values, []);
+  assert.deepEqual(folded.panels[0]!.series[0]!.values, [5, 6], "metrics are never folded");
+  assert.deepEqual(hydrateShared(folded).panels.map((p) => p.series.map((s) => s.values)), answer.panels.map((p) => p.series.map((s) => s.values)));
+});

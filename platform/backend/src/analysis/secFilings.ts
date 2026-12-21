@@ -152,6 +152,73 @@ export function annualValues(usGaap: Record<string, unknown>, tags: readonly str
   return out;
 }
 
+/**
+ * R25: the latest-filed THREE-MONTH value per quarter end for a flow concept,
+ * from quarterly and annual reports (80–100-day durations only; year-to-date
+ * six- and nine-month figures are not quarters and are ignored).
+ */
+export function quarterValues(usGaap: Record<string, unknown>, tags: readonly string[], unit: string): Map<string, FiledValue> {
+  const out = new Map<string, FiledValue>();
+  const forms = new Set(["10-Q", "10-Q/A", "10-K", "10-K/A"]);
+  for (const tag of tags) {
+    const rows = (usGaap[tag] as { units?: Record<string, RawFact[]> } | undefined)?.units?.[unit];
+    if (!Array.isArray(rows)) continue;
+    const byEnd = new Map<string, RawFact[]>();
+    for (const row of rows) {
+      if (!row || typeof row.val !== "number" || !Number.isFinite(row.val) || !forms.has(row.form) || !row.start) continue;
+      const days = (Date.parse(row.end) - Date.parse(row.start)) / DAY;
+      if (!(days >= 80 && days <= 100)) continue;
+      byEnd.set(row.end, [...(byEnd.get(row.end) ?? []), row]);
+    }
+    for (const [end, list] of byEnd) {
+      if (out.has(end)) continue;
+      const sorted = [...list].sort((a, b) => a.filed.localeCompare(b.filed));
+      const latest = sorted[sorted.length - 1]!;
+      out.set(end, { value: latest.val, periodEnd: end, periodStart: latest.start ?? null, form: latest.form, filed: latest.filed,
+        accession: latest.accn, tag, unit, revised: latest.form.endsWith("/A") || sorted.some((r) => r.val !== latest.val && r.filed < latest.filed) });
+    }
+  }
+  return out;
+}
+
+export type QuarterKey = "revenue" | "operatingIncome" | "netIncome";
+export interface FiscalQuarter {
+  periodEnd: string; periodStart: string | null;
+  values: Partial<Record<QuarterKey, { value: number; form: string; filed: string;
+    /** True for a fourth quarter computed as the annual figure − the three reported quarters of that fiscal year. */
+    derived: boolean }>>;
+}
+
+/**
+ * Quarters newest first. A fiscal Q4 is rarely filed on its own: it is shown
+ * only when the annual value and the year's three reported quarters tile the
+ * year exactly (Q1 starts on the fiscal year's first day), as annual − Q1 −
+ * Q2 − Q3, and marked derived.
+ */
+export function quarterlyOverview(usGaap: Record<string, unknown>, count = 12): FiscalQuarter[] {
+  const byEnd = new Map<string, FiscalQuarter>();
+  for (const key of ["revenue", "operatingIncome", "netIncome"] as const) {
+    const c = CONCEPTS[key];
+    const quarters = quarterValues(usGaap, c.tags, c.unit);
+    for (const [end, v] of quarters) {
+      const q = byEnd.get(end) ?? { periodEnd: end, periodStart: v.periodStart, values: {} };
+      q.values[key] = { value: v.value, form: v.form, filed: v.filed, derived: false };
+      byEnd.set(end, q);
+    }
+    for (const [end, fy] of annualValues(usGaap, c.tags, c.unit, "duration")) {
+      if (quarters.has(end) || !fy.periodStart) continue;
+      const inside = [...quarters.values()].filter((q) => q.periodStart && q.periodStart >= fy.periodStart! && q.periodEnd < end)
+        .sort((a, b) => a.periodEnd.localeCompare(b.periodEnd));
+      if (inside.length !== 3 || inside[0]!.periodStart !== fy.periodStart) continue;
+      const q4Start = new Date(Date.parse(inside[2]!.periodEnd) + DAY).toISOString().slice(0, 10);
+      const q = byEnd.get(end) ?? { periodEnd: end, periodStart: q4Start, values: {} };
+      q.values[key] = { value: fy.value - inside.reduce((a, b) => a + b.value, 0), form: fy.form, filed: fy.filed, derived: true };
+      byEnd.set(end, q);
+    }
+  }
+  return [...byEnd.values()].sort((a, b) => b.periodEnd.localeCompare(a.periodEnd)).slice(0, count);
+}
+
 export const CONCEPTS = {
   revenue: { label: "Revenue", kind: "duration", unit: "USD",
     tags: ["RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet",
@@ -196,6 +263,8 @@ export interface FilingsOverview {
   sharesOutstanding: { value: number; asOf: string; filed: string; form: string } | null;
   sharesNote: string | null;
   latestFiling: { form: string; filed: string; accession: string } | null;
+  /** R25: up to 12 fiscal quarters, newest first (Q4 derived and marked). */
+  quarters: FiscalQuarter[];
 }
 
 const ratio = (a: FiledValue | undefined, b: FiledValue | undefined): number | null =>
@@ -254,7 +323,7 @@ export function normalizeCompanyFacts(raw: unknown, yearsWanted = 4): FilingsOve
   }
   const all = [...byConcept.values()].flatMap((m) => [...m.values()]);
   const latest = all.sort((a, b) => a.filed.localeCompare(b.filed)).at(-1) ?? null;
-  return { years, missing, sharesOutstanding, sharesNote,
+  return { years, missing, sharesOutstanding, sharesNote, quarters: quarterlyOverview(gaap),
     latestFiling: latest ? { form: latest.form, filed: latest.filed, accession: latest.accession } : null };
 }
 
