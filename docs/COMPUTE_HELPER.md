@@ -37,7 +37,8 @@ repository** it runs from, and it must run the **same engine** as the Platform i
   (native runs only)"* on its detail line. Update it to take Pine settings too.
 * Node.js is **not** part of the fingerprint. Every claim answer carries the site's Node major (`siteNode`); a
   helper on another major logs once *"this computer runs a different Node.js major version from the site's …"*
-  (it keeps working — results are still checked by engine — but install the site's Node version to be safe).
+  (it keeps working: its results are still checked against the engine identity it reports, and each accepted
+  result records the computer's and the site's Node major in `computedOn.node` — but install the site's Node version).
 * Compare by eye: Research → Computers prints *"Engine on this site: native:… · pine:…"*; a helper prints
   the same words in its first `"computer started"` log line (`"engine": "native:… · pine:…"`).
 

@@ -232,12 +232,12 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const device = deviceOf(req, reply);
     if (!device) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { attemptId?: unknown; inputSha256?: unknown; outcome?: unknown; engine?: unknown };
+    const body = (req.body ?? {}) as { attemptId?: unknown; inputSha256?: unknown; outcome?: unknown; engine?: unknown; node?: unknown };
     const outcome = body.outcome as Partial<DeviceReport> | undefined;
     // Review L2: a result names the engine that computed it (the computer's own statement).
     const report: DeviceReport | null = outcome?.kind === "ok" && typeof outcome.result === "string"
       && body.engine && typeof body.engine === "object"
-      ? { kind: "ok", result: outcome.result, engine: body.engine }
+      ? { kind: "ok", result: outcome.result, engine: body.engine, node: typeof body.node === "string" ? body.node.slice(0, 3) : null }
       : outcome?.kind === "error"
         ? { kind: "error", message: String((outcome as { message?: unknown }).message ?? ""),
           engineChanged: (outcome as { engineChanged?: unknown }).engineChanged === true }
@@ -293,10 +293,11 @@ export async function computeRoutes(app: FastifyInstance): Promise<void> {
     const device = deviceOf(req, reply);
     if (!device) return reply;
     const { id } = req.params as { id: string };
-    const body = (req.body ?? {}) as { attemptId?: unknown; requestSha256?: unknown; outcome?: unknown; engine?: unknown };
+    const body = (req.body ?? {}) as { attemptId?: unknown; requestSha256?: unknown; outcome?: unknown; engine?: unknown; node?: unknown };
     const o = body.outcome as Record<string, unknown> | undefined;
     const report: RecipeReport | null = o?.kind === "ok" && typeof o.state === "string" && body.engine && typeof body.engine === "object"
-      ? { kind: "ok", state: o.state, files: o.files, totalFiles: o.totalFiles, previews: o.previews, research: o.research, engine: body.engine }
+      ? { kind: "ok", state: o.state, files: o.files, totalFiles: o.totalFiles, previews: o.previews, research: o.research, engine: body.engine,
+        node: typeof body.node === "string" ? body.node.slice(0, 3) : null }
       : o?.kind === "error"
         ? { kind: "error", message: String(o.message ?? ""), engineChanged: o.engineChanged === true }
         : null;

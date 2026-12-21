@@ -268,7 +268,8 @@ export function startDeviceRunner(opts: DeviceRunnerOptions): { stop: () => void
         }
         try {
           const res = await call(`/api/compute/jobs/${job.id}/result`,
-            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: runnerEngine() }, 5 * 60_000);
+            // R26 review F4(d): the Node major this ran on, recorded with the result (never a reason to refuse it).
+            { attemptId: job.attemptId, inputSha256: job.inputSha256, outcome, engine: runnerEngine(), node: process.versions.node.split(".")[0] }, 5 * 60_000);
           const answer = res.json as { outcome?: string; reason?: string } | null;
           if (res.status < 500) {
             log("result answered", { jobId: job.id, status: res.status, outcome: answer?.outcome ?? null,

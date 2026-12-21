@@ -518,7 +518,7 @@ export type ResultOutcome =
  * recorded as the computer's own statement on the result.
  */
 export type DeviceReport =
-  | { kind: "ok"; result: string; engine: unknown }
+  | { kind: "ok"; result: string; engine: unknown; node?: string | null }
   | { kind: "error"; message: string; engineChanged?: boolean; engine?: unknown };
 
 /**
@@ -526,7 +526,17 @@ export type DeviceReport =
  * says that its engine is the computer's own statement — this server checked
  * that the statement equals its engine, not that the computer ran it.
  */
-export function stampComputedOnDevice(output: BacktestOutput, device: Device, engine: EngineIdentity): BacktestOutput {
+/**
+ * R26 review F4(d): the Node.js major the computer says it ran, beside this site's — recorded, never refused
+ * (Node is not part of the engine fingerprint). `same` is null when the computer did not say.
+ */
+export function nodeProvenance(computer: unknown): { computer: string | null; site: string; same: boolean | null } {
+  const site = process.versions.node.split(".")[0]!;
+  const said = typeof computer === "string" && /^\d{1,3}$/.test(computer) ? computer : null;
+  return { computer: said, site, same: said === null ? null : said === site };
+}
+
+export function stampComputedOnDevice(output: BacktestOutput, device: Device, engine: EngineIdentity, node?: unknown): BacktestOutput {
   const provenance: Record<string, unknown> = { ...output.provenance };
   if (typeof provenance.nativeEngineFingerprint === "string") provenance.nativeEngineFingerprint = engine.code;
   provenance.computedOn = {
@@ -534,6 +544,7 @@ export function stampComputedOnDevice(output: BacktestOutput, device: Device, en
     engine: { code: engine.code, corrections: engine.corrections, merge: engine.merge,
       ...(typeof engine.pine === "string" ? { pine: engine.pine } : {}) },
     engineCheck: "reported by the computer; accepted because it equals this server's engine — not re-run here",
+    node: nodeProvenance(node),
   };
   return { ...output, engine: engine.corrections, provenance };
 }
@@ -681,7 +692,7 @@ export async function submitForDevice(
     const assembled = row.pine
       ? assemblePineOutput(stored as PineEnvelope, sim as Record<string, unknown>)
       : assembleNativeOutput(stored as NativeEnvelope, sim as NativeSimulationResult);
-    const output = stampComputedOnDevice(assembled, device, report.engine as EngineIdentity);
+    const output = stampComputedOnDevice(assembled, device, report.engine as EngineIdentity, report.node);
     await backtestRepo.finishBacktest(jobId, output, sql);
     await sql("UPDATE backtests SET compute_envelope = NULL, compute_stage = 'done', end_reason = NULL, error = NULL WHERE id = $1",
       [jobId]);
