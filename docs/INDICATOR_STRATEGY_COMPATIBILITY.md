@@ -53,7 +53,7 @@ R25 measured max |difference| comes from `frontend/tests/r25IndicatorCompatibili
 | RSI / MACD / Bollinger Bands / Supertrend (Pine library copies) | Pine → Library | TradingView's own v6 sources (RSI, MACD, BB) and the owner's v4 Supertrend, verbatim | as above | as TradingView | as TradingView | **Verified numerically**: every plotted bar equals the built-in study (≤1e-9 rel) — `backend/tests/r25PineLibraryParity.test.ts` |
 | Technical Ratings — `technical_ratings` | Indicators; Instrument → Technicals | the versioned public 26-input method (TECHNICALS_CONTRACT.md) | `technicalRatingsReference.test.ts` | gauge | – | **Verified** in R23 against the reference capture. **Unchanged in R25** (inputs and weighting untouched) |
 
-All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. After R25, 188 rows carry numeric evidence or a documented difference: the R25 tests, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 32 are implemented from a published definition with no independent numeric reference in the repo. Most of those 32 are drawing, profile, session and structure tools whose output is geometry, not a series.
+All 220 catalogue studies, with defaults, warm-up and evidence, are in the appendix. After R25, 190 rows carry numeric evidence or a documented difference: the R25 tests, the TA-01 Python reference, or the TA-06…TA-09 TA-Lib / pandas-ta / OpenAlgo vectors. The other 30 are implemented from a published definition with no independent numeric reference in the repo. Most of those 30 are drawing, profile, session and structure tools whose output is geometry, not a series.
 
 ### A1. Measured differences (R25 tests, BINANCE:BTCUSDT 4h, 2,000 bars)
 
@@ -477,7 +477,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `linregslope` | Linear Regression Slope | statistics | pane | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `rsquared` | R-Squared | statistics | pane | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
 | `hv` | Historical Volatility | statistics | pane | length=10 | 30 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
-| `pivots` | Pivot Points Standard | levels | overlay | type=Traditional, anchor=auto, lookBack=15, showLabels=true, showPrices=true, labelsPosition=Left | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `pivots` | Pivot Points Standard | levels | overlay | type=Traditional, anchor=auto, lookBack=15, showLabels=true, showPrices=true, labelsPosition=Left | 0 | full history | Checked against definition (levels vs hand computation, pivotPointsStandard.test.ts; P-37 ±0.02); R25 default → Traditional/Auto |
 | `swings` | Swing Highs / Lows | levels | overlay | left=15, right=15 | 120 | full history | Implemented from the published definition; not independently verified numerically |
 | `srzones` | Support / Resistance Zones | levels | overlay | pivotLength=15, invalidation=close, maxZones=3 | 90 | full history | Implemented from the published definition; not independently verified numerically |
 | `prevperiod` | Previous Period High / Low / Close | levels | overlay | anchor=1d | 0 | full history | Implemented from the published definition; not independently verified numerically |
@@ -623,7 +623,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `adxr` | ADX Rating | trend | pane | length=14 | 574 | windowed | Verified numerically (TA09 reference vectors) |
 | `tsf` | Time Series Forecast | trend | overlay | length=14, source=close | 14 | windowed | Verified numerically (TA09 reference vectors) |
 | `ravi` | Range Action Verification Index | trend | pane | shortLength=7, longLength=65, source=close | 65 | windowed | Verified numerically (TA09 reference vectors) |
-| `technical_ratings` | Technical Ratings | trend | pane | basedOn=all | 0 | full history | Implemented from the published definition; not independently verified numerically |
+| `technical_ratings` | Technical Ratings | trend | pane | basedOn=all | 0 | full history | Verified (R23: votes/counts/scores vs the reference capture, technicalRatingsReference.test.ts); unchanged in R25 |
 | `pring_special_k` | Pring's Special K | momentum | pane | signal1=100, signal2=100, source=close | 925 | windowed | Implemented from the published definition; not independently verified numerically |
 | `adr_bars` | Advance/Decline Ratio (Bars) | momentum | pane | length=9 | 9 | windowed | Implemented from the published definition; not independently verified numerically |
 | `gaps` | Gaps | levels | overlay | deviation=30, partial=false, maxTrail=300 | 15 | full history | Implemented from the published definition; not independently verified numerically |
