@@ -435,11 +435,12 @@ async function backtestBody(r: BacktestDbRow, includeOutput: boolean): Promise<B
 
 async function searchBody(r: SearchDbRow): Promise<Built> {
   const { rows: kids } = await query<{ id: string; params: Record<string, unknown>; status: string; end_reason: string | null;
-    metrics: never; segments: unknown; error: string | null }>(
-    `SELECT id, params, status, end_reason, metrics, segments, error FROM backtests
+    segments: unknown; error: string | null }>(
+    // Not `metrics`: the ranking scores `segments` (R25 perf).
+    `SELECT id, params, status, end_reason, segments, error FROM backtests
       WHERE optimization_run_id = $1 ORDER BY optimization_ordinal ASC NULLS LAST, created_at, id`, [r.id]);
   const ranked = rankResults(kids.map((c) => ({
-    backtestId: c.id, params: c.params as never, status: c.status as never, endReason: c.end_reason, metrics: c.metrics,
+    backtestId: c.id, params: c.params as never, status: c.status as never, endReason: c.end_reason,
     segments: c.segments, error: c.error,
   })), r.varied, r.objective);
   const best = ranked.filter((row) => row.rank !== null).slice(0, SEARCH_ROWS_KEPT)
