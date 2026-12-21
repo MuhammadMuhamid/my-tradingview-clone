@@ -383,6 +383,48 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     links: [{ href: "/bot", label: "Execution Bot" }],
   },
   {
+    id: "guide-journal",
+    title: "Journal",
+    group: "trading",
+    what: "The Journal is the record of your orders, signals and paper fills, newest first, with the result where the record proves it.",
+    steps: [
+      "Open Trading → Journal.",
+      "Use From and Through to pick the dates, and Source or Symbol to narrow it.",
+      "Choose a Summary grouping (daily, weekly or monthly) to see totals.",
+      "Read the environment badge on each row: REAL, PAPER, TESTNET, DRY RUN or UNKNOWN.",
+    ],
+    example: "To see last month's paper results only, set From and Through to last month and read the Paper evidence card.",
+    more: [
+      "Real money, paper, testnet, dry-run and unknown totals are kept in separate cards and never added together.",
+      "A value that was never recorded shows as Unknown — it is left out of totals rather than counted as zero.",
+      "Row times are in your own local time; the From / Through dates are UTC dates, matching the chart's bars.",
+    ],
+    advanced: [
+      "A row whose evidence is incomplete is tagged INCOMPLETE with the reason. A summary that hit its cap says Summary bound reached instead of pretending to be complete; Evidence limits lists what the Journal cannot answer.",
+    ],
+    links: [{ href: "/journal", label: "Journal" }],
+  },
+  {
+    id: "guide-operations",
+    title: "Operations",
+    group: "trading",
+    what: "Operations shows whether your trading is running, lets you halt it, and lists what works for which market here.",
+    steps: [
+      "Open Operations.",
+      "Read the Your trading card: your halt, your pause and your risk limits — the same card as on the Execution Bot page.",
+      "Use What works for which market to see which features each market supports on this installation.",
+    ],
+    example: "To check at a glance whether your automation is paused or halted, open Operations and read the Your trading card.",
+    more: [
+      "The installation's global halt, emergency risk limits and live runner are set by its operator, not by each account.",
+      "A halt stops automated orders; it does not close positions. Closing, cancelling and tightening a stop stay available to you by hand.",
+    ],
+    advanced: [
+      "The operator's console adds Signal emission, Signal controls (Halt all trading, and Resume trading… with Yes, resume trading), the Live runner and health rows. Healthy appears only on positive evidence; Unknown and No recent evidence are real answers. See Operations in the reference below.",
+    ],
+    links: [{ href: "/operations", label: "Operations" }],
+  },
+  {
     id: "guide-shariah",
     title: "Shariah screening",
     group: "trading",

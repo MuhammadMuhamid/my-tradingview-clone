@@ -48,6 +48,11 @@ const QUOTED: ReadonlyArray<[file: string, labels: readonly string[]]> = [
   ["components/tv/ShortcutsSheet.tsx", ["⌘K", "Ctrl+K"]],
   ["components/tv/ManualTradingPanel.tsx", ["PAPER / TESTNET ONLY", "Quote amount", "Base quantity", "Limit price",
     "Confirm manual Spot order", "Position to sell", "Sell from wallet (not tied to a position)", "\"Filled\""]],
+  ["app/journal/page.tsx", ["\"Source\"", "\"Symbol\"", "\"Summary\"", "Paper evidence",
+    "Summary bound reached", "Evidence limits", "INCOMPLETE"]],
+  ["app/operations/page.tsx", ["What works for which market", "Signal emission", "Signal controls", "Halt all trading",
+    "Resume trading…", "Yes, resume trading", "Live runner"]],
+  ["lib/operationsHealth.ts", ["No recent evidence"]],
   ["lib/tradeEvents.ts", ["Shariah policy", "Operator halt"]],
   ["lib/analysis/workspace.ts", ["\"Technicals\"", "\"Seasonality\"", "\"Financials\"", "\"Network\"", "\"Derivatives\"",
     "\"Ownership\"", "\"Social\"", "\"News\"", "\"Community\""]],
@@ -106,7 +111,7 @@ test("every topic has the full progressive-disclosure shape and a unique anchor"
       `${t.id} is missing part of its shape`);
   }
   for (const required of ["chart", "indicators", "strategies", "tester", "backtest", "optimize", "stress",
-    "computers", "automations", "bot", "risk", "shariah", "analysis", "profile", "mcp", "alerts", "screener", "manual-order"]) {
+    "computers", "automations", "bot", "risk", "shariah", "analysis", "profile", "mcp", "alerts", "screener", "manual-order", "journal", "operations"]) {
     assert.ok(ids.has(`guide-${required}`), `no ${required} topic`);
   }
 });

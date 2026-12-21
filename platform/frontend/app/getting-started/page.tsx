@@ -902,7 +902,12 @@ export default function GettingStarted() {
           {/* ── 13 ── */}
           <Section id="operations" title={SECTIONS[12]!.title}>
             <p>
-              <A href="/operations">Operations</A> is the console for whoever is holding
+              For most accounts, <A href="/operations">Operations</A> shows the <C>Your trading</C> card — your own
+              halt, pause and risk limits — and <C>What works for which market</C>. The installation&rsquo;s
+              operator also sees the full console described below.
+            </p>
+            <p>
+              The full console is for whoever is holding
               the system when something is wrong. It refreshes every ten seconds, carries
               one overall verdict — <C>Healthy</C>, <C>Attention</C>, <C>Degraded</C> or{" "}
               <C>Halted</C> — and prefixes every card with whether the{" "}
