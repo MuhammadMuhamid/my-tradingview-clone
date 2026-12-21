@@ -1218,7 +1218,8 @@ function CheckRow({ label, checked, onChange, children, disabled = false, indent
         <Checkbox checked={checked} onChange={onChange} label={label} disabled={disabled} />
         <span className="whitespace-nowrap">{label}</span>
       </label>
-      <div className="flex min-h-[50px] items-center gap-2">{children}</div>
+      {/* R25 phone: one column — an empty control cell takes no height, a filled one sits tight under its row. */}
+      <div className={`flex min-h-[50px] items-center gap-2 max-sm:min-h-0 max-sm:pb-2 ${children ? "" : "max-sm:hidden"}`}>{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );
@@ -1235,11 +1236,12 @@ function FieldRow({ label, children, indent = false, note }: {
     <>
       <span
         style={{ paddingLeft: indent ? 26 : 0 }}
-        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink"
+        className="flex min-h-[50px] items-center whitespace-nowrap text-sm text-ink max-sm:min-h-[28px] max-sm:pt-2"
       >
         {label}
       </span>
-      <div className="flex min-h-[50px] items-center gap-2">{children}</div>
+      {/* R25 phone: the control directly under its label, a 44px touch row. */}
+      <div className="flex min-h-[50px] items-center gap-2 max-sm:min-h-[44px] max-sm:pb-1">{children}</div>
       {note !== undefined && <Note indent={indent}>{note}</Note>}
     </>
   );

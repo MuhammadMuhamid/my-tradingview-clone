@@ -3439,19 +3439,14 @@ export function CandleChart({
     } else if (transform === null) {
       transformHeadRef.current = null;
       displayRef.current = [];
+      // R25 review #3: Columns go through `candleDatum` too, so each column carries its direction colour.
       if (mutation === "replace") {
-        const rows = kind === "columns"
-          ? candles.map((c) => ({ time: c.openTime / 1000, value: c.close }))
-          : candles.map(candleDatum);
-        setMainSeriesData(series, kind, rows, mainHeadRef);
+        setMainSeriesData(series, kind, candles.map(candleDatum), mainHeadRef);
         mainSeriesDirtyRef.current = false;
       } else if (mutation === "update" && candles.length > 0) {
         const last = candles[candles.length - 1]!;
-        updateMainSeries(series, kind, kind === "columns"
-          ? { time: last.openTime / 1000, value: last.close } : candleDatum(last), mainHeadRef,
-          () => setMainSeriesData(series, kind, kind === "columns"
-            ? candles.map((c) => ({ time: c.openTime / 1000, value: c.close }))
-            : candles.map(candleDatum), mainHeadRef));
+        updateMainSeries(series, kind, candleDatum(last), mainHeadRef,
+          () => setMainSeriesData(series, kind, candles.map(candleDatum), mainHeadRef));
       }
     } else if ((transform === "kagi" || transform === "pointAndFigure") && !tick) {
       transformHeadRef.current = null;
