@@ -285,6 +285,8 @@ export const ANALYSIS_CATEGORIES: readonly AnalysisCategory[] = [
         : isCrypto(kind)
       ? no("No free holder data for this asset",
         "Coin Metrics' free tier publishes addresses with balance and exchange holdings for Bitcoin and Ether only; balance bands, active supply and concentration are paid-tier everywhere. Adding a provider is an owner decision; no distribution is estimated.", true)
+      : kind === "stock" ? no("Holdings tables not built yet",
+        "Insider transactions (Form 4) and institutional holdings (13F) are public SEC filings — the same EDGAR source Financials and News already read, and News lists a company's own Form 4 filings. A holdings table built from them is not available yet; consolidated ownership percentages need a licensed holdings provider (none is connected). Nothing is estimated.", true)
       : no("No ownership data connected",
         `Institutional and insider ownership for ${KIND_NOUN[kind]} needs a licensed holdings provider (none is connected).`, true),
   },

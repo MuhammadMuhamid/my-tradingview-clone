@@ -211,3 +211,23 @@ test("R25: the average uses complete years in range only (never the year in prog
   const full = eligible.map((y) => y.returnPct!);
   assert.ok(Math.abs(avg[365]!.pct - full.reduce((a, b) => a + b, 0) / full.length) < 1e-9);
 });
+
+import { seasonalReadout } from "../lib/analysis/seasonality";
+
+test("R25 review A2-1: the readout snaps ONCE — at n+0.4 and n+0.6 every row, the Average and the day agree", () => {
+  // Prices that differ every day, so a row read one day off is visibly wrong.
+  const bars = daily("2021-12-01", "2026-05-10", (i) => 100 + i + (i % 7) * 3);
+  const s = seasonality({ bars, calendar: UTC_CALENDAR, nowMs: D("2026-05-11") + 3_600_000, sessionMarket: false });
+  const eligible = averageEligible(s.years, 2022, 2025);
+  const avg = averagePath(eligible)!;
+  for (const [pointer, day] of [[180.4, 180], [180.6, 181], [-3, 0], [365.4, 365]] as const) {
+    const r = seasonalReadout(eligible, avg, pointer);
+    assert.equal(r.day, day);
+    const years = r.rows.filter((x) => x.year !== "average");
+    for (const row of years) {
+      assert.equal(row.pct, valueAt(eligible.find((y) => y.year === row.year)!, day)!.pct, `${row.year} at ${pointer}`);
+    }
+    const mean = years.reduce((a, b) => a + b.pct, 0) / years.length;
+    assert.ok(Math.abs(r.rows.find((x) => x.year === "average")!.pct - mean) < 1e-9, "the Average is the mean of the rows shown");
+  }
+});

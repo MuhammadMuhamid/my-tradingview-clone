@@ -14,6 +14,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Resolution } from "@/lib/resolution";
 import { parseResolution } from "@/lib/resolution";
+import { useEdgeFade } from "@/lib/useEdgeFade";
 import type { Candle } from "@/lib/types";
 import { useTechnicals, TECHNICALS_BARS } from "@/lib/useTechnicals";
 import {
@@ -600,6 +601,7 @@ function WideConstituentTable({ title, ratings, group, decimals, priceDecimals, 
 const PIVOT_TITLE: Record<string, string> = { Classic: "Classic", Fibonacci: "Fibonacci", Camarilla: "Camarilla", Woodie: "Woodie", DeMark: "DeMark" };
 
 function WidePivots({ model, decimals, symbol }: { model: ReturnType<typeof technicalsModel>; decimals: number; symbol: string }): ReactNode {
+  const [fadeRef, fade, onFadeScroll] = useEdgeFade<HTMLDivElement>();
   const { pivots, pivotSource, period } = model;
   return (
     <section aria-label="Pivot points" className="mt-10 min-w-0">
@@ -617,9 +619,8 @@ function WidePivots({ model, decimals, symbol }: { model: ReturnType<typeof tech
         <p className="mt-3 text-[14px] text-ink-faint">No completed {PIVOT_PERIOD_LABEL[period].toLowerCase()} period is available yet.</p>
       ) : (
         /* Review T-5: on a phone the methods scroll sideways under a sticky Pivot column, with a fade at the edge. */
-        <div className="overflow-x-auto" data-pivots-scroll=""
-          style={{ maskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)",
-            WebkitMaskImage: "linear-gradient(to right, #000 calc(100% - 24px), transparent)" }}>
+        <div className="overflow-x-auto" data-pivots-scroll="" ref={fadeRef} style={fade} onScroll={onFadeScroll}
+          data-faded={fade ? "" : undefined}>
           <table className="w-full min-w-[560px] border-collapse text-[14px] tabular-nums">
             <caption className="sr-only">Pivot points</caption>
             <thead>

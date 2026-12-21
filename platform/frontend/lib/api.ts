@@ -2194,6 +2194,8 @@ export const api = {
   analysisIdentity: (instrument: string, signal?: AbortSignal) => req<{
     instrumentId: string;
     crypto: { ok: true; entryId: string; entryName: string } | { ok: false; code: string; reason: string };
+    /** U.S. stock: the SEC registrant's name (null for other markets; absent on an older server). */
+    equity?: { ok: true; name: string } | { ok: false; code: string; reason: string } | null;
   }>(`/api/market/v1/analysis/identity/${encodeURIComponent(instrument)}`, signal ? { signal } : undefined),
   /** R25: on-chain Network / Ownership panels for a verified crypto asset (422 when no free source covers it). */
   analysisOnchain: (kind: "network" | "ownership" | "social", instrument: string, signal?: AbortSignal) =>
