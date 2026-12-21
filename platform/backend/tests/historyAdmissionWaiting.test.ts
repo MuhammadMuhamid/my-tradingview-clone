@@ -78,3 +78,28 @@ test("light reads never wait or take a slot", async () => {
   const admit = createHistoryAdmission({ perAccount: 0, server: 0 });
   assert.ok((await admit.waiting(req("u"), reply() as never, 1_000)).ok);
 });
+
+test("R26-C7: a few accounts cannot fill the whole server queue; others still get to wait", async () => {
+  const admit = createHistoryAdmission({ perAccount: 1, server: 64, perAccountWaiting: 8, serverWaiting: 32, maxWaitMs: 300 });
+  const held: { ok: true; release: () => void }[] = [];
+  const pending: Promise<unknown>[] = [];
+  // Four flooding accounts: each runs one read and tries to queue its 8.
+  for (const u of ["a", "b", "c", "d"]) {
+    const h = admit(req(u), reply() as never, HEAVY);
+    if (h.ok) held.push(h);
+    for (let i = 0; i < 8; i++) pending.push(admit.waiting(req(u), reply() as never, HEAVY));
+  }
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(admit.queued() < 32, `the flood left room in the queue (${admit.queued()} waiting)`);
+  // A fifth account, already at its running cap, can still wait instead of getting a 429.
+  const e = admit(req("e"), reply() as never, HEAVY);
+  const r = reply();
+  const waitE = admit.waiting(req("e"), r as never, HEAVY);
+  await new Promise((res) => setTimeout(res, 10));
+  assert.equal(r.status, 0, "not refused");
+  if (e.ok) e.release();
+  assert.ok((await waitE as { ok: boolean }).ok);
+  for (const h of held) h.release();
+  const results = await Promise.all(pending) as { ok: boolean; release?: () => void }[];
+  for (const x of results) if (x.ok) x.release?.();
+});
