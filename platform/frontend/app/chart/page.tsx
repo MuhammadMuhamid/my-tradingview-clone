@@ -3364,7 +3364,7 @@ export default function TvWorkspace() {
     exitReplay, canTrade, openTicketSide, manualState?.dryRun]);
 
   return (
-    <div ref={fullscreen.ref} className="flex min-h-0 flex-1 flex-col bg-bg pb-[52px] md:pb-0 tv-workstation">
+    <div ref={fullscreen.ref} className={`flex min-h-0 flex-1 flex-col bg-bg ${chrome.phoneChartNav ? "pb-[52px]" : ""} md:pb-0 tv-workstation`}>
       {/*
         One tooltip for the whole workstation. Every chrome control names
         itself with `data-tooltip` and this draws the chip, so the operating
