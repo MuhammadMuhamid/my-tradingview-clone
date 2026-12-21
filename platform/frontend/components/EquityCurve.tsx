@@ -180,8 +180,24 @@ export function EquityCurve({
   onMarkRef.current = onMarkClick;
   const onUserRangeRef = useRef(onUserRange);
   onUserRangeRef.current = onUserRange;
-  /** Until this time, a visible-range change is ours (fit / preset / data), not the reader's. */
+  /*
+   * Whether a visible-range change is ours (fit / preset / data) or the reader's (wheel / drag).
+   *
+   * R26: the library applies a fit or a range on its NEXT animation frame, not when asked, and
+   * says the range changed only then. The wall-clock window alone lost that race: a frame later
+   * than 400 ms (a loaded machine, a background tab that pauses frames) reported our own fit as
+   * the reader's zoom, and "All" was unpressed with nobody touching the curve. So a request is
+   * also ours until the library has drawn the frames that apply it; rAF callbacks run in the
+   * order they were asked for, so ours run after the library's draw.
+   */
   const ownRangeUntil = useRef(0);
+  const ownFrames = useRef(0);
+  const claimRange = useRef((): void => {
+    ownRangeUntil.current = performance.now() + 400;
+    ownFrames.current += 1;
+    // Two frames: the one that applies the range, and the one a price-axis width change it causes lands in.
+    window.requestAnimationFrame(() => window.requestAnimationFrame(() => { ownFrames.current -= 1; }));
+  });
   /** A run on bars shorter than a day says the minute; a daily run, the date. */
   const intraday = useMemo(() => points.some((p, i) => i > 0 && p.t - points[i - 1]!.t < 86_400_000), [points]);
 
@@ -244,14 +260,14 @@ export function EquityCurve({
       out.textContent = readoutLabel.current(Number(param.time) * 1000, datum.value, typeof uw?.value === "number" ? uw.value : null);
     });
     chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-      if (performance.now() > ownRangeUntil.current) onUserRangeRef.current?.();
+      if (ownFrames.current === 0 && performance.now() > ownRangeUntil.current) onUserRangeRef.current?.();
     });
     chart.subscribeClick((param) => {
       if (param.time === undefined) return;
       const key = marksAt.current.get(Number(param.time) * 1000);
       if (key) onMarkRef.current?.(key);
     });
-    const onTheme = (): void => repaint.current();
+    const onTheme = (): void => { claimRange.current(); repaint.current(); };
     window.addEventListener("trading-scene-theme", onTheme);
     return () => {
       window.removeEventListener("trading-scene-theme", onTheme);
@@ -381,7 +397,7 @@ export function EquityCurve({
       bench.applyOptions({ visible: view !== "drawdown" && (benchmark?.length ?? 0) > 0 });
     };
     repaint.current = paint;
-    ownRangeUntil.current = performance.now() + 400;
+    claimRange.current();
     paint();
   }, [points, initialCapital, split, view, realized, benchmark, unit, currency, intraday, underwater, marks, selected]);
 
@@ -391,7 +407,7 @@ export function EquityCurve({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || points.length === 0 || holdRange) return;
-    ownRangeUntil.current = performance.now() + 400;
+    claimRange.current();
     try {
       if (zoomDays === null) { chart.timeScale().fitContent(); return; }
       const last = points[points.length - 1]!.t;
