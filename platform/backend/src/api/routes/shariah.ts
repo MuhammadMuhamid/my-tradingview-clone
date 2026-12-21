@@ -188,6 +188,8 @@ export async function shariahRoutes(
     recordModeChange?: typeof shariah.recordShariahModeChange;
     /** R25 audit M-2: how often a failed Bot floor arming is retried (tests shorten it). */
     floorRetryMs?: number;
+    /** Tests only: observe the installation-wide floor lock (production: a pg advisory lock). */
+    floorLock?: <T>(fn: () => Promise<T>) => Promise<T>;
     /** The signed-in account's audit identity, injectable so it is provable without PostgreSQL. */
     operatorAccount?: OperatorLookup;
     /** Binance SPOT metadata, injectable so the sync is provable without a network call. */
@@ -221,7 +223,7 @@ export async function shariahRoutes(
    * connection) around every Mode change, across processes. A harness that
    * fakes the stored Mode has no database and no concurrency to serialize.
    */
-  const serializeFloorChange = dependencies.mode
+  const serializeFloorChange = dependencies.floorLock ?? (dependencies.mode
     ? <T>(fn: () => Promise<T>): Promise<T> => fn()
     : async <T>(fn: () => Promise<T>): Promise<T> => {
       const lock = await connect();
@@ -244,7 +246,7 @@ export async function shariahRoutes(
           lock.release(!unlocked);
         }
       }
-    };
+    });
   const recordModeChange = dependencies.recordModeChange ?? shariah.recordShariahModeChange;
 
   /*
@@ -276,29 +278,47 @@ export async function shariahRoutes(
   /** Review F5c: a reachable Bot that refuses the arming is logged once per account, not every pass. */
   const refusalLogged = new Set<string>();
   let floorRetryTimer: ReturnType<typeof setTimeout> | null = null;
-  /** Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm. */
-  const armMissingFloors = (userId: string): Promise<boolean> => serializeFloorChange(async () => {
+  /**
+   * Arm whichever of this account's Bot floors is not armed yet. True when nothing is left to arm.
+   *
+   * R26 security review: the Bot READS (one HTTP GET per floor) run OUTSIDE the
+   * installation-wide floor lock, so a slow or unreachable Bot never holds every
+   * Mode change behind it; an unreachable Bot never takes the lock at all, and a
+   * floor already armed needs no lock. The guarantee the lock gives is kept where
+   * it matters: the ARMING push runs inside it, right after the account's Mode
+   * is re-read, so the retry can never arm an account whose Mode was turned OFF
+   * in between (a Mode change pushes inside the same lock).
+   */
+  const armMissingFloors = async (userId: string): Promise<boolean> => {
     if (!(botEnforcementDeps.controlChannelConfigured ?? isManualControlChannelConfigured())) return true;
     if (await readMode(userId) !== "enforce") return true;
+    const missing: (string | undefined)[] = [];
     for (const account of floorsOf(userId)) {
       const bot = await readBotShariahMode(botEnforcementDeps, account);
       if (bot === null) return false;
-      if (bot.mode === "enforce" && (account === undefined || bot.source === "account")) continue;
-      try {
-        await pushShariahModeToBot("enforce", botEnforcementDeps, account);
-      } catch (error) {
-        // The Bot answered the read but refused (or mis-answered) the arming: say so once.
-        if (!refusalLogged.has(userId)) {
-          refusalLogged.add(userId);
-          app.log.warn({ userId, account: account ?? "installation", err: error },
-            "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
-        }
-        return false;
-      }
+      if (!(bot.mode === "enforce" && (account === undefined || bot.source === "account"))) missing.push(account);
     }
-    refusalLogged.delete(userId);
-    return true;
-  });
+    if (missing.length === 0) { refusalLogged.delete(userId); return true; }
+    return serializeFloorChange(async () => {
+      // Re-read under the lock: a Mode turned OFF meanwhile is never re-armed.
+      if (await readMode(userId) !== "enforce") return true;
+      for (const account of missing) {
+        try {
+          await pushShariahModeToBot("enforce", botEnforcementDeps, account);
+        } catch (error) {
+          // The Bot answered the read but refused (or mis-answered) the arming: say so once.
+          if (!refusalLogged.has(userId)) {
+            refusalLogged.add(userId);
+            app.log.warn({ userId, account: account ?? "installation", err: error },
+              "the execution Bot is reachable but did not accept the Shariah floor arming; retrying with backoff");
+          }
+          return false;
+        }
+      }
+      refusalLogged.delete(userId);
+      return true;
+    });
+  };
   const scheduleFloorRetry = (): void => {
     if (floorRetryTimer !== null || pendingFloorArming.size === 0) return;
     const delay = Math.min(floorRetryCapMs, floorRetryMs * 2 ** floorRetryFailures);
