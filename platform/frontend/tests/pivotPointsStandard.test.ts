@@ -30,8 +30,20 @@ test("Auto picks the period TradingView picks", () => {
   assert.equal(pivotPeriodFor("1d", 60 * 60_000), "1d");
 });
 
+test("defaults are TradingView's: Traditional, Pivots timeframe Auto, 15 back (R25 COMPAT)", () => {
+  const d = defaultParams(pivotPointsStudy);
+  assert.equal(d.type, "Traditional");
+  assert.equal(d.anchor, "auto");
+  assert.equal(d.lookBack, 15);
+  // Auto on this fixture's 1h bars is weekly, as TradingView documents.
+  assert.equal(pivotPeriodFor("auto", 60 * 60_000), "1w");
+});
+
+/** Daily Fibonacci pivots: the case the drawing tests below were written for. */
+const DAILY_FIB = { ...defaultParams(pivotPointsStudy), type: "Fibonacci", anchor: "1d" };
+
 test("each period's levels are segments over the NEXT period, labelled at the left", () => {
-  const applied = newNativeStudy(pivotPointsStudy, "pv");
+  const applied = { ...newNativeStudy(pivotPointsStudy, "pv"), params: DAILY_FIB };
   const out = runNativeStudy(pivotPointsStudy, applied, candles, "1h", 3);
   const d = out.drawings!;
   assert.ok(out.overlays.every((o) => o.data.length === 0), "no step-line series");
@@ -61,7 +73,7 @@ test("each period's levels are segments over the NEXT period, labelled at the le
 });
 
 test("Style rows switch a level off and recolour it", () => {
-  const applied = { ...newNativeStudy(pivotPointsStudy, "pv"),
+  const applied = { ...newNativeStudy(pivotPointsStudy, "pv"), params: DAILY_FIB,
     styles: { R3: { visible: false }, P: { color: "#2962ff", width: 2 } } };
   const d = runNativeStudy(pivotPointsStudy, applied, candles, "1h", 3).drawings!;
   assert.ok(!d.labels.some((l) => l.text.startsWith("R3")));
@@ -71,7 +83,7 @@ test("Style rows switch a level off and recolour it", () => {
 });
 
 test("labels and prices can each be turned off, and moved to the right", () => {
-  const params = { ...defaultParams(pivotPointsStudy), showPrices: false, labelsPosition: "Right" };
+  const params = { ...DAILY_FIB, showPrices: false, labelsPosition: "Right" };
   const applied = { ...newNativeStudy(pivotPointsStudy, "pv"), params };
   const d = runNativeStudy(pivotPointsStudy, applied, candles, "1h", 3).drawings!;
   assert.ok(d.labels.every((l) => /^(P|R\d|S\d)$/.test(l.text)));
