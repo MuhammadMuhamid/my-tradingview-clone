@@ -26,24 +26,26 @@ test("Financials figures: four headline figures, the rest secondary; nothing dro
   assert.equal(keyFigures(analysis).length, 10, "every R25 figure still present (plus the all-time high on its own)");
   const dom = secondary.find((f) => f.key === "dominance")!;
   assert.match(dom.label, /today/);
+  // The reference's labels and value style ("906.70 B" + a small "USD").
+  assert.deepEqual(primary.map((f) => f.label), ["Market capitalization", "Fully diluted market cap", "Circulating supply", "Max supply"]);
+  assert.deepEqual([primary[0]!.value, primary[0]!.unit, primary[2]!.value, primary[3]!.value], ["900.00 B", "USD", "20.12 M", "21.00 M"]);
   assert.equal(dom.value, "53.84%");
   assert.equal(primary.find((f) => f.key === "fdv")!.sub, "at max supply $945 B");
   assert.equal(secondary.find((f) => f.key === "ath_drawdown")!.tone, "down");
+  assert.equal(secondary.find((f) => f.key === "ath_drawdown")!.value, "−64.50%");
   assert.equal(secondary.find((f) => f.key === "mcap_tvl")!.missing, "not meaningful for Bitcoin", "unavailable is explained, not zero");
 });
 
 const panel = (key: string, extra: Partial<Panel> = {}): Panel => ({ key, title: key, description: "", definition: "", logAllowed: false, scale: "linear",
   defaultRange: "All", sources: [], series: [{ key, label: key, unit: "%", axis: "left", kind: "area", role: "metric", t0: 0, values: [0, -10] }], ...extra });
 
-test("Financials order: dominance (only when a real history came) then drawdown lead; market cap is never the dominance chart", () => {
-  const noDom = orderFinancialPanels([panel("market_cap"), panel("supply"), panel("drawdown"), panel("mvrv"), panel("tvl")]);
-  assert.deepEqual(noDom.lead.map((p) => p.key), ["drawdown", "mvrv"]);
-  assert.deepEqual(noDom.rest.map((p) => p.key), ["market_cap", "supply", "tvl"]);
-  const withDom = orderFinancialPanels([panel("market_cap"), panel("dominance"), panel("drawdown"), panel("mvrv")]);
-  assert.deepEqual(withDom.lead.map((p) => p.key), ["dominance", "drawdown"]);
-  assert.deepEqual(withDom.rest.map((p) => p.key), ["mvrv", "market_cap"]);
+test("Financials order (R26 visual parity): the reference's order, extras after; nothing moved into a missing chart's slot", () => {
+  const noDom = orderFinancialPanels([panel("market_cap"), panel("supply"), panel("drawdown"), panel("mvrv"), panel("tvl"), panel("models"), panel("mvrv_z")]);
+  assert.deepEqual(noDom.map((p) => p.key), ["drawdown", "mvrv_z", "mvrv", "tvl", "models", "market_cap", "supply"]);
+  const withDom = orderFinancialPanels([panel("market_cap"), panel("dominance"), panel("drawdown"), panel("sopr"), panel("supply_in_profit"), panel("new_one")]);
+  assert.deepEqual(withDom.map((p) => p.key), ["dominance", "drawdown", "supply_in_profit", "sopr", "market_cap", "new_one"], "an unnamed panel is kept, last");
   // An older server's drawdown (no tone) still wears the loss colour.
-  const dd = noDom.lead[0]!.series[0]!;
+  const dd = noDom[0]!.series[0]!;
   assert.equal(dd.tone, "loss");
   assert.equal(seriesColour(dd, 0), "var(--ts-negative)");
 });

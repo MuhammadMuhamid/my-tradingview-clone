@@ -123,7 +123,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   assert.equal(screen.getByRole("tab", { name: "Financials" }).getAttribute("aria-selected"), "true");
   assert.equal(server.callsTo("/analysis/crypto/").length, 1);
   // R25: big-number summary (one fact per [data-fact]) + the history panels drawn by the shared chart.
-  assert.match(document.querySelector('[data-fact="market_cap"]')!.textContent!, /\$935\.32 B/);
+  assert.match(document.querySelector('[data-fact="market_cap"]')!.textContent!, /935\.32 B\s*USD/);
   assert.match(document.querySelector('[data-fact="dominance"]')!.textContent!, /rate limit/);
   assert.ok(screen.getByRole("link", { name: "Powered by CoinGecko" }));
   assert.ok(screen.getByRole("img", { name: /^Market capitalization, / }));

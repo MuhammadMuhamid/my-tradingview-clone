@@ -55,6 +55,8 @@ export interface OnchainAnalysis {
   panels: Panel[];
   unavailable: Unavailable[];
   sources: AnalysisSource[];
+  /** R26 Social: CoinGecko's community figures for the asset (today's values), when read. */
+  community?: { sentimentUpPct: number | null; watchlistUsers: number | null; asOf: string | null };
 }
 export interface DerivativesHistory {
   contractVersion: "analysis.v1";

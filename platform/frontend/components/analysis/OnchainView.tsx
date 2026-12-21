@@ -1,11 +1,20 @@
 "use client";
 /**
- * R25 Network and Ownership views for a crypto spot listing's VERIFIED
+ * R25 Network, Ownership and Social views for a crypto spot listing's VERIFIED
  * asset. The server decides what can be shown (Coin Metrics Community,
- * DefiLlama) and says why the rest cannot; this view draws the panels, a
- * short latest-values summary, and the reasons — folded. Mining panels
- * appear only for proof-of-work chains (server rule). Addresses are not
- * users or holders: every address panel says so in its definition.
+ * DefiLlama, mempool.space, Wikimedia, CoinGecko) and says why the rest cannot;
+ * this view draws the panels in the reference page's order and the reasons at
+ * the end. Mining panels appear only for proof-of-work chains (server rule).
+ * Addresses are not users or holders: every address panel says so.
+ *
+ * R26 visual parity — each view is organised like the reference's page:
+ *  - Network: [Address activity | Network fees], [Transaction volume/count | Large transactions], FULL Miner revenue
+ *    (Puell multiple | Daily revenue | Hashprice), FULL Hashrate and difficulty. No summary figures (the reference
+ *    has none; each chart tags its latest value at the axis).
+ *  - Ownership: [Addresses with balance | 1-year active supply], FULL Supply distribution, FULL Supply
+ *    concentration; this product's exchange panels after them.
+ *  - Social: figures first (the reference's AltRank / contributors / posts are a paid provider's — "Not shown";
+ *    the figures we can source are shown under their own names), then the attention chart full width.
  */
 import type { ReactNode } from "react";
 import { api } from "@/lib/api";
@@ -13,10 +22,18 @@ import type { OnchainAnalysis, Panel } from "@/lib/analysis/types";
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
 import { formatValue } from "@/components/analysis/AnalyticsChart";
-import { KeyFigures, PanelGrid, ViewFooter, ViewState, type KeyFigure } from "@/components/analysis/analysisKit";
+import { KeyFigures, PanelGrid, ViewFooter, ViewState, referenceOrder, type KeyFigure } from "@/components/analysis/analysisKit";
 
+type Kind = "network" | "ownership" | "social";
+
+/** The reference's order per view (a group's tabs follow it: Puell multiple · Daily revenue · Hashprice). */
+export const ONCHAIN_ORDER: Record<Kind, string[]> = {
+  network: ["address_activity", "fees", "transactions", "puell", "miner_revenue", "hashprice", "hashrate"],
+  ownership: ["addresses_with_balance", "exchange_supply", "exchange_netflow"],
+  social: ["wikipedia_views"],
+};
 /** Panels the reference draws full width (a long story or a group switch). */
-const FULL: Record<"network" | "ownership" | "social", string[]> = {
+export const ONCHAIN_FULL: Record<Kind, string[]> = {
   network: ["miner_revenue", "puell", "hashprice", "hashrate"], ownership: [], social: ["wikipedia_views"],
 };
 
@@ -43,58 +60,41 @@ export function latestFigure(p: Panel, seriesKey?: string, label?: string): KeyF
       : `${s.label} on ${on} (daily). Change: the 7-day average to ${on} against the 7-day average 30 days earlier (daily counts swing with the weekday).` };
 }
 
-const SUMMARY: Record<"network" | "ownership" | "social", Array<[panel: string, series?: string, label?: string]>> = {
-  social: [["wikipedia_views", "wikipedia_views", "Wikipedia page views per day"]],
-  network: [["address_activity", "active_addresses"], ["transactions", "transactions", "Transactions per day"], ["fees", "fees", "Fees per day"],
-    ["miner_revenue", "miner_revenue", "Miner revenue per day"], ["hashrate", "hashrate"]],
-  ownership: [["addresses_with_balance", "addresses_with_balance"], ["exchange_supply", "exchange_share"], ["exchange_supply", "exchange_supply"]],
-};
-
-/**
- * R26 §2: each view is organised by the question its panels answer, not as one uniform grid. Panels the
- * server sends that no group names still appear (under "More"), so a new panel is never dropped.
- */
-const SECTIONS: Record<"network" | "ownership" | "social", Array<[title: string, keys: string[]]>> = {
-  network: [["Usage — who transacts, how much, at what cost", ["address_activity", "transactions", "fees"]],
-    ["Mining and security", ["miner_revenue", "puell", "hashprice", "hashrate", "difficulty"]]],
-  ownership: [["Holders", ["addresses_with_balance"]], ["Exchange holdings and flows", ["exchange_supply", "exchange_netflow"]]],
-  social: [["Attention", ["wikipedia_views"]]],
-};
-export function sectionPanels(kind: "network" | "ownership" | "social", panels: Panel[]): Array<{ title: string; panels: Panel[] }> {
-  const named = SECTIONS[kind].map(([title, keys]) => ({ title, panels: panels.filter((p) => keys.includes(p.key)) }));
-  const rest = panels.filter((p) => !SECTIONS[kind].some(([, keys]) => keys.includes(p.key)));
-  return [...named, { title: "More", panels: rest }].filter((g) => g.panels.length > 0);
+/** Social's figures: what we can source, each under its own name (never in a paid measure's place). Exported for tests. */
+export function socialFigures(a: OnchainAnalysis): KeyFigure[] {
+  const out: KeyFigure[] = [];
+  const views = a.panels.find((p) => p.key === "wikipedia_views");
+  const pv = views ? latestFigure(views, "wikipedia_views", "Wikipedia page views per day") : null;
+  if (pv) out.push(pv);
+  const c = a.community;
+  if (c?.watchlistUsers != null) out.push({ key: "watchlist_users", label: "CoinGecko watchlists", value: c.watchlistUsers.toLocaleString("en-US"),
+    sub: "CoinGecko users with it in a watchlist or portfolio", help: "CoinGecko's watchlist_portfolio_users for the asset, today. Interest among one site's users, not a holder count." });
+  if (c?.sentimentUpPct != null) out.push({ key: "sentiment_votes", label: "CoinGecko sentiment votes", value: `${c.sentimentUpPct.toFixed(0)}% up`,
+    sub: "share of today's up-votes on its CoinGecko page", help: "CoinGecko's sentiment_votes_up_percentage: visitors' up/down votes on the asset's page today. A poll of one site's visitors — not social-media sentiment." });
+  return out;
 }
 
-export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" | "ownership" | "social" }): ReactNode {
+export function OnchainView({ symbol, kind }: { symbol: string; kind: Kind }): ReactNode {
   const id = analysisInstrumentId(symbol) ?? symbol;
   const [load, retry] = useSectionLoad(`${kind}|${id}`, (signal) => api.analysisOnchain(kind, id, signal));
   const noun = kind === "network" ? "network data" : kind === "ownership" ? "ownership data" : "attention data";
   if (load.status !== "ready") return <ViewState state={load} what={noun} retry={retry} />;
   const a: OnchainAnalysis = load.value;
-  const sections = sectionPanels(kind, a.panels);
-  const figures = SUMMARY[kind].map(([pk, sk, label]) => {
-    const p = a.panels.find((x) => x.key === pk);
-    return p ? latestFigure(p, sk, label) : null;
-  }).filter((f): f is KeyFigure => f !== null)
-    // Coin Metrics' exchange figures are preliminary ("flash") for recent days: the card says so, not only the ⓘ.
-    .map((f) => f.key.startsWith("exchange_supply") ? { ...f, note: <span className="text-warn">preliminary</span>,
-      help: `${f.help ?? ""} Coin Metrics marks recent exchange figures "flash" (preliminary); they can be revised.` } : f);
+  const panels = referenceOrder(a.panels, ONCHAIN_ORDER[kind]);
+  const figures = kind === "social" ? socialFigures(a) : [];
   return (
     <div data-onchain={kind}>
-      <KeyFigures label={`${a.identity.entryName} ${kind} latest`} items={figures} />
-      <div className={`${figures.length > 0 ? "mt-[84px]" : ""} space-y-[88px]`}>
-        {sections.map((g) => (
-          <section key={g.title} className="space-y-6" data-view-section={g.title}>
-            <PanelGrid panels={g.panels} sources={a.sources} full={FULL[kind]} />
-          </section>
-        ))}
-      </div>
+      <KeyFigures label={`${a.identity.entryName} ${kind} figures`} items={figures} />
+      {panels.length > 0 && (
+        <div className={figures.length > 0 ? "mt-[84px]" : ""}>
+          <PanelGrid panels={panels} sources={a.sources} full={ONCHAIN_FULL[kind]} />
+        </div>
+      )}
       {/* Social: what is missing IS most of the story (no permissible social-media source) — the reasons start open. */}
       <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable} notShownOpen={kind === "social"}>
         <p>{a.identity.entryName}: {kind === "network"
           ? "on-chain activity of the network, by UTC day."
-          : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners."
+          : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners. Coin Metrics marks recent exchange figures \"flash\" (preliminary); they can be revised."
             : "public attention, not social-media activity or sentiment."}</p>
       </ViewFooter>
     </div>
