@@ -7,6 +7,7 @@ import { migrate } from "./db/migrate";
 import { waitForDatabase } from "./db/dbReady";
 import { closePool } from "./db/pool";
 import { buildServer } from "./api/server";
+import { watchStalls } from "./runtime/stallWatch";
 import { startBacktestWorker, startComputeControl } from "./engine/worker";
 import { computeExecution, computeExecutionProblem, isHostedControlOnly } from "./compute/executionMode";
 import { searchLimitsSummary } from "./optimizer/searchLimits";
@@ -59,6 +60,8 @@ async function main(): Promise<void> {
     return runner;
   });
   runner = new LiveRunner(app.log);
+  // R25 reliability: a blocked API thread is logged with what was in flight across it.
+  watchStalls(app, app.log);
   if (applied.length > 0) {
     app.log.info({ applied }, "database migrations applied");
   }
