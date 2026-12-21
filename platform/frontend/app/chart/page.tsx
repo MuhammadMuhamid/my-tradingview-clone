@@ -1,5 +1,5 @@
 "use client";
-import { chartCaution, chartInkMuted, chartNegative, chartPositive } from "@/lib/chartTheme";
+import { chartCaution, chartNegative, chartPositive } from "@/lib/chartTheme";
 import type { LevelKind } from "@/components/tv/LevelAlertModal";
 import type { MaLine } from "@/lib/movingAverages";
 import { applyTemplateTo } from "@/lib/indicatorTemplates";
@@ -114,6 +114,7 @@ import {
   type SymbolInfo, type Trade,
 } from "@/lib/types";
 import { fmtPrice } from "@/lib/format";
+import { chartInkMuted } from "@/lib/chartTheme";
 import { formatInstrumentPrice } from "@/lib/instrumentTick";
 import type { ChartOverlay } from "@/lib/chartSeries";
 import { dataWindowSeriesRows, dataWindowStudies } from "@/lib/dataWindow";
