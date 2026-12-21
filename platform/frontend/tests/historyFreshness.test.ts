@@ -369,3 +369,20 @@ test("R22-01: missingSlots counts slots with no bar, and never a zero-volume fla
   assert.equal(missingSlots([], "5m"), 0);
   assert.equal(missingSlots([bar(0)], "5m"), 0);
 });
+
+test("R25 empty-intervals-2: no-trade intervals the server named are not missing slots; a real hole still is", async () => {
+  const { missingSlots } = await import("../lib/historyFreshness");
+  const { expandCompact } = await import("../lib/api");
+  const step = 5 * 60_000;
+  const t = 1_797_000_000_000 - (1_797_000_000_000 % step);
+  // Bars at 0, 1, 4, 7: slots 2,3 had no trades (named); 5,6 are a hole.
+  const payload = {
+    format: "compact-v1" as const, symbol: "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot", interval: "5m" as never,
+    stepMs: step, count: 4, noTradeOpens: [t + 2 * step, t + 3 * step],
+    bars: [0, 1, 4, 7].map((i) => [t + i * step, 1, 1, 1, 1, 1] as [number, number, number, number, number, number]),
+  };
+  const candles = expandCompact(payload as never);
+  assert.equal(candles[2]!.noTradeBefore, 2, "the bar after the quiet stretch names it");
+  assert.equal(candles[3]!.noTradeBefore, undefined);
+  assert.equal(missingSlots(candles, "5m" as never), 2, "only the real hole (slots 5–6) is missing");
+});

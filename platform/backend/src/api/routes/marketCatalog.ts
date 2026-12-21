@@ -64,10 +64,16 @@ export async function resolveCanonical(registry: ProviderRegistry, canonicalId: 
   return null;
 }
 
-function compact(rows: readonly Candle[], symbol: string, interval: string, completeness?: CandleCompleteness) {
+function compact(rows: readonly Candle[], symbol: string, interval: string, completeness?: CandleCompleteness,
+  noTradeOpens?: readonly number[]) {
+  // R25 empty-intervals-2: the no-trade intervals inside the served window, so
+  // the chart can tell them from a provider hole (which it still flags).
+  const first = rows[0]?.openTime;
+  const noTrade = first === undefined ? [] : (noTradeOpens ?? []).filter((open) => open > first);
   return { format: "compact-v1", symbol, interval,
     stepMs: resolutionMs(interval), count: rows.length,
     ...(completeness ? { completeness } : {}),
+    ...(noTrade.length > 0 ? { noTradeOpens: noTrade } : {}),
     // A calendar period's length varies, so its close is sent, not derived.
     ...(parseResolution(interval)?.calendar ? calendarWireFields(rows) : {}),
     bars: rows.map((row) => [row.openTime, row.open, row.high, row.low, row.close, row.volume]) };
@@ -197,6 +203,18 @@ export function canonicalCandleSource(provider: MarketDataProviderAdapter, instr
  * same function (`routes/pine.ts`), so it is computed from the bars the chart
  * draws, not from a second copy that could disagree.
  */
+/**
+ * Providers whose RANGED candle answers carry a flat zero-volume filler bar for
+ * intervals with no trades — each confirmed against its public endpoint on a
+ * thin pair (R25, 2026-12-21; C/R25/REPORTS/workstation.md): Coinbase, Kraken
+ * (its own `count` is 0 on them), OKX and Binance.US. Gate.io's zero-volume
+ * bars carry a price range (dust trades rounded to 0), so it is NOT here; Bybit
+ * and KuCoin refuse this location and are unverified.
+ */
+export const EMPTY_INTERVAL_FILLER_PROVIDERS: ReadonlySet<string> = new Set([
+  "coinbase-spot", "kraken-spot", "okx-spot", "binanceus-spot",
+]);
+
 export async function readCanonicalBars(registry: ProviderRegistry, input: {
   canonicalId: string; mapping: ResolvedCanonical; plan: ProviderResolutionPlan;
   sessionFold: boolean; source: Interval; startMs: number; requestedStartMs: number; endMs: number;
@@ -228,7 +246,7 @@ export async function readCanonicalBars(registry: ProviderRegistry, input: {
    * trade-built chart shows. Other providers are unchanged until each is
    * checked for the same behaviour.
    */
-  const emptyFiller = mapping.providerId === "coinbase-spot";
+  const emptyFiller = EMPTY_INTERVAL_FILLER_PROVIDERS.has(mapping.providerId);
   const fold = (rows: readonly Candle[], sessionDays?: readonly { date: string }[]): Candle[] => {
     const folded = foldBars(rows, plan, calendar
       ? { calendar, tradingDays: calendarTradingDays(mapping.instrument, sessionDays) }
@@ -908,7 +926,7 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
         : mapping.instrument.derivative.kind === "continuous_series" ? { directlyTradable: false,
           rollSchedule: query.rollSchedule, adjustment: query.continuousAdjustment,
           methodology: mapping.instrument.derivative } : mapping.instrument.futures ? { contract: mapping.instrument.futures } : undefined;
-      return query.format === "compact" ? { ...compact(named, canonicalId, requestedInterval, completeness), marketData: traditional }
+      return query.format === "compact" ? { ...compact(named, canonicalId, requestedInterval, completeness, read.noTradeOpens), marketData: traditional }
         : { symbol: canonicalId, interval: requestedInterval, bars: named, completeness, marketData: traditional };
     } catch (error) {
       req.log.warn({ providerId: provider.id, err: error }, "provider candles unavailable");
