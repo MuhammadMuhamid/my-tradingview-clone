@@ -25,6 +25,7 @@ import { McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { ToolError, callSignal, type PlatformApi } from "./platformApi";
 import nativeCatalog from "./nativeCatalog.json";
+import { FORMER_LIBRARY_TITLES } from "../pine/library";
 import { registerMoreTools } from "./moreTools";
 import { registerAnalysisTools } from "./analysisTools";
 import { registerStatusTools } from "./statusTools";
@@ -447,7 +448,8 @@ export function buildMcpServer(api: PlatformApi, identity: Identity): McpServer 
       annotations: READ,
     }, ({ query, limit }) => run(async () => {
       const q = (query ?? "").trim().toLowerCase();
-      const rows = (await listScripts()).filter((r) => !q || r.name.toLowerCase().includes(q));
+      const rows = (await listScripts()).filter((r) => !q || r.name.toLowerCase().includes(q)
+        || (!r.owned && (FORMER_LIBRARY_TITLES[r.name] ?? "").toLowerCase().includes(q)));
       const builtIn = nativeCatalog.filter((study) => !q ||
         [study.id, study.name, study.category, ...study.aliases].some((text) => text.toLowerCase().includes(q)));
       return {

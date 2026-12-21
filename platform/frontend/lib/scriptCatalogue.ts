@@ -59,12 +59,29 @@ export function partitionScripts(scripts: readonly PineScript[], natives: readon
   return out;
 }
 
+/**
+ * R26-D1: four library strategies' `strategy()` titles — what the chart legend
+ * and the Strategy Tester showed before LIBRARY_VERSION 6 — keyed by library
+ * name. The titles now equal the names; the old titles still find the script.
+ * Mirrors `FORMER_LIBRARY_TITLES` in backend/src/pine/library.ts.
+ */
+export const FORMER_LIBRARY_TITLES: Readonly<Record<string, string>> = {
+  "RSI Mean Reversion Strategy (SL/TP)": "RSI Mean Reversion with SL/TP",
+  "Bollinger Breakout Strategy": "Bollinger Breakout",
+  "EMA Cross Partial Take-Profit Strategy": "Partial take profit",
+  "MTF Trend Filter Strategy": "MTF trend filter",
+};
+
 /** Case-insensitive name match, the scripts' half of the dialog's search. */
 export function scriptMatches(name: string, query: string): boolean {
   const needle = query.trim().toLowerCase();
-  return needle.length === 0 || name.toLowerCase().includes(needle)
+  if (needle.length === 0) return true;
+  return [name, FORMER_LIBRARY_TITLES[name]].some((text) => {
+    if (!text) return false;
+    const hay = text.toLowerCase();
     // "ema cross" finds "EMA Crossover Strategy"; every word must be present.
-    || needle.split(/\s+/).every((w) => name.toLowerCase().includes(w));
+    return hay.includes(needle) || needle.split(/\s+/).every((w) => hay.includes(w));
+  });
 }
 
 /*

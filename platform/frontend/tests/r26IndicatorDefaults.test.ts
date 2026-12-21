@@ -141,3 +141,15 @@ test("R26-D1 — Auto on a 1D chart draws MONTHLY pivots, on 1W and 1M charts YE
     assert.ok(y2025.some((l) => Math.abs(l.y1 - wantP) < 1e-9), `${interval}: P = (H+L+C)/3 of 2024`);
   }
 });
+
+// ── Library strategy names ─────────────────────────────────────────────────
+
+test("R26-D1 — a library strategy is found by its name and by the strategy() title it had before", async () => {
+  const { scriptMatches, FORMER_LIBRARY_TITLES } = await import("@/lib/scriptCatalogue");
+  assert.equal(Object.keys(FORMER_LIBRARY_TITLES).length, 4);
+  for (const [name, old] of Object.entries(FORMER_LIBRARY_TITLES)) {
+    assert.ok(scriptMatches(name, old), `"${old}" finds ${name}`);
+    assert.ok(scriptMatches(name, name));
+  }
+  assert.ok(!scriptMatches("EMA Crossover Strategy", "RSI Mean Reversion with SL/TP"));
+});
