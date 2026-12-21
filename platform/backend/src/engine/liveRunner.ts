@@ -293,6 +293,9 @@ export class LiveRunner {
               symbols: [...new Set(group.deps.map((d) => d.row.symbol))],
             }),
             signal: AbortSignal.timeout(8_000),
+            // The body carries the decrypted secret: a 307/308 from the receiver must not
+            // forward it to another host (the same rule `deliver` applies).
+            redirect: "error",
           });
           if (!response.ok) {
             this.log.warn({ http: response.status }, "receiver position sync rejected");
