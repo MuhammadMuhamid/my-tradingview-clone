@@ -181,7 +181,10 @@ test("ACCT-A: an ordinary account has Results with its own history; the owner's 
   rowOf("search", SEARCH_ID);
   rowOf("backtest", BT_ID);
   await settle(4);
-  assert.ok(server.callsTo("/api/optimizer/trees").length > 0, "the server, not the client's role, decides");
+  // R25 final-2 F1 (intentional): inside Results a non-owner account does not ask for the owner-only trees —
+  // the read is refused by design (the server's gate is unchanged and still decides), and asking logged a
+  // console error on every load. /optimizers still asks, for the server's own sentence.
+  assert.equal(server.callsTo("/api/optimizer/trees").length, 0, "no request whose refusal is known");
   assert.equal(screen.queryByText("Recipe leaderboards"), null, "nothing of the owner's leaderboards is drawn");
   assert.doesNotMatch(document.body.textContent ?? "", /not shared with other accounts/, "inside Results, not even the refusal");
 });

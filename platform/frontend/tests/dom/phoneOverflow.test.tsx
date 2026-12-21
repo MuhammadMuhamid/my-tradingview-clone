@@ -63,8 +63,12 @@ test("Shariah: the Exchange or market select is capped at its card's width on a 
 });
 
 test("Recipe leaderboards: the Recipe and Rank selects share a column that fits the phone", async () => {
+  // R25 final-2 F1: the leaderboards are the installation owner's; inside Results only the owner asks for them.
+  server.routes.set("GET /api/auth/me", () => ({ authenticated: false, authEnabled: false, user: null,
+    providers: { google: false, signups: true } }));
+  resetSessionForTests();
   render(<AppRoute path="/optimizers"><RecipeLeaderboards embedded /></AppRoute>);
-  await settle(6);
+  await settle(8);
   const label = screen.getByText("Rank leaderboard by").closest("label");
   const grid = label?.parentElement ?? null;
   const c = classes(grid);
