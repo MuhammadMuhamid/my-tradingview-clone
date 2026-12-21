@@ -206,7 +206,11 @@ export function PersonalControlsCard({ disabledReason, dryRunChip = true }: {
                 {anyHalted && <Button disabled={!!off} title={off ?? undefined} onClick={() => open("halt", false)}>Resume my automation…</Button>}
                 {anyRunning && <Button variant="danger" disabled={!!off} title={off ?? undefined} onClick={() => open("halt", true)}>Halt all my automation…</Button>}
               </div>
-              <p className="mt-2 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_HALT_POLICY}</p>
+              {/* R25 review F12: the consequence in one line first; the full verbatim effect stays visible under it. */}
+              <p className="mt-2 text-[13.5px] font-medium leading-[19px] text-ink" data-halt-lead>
+                Nothing automated runs for you until you resume, exits included, and TP/SL is not checked at the Bot.
+              </p>
+              <p className="mt-1.5 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_HALT_POLICY}</p>
               <p className="mt-1.5 text-[13px] leading-[19px] text-ink-muted">{PERSONAL_HALT_DELIVERIES}</p>
             </div>
           </div>

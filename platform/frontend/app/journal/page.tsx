@@ -260,6 +260,7 @@ function JournalView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const initialLoad = useRef(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const load = useCallback(async (pageNumber: number) => {
     setLoading(true);
@@ -297,8 +298,14 @@ function JournalView() {
       />
 
       {/* R25: the filters are the list's toolbar — one row on the page's ground, not a boxed form. */}
+      {/* R25 review F11: on a phone the filters fold into one line (what is applied, and a toggle); from sm they are the toolbar. */}
+      <button type="button" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((o) => !o)}
+        className="tvc-control flex min-h-10 w-full items-center justify-between rounded-md border border-control-border px-3 text-left text-[14px] text-ink sm:hidden">
+        <span className="min-w-0 truncate">Filters · {from} → {to}{source ? ` · ${source.toLowerCase()}` : ""}{symbol ? ` · ${symbol}` : ""}</span>
+        <span aria-hidden="true" className="text-ink-faint">{filtersOpen ? "Hide" : "Change"}</span>
+      </button>
       <form onSubmit={submit} aria-label="Journal filters"
-        className="grid min-w-0 grid-cols-2 items-end gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,200px))_auto]">
+        className={`${filtersOpen ? "" : "max-sm:hidden"} grid min-w-0 grid-cols-2 items-end gap-x-3 gap-y-2 sm:grid-cols-3 lg:grid-cols-[repeat(5,minmax(0,200px))_auto]`}>
           <Field label="From (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={from} onChange={(event) => setFrom(event.target.value)} required /></Field>
           <Field label="Through (UTC date)"><TextInput className="min-h-11 min-w-0 w-full sm:min-h-[34px]" type="date" value={to} onChange={(event) => setTo(event.target.value)} required /></Field>
           <Field label="Source"><Select className="min-h-11 min-w-0 w-full sm:min-h-[34px]" value={source} onChange={(event) => setSource(event.target.value as JournalSource | "")}>

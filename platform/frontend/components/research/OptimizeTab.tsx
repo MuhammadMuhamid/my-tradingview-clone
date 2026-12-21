@@ -615,7 +615,18 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="New search" />
+        {/* R25 (pages review): one market or several is the search's scope — a header choice, as on Backtest. */}
+        <CardHeader title="New search" right={
+          <Select aria-label="Markets to search" className="w-full sm:w-[220px]" value={several ? "several" : "one"} disabled={batchRunning}
+            onChange={(e) => {
+              const on = e.target.value === "several";
+              setSeveral(on);
+              if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
+            }}>
+            <option value="one">One market</option>
+            <option value="several">Several markets — one search on each</option>
+          </Select>
+        } />
         <div className="space-y-4 p-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <Field label="Strategy">
@@ -651,16 +662,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
             </span></Notice>
           )}
           {!several && <MarketDataNotice providerId={preview?.dataSource?.providerId} symbol={symbol} markets={markets} />}
-          <div className="space-y-2">
-            <Select aria-label="Markets to search" value={several ? "several" : "one"} disabled={batchRunning}
-              onChange={(e) => {
-                const on = e.target.value === "several";
-                setSeveral(on);
-                if (on && batch.length === 0 && symbol !== "") setBatch([symbol]);
-              }}>
-              <option value="one">One market</option>
-              <option value="several">Several markets — one search on each</option>
-            </Select>
+          {several && <div className="space-y-2">
             {several && (<>
               <MarketList value={batch} onChange={setBatch} symbols={symbols} markets={markets} disabled={batchRunning}
                 cap={limits?.batchMarkets} />
@@ -671,7 +673,7 @@ export function OptimizeTab({ strategies, symbols, initialRunId = null, onStarte
               </p>
               {mixedNote && <Notice tone="warn"><span data-batch-currency>{mixedNote}</span></Notice>}
             </>)}
-          </div>
+          </div>}
           {filledFrom && <p role="status" data-recipe-filled className="text-sm text-ink-muted">{filledFrom}</p>}
 
           <div>
