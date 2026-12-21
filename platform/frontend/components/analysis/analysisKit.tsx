@@ -69,7 +69,9 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
         </span>
       ))}
       {sources.length > 1 && <span className="whitespace-nowrap sm:hidden">+{sources.length - 1} more</span>}
-      {latest && <span className="whitespace-nowrap">read {latest.slice(11, 16)} UTC</span>}
+      {/* "read hh:mm UTC" and "details" stay together on one line. */}
+      <span className="inline-flex items-center gap-x-1.5 whitespace-nowrap">
+      {latest && <span>read {latest.slice(11, 16)} UTC</span>}
       <PopoverButton label={`${label}: details`} title="Source details — licence, read time, failures"
         className={`tvc-control inline-flex h-5 items-center rounded px-1.5 text-[11px] ${flagged ? "text-warn" : "text-ink-faint"}`}
         popover={() => (
@@ -88,6 +90,7 @@ export function SourceChip({ sources, label = "Sources" }: { sources: AnalysisSo
         )}>
         {flagged ? "stale or missing · details" : "details"}
       </PopoverButton>
+      </span>
     </span>
   );
 }

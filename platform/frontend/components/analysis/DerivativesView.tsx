@@ -42,6 +42,11 @@ function unitLabel(unit: QuantityUnit, base: string, quote: string): string {
 export const intervalLabel = (ms: number) => { const h = ms / 3_600_000; return Number.isInteger(h) ? `${h}h` : `${Math.round(ms / 60_000)}m`; };
 const signedPct = (v: number, digits: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
 
+/** Venue ids as people write them (GATEIO → Gate, binance → Binance). */
+const VENUE_NAMES: Record<string, string> = { OKX: "OKX", GATEIO: "Gate", GATE: "Gate", KRAKEN: "Kraken", KRAKEN_FUTURES: "Kraken", HYPERLIQUID: "Hyperliquid",
+  BINANCE: "Binance", BYBIT: "Bybit", KUCOIN: "KuCoin", DERIBIT: "Deribit", COINBASE: "Coinbase" };
+export const venueName = (id: string) => VENUE_NAMES[id.toUpperCase()] ?? id;
+
 export interface Notional { usd: number | null; how: string }
 
 /**
@@ -129,11 +134,11 @@ function ContextNote({ label }: { label: string }): ReactNode {
   return (
     <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px] text-ink-muted" data-derivatives-notice="">
       <span className="whitespace-nowrap rounded border border-border px-1.5 py-px text-[11px] font-medium text-ink-muted">Read-only context</span>
-      Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here
+      <span>Contracts are not ownership of {label} · excluded by the Shariah screen · no trading here{" "}
       <InfoTip label="derivatives context">
         Market context only, separate from the spot listing. Contracts are not ownership of {label}; the Shariah screen
         excludes derivatives, and nothing here enables futures, shorting, leverage or an order.
-      </InfoTip>
+      </InfoTip></span>
     </p>
   );
 }
@@ -160,8 +165,8 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
     if (load.status !== "ready") return null;
     const s = derivativeSummary(load.value.rows);
     // Say which venues the totals cover and which could not be reached — it is not "the market".
-    const venues = [...new Set(load.value.rows.map((r) => r.instrument.identity.venueId))];
-    const missing = load.value.errors.map((e) => e.providerId.replace(/-derivatives$/, ""));
+    const venues = [...new Set(load.value.rows.map((r) => venueName(r.instrument.identity.venueId)))];
+    const missing = load.value.errors.map((e) => venueName(e.providerId.replace(/-(derivatives|usdm|coinm|perps)$/, "")));
     return { ...s, figures: s.figures.map((f) => f.key === "oi" || f.key === "volume" ? { ...f,
       sub: <>{f.sub} · {venues.join(", ")}{missing.length > 0 && <span className="text-ink-faint"> · not {missing.join(", ")} (unreachable)</span>}</> } : f) };
   }, [load]);
