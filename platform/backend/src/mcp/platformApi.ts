@@ -39,6 +39,27 @@ const serverMessage = (body: unknown): string => {
   return typeof text === "string" ? text.slice(0, 500) : "";
 };
 
+/**
+ * How a person gets a missing scope, in the Profile page's own words
+ * (`security/aiTokens.ts` AI_ACCESS_PRESETS / AI_EXTRA_SCOPES labels; a test
+ * keeps them equal). Before R25 every refusal said "Look and edit my charts",
+ * which grants none of the extra abilities (research, Shariah, drawings …).
+ */
+export const SCOPE_CHOICE: Readonly<Record<string, string>> = {
+  "market:read": "Look only", "workspace:read": "Look only", "scripts:read": "Look only",
+  "workspace:write": "Look and edit my charts", "scripts:write": "Look and edit my charts",
+  "drawings:write": "Draw on my charts", "layouts:write": "Change my saved layouts",
+  "watchlists:write": "Change my watchlists", "alerts:write": "Change my alerts",
+  "research:read": "See my research results", "research:run": "Run research", "shariah:read": "See Shariah status",
+};
+export function remedyForScope(scope: string): string {
+  const choice = SCOPE_CHOICE[scope];
+  const how = !choice ? "a connection that has it"
+    : choice === "Look only" || choice === "Look and edit my charts" ? `a connection with "${choice}"`
+      : `a connection and tick "${choice}"`;
+  return `It needs "${scope}". Connections never gain abilities: in Trading Scene → Profile → Connected applications, create ${how}, then restart this MCP server.`;
+}
+
 /** Map a refused call to the typed error the tool returns. */
 export function errorFor(status: number, body: unknown): ToolError {
   const said = serverMessage(body);
@@ -49,7 +70,7 @@ export function errorFor(status: number, body: unknown): ToolError {
   if (status === 403) {
     const scope = (body as { scope?: unknown } | null)?.scope;
     return new ToolError("PERMISSION_DENIED", said || "This connection is not allowed to do that.",
-      typeof scope === "string" ? `It needs "${scope}". Create a connection with "Look and edit my charts".` : undefined,
+      typeof scope === "string" ? remedyForScope(scope) : undefined,
       typeof scope === "string" ? { scope } : {});
   }
   // Somebody else's object and a missing one look the same, by design.
