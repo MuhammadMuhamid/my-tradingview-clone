@@ -1074,23 +1074,25 @@ select:not([multiple]):not([size]) {
  * Fixing it here rather than at the call sites is deliberate: the markup was
  * never wrong, the vocabulary was.
  */
+/* R24c: TradingView's filter chips ("US ▾", "Watchlist ▾", "+ Add filter"):
+   34px, radius 8, a 1px rgb(48) outline (`--ts-line-strong`), ink text. */
 .scanner-control {
-  @apply inline-flex min-h-[34px] items-center rounded-md border border-control-border px-2.5 text-sm text-ink-muted transition-colors hover:bg-state-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-border-strong px-3 text-sm text-ink transition-colors hover:bg-state-hover disabled:cursor-not-allowed disabled:opacity-50;
 }
 /* R20-02: a view chooser's current choice is the neutral selected chip, declared by aria-pressed. */
 .scanner-control[aria-pressed="true"] {
   @apply bg-state-active text-ink;
 }
 .scanner-input {
-  @apply min-h-[34px] rounded-md border border-control-border bg-transparent px-2.5 text-sm text-ink outline-none focus:border-accent;
+  @apply min-h-[34px] rounded-lg border border-border-strong bg-transparent px-3 text-sm text-ink outline-none focus:border-accent;
 }
 .scanner-select {
-  @apply min-h-[34px] rounded-md border border-control-border bg-transparent py-0 pl-2.5 pr-6 text-sm text-ink outline-none focus:border-accent;
+  @apply min-h-[34px] rounded-lg border border-border-strong bg-transparent py-0 pl-3 pr-7 text-sm text-ink outline-none hover:bg-state-hover focus:border-accent;
   -webkit-appearance: none;
   appearance: none;
   background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' fill='none' stroke='%23a8a8a8' stroke-width='2'%3E%3Cpath d='M2 4l3 3 3-3'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
-  background-position: right 7px center;
+  background-position: right 10px center;
 }
 .scanner-workspace .num { font-variant-numeric: tabular-nums; text-align: right; }
 .scanner-workspace .sticky-col {
@@ -1102,28 +1104,28 @@ select:not([multiple]):not([size]) {
 }
 .scanner-workspace thead .sticky-col { z-index: 4; }
 .scanner-workspace .stale { opacity: 0.48; font-style: italic; }
+/* R24c: TradingView's screener rows — 14px type, ~41px rows on a hairline,
+   no zebra (measured on its capture: rows 82 device px apart, rgb 34 rules). */
 .scanner-workspace table.dense th,
 .scanner-workspace table.dense td {
-  padding: 2px 8px;
+  padding: 8px 12px;
   white-space: nowrap;
   border-bottom: 1px solid theme("colors.border");
-  font-size: 12px;
-  line-height: 20px;
+  font-size: 14px;
+  line-height: 24px;
+}
+.scanner-workspace table.dense thead th {
+  font-size: 13px;
+  font-weight: 400;
+  color: theme("colors.ink-muted");
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 /*
- * Alternating rows: a 20px row in a 30-column table needs the eye helped
- * across it, and a hairline border alone does not do that at this density.
- *
- * `.sticky-col` is excluded from both rules and tinted separately. It scrolls
- * over the other columns, so it must stay opaque — a translucent zebra on it
- * let the cells sliding underneath show through the symbol.
+ * R24c: no zebra — TradingView's 41px rows read on their hairlines alone (the
+ * stripe existed for 20px rows). The sticky symbol column stays opaque on
+ * hover and selection so cells scrolling under it never show through.
  */
-/* R23 S1: the table sits on the page surface like every other page; the
-   zebra is half an elevated step MIXED INTO that surface — opaque, so the
-   sticky symbol column takes the same stripe as its row instead of a seam. */
-.scanner-workspace table.dense tbody tr:nth-child(odd) > td {
-  background: color-mix(in srgb, theme("colors.surface-2") 55%, theme("colors.surface"));
-}
 .scanner-workspace table.dense tbody tr:hover > td:not(.sticky-col) {
   background: theme("colors.surface-2");
 }
@@ -1135,8 +1137,8 @@ select:not([multiple]):not([size]) {
   background: theme("colors.state-active");
 }
 .scanner-workspace table.dense thead tr:first-child th {
-  padding-top: 4px;
-  padding-bottom: 4px;
+  padding-top: 6px;
+  padding-bottom: 2px;
   border-bottom-color: transparent;
 }
 .scanner-workspace table.dense td.row-detail,
@@ -1198,4 +1200,52 @@ select:not([multiple]):not([size]) {
 :root[data-theme="light"] :is(.tv-workstation, .ts-app) [data-seg="filled"] .tvc-control[aria-selected="true"]:hover::before {
   background-color: var(--ts-plot);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+/*
+ * ── R24c pages lane: TradingView's pill chips ─────────────────────────────
+ *
+ * TradingView's pages draw their presets and views ("All stocks · Most
+ * capitalized …", "Table", "Overview") as pills: 28px tall, 14px, a 1px
+ * rgb(48) outline (measured on its screener capture; `--ts-line-strong`), and
+ * the current one as the INVERTED chip (`--ts-menu-selected-*`, which flips
+ * for the light theme). One rule for every page's views and section tabs
+ * (`PAGE_TAB` / `Segmented` in components/ui.tsx) and for the Screener's
+ * outlined filter/action chips (`.scanner-control` below) — so the pages have
+ * one chip grammar, not four hand-rolled strips.
+ */
+.ts-pill {
+  @apply inline-flex h-[28px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border-strong px-3 text-[14px] text-ink;
+}
+.ts-pill:hover:where(:not(:disabled)) {
+  @apply bg-state-hover;
+}
+.ts-pill:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]),
+.ts-pill:is([aria-pressed="true"], [aria-selected="true"], [aria-current="page"]):hover {
+  border-color: transparent;
+  background-color: var(--ts-menu-selected-bg);
+  color: var(--ts-menu-selected-ink);
+}
+
+/*
+ * ── R24c pages lane: TradingView's table density ──────────────────────────
+ *
+ * TradingView's page tables: 14px cells on ~41px rows (measured on its
+ * screener capture: 82 device px apart, rgb 34 rules) under a muted 13px
+ * regular-weight header. The product's page tables were hand-written at
+ * 13–14px on 30px rows; `ts-page-table` (also `TABLE.table` in ui.tsx) is
+ * the one recipe they opt into. It sets type and row height only — column
+ * padding, alignment and colour stay the table's own.
+ */
+.ts-page-table {
+  font-size: 14px;
+}
+.ts-page-table :is(th, td) {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+.ts-page-table thead th {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--ts-ink-muted);
 }

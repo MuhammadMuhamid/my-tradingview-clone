@@ -145,7 +145,7 @@ export function TradesTable({ tab, rows, actions }: { tab: TradeTab; rows: BotVi
      * container like every other cell.
      */
     <div className="relative hidden overflow-x-auto sm:block" data-layout="desktop">
-      <table className="w-full min-w-[600px] text-sm tabular">
+      <table className="ts-page-table w-full min-w-[600px] tabular">
         <thead>
           <tr className="border-b border-border text-xs text-ink-muted">
             <th className="px-3 py-1.5 text-left">Pair</th>

@@ -5,6 +5,7 @@ import { useEffect, useRef } from "react";
 import { allNavLinks, isTabCurrent, MENU_PAGE_TITLES, primaryFor, sectionTabsFor, SYSTEM_LINKS } from "@/lib/navigation";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ProductMenu } from "@/components/tv/ProductMenu";
+import { TOOL_ICON_BUTTON } from "@/components/tv/toolbarChrome";
 
 /**
  * The top bar of every page that is not the chart: the chart's own row 1.
@@ -100,17 +101,19 @@ export function Nav() {
           </>
         )}
       </nav>
-      <div className="flex shrink-0 items-center gap-1 pr-2">
-        <ThemeToggle className="tvc-control hidden h-[30px] w-[30px] shrink-0 items-center justify-center text-ink sm:flex" />
+      <div className="flex shrink-0 items-stretch pr-1">
+        {/* R24c: the chart toolbar's icon cell (38×38, hairline stroke), not a 30px tray button. */}
+        <ThemeToggle glyphSize={24} glyphStroke={1.2}
+          className={`${TOOL_ICON_BUTTON} hidden sm:flex`} />
         <Link
           href={HELP_HREF}
           aria-label="Manual"
           data-tooltip="Manual"
           data-help={MANUAL_HELP}
           aria-current={path === HELP_HREF ? "page" : undefined}
-          className="tvc-control flex h-[30px] w-[30px] shrink-0 items-center justify-center text-ink"
+          className={TOOL_ICON_BUTTON}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
             <path d="M9.4 9.2a2.7 2.7 0 015.2.9c0 1.8-2.6 2.2-2.6 3.9" />
             <path d="M12 17.2h.01" />

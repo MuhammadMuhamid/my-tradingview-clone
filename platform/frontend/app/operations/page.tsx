@@ -703,7 +703,7 @@ function OperationsView() {
           <Empty>No live deployment watches a market, so no candle feed is checked for gaps here. An unassessed feed is never reported as live; each price source&apos;s state is under Operational health → Market data.</Empty>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-sm tabular">
+            <table className="ts-page-table w-full min-w-[760px] tabular">
               <thead>
                 <tr className="border-b border-border text-xs text-ink-muted">
                   <th className="px-4 py-2 text-left">Symbol</th>
