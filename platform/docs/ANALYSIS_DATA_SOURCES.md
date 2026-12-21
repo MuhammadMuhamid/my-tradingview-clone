@@ -85,5 +85,5 @@ Publisher feeds (`NEWS_RSS_FEEDS=coindesk,cointelegraph,decrypt`, default empty 
 
 Not evaluated as usable: Google News / Yahoo Finance / Nasdaq RSS (personal-use terms), scraping of any site, paywalled
 sources. Measured projection if the three feeds were permitted (same morning, 7-day window): BTC 4 → 42 unique relevant
-headlines, newest 06:15 → 10:08 UTC today, 4 → 7 publishers; SOL tag feed newest 2026-12-17. Decision needed: written
+headlines, newest 2026-12-17 10:00 → 2026-12-21 10:08 UTC, 4 → 7 publishers; SOL tag feed newest 2026-12-17. Decision needed: written
 permission or a licence from a publisher, or a CryptoPanic/Messari key (§3 item 2).

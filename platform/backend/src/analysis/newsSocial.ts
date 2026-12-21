@@ -106,8 +106,10 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
   const now = deps.now ?? Date.now;
   const rssOn = enabledRssFeeds(deps.env ?? process.env);
   // GDELT's RAW answer per subject on disk (relevance applied on read), refreshed in the background after 3 h
-  // (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s. "gdelt2": the 30-day OR'd query.
-  const articles = new DiskCache<Article[]>("gdelt2", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
+  // (GDELT rate-limits this host for long stretches): fewer requests, fewer 429s. Same file name as before R25 OR-B, on
+  // purpose: a last-good copy from the older 7-day query (same Article shape, already headline-filtered) keeps answering
+  // through a 429 stretch until the first 30-day read replaces it.
+  const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3 * 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 15 * 60_000, now,
     dir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : undefined });
   const feeds = new SourceCache<RawItem[]>({ ttlMs: 30 * 60_000, maxStaleMs: 24 * 3_600_000, maxEntries: 32, retryAfterMs: 15 * 60_000, now });
   const views = new SourceCache<Point[]>({ ttlMs: 12 * 3_600_000, maxStaleMs: 72 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
