@@ -341,6 +341,10 @@ export function NativeStudySettings(props: NativeStudySettingsProps) {
                 {input.group && input.group !== def.inputs[index - 1]?.group && (
                   <Section>{input.group}</Section>
                 )}
+                {/* R25: ungrouped leading inputs get the reference's "<STUDY> SETTINGS" heading. */}
+                {index === 0 && !input.group && (
+                  <Section>{`${def.aliases?.[0] ?? def.name} settings`}</Section>
+                )}
                 <InputRow
                   input={input}
                   value={params[input.key]!}
