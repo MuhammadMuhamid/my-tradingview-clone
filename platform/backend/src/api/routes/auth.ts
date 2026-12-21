@@ -81,8 +81,9 @@ import * as accountSecurity from "../../repositories/accountSecurity";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
 import {
   clearCookie, hashPassword, readCookie, safeEqual, sessionCookie,
-  signUserSession, verifyPassword, verifySession, verifyUserSession,
+  signUserSession, verifyPassword, verifySession, verifyUserSession, SESSION_COOKIE,
 } from "../../security/session";
+import { revokeSession } from "../../repositories/revokedSessions";
 import {
   GoogleSignInError, OAUTH_COOKIE, authorizeUrl, clearOauthCookie, exchangeCode,
   newOAuthState, oauthCookie, openState, safeNext, sealState, type OAuthState,
@@ -171,7 +172,11 @@ export async function authenticate(
   if (claims) {
     const user = await loadRequestUser(claims.userId);
     if (!user || user.sessionVersion !== claims.version) return null;
-    return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret) };
+    // R25 F-PLAT-4: a browser that signed out revoked its session id; no copy of that cookie works.
+    if (claims.sessionId && user.revokedSessionIds?.includes(claims.sessionId)) return null;
+    // Renewal keeps this browser's session id (a `u2` token from before ids gets its first one).
+    return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret,
+      Date.now(), claims.sessionId ?? undefined) };
   }
   // A cookie from before accounts: the admin's, signed for the admin's name.
   // X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting it (default: accepted).
@@ -400,8 +405,21 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /** This browser only: its session cookie and its step-up grant (OD-2). */
+  /**
+   * This browser only: its session cookie and its step-up grant (OD-2) — and,
+   * on the server, its session (R25 F-PLAT-4): the session id is revoked, so a
+   * copy of this cookie stops working too, while the account's other devices
+   * stay signed in. (A `u2` cookie from before session ids has none to revoke;
+   * every active browser's cookie is re-issued with one on its next request.)
+   */
   app.post("/api/auth/logout", async (req, reply) => {
+    // Only a session that is still good is revoked (it names a live account and its current version).
+    const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+    const claims = token ? verifyUserSession(token, config.sessionSecret) : null;
+    if (claims?.sessionId && (await authenticate(token))?.user.id === claims.userId) {
+      await revokeSession(claims.sessionId, claims.userId);
+      forgetUser(claims.userId);
+    }
     await revokeThisGrant(req);
     setSessionCookies(reply, [clearCookie(config.cookieSecure), clearStepUpCookie()]);
     return { ok: true };
@@ -529,8 +547,10 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
    * Body `{confirm: "DELETE", credential?}`. The credential is fresh every
    * time: the authenticator code when two-factor is on, otherwise the password
    * when the account has one. An account with neither (it only ever signed in
-   * through Google or GitHub) confirms by typing DELETE alone: the signed-in
-   * provider session is then the only factor there is (documented).
+   * through Google or GitHub) must have signed in again with its provider in
+   * the last 10 minutes — the same provider re-auth `/password` and
+   * `/2fa/setup` take (R25 F-PLAT-2): the session cookie alone, which a stolen
+   * cookie would be, never deletes an account.
    *
    * Refused 409 `membership_active` while the account has a seat in a package
    * cohort that hasn't finished or money not yet settled (checked before the
@@ -566,6 +586,11 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       if (account.twoFactorEnabled || await hasPassword(account)) {
         const proof = await resolveStepUp(req, reply, account, { tier: "fresh", allowsPassword: true, requireAdmin: false });
         confirmedBy = { method: actorStepUpMethod(proof), at: proof.at };
+      } else {
+        // R25 F-PLAT-2: no password and no two-factor — a recent provider sign-in is the fresh factor.
+        const reauth = openProviderReauth(readCookie(req.headers.cookie, PROVIDER_REAUTH_COOKIE), config.sessionSecret, account);
+        if (!reauth) return reply.code(403).send(REAUTH_REQUIRED("delete the account"));
+        confirmedBy = { method: "session", at: new Date(reauth.at).toISOString() };
       }
     } catch (error) {
       if (error instanceof Refusal) {

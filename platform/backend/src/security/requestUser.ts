@@ -29,11 +29,17 @@
 import type { FastifyRequest } from "fastify";
 import { config } from "../config";
 import { ADMIN_USER_ID, getUser, type UserRole } from "../repositories/users";
+import { liveRevokedSessionIds } from "../repositories/revokedSessions";
 
 export interface RequestUser {
   id: string;
   role: UserRole;
   sessionVersion: number;
+  /**
+   * R25 F-PLAT-4: this account's signed-out session ids (one per browser that
+   * signed out), which the gate refuses. Absent = none.
+   */
+  revokedSessionIds?: readonly string[];
 }
 
 declare module "fastify" {
@@ -82,7 +88,9 @@ const cache = new Map<string, { at: number; user: RequestUser | null }>();
 type Loader = (id: string) => Promise<RequestUser | null>;
 const fromDatabase: Loader = async (id) => {
   const row = await getUser(id);
-  return row ? { id: row.id, role: row.role, sessionVersion: row.sessionVersion } : null;
+  if (!row) return null;
+  return { id: row.id, role: row.role, sessionVersion: row.sessionVersion,
+    revokedSessionIds: await liveRevokedSessionIds(row.id) };
 };
 let loader: Loader = fromDatabase;
 

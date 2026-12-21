@@ -82,6 +82,7 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "packages.created_by": "n",
   "pine_scripts.user_id": "c",
   "push_subscriptions.user_id": "c",
+  "revoked_sessions.user_id": "c", // R25 F-PLAT-4 (100): a signed-out browser's session id goes with its account
   "step_up_grants.user_id": "c",
   "totp_recovery_codes.user_id": "c",
   "watchlists.user_id": "c",
@@ -299,6 +300,9 @@ test("account deletion", async (t) => {
         quote_amount, fee, position_qty_after, cost_basis_after, entry_price_after)
       VALUES ($1, 'deletion-paper-0000001', 'h', 'instrument:v1:COINBASE:spot:BTC:USD:USD:spot', 'spot', 'coinbase',
         'BUY', 'MARKET', 1, 10, 'last_close', now(), now(), 0, 'Fixture', 0.1, 'filled', 10, 1, 10, 0.01, 1, 10.01, 10)`, [full.id]);
+    // R25 F-PLAT-4 (100): a browser of this account that signed out.
+    await query(`INSERT INTO revoked_sessions (session_id, user_id, expires_at)
+      VALUES ('deletion-fixture-sid-00', $1, now() + interval '1 day')`, [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);
@@ -514,7 +518,7 @@ test("account deletion", async (t) => {
     assert.equal(await exists(guesser.id), true);
   });
 
-  await t.test("a provider-only account confirms by typing DELETE; signing in again with the provider is a new account", async () => {
+  await t.test("a provider-only account confirms by typing DELETE after a recent provider sign-in; signing in again is a new account", async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const u = String(url);
@@ -529,15 +533,36 @@ test("account deletion", async (t) => {
       const state = new URL(start.headers.location as string).searchParams.get("state")!;
       const res = await call(cookieNamed(start, "srtrend_oauth"), "GET", `/api/auth/github/callback?code=c&state=${state}`);
       assert.equal(res.statusCode, 302, res.body);
-      return session(res)!;
+      return { session: session(res)!, reauth: cookieNamed(res, "srtrend_reauth") };
     };
-    const first = await github();
+    const signedIn = await github();
+    const first = signedIn.session;
     const firstId = (await call(first, "GET", "/api/auth/me")).json().user.id as string;
     assert.equal((await query<{ password_hash: string | null }>("SELECT password_hash FROM users WHERE id = $1", [firstId])).rows[0]!.password_hash, null);
-    const gone = await del(first, { confirm: "DELETE" });
+    // R25 F-PLAT-2: the session cookie alone (what a stolen cookie is) never deletes the account.
+    const sessionOnly = await del(first, { confirm: "DELETE" });
+    assert.equal(sessionOnly.statusCode, 403, sessionOnly.body);
+    assert.equal(sessionOnly.json().code, "provider_reauth_required");
+    assert.equal(await exists(firstId), true);
+    // A re-auth grant that is stale, forged or for another account is refused the same way.
+    const { sealProviderReauth } = await import("../src/security/twoFactor");
+    const version = (await query<{ session_version: number }>("SELECT session_version FROM users WHERE id = $1", [firstId])).rows[0]!.session_version;
+    for (const reauth of [
+      sealProviderReauth({ userId: firstId, version, at: Date.now() - 11 * 60_000, method: "github" }, config.sessionSecret),
+      sealProviderReauth({ userId: firstId, version, at: Date.now(), method: "github" }, "x".repeat(40)),
+      sealProviderReauth({ userId: ADMIN_USER_ID, version, at: Date.now(), method: "github" }, config.sessionSecret),
+    ]) {
+      const refused = await del(`${first}; srtrend_reauth=${reauth}`, { confirm: "DELETE" });
+      assert.equal(refused.statusCode, 403, refused.body);
+      assert.equal(refused.json().code, "provider_reauth_required");
+    }
+    assert.equal(await exists(firstId), true);
+    // The provider sign-in itself issued the 10-minute re-auth grant.
+    assert.ok(signedIn.reauth, "the provider callback sets the re-auth cookie");
+    const gone = await del(`${first}; ${signedIn.reauth}`, { confirm: "DELETE" });
     assert.equal(gone.statusCode, 200, gone.body);
     assert.equal(await exists(firstId), false);
-    const again = await github();
+    const again = (await github()).session;
     const secondId = (await call(again, "GET", "/api/auth/me")).json().user.id as string;
     assert.notEqual(secondId, firstId, "a fresh account, nothing carried over");
     assert.equal((await call(again, "GET", "/api/watchlists")).json().length, 0);

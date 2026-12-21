@@ -117,11 +117,11 @@ test("provider links; no joining or reclaiming by email", async (t) => {
     const found = cookiesOf(res).map((c) => /^srtrend_2fa=([^;]+)/.exec(c)?.[1]).find(Boolean);
     return found ? `srtrend_2fa=${found}` : null;
   };
-  /** Who and which version a session cookie is for: `u2.<id>.<version>.<expiry>.<mac>`. */
+  /** Who and which version a session cookie is for: `u3.<id>.<version>.<sessionId>.<expiry>.<mac>` (or `u2.<id>.<version>.…`). */
   const claims = (cookie: string | null) => {
     if (!cookie) return null;
     const parts = cookie.replace(/^srtrend_session=/, "").split(".");
-    return parts[0] === "u2" ? { id: parts[1]!, version: Number(parts[2]) } : null;
+    return parts[0] === "u2" || parts[0] === "u3" ? { id: parts[1]!, version: Number(parts[2]) } : null;
   };
   const call = (cookie: string | null, method: string, url: string, payload?: object): Promise<Res> => {
     loginLimiter.reset("127.0.0.1");

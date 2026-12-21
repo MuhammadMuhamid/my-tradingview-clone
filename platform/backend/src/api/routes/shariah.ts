@@ -86,8 +86,9 @@ import type { PoolClient } from "pg";
  *
  * This used to re-verify the cookie itself as the pre-accounts
  * `<username>.<expiry>.<hmac>` admin token. Since accounts (de947c8) every
- * sign-in issues a `u2.<userId>.…` token and the gate rewrites any legacy
- * cookie into that shape on its first request, so that re-check answered
+ * sign-in issues a `u3.<userId>.…` account token (`u2` before R25 session
+ * ids) and the gate rewrites any legacy cookie into that shape on its first
+ * request, so that re-check answered
  * "not authenticated" for every signed-in account and no decision could be
  * published at all with authentication on.
  */

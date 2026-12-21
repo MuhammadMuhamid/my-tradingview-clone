@@ -123,7 +123,13 @@ export function verifySession(
 }
 
 /**
- * A session for one ACCOUNT: `u2.<userId>.<sessionVersion>.<expiryMs>.<hmac>`.
+ * A session for one ACCOUNT: `u3.<userId>.<sessionVersion>.<sessionId>.<expiryMs>.<hmac>`
+ * (R25 F-PLAT-4; `u2.<userId>.<sessionVersion>.<expiryMs>.<hmac>`, without the
+ * session id, is still read).
+ *
+ * The session id names ONE browser's sign-in and is kept across renewals, so
+ * signing out on that browser can revoke exactly it (`revoked_sessions`)
+ * while the account's other devices stay signed in.
  *
  * The user id, not a name, is what the session is for — an email can change,
  * an id cannot. The session version is the revocation handle the stateless
@@ -135,10 +141,11 @@ export function verifySession(
  * in this shape on their next request.
  */
 export function signUserSession(
-  userId: string, version: number, secret: string, now = Date.now(),
+  userId: string, version: number, secret: string, now = Date.now(), sessionId: string = newSessionId(),
 ): string {
+  if (!SESSION_ID_SHAPE.test(sessionId)) throw new Error("malformed session id");
   const expiry = now + SESSION_TTL_MS;
-  const body = `u2.${userId}.${version}.${expiry}`;
+  const body = `u3.${userId}.${version}.${sessionId}.${expiry}`;
   const mac = createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${mac}`;
 }
@@ -147,6 +154,15 @@ export interface UserSessionClaims {
   userId: string;
   version: number;
   expiresAt: number;
+  /** This browser's sign-in, kept across renewals; null for a `u2` token from before it existed. */
+  sessionId: string | null;
+}
+
+const SESSION_ID_SHAPE = /^[A-Za-z0-9_-]{22}$/;
+
+/** A fresh sign-in's id: 128 random bits. */
+export function newSessionId(): string {
+  return randomBytes(16).toString("base64url");
 }
 
 const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -155,18 +171,27 @@ export function verifyUserSession(
   token: string, secret: string, now = Date.now(),
 ): UserSessionClaims | null {
   const parts = token.split(".");
-  if (parts.length !== 5 || parts[0] !== "u2") return null;
-  const [, userId, versionPart, expiryPart, mac] = parts as [string, string, string, string, string];
-  const expected = createHmac("sha256", secret)
-    .update(`u2.${userId}.${versionPart}.${expiryPart}`)
-    .digest("base64url");
+  let userId: string, versionPart: string, expiryPart: string, mac: string, sessionId: string | null;
+  if (parts.length === 5 && parts[0] === "u2") {
+    [, userId, versionPart, expiryPart, mac] = parts as [string, string, string, string, string];
+    sessionId = null;
+  } else if (parts.length === 6 && parts[0] === "u3") {
+    [, userId, versionPart, sessionId, expiryPart, mac] = parts as [string, string, string, string, string, string];
+  } else {
+    return null;
+  }
+  const signed = sessionId === null
+    ? `u2.${userId}.${versionPart}.${expiryPart}`
+    : `u3.${userId}.${versionPart}.${sessionId}.${expiryPart}`;
+  const expected = createHmac("sha256", secret).update(signed).digest("base64url");
   if (!safeEqual(mac, expected)) return null;
   if (!UUID_SHAPE.test(userId)) return null;
+  if (sessionId !== null && !SESSION_ID_SHAPE.test(sessionId)) return null;
   const version = Number(versionPart);
   const expiresAt = Number(expiryPart);
   if (!Number.isInteger(version) || version < 1) return null;
   if (!Number.isFinite(expiresAt) || expiresAt <= now) return null;
-  return { userId, version, expiresAt };
+  return { userId, version, expiresAt, sessionId };
 }
 
 /** Minimal Cookie-header parser — avoids pulling in a cookie plugin. */

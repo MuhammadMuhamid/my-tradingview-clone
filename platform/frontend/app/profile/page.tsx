@@ -100,7 +100,8 @@ export default function ProfilePage() {
   /*
    * OD-6: a fresh credential every time. The code when two-factor is on, else
    * the password when there is one; an account that only signs in through
-   * Google or GitHub has neither, and typing DELETE is then all there is.
+   * Google or GitHub has neither, and then signs in again with its provider
+   * first: the server deletes only within 10 minutes of that (R25 F-PLAT-2).
    */
   const deleteWith: "code" | "password" | "none" = user.twoFactorEnabled ? "code" : user.hasPassword ? "password" : "none";
   const deleteReady = confirm === "DELETE"
@@ -331,10 +332,20 @@ export default function ProfilePage() {
                       </>
                     )}
                     {deleteWith === "none" && (
-                      <p className="text-[12px] text-ink-faint">
-                        This account signs in only through Google or GitHub and has no password or two-factor, so typing
-                        DELETE while signed in is the only confirmation.
-                      </p>
+                      <>
+                        <p className="text-[12px] text-ink-faint">
+                          This account signs in only through Google or GitHub and has no password or two-factor. To confirm
+                          it&apos;s you, sign in again with your provider, then delete within 10 minutes.
+                        </p>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {user.googleLinked && (
+                            <a href="/api/auth/google/start?next=/profile"><Button>Sign in again with Google</Button></a>
+                          )}
+                          {user.githubLinked && (
+                            <a href="/api/auth/github/start?next=/profile"><Button>Sign in again with GitHub</Button></a>
+                          )}
+                        </div>
+                      </>
                     )}
                   </div>
                   <div className="mt-4">
