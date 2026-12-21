@@ -47,7 +47,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     group: "start",
     what: "The Chart shows a market's price history and live price, and is where most of Trading Scene starts.",
     steps: [
-      "Open Chart from the menu. It opens on the last market you looked at.",
+      "Open Chart from the menu.",
       "To change market, press / (or click the symbol name) and type a name such as BTC, then pick it from the list.",
       "Pick a timeframe from the strip at the top — for example 30m for one bar every 30 minutes.",
       "Scroll on the chart to zoom in or out, and drag it sideways to look further back.",
@@ -95,7 +95,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     steps: [
       "On the Chart, click Indicators in the top toolbar.",
       "Type the indicator's name to search, then click it to add it to the chart.",
-      "Its name appears at the top-left of the chart (or of its own panel underneath). Use the controls beside the name to change its settings, hide it or remove it.",
+      "Its name appears at the top-left of the chart (or of its own panel underneath). Use the buttons beside the name to hide it or remove it.",
     ],
     example: "Add \"Moving Average\" and set its length to 50 to see the average price of the last 50 bars.",
     more: [
@@ -341,7 +341,7 @@ export const TOPICS: readonly ManualTopicSpec[] = [
     steps: [
       "Open Profile.",
       "Under Two-factor sign-in, verify your email address first if asked.",
-      "Scan the code with an authenticator app on your phone (Google Authenticator, Microsoft Authenticator, 1Password or similar).",
+      "Scan the QR code with an authenticator app (Apple Passwords, Google Authenticator, Microsoft Authenticator, 1Password or similar).",
       "Type the 6-digit code it shows and press Turn on.",
       "Save your recovery codes with Download .txt, then press I've saved them.",
     ],
@@ -365,8 +365,8 @@ export const TOPICS: readonly ManualTopicSpec[] = [
       "Open Profile → Connected applications.",
       "Give the connection a name.",
       "Under What it may do, choose Look only (read-only) or Look and edit my charts, and tick any extra abilities you want.",
-      "Create it and copy what is shown into the AI app's settings — it is shown once.",
-      "Your connections are listed below, where you can rename or remove one.",
+      "Create it, then copy its key and the commands shown into the AI app — the key is shown only once.",
+      "Your connections are listed below, where you can rename one or revoke its access.",
     ],
     example: "Connect Claude Code with Look only so it can read your charts and research results while you ask it questions.",
     more: [

@@ -19,8 +19,11 @@ import { TOPICS } from "./topics";
  * Not a guided tour, not a first-launch flow, not trading education, not
  * financial advice, and not strategy instruction. It is reachable from the
  * header at any time and it never opens itself. Nothing on it changes any
- * state: it is a static server component with no fetches, no forms and no
- * controls other than links to the pages it describes.
+ * state: it is a static server component with no fetches and no forms. Its
+ * one interactive island (R25 §4) is the quick guide (`ManualGuide`): a
+ * client-side topic search and a Basic/Advanced switch kept in localStorage;
+ * it fetches nothing either. The guide's topics live in `./topics.ts` and are
+ * pinned to the real control names by `tests/manualTopics.test.ts`.
  *
  * ── Why the content is written the way it is ───────────────────────────────
  *
