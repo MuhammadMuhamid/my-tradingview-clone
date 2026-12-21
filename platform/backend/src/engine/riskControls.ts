@@ -153,7 +153,16 @@ export function evaluateRisk(
   // An operator halt stops everything, entries and exits alike. It means "do
   // not touch the market", which is a different instruction from "stop taking
   // on more risk".
-  if (limits.tradingHalted) {
+  // R26 F-BOT-8 (owner decision 2026-12-21, lead ruling): a DAILY-LOSS latch blocks new and
+  // increasing risk only. Every exit of a long the strategy holds (stop, trail, take-profit
+  // legs, signal exits) still goes out; its size is that position's own remainder
+  // (`sellContracts` / the receiver's `sell_percent` of what it tracks), so it can never
+  // increase or flip exposure. A SELL with no tracked long is not an exit and stays held.
+  // Any other halt source — the operator's, a data gap, an exposure/concurrency latch — is
+  // still "do not touch the market".
+  const lossHaltExit = limits.tradingHalted && limits.haltedBy === "daily_loss"
+    && order.action === "sell" && order.alreadyLong === true;
+  if (limits.tradingHalted && !lossHaltExit) {
     return block(
       "trading_halted",
       limits.haltedReason

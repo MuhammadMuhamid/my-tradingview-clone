@@ -43,6 +43,13 @@ export interface ShariahAssetState {
    * newer finding is re-adopted (the server decides; this only explains).
    */
   reuseOutdated?: boolean;
+  /**
+   * R26 M-4: this account's strict compliance holds the decision (expired,
+   * unknown age, conflicting), so its effective status is REVIEW for new
+   * exposure while `classification` still says what was published.
+   */
+  strictHold?: "expired" | "unknown_age" | "conflicting" | null;
+  strictHoldReason?: string | null;
 }
 
 export interface ShariahLegacyReference {
@@ -81,12 +88,48 @@ export interface ShariahUniverse {
     dueForReReview: number;
     /** Legacy decisions this account has not decided itself and could adopt. */
     legacyAdoptable?: number;
+    /** R26 M-4: settled decisions strict compliance currently holds as REVIEW for new exposure. */
+    strictHeld?: number;
   };
+  /** R26 M-4: this account's strict compliance (absent from an older server). */
+  compliancePolicy?: ShariahCompliancePolicy;
   assets: ShariahAssetState[];
 }
 
 export interface ShariahReviewPolicy {
   reviewMaxAgeDays: number | null;
+}
+
+/** R26 M-4: opt-in hard expiry; with it on, expired / undated / conflicting decisions are REVIEW for new BUYs. */
+export interface ShariahCompliancePolicy {
+  strict: boolean;
+  hardExpiryDays: number | null;
+}
+
+/** R26 M-4: the server asks first when a setting would hold ELIGIBLE decisions. */
+export class ShariahLapseConfirmation extends Error {
+  constructor(message: string, readonly wouldLapse: number) { super(message); this.name = "ShariahLapseConfirmation"; }
+}
+
+/** R26 M-3: one manual LIMIT BUY still resting at the exchange, with the gate's current answer. */
+export interface ShariahRestingBuy {
+  id: string;
+  symbol: string;
+  status: string;
+  limitPrice: number | null;
+  requestedBaseQty: number | null;
+  requestedQuoteQty: number | null;
+  filledBaseQty: number;
+  createdAt: string;
+  /** A BUY of this symbol would be refused now (Shariah Mode on and not ELIGIBLE). */
+  affected: boolean;
+  reason: string | null;
+}
+
+export interface ShariahRestingBuyCancel {
+  orderId: string;
+  symbol: string | null;
+  outcome: "canceled" | "already_terminal" | "unknown" | "failed" | "not_a_buy" | "not_found";
 }
 
 /** One entry in the append-only record of Shariah Mode changes. */
@@ -1146,6 +1189,26 @@ export const shariahApi = {
     }),
   setMode: (mode: ShariahMode) =>
     req<ShariahModeResponse>("/api/shariah/mode", { method: "PUT", body: JSON.stringify({ mode }) }),
+
+  /** R26 M-4. Throws `ShariahLapseConfirmation` when the server asks for `confirm` first. */
+  setCompliancePolicy: async (policy: ShariahCompliancePolicy, confirm = false): Promise<ShariahCompliancePolicy> => {
+    const res = await fetch("/api/shariah/compliance-policy", { method: "PUT", credentials: "same-origin",
+      cache: "no-store", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...policy, ...(confirm ? { confirm: true } : {}) }) });
+    const body = await res.json().catch(() => ({})) as { error?: string; code?: string; wouldLapse?: number };
+    if (res.status === 409 && body.code === "confirm_lapse") {
+      throw new ShariahLapseConfirmation(body.error ?? "Confirm first.", body.wouldLapse ?? 0);
+    }
+    if (!res.ok) throw new ShariahRequestError(body.error ?? `${res.status} ${res.statusText}`, res.status);
+    return body as unknown as ShariahCompliancePolicy;
+  },
+
+  /** R26 M-3: this account's resting LIMIT BUYs, each with the gate's answer now. */
+  restingBuys: () => req<{ enabled: boolean; orders: ShariahRestingBuy[]; affectedCount: number }>("/api/shariah/resting-buys"),
+  /** R26 M-3: cancel exactly these, after the owner confirmed. SELLs are never touched. */
+  cancelRestingBuys: (orderIds: readonly string[], requestId: string) =>
+    req<{ results: ShariahRestingBuyCancel[] }>("/api/shariah/resting-buys/cancel", {
+      method: "POST", body: JSON.stringify({ orderIds, confirm: true, requestId }) }),
 
   status: (symbol: string) =>
     req<ShariahSymbolStatus>(`/api/shariah/status?symbol=${encodeURIComponent(symbol)}`),

@@ -70,6 +70,8 @@ const NOTHING_HELD = { ok: true as const, release: () => {} };
 export const ACCOUNT_MAX_HISTORY_WAITING = 8;
 export const SERVER_MAX_HISTORY_WAITING = 32;
 export const HISTORY_MAX_WAIT_MS = 30_000;
+/** Past half the server queue, how many an account may still have waiting. */
+const FAIR_SHARE_WAITING = 2;
 
 /*
  * The caps on heavy history work running at once (the span itself is clamped by
@@ -142,7 +144,12 @@ export function createHistoryAdmission(
     if (sourceBars <= HEAVY_HISTORY_BARS) return NOTHING_HELD;
     const user = userIdOf(req);
     if (canRun(user) && !queue.some((w) => w.user === user)) return take(user);
-    if ((waitingBy.get(user) ?? 0) >= perAccountWaiting || queue.length >= serverWaiting) {
+    // R26-C7 fairness: once half the server queue is taken, an account that already has
+    // FAIR_SHARE_WAITING waiting joins no more, so a few accounts cannot fill the whole queue
+    // and turn every other account's chart read into a 429.
+    const mine = waitingBy.get(user) ?? 0;
+    if (mine >= perAccountWaiting || queue.length >= serverWaiting
+        || (queue.length >= serverWaiting / 2 && mine >= FAIR_SHARE_WAITING)) {
       return refuse(reply, inFlight.get(user) ?? 0);
     }
     let held: { ok: true; release: () => void } | null = null;

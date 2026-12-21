@@ -123,7 +123,7 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
     definition: "BGeometrics' Bitcoin dominance: Bitcoin's market capitalization ÷ total crypto market capitalization, daily, from 2022-12-22. Today's figure in the summary is CoinGecko's and can differ slightly (different coin universes).",
     series: [dom, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
   else unavailable.push({ key: "dominance_history", title: "Market-cap dominance history", reason: i.entryId === "BTC" && i.bgWhy ? i.bgWhy
-    : "Needs the total crypto market cap's history: CoinGecko serves it only on paid plans (global/market_cap_chart); BGeometrics publishes it for Bitcoin only. Today's dominance is in the summary." });
+    : "Needs the total crypto market cap's history: CoinGecko serves it only on paid plans (global/market_cap_chart); BGeometrics publishes it for Bitcoin only and needs a registered key. The free keyless aggregators (CoinPaprika, CoinLore, Alternative.me) give only today's share, and their definitions disagree (measured 2026-12-21: 51%, 54%, 60%), so no history is stitched from them or derived from an incomplete total. Today's dominance is in the summary." });
   unavailable.push(
     { key: "fdv_history", title: "Fully diluted valuation history", reason: "No free source publishes FDV history; today's FDV is in the summary." },
   );
@@ -162,8 +162,10 @@ export interface NetworkInputs {
   entryName: string; symbol: string; cmEntry: CmAsset | null;
   cm: CmData | null; cmWhy: string | null;
   fees: { chain: string; points: Point[] } | null; feesWhy: string | null;
-  /** BGeometrics difficulty (Bitcoin), or why it is missing. */
-  difficulty?: Point[] | null; difficultyWhy?: string | null;
+  /** Bitcoin difficulty (mempool.space, else BGeometrics), the id of the source that supplied it, or why it is missing. */
+  difficulty?: Point[] | null; difficultyWhy?: string | null; difficultySource?: "mempool" | "bgeometrics";
+  /** mempool.space daily mean hash rate in TH/s, used only when Coin Metrics' is not available. */
+  hashrateFallback?: Point[] | null;
 }
 
 export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavailable: Unavailable[] } {
@@ -224,16 +226,19 @@ export function buildNetworkPanels(i: NetworkInputs): { panels: Panel[]; unavail
     }
   } else if (i.cmEntry?.proofOfWork) unavailable.push({ key: "miners", title: "Miner revenue", reason: cmWhy });
 
-  const hash = i.cmEntry?.proofOfWork ? s("hashrate", "Hash rate", "TH/s", i.cm?.HashRate) : null;
+  const hashFromMempool = !i.cm?.HashRate && !!i.hashrateFallback && i.difficultySource === "mempool";
+  const hash = i.cmEntry?.proofOfWork ? s("hashrate", "Hash rate", "TH/s", i.cm?.HashRate ?? (hashFromMempool ? i.hashrateFallback! : undefined)) : null;
   const diff = i.cmEntry?.proofOfWork && i.difficulty ? s("difficulty", "Difficulty", "difficulty", i.difficulty, "line", "right") : null;
   if (hash) panels.push({ key: "hashrate", title: diff ? "Hash rate and difficulty" : "Hash rate", logAllowed: true, scale: "log", defaultRange: "5Y",
     description: diff ? "The computing power securing the network, and how hard the protocol makes finding a block." : "The computing power securing the network (estimated).",
-    definition: `${CM_METRICS.HashRate} (Coin Metrics). Estimated from the difficulty and the time between blocks, so day-to-day noise is expected.` +
-      (diff ? " Difficulty: BGeometrics' daily Bitcoin difficulty (it changes every 2,016 blocks, ≈ two weeks), from 2022-12-21." : ""),
-    series: diff ? [hash, diff] : [hash, ...(price ? [price] : [])], sources: diff ? [CM, "bgeometrics"] : [CM] });
+    definition: `${hashFromMempool ? "Mean hash rate of the day, terahashes per second (mempool.space)" : `${CM_METRICS.HashRate} (Coin Metrics)`}. Estimated from the difficulty and the time between blocks, so day-to-day noise is expected.` +
+      (diff ? (i.difficultySource === "mempool"
+      ? " Difficulty: mempool.space — the Bitcoin difficulty in effect at the end of each UTC day (a step: it changes every 2,016 blocks, ≈ two weeks), every retarget since 2009, never interpolated."
+      : " Difficulty: BGeometrics' daily Bitcoin difficulty (it changes every 2,016 blocks, ≈ two weeks), from 2022-12-21.") : ""),
+    series: diff ? [hash, diff] : [hash, ...(price ? [price] : [])], sources: diff ? [...(hashFromMempool ? [] : [CM]), i.difficultySource ?? "bgeometrics"] : [CM] });
 
   if (i.cmEntry?.proofOfWork && !diff) {
-    unavailable.push({ key: "difficulty", title: "Mining difficulty", reason: i.difficultyWhy ?? "Coin Metrics' free tier does not include difficulty (DiffMean is paid-tier) and BGeometrics did not answer. mempool.space and blockchain.com publish it, but their terms could not be confirmed to permit this use (blockchain.com's forbid caching)." });
+    unavailable.push({ key: "difficulty", title: "Mining difficulty", reason: i.difficultyWhy ?? "Coin Metrics' free tier does not include difficulty (DiffMean is paid-tier) and BGeometrics did not answer. mempool.space publishes it (read only with ANALYSIS_PERSONAL_USE=1); blockchain.com's API terms forbid caching, so it is not used." });
   }
   unavailable.push(
     { key: "transfer_volume", title: "Transfer volume (USD)", reason: "Adjusted transfer value is paid-tier only at Coin Metrics; no free source with suitable terms publishes it." },

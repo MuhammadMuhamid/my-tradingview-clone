@@ -44,9 +44,9 @@ services:
       # after confirming Caddy overwrites a client-sent X-Forwarded-For
       # (docs/SECURITY-POSTURE.md, X-05). Default unchanged.
       TRUST_PROXY: ${TRUST_PROXY:-false}
-      # X-06(a): "reject" stops accepting the pre-accounts admin cookie and signs
-      # out any browser still holding one. Rollout decision; default unchanged.
-      LEGACY_ADMIN_SESSION: ${LEGACY_ADMIN_SESSION:-accept}
+      # X-06(a) / R26 F-PLAT-3: the pre-accounts admin cookie is refused by
+      # default; "accept" is a temporary, explicit migration setting.
+      LEGACY_ADMIN_SESSION: ${LEGACY_ADMIN_SESSION:-reject}
       ADMIN_USERNAME: ${ADMIN_USERNAME}
       ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH}
       # The main administrator's email: once that account is an administrator

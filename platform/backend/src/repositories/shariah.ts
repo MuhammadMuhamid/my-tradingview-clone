@@ -20,7 +20,8 @@ import {
   type ProhibitedCategory,
 } from "../shariah/policy";
 import type { ShariahSnapshot, ShariahSnapshotMeta } from "../shariah/snapshot";
-import { reuseOutdatedColumn } from "../shariah/underlyingIdentity";
+import { reuseOutdatedColumn, underlyingOf } from "../shariah/underlyingIdentity";
+import { STRICT_HOLD_REASON, strictTimeHold, type StrictHold } from "../shariah/strictCompliance";
 import type {
   ReviewPackPriorEvidence, ReviewPackPriorPublication,
 } from "../shariah/reviewPack";
@@ -61,6 +62,14 @@ export interface ShariahAssetState {
    * (`underlyingIdentity.ts REUSE_OUTDATED_REASON`) until it is re-adopted.
    */
   reuseOutdated?: boolean;
+  /**
+   * R26 M-4: set when THIS account's strict compliance holds a settled decision
+   * (expired, unknown age, conflicting); `effectiveStatus` is then REVIEW for new
+   * exposure while `classification` still says what was published. Null when
+   * strict compliance is off or the decision is not held.
+   */
+  strictHold?: StrictHold | null;
+  strictHoldReason?: string | null;
 }
 
 export interface ShariahLegacyReference {
@@ -100,6 +109,8 @@ interface AssetStateRow {
   legacy_publication_id?: string | number | null;
   legacy_published_at?: string | Date | null;
   reuse_outdated?: boolean | null;
+  strict_compliance?: boolean | null;
+  hard_expiry_days?: number | null;
 }
 
 /*
@@ -114,11 +125,13 @@ const STATE_COLUMNS = `
          r.prohibited_categories, r.reviewed_at, r.published_at,
          r.updated_at, r.current_publication_id,
          g.classification AS legacy_classification, g.lifecycle AS legacy_lifecycle,
-         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at,${reuseOutdatedColumn("r")}`;
+         g.current_publication_id AS legacy_publication_id, g.published_at AS legacy_published_at,
+         cps.strict AS strict_compliance, cps.hard_expiry_days,${reuseOutdatedColumn("r")}`;
 
 const accountJoins = (alias: "m" | "l", accountParam: string): string => `
     LEFT JOIN shariah_account_records r ON r.asset_id = ${alias}.asset_id AND r.user_id = ${accountParam}::uuid
-    LEFT JOIN shariah_records g ON g.asset_id = ${alias}.asset_id`;
+    LEFT JOIN shariah_records g ON g.asset_id = ${alias}.asset_id
+    LEFT JOIN shariah_account_compliance_policies cps ON cps.user_id = ${accountParam}::uuid`;
 
 const selectAssetState = (accountParam: string): string => `
   SELECT m.asset_id, m.base_asset, a.project_name, m.binance_available,${STATE_COLUMNS}
@@ -143,6 +156,25 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
   const classification = row.classification ?? "REVIEW";
   const lifecycle = row.lifecycle ?? "UNSCREENED";
   const reuseOutdated = row.reuse_outdated === true;
+  const published = effectiveShariahStatus({ classification, lifecycle, reuseOutdated });
+  /*
+   * R26 M-4: the account's strict compliance, applied HERE — the one read
+   * boundary — so the gate, the status read, the Screener, the portfolio and
+   * the console all agree. Time (expired / unknown age) and the account's own
+   * frozen pre-account decision saying EXCLUDED (a conflicting source) are
+   * decided per row; a conflicting decision on another venue's listing of the
+   * same verified asset is added by `withCrossVenueConflicts`.
+   */
+  const strict = row.strict_compliance === true
+    ? { strict: true, hardExpiryDays: row.hard_expiry_days ?? null } : null;
+  const legacy = toLegacyReference(row);
+  let strictHold: StrictHold | null = strict
+    ? strictTimeHold({ lifecycle, effectiveStatus: published, reviewedAt: row.reviewed_at, publishedAt: row.published_at }, strict)
+    : null;
+  if (strict && strictHold === null && published === "ELIGIBLE"
+      && legacy?.lifecycle === "SCREENED" && legacy.classification === "EXCLUDED") {
+    strictHold = "conflicting";
+  }
   return {
     // pool.ts parses int8 as a JS number; the identity is TEXT everywhere it is
     // used — and the Bot's contract refuses a non-string `assetId` in the signed
@@ -154,7 +186,7 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
     binanceAvailable: row.binance_available,
     classification,
     lifecycle,
-    effectiveStatus: effectiveShariahStatus({ classification, lifecycle, reuseOutdated }),
+    effectiveStatus: strictHold ? "REVIEW" : published,
     policyVersion: row.policy_version ?? "TS_SHARIAH_V1",
     reason: row.reason,
     prohibitedCategories: row.prohibited_categories ?? [],
@@ -163,9 +195,53 @@ function toAssetState(row: AssetStateRow): ShariahAssetState {
     updatedAt: row.updated_at instanceof Date ? row.updated_at.toISOString()
       : row.updated_at === null ? null : String(row.updated_at),
     currentPublicationId: row.current_publication_id === null ? null : String(row.current_publication_id),
-    legacyReference: toLegacyReference(row),
+    legacyReference: legacy,
     reuseOutdated,
+    ...(strict ? { strictHold, strictHoldReason: strictHold ? STRICT_HOLD_REASON[strictHold] : null } : {}),
   };
+}
+
+/** The registry venue an asset state's listing is on: its own venue, else Binance Spot. */
+const venueOfState = (state: ShariahAssetState): string => state.listing?.venue ?? "BINANCE";
+
+/**
+ * R26 M-4: under strict compliance, an ELIGIBLE decision CONFLICTS when the same
+ * account has a settled EXCLUDED decision for another listing of the same
+ * positively verified underlying asset (`underlyingIdentity.ts`; never a ticker
+ * match). The ELIGIBLE one is then REVIEW for new exposure; the EXCLUDED one is
+ * untouched. One extra query, only when some state is strict and ELIGIBLE.
+ */
+async function withCrossVenueConflicts(states: ShariahAssetState[], userId: string | null): Promise<ShariahAssetState[]> {
+  if (!userId) return states;
+  const candidates = states.filter((st) => st.strictHold === null && st.effectiveStatus === "ELIGIBLE"
+    && underlyingOf(venueOfState(st), st.baseAsset) !== null);
+  if (candidates.length === 0) return states;
+  const { rows } = await query<{ asset_id: string | number; venue: string; base_asset: string }>(
+    `SELECT r.asset_id, COALESCE(l.venue, 'BINANCE') AS venue, COALESCE(l.base_asset, m.base_asset) AS base_asset
+       FROM shariah_account_records r
+       LEFT JOIN shariah_asset_binance_mappings m ON m.asset_id = r.asset_id
+       LEFT JOIN shariah_asset_listing_mappings l ON l.asset_id = r.asset_id
+      WHERE r.user_id = $1::uuid AND r.lifecycle = 'SCREENED' AND r.classification = 'EXCLUDED'
+        AND COALESCE(l.base_asset, m.base_asset) IS NOT NULL`, [userId]);
+  const excluded = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const entry = underlyingOf(row.venue, row.base_asset);
+    if (!entry) continue;
+    if (!excluded.has(entry.id)) excluded.set(entry.id, new Set());
+    excluded.get(entry.id)!.add(String(row.asset_id));
+  }
+  if (excluded.size === 0) return states;
+  return states.map((st) => {
+    if (!candidates.includes(st)) return st;
+    const others = excluded.get(underlyingOf(venueOfState(st), st.baseAsset)!.id);
+    if (!others || [...others].every((id) => id === st.assetId)) return st;
+    return { ...st, effectiveStatus: "REVIEW" as const, strictHold: "conflicting" as const,
+      strictHoldReason: STRICT_HOLD_REASON.conflicting };
+  });
+}
+
+async function oneWithConflicts(state: ShariahAssetState | null, userId: string | null): Promise<ShariahAssetState | null> {
+  return state ? (await withCrossVenueConflicts([state], userId))[0]! : null;
 }
 
 interface ListingStateRow extends AssetStateRow {
@@ -199,14 +275,14 @@ export async function getActiveListingAssetByInstrumentId(
 ): Promise<ShariahAssetState | null> {
   const { rows } = await query<ListingStateRow>(
     `${selectListingState("$2")} WHERE l.instrument_id = $1 AND l.available`, [instrumentId, userId]);
-  return rows[0] ? toListingState(rows[0]) : null;
+  return oneWithConflicts(rows[0] ? toListingState(rows[0]) : null, userId);
 }
 
 /** Every registry identity of one non-Binance venue's spot listings, available or not. */
 export async function listListingAssets(venueId: string, userId: string | null): Promise<ShariahAssetState[]> {
   const { rows } = await query<ListingStateRow>(
     `${selectListingState("$2")} WHERE l.venue = $1 ORDER BY l.base_asset, l.quote_asset`, [venueId, userId]);
-  return rows.map(toListingState);
+  return withCrossVenueConflicts(rows.map(toListingState), userId);
 }
 
 /** Resolve by current Binance base symbol, e.g. "BTC" for BTCUSDT. */
@@ -215,7 +291,7 @@ export async function getAssetByBaseSymbol(baseAsset: string, userId: string | n
     `${selectAssetState("$2")} WHERE m.base_asset = $1`,
     [baseAsset.toUpperCase(), userId]
   );
-  return rows[0] ? toAssetState(rows[0]) : null;
+  return oneWithConflicts(rows[0] ? toAssetState(rows[0]) : null, userId);
 }
 
 /** Enforcement never inherits a classification from a delisted Binance alias. */
@@ -224,7 +300,7 @@ export async function getActiveBinanceAssetByBaseSymbol(
 ): Promise<ShariahAssetState | null> {
   const { rows } = await query<AssetStateRow>(
     `${selectAssetState("$2")} WHERE m.base_asset = $1 AND m.binance_available`, [baseAsset, userId]);
-  return rows[0] ? toAssetState(rows[0]) : null;
+  return oneWithConflicts(rows[0] ? toAssetState(rows[0]) : null, userId);
 }
 
 /** Resolve by stable identity — the form every mutation path uses, since ticker text is not identity. */
@@ -233,9 +309,9 @@ export async function getAssetById(assetId: string, userId: string | null): Prom
     `${selectAssetState("$2")} WHERE m.asset_id = $1`,
     [assetId, userId]
   );
-  if (rows[0]) return toAssetState(rows[0]);
+  if (rows[0]) return oneWithConflicts(toAssetState(rows[0]), userId);
   const listing = await query<ListingStateRow>(`${selectListingState("$2")} WHERE l.asset_id = $1`, [assetId, userId]);
-  return listing.rows[0] ? toListingState(listing.rows[0]) : null;
+  return oneWithConflicts(listing.rows[0] ? toListingState(listing.rows[0]) : null, userId);
 }
 
 /** Every base asset currently qualifying as active Binance Spot USDT + Trading Scene supported. */
@@ -243,13 +319,13 @@ export async function listActiveUniverse(userId: string | null): Promise<Shariah
   const { rows } = await query<AssetStateRow>(
     `${selectAssetState("$1")} WHERE m.binance_available ORDER BY m.base_asset`, [userId]
   );
-  return rows.map(toAssetState);
+  return withCrossVenueConflicts(rows.map(toAssetState), userId);
 }
 
 /** Every known base asset, including delisted ones (history is never deleted). */
 export async function listAllAssets(userId: string | null): Promise<ShariahAssetState[]> {
   const { rows } = await query<AssetStateRow>(`${selectAssetState("$1")} ORDER BY m.base_asset`, [userId]);
-  return rows.map(toAssetState);
+  return withCrossVenueConflicts(rows.map(toAssetState), userId);
 }
 
 /** Active assets whose effective status is the given public classification. */

@@ -85,7 +85,9 @@ export function createAlpacaHttpDependencies(input: {
     const url = new URL(pathname, origin);
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value);
     const timeout = AbortSignal.timeout(ALPACA_HTTP_TIMEOUT_MS);
-    const response = await fetchImpl(url, { headers, signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    // R26-C7: never follow a redirect with the key headers (fetch strips only Authorization cross-origin).
+    const response = await fetchImpl(url, { headers, redirect: "error",
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
     if (!response.ok) throw new Error(`Alpaca ${pathname} failed with HTTP ${response.status}`);
     return response.json() as Promise<unknown>;
   };

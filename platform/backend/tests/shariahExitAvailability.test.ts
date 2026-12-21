@@ -195,7 +195,10 @@ for (const side of ["BUY", "SELL"] as const) {
       getDeployment: async () => ({ id: "11111111-1111-4111-8111-111111111111", strategyId: 1,
         configId: null, symbol: "BTCUSDT", timeframe: "1m", params: {}, status: "paused",
         delivery: "custom", webhookUrl: "https://example.com/webhook", secret: "fixture", botUuid: null,
-        buyQuoteQty: 10, runtimeState: initialRuntimeState(), enabled: false,
+        // R26 review R-2: the SELL is an EXIT of a tracked long (a SELL from flat to this unattested
+        // third-party URL now fails closed with shariah_unreadable — r26PolicyReview REV-4).
+        buyQuoteQty: 10, runtimeState: side === "SELL" ? { ...initialRuntimeState(), position: "long", entryPrice: 50000 }
+          : initialRuntimeState(), enabled: false,
         lastBarTime: null, createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-01T00:00:00.000Z" }),
       shariah: { readMode: async () => { throw new Error("screening unavailable"); } },
     }));
@@ -207,3 +210,32 @@ for (const side of ["BUY", "SELL"] as const) {
     if (side === "SELL") assert.match(response.body, /Binance ticker failed/);
   });
 }
+
+test("R26 review R-2: test-signal SELL from flat to an unattested third party fails closed when screening is unavailable", async (t) => {
+  const previous = config.liveTestEnabled;
+  config.liveTestEnabled = true;
+  t.after(() => { config.liveTestEnabled = previous; });
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  let reachedTicker = false;
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => { reachedTicker = true; return new Response("provider unavailable", { status: 503 }); };
+  t.after(() => { globalThis.fetch = previousFetch; });
+  await app.register(deploymentRoutes(() => ({} as LiveRunner), {
+    riskLimits: async () => ({ tradingHalted: false, haltedReason: null }),
+    accountControls: async () => ({ halted: false, haltedReason: null, entriesPaused: false, entriesPausedReason: null }),
+    attestation: async () => ({ current: false, staleBecause: "no attestation" }),
+    getDeployment: async () => ({ id: "11111111-1111-4111-8111-111111111111", strategyId: 1,
+      configId: null, symbol: "BTCUSDT", timeframe: "1m", params: {}, status: "paused",
+      delivery: "custom", webhookUrl: "https://example.com/webhook", secret: "fixture", botUuid: null,
+      buyQuoteQty: 10, runtimeState: initialRuntimeState(), enabled: false,
+      lastBarTime: null, createdAt: "2026-09-01T00:00:00.000Z", updatedAt: "2026-09-01T00:00:00.000Z" }),
+    shariah: { readMode: async () => { throw new Error("screening unavailable"); } },
+  }));
+  const response = await app.inject({ method: "POST",
+    url: "/api/deployments/11111111-1111-4111-8111-111111111111/test-signal",
+    payload: { action: "sell", confirmation: "LIVE_TEST" } });
+  assert.equal(response.statusCode, 403, response.body);
+  assert.equal(response.json().code, "shariah_unreadable");
+  assert.equal(reachedTicker, false, "nothing past the refusal");
+});

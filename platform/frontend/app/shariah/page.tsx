@@ -19,6 +19,8 @@ import { ResearchWorkflow } from "@/components/shariah/ResearchWorkflow";
 import { DecisionExchange } from "@/components/shariah/DecisionExchange";
 import { CrossVenueReuse } from "@/components/shariah/CrossVenueReuse";
 import { EquityMethodology } from "@/components/shariah/EquityMethodology";
+import { RestingBuys } from "@/components/shariah/RestingBuys";
+import { StrictCompliance } from "@/components/shariah/StrictCompliance";
 import { failureReason, ownRefusal } from "@/lib/errorCopy";
 import { refreshSession, useSessionRole } from "@/lib/session";
 
@@ -277,6 +279,8 @@ export default function ShariahPage() {
    * earlier. A control that exists only in an HTTP client does not exist.
    */
   const [modeHistory, setModeHistory] = useState<ShariahModeChange[] | null>(null);
+  // R26 M-3: re-read the resting BUYs after Mode is turned on.
+  const [restingBuysKey, setRestingBuysKey] = useState(0);
   /** False until the first universe/mode read has come back, either way. */
   const [loaded, setLoaded] = useState(false);
   const mode: ShariahMode | null = modeState?.mode ?? null;
@@ -422,6 +426,8 @@ export default function ShariahPage() {
       if (response.botSync === "pending" && response.warning) {
         setError({ headline: "Shariah Mode is ON. The execution Bot is not armed yet.", cause: response.warning });
       }
+      // R26 M-3: turning Mode on offers (never performs) cancelling resting BUYs it now refuses.
+      if (saved.mode === "enforce") setRestingBuysKey((k) => k + 1);
       // The PUT does not report the Bot's own floor, so ask for it once.
       await rereadMode(saved);
     } catch (e) {
@@ -571,6 +577,8 @@ export default function ShariahPage() {
 
       <BotFloorPanel state={modeState} unreadable={loaded} busy={busy}
         onResend={canManage && mode !== null ? () => void resendModeToBot() : undefined} />
+
+      <RestingBuys modeOn={canManage && mode === "enforce"} reloadKey={restingBuysKey} />
 
       {role === "unreadable" && (
         <Notice tone="warn" role="alert">
@@ -762,6 +770,12 @@ export default function ShariahPage() {
                 Advisory only — an aged decision still stands and is still enforced.
               </span>
             </div>
+          )}
+          {universe?.compliancePolicy && (
+            <StrictCompliance policy={universe.compliancePolicy} held={universe.counts.strictHeld ?? 0}
+              canManage={canManage}
+              onDone={async (message) => { await loadUniverse(); setNotice(message); }}
+              onError={(headline, e) => setError(failed(headline, e))} />
           )}
           <p className="px-4 py-2 text-xs leading-5 text-ink-faint">
             With enforcement on, only ELIGIBLE assets can be bought; REVIEW, UNSCREENED and STALE are refused.
@@ -1417,6 +1431,11 @@ function ReviewPanel({ detail, categories, mode, canManage, onChanged, onError, 
               This decision reused your research on another venue, and that research has since changed: the finding this
               reused has changed; review again. It counts as REVIEW until you reuse the newer finding (Status → Same asset
               on other venues) or decide this listing yourself.
+            </p>
+          )}
+          {asset.strictHold && (
+            <p className="mt-2 rounded-md border border-warn/30 bg-warn/10 px-3 py-2 text-ink" role="status" data-strict-hold>
+              Published as {asset.classification}. {asset.strictHoldReason}
             </p>
           )}
           {asset.legacyReference && (

@@ -74,7 +74,7 @@ indicator so the alert and the drawn line cannot disagree.
 Pivot Points Standard draws, "Auto" included (≤15m daily, >15m weekly, 1D
 monthly, 1W/1M charts yearly). Calendar periods are folded by the runner from
 **closed 1d bars** on the same UTC edges the chart uses (`pivotPeriodBounds` in
-`ta/core.ts`; `foldCalendarAnchor` in `engine/pivotLevels.ts`). A period counts
+`platform/backend/src/ta/core.ts`; `foldCalendarAnchor` in `platform/backend/src/engine/pivotLevels.ts`). A period counts
 only once it has ended and, on a 24/7 market, once its last day's bar has been
 read; until then the alert stays shut rather than watching a partial week. A
 session market (stocks, FX) folds its trading days. A venue that keeps too few

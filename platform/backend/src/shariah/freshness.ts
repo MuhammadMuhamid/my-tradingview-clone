@@ -21,6 +21,10 @@
  * Age is SURFACED — counted on the console, sorted to the front of the review
  * pack — and the operator re-screens. The system keeps its property that only a
  * deliberate publication changes what may be bought.
+ *
+ * R26 M-4: an account may separately opt in to a HARD expiry
+ * (`strictCompliance.ts`), applied at the registry read boundary. That is the
+ * account's explicit choice; this advisory interval still demotes nothing.
  */
 import { pool, query } from "../db/pool";
 import type { ShariahDbClient } from "./sync";
@@ -108,3 +112,4 @@ export function isDueForReReview(
   const age = decisionAgeDays(asset, now);
   return age !== null && age >= policy.reviewMaxAgeDays;
 }
+

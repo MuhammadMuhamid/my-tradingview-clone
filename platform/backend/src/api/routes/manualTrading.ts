@@ -3,8 +3,9 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { config } from "../../config";
 import * as liveSafety from "../../repositories/liveSafety";
 import { ManualBotError, manualBotRequest } from "../../manualTrading/client";
+import { appendAdminAudit } from "../../repositories/adminAudit";
 import {
-  ShariahExposureBlockedError, assertShariahExposureAllowed,
+  ShariahExposureBlockedError, assertShariahExposureAllowed, evaluateShariahGate,
   normalizeSpotSide, type ShariahGateDeps, type ShariahRequestContext, type SpotSide,
 } from "../../shariah/gate";
 import {
@@ -288,6 +289,59 @@ export async function manualTradingRoutes(
     }
     return sendBotRequest({ method: "POST", path: "/api/manual-trading/orders",
       body: { ...command, shariah: context }, requestId, account: userIdOf(req) });
+  }));
+
+  /*
+   * R26 M-3 (owner decision 2026-12-21): resting LIMIT BUYs and Shariah Mode.
+   *
+   * A GTC LIMIT BUY already working at the exchange creates its exposure when
+   * it FILLS, which may be after this account turned Shariah Mode on or after
+   * an asset stopped being ELIGIBLE. Nothing cancels it on its own: the
+   * Platform shows the owner every one of them with the gate's current answer
+   * (`affected`: a BUY of it would be refused now), and cancels only the ids
+   * the owner confirms. SELLs (exits, protective, reduce-only) are never listed
+   * and never cancelled; a repeat is idempotent; every cancel is audited.
+   */
+  app.get("/api/shariah/resting-buys", async (req, reply) => send(reply, async () => {
+    if (!config.manualTradingEnabled) return { enabled: false, orders: [], affectedCount: 0 };
+    const userId = userIdOf(req);
+    const listed = await sendBotRequest({ method: "GET", path: "/api/manual-trading/working-entries",
+      account: userId }) as { orders?: Array<Record<string, unknown> & { symbol?: unknown; side?: unknown }> };
+    const orders = [];
+    for (const order of listed.orders ?? []) {
+      if (order.side !== "BUY") continue;
+      let affected = true;
+      let reason: string | null = "The Shariah screening could not be read, so this is shown as affected.";
+      try {
+        const decision = await evaluateShariahGate({ symbol: String(order.symbol ?? ""), side: "BUY", userId }, shariahDeps);
+        affected = !decision.allowed;
+        reason = decision.reason;
+      } catch { /* fail closed: shown as affected */ }
+      orders.push({ ...order, affected, reason });
+    }
+    return { enabled: true, orders, affectedCount: orders.filter((o) => o.affected).length };
+  }));
+
+  app.post("/api/shariah/resting-buys/cancel", async (req, reply) => send(reply, async () => {
+    if (!config.manualTradingEnabled) throw new ManualBotError("manual trading is disabled", 404);
+    const body = bodyRecord(req.body);
+    const ids = body.orderIds;
+    if (body.confirm !== true || !Array.isArray(ids) || ids.length === 0 || ids.length > 100
+      || !ids.every((id) => typeof id === "string" && id.length > 0 && id.length <= 64)) {
+      throw new ManualBotError("Choose 1 to 100 resting BUY orders and confirm (confirm: true).", 400,
+        "confirmation_required");
+    }
+    const userId = userIdOf(req);
+    const answer = await sendBotRequest({ method: "POST", path: "/api/manual-trading/working-entries/cancel",
+      body: { orderIds: ids, confirm: true }, requestId: requestIdentity(body), account: userId }) as
+      { results?: Array<{ orderId: string; symbol: string | null; outcome: string }> };
+    try {
+      await appendAdminAudit(userId, "shariah.resting_buys.cancel", `account:${userId}`,
+        { results: answer.results ?? [] });
+    } catch (error) {
+      req.log.warn({ error }, "resting BUY cancel ran but its audit row could not be written");
+    }
+    return answer;
   }));
 
   // Cancelling an order and editing stop-loss/take-profit protection can only
