@@ -31,7 +31,7 @@ import { DAY_MS, type Point } from "./panels";
 
 export const BG_SOURCE = {
   id: "bgeometrics", name: "BGeometrics", url: "https://charts.bgeometrics.com/",
-  attribution: "Data: BGeometrics", licence: "BGeometrics free tier — personal/non-commercial use with attribution; some series delayed 7 days",
+  attribution: "Data: BGeometrics", licence: "BGeometrics free tier with a free API key (terms 2026-10-14); non-commercial display with attribution; API/data-feed redistribution needs their Professional plan",
 } as const;
 
 /** Metric → [path, field]. */
@@ -41,9 +41,16 @@ export const BG_METRICS = {
 } as const;
 export type BgMetric = keyof typeof BG_METRICS;
 
+/**
+ * R25 re-review (lead decision): OFF unless the owner enables it. BGeometrics' terms (updated 2026-10-14) say the API
+ * "is available with a free API key" and class serving its data "through an API or data feed" as commercial
+ * redistribution — both owner decisions (docs/ANALYSIS_DATA_SOURCES.md). `BGEOMETRICS=on` switches it on.
+ */
 export function bgeometricsEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return (env.BGEOMETRICS ?? "on").toLowerCase() !== "off";
+  return (env.BGEOMETRICS ?? "off").toLowerCase() === "on";
 }
+
+export const BG_OFF_REASON = "BGeometrics is off by default: its terms (updated 2026-10-14) require a free API key and treat access through an API or data feed as commercial redistribution — enabling it (BGEOMETRICS=on, with a registered key) is an owner decision";
 
 /** `[{ d, unixTs, <field> }]` → daily points (numbers or numeric strings; anything else skipped). */
 export function parseBgSeries(raw: unknown, field: string): Point[] {

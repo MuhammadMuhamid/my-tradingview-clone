@@ -10,7 +10,7 @@
  * here is the buy-and-hold benchmark's candles, and only when asked for.
  */
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { EquityCurve, curveValue, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
+import { EquityCurve, curveValue, drawdownAmount, drawdownHasAmounts, type CurveMark, type CurveUnit, type EquityView } from "@/components/EquityCurve";
 import { TradeInspectorLine, TradeWorkbench } from "@/components/report/TradeWorkbench";
 import { InfoTip, Notice, Segmented } from "@/components/ui";
 import { fmtNum, fmtPct, fmtPrice, signClass } from "@/lib/format";
@@ -189,7 +189,10 @@ function lastCurveValue(view: EquityView, unit: CurveUnit, bt: Backtest, model: 
   const curve = bt.equityCurve ?? [];
   if (view === "drawdown") {
     const last = curve.at(-1);
-    return last ? { text: last.drawdownPct > 0 ? `−${fmtNum(last.drawdownPct)}%` : "0%", tone: last.drawdownPct > 0 ? "text-down" : "text-ink" } : null;
+    if (!last) return null;
+    const amt = unit === "money" && drawdownHasAmounts(curve) ? drawdownAmount(last) : null;
+    if (amt !== null) return { text: amt > 0 ? `−${fmtNum(amt)}${cur ? ` ${cur}` : ""}` : `0${cur ? ` ${cur}` : ""}`, tone: amt > 0 ? "text-down" : "text-ink" };
+    return { text: last.drawdownPct > 0 ? `−${fmtNum(last.drawdownPct)}%` : "0%", tone: last.drawdownPct > 0 ? "text-down" : "text-ink" };
   }
   const raw = view === "equity" ? curve.at(-1)?.equity : model.realized.at(-1)?.value ?? 0;
   if (raw === undefined) return null;
@@ -239,6 +242,8 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
   /* R25: past MARKS_ON_BY_DEFAULT entries the dots are off until asked for (a dense run reads as a smear); the selected trade is always drawn. */
   const [showMarks, setShowMarks] = useState(() => (marks?.length ?? 0) <= MARKS_ON_BY_DEFAULT);
   const [zoom, setZoom] = useState<{ days: number | null; nonce: number }>({ days: null, nonce: 0 });
+  /** R25 review: after a wheel zoom or a drag no preset is pressed ("All" stayed pressed). */
+  const [customRange, setCustomRange] = useState(false);
   const [bench, setBench] = useState<{ state: "off" | "loading" | "on" | "none" | "failed"; data: Benchmark | null }>({ state: "off", data: null });
   const cur = model.currency;
   const curve = bt.equityCurve ?? [];
@@ -293,20 +298,20 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
           {zooms.length > 0 && (
             <span role="group" aria-label="Date range" data-seg="filled" className="inline-flex items-center gap-0.5 rounded-md p-0.5" data-curve-zoom="">
               {[[null, "All"] as const, ...[...zooms].reverse()].map(([d, label]) => (
-                <button key={label} type="button" aria-pressed={zoom.days === d}
+                <button key={label} type="button" aria-pressed={!customRange && zoom.days === d}
                   title={d === null ? "The whole run (wheel to zoom, drag to pan)" : `The run's last ${label}`}
-                  onClick={() => setZoom((z) => ({ days: d, nonce: z.nonce + 1 }))}
-                  className={`tvc-control inline-flex h-[28px] items-center rounded px-2 text-xs ${zoom.days === d ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                  onClick={() => { setCustomRange(false); setZoom((z) => ({ days: d, nonce: z.nonce + 1 })); }}
+                  className={`tvc-control inline-flex h-[28px] items-center rounded px-2 text-xs ${!customRange && zoom.days === d ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
                   {label}
                 </button>
               ))}
             </span>
           )}
-          {view !== "drawdown" && (
+          {(view !== "drawdown" || drawdownHasAmounts(curve)) && (
             <Segmented filled label="Units" value={unit} onChange={setUnit}
               options={[
                 { value: "money" as const, label: cur ?? "Amount", title: `Amounts in ${cur ?? "the quote currency"}` },
-                { value: "pct" as const, label: "%", title: "As % of the initial capital" },
+                { value: "pct" as const, label: "%", title: view === "drawdown" ? "As % of the running peak" : "As % of the initial capital" },
               ]} />
           )}
           {!fill && !compact && (
@@ -358,7 +363,7 @@ export function ReportCurves({ bt, model, split = null, plotHeight = 320, loadCa
         ? <div style={fill ? undefined : { height }} className={fill ? "min-h-[160px] flex-1" : undefined}>
             <EquityCurve points={curve} initialCapital={bt.initialCapital} view={view} split={split}
               realized={model.realized} benchmark={bench.state === "on" ? bench.data?.points ?? null : null}
-              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom}
+              unit={unit} currency={cur} className="h-full" underwater={underwater} zoom={zoom} onUserRange={() => setCustomRange(true)}
               marks={showMarks ? marks : selected && marks ? marks.filter((x) => x.key === selected) : null} selected={selected} {...(onMarkClick ? { onMarkClick } : {})} />
           </div>
         : <EmptyNote>No equity data</EmptyNote>}
@@ -491,7 +496,7 @@ type Cell = { value: string; cls?: string; note?: string };
 const blank: Cell = { value: "" };
 const dash: Cell = { value: "—", cls: "text-ink-faint" };
 
-function MetricRow({ label, all, long = blank, short = blank }: { label: string; all: Cell; long?: Cell; short?: Cell | null }) {
+function MetricRow({ label, all, long = blank, short = blank }: { label: string; all: Cell; long?: Cell | null; short?: Cell | null }) {
   const td = (c: Cell, first = false) => (
     <td className={`py-2 pl-4 text-right align-top tabular ${c.cls ?? "text-ink"}`}>
       <span className="whitespace-nowrap">{c.value}</span>
@@ -500,8 +505,8 @@ function MetricRow({ label, all, long = blank, short = blank }: { label: string;
   );
   return (
     <tr className="border-b border-border/60 last:border-0">
-      <th scope="row" className="whitespace-nowrap py-2 pr-4 text-left align-top font-normal text-ink">{label}</th>
-      {td(all, true)}{td(long)}{short !== null && td(short)}
+      <th scope="row" className="whitespace-nowrap py-2 pr-4 text-left align-top font-normal text-ink max-sm:whitespace-normal">{label}</th>
+      {td(all, true)}{long !== null && td(long)}{short !== null && td(short)}
     </tr>
   );
 }
@@ -524,30 +529,40 @@ export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: Backtest
   const L = sideStats("long");
   const S = sideStats("short");
   const moneyCell = (n: number | null, cls?: string): Cell => ({ value: money(n, cur), cls: n === null ? "text-ink-muted" : cls ?? tone(n) });
-  /* R25: a long-only run has no Short column (no fake shorts); a run with shorts keeps it. */
+  /*
+   * R25: side columns only when the run took both sides. A long-only run's
+   * "Long" column repeated "All" — and, for gross figures, disagreed with it
+   * (All was per exit LEG, Long per ENTRY: 158.12 vs 150.92), which read as an
+   * error. Gross profit / loss are now per entry in every column, the basis the
+   * headline's profit factor uses; the run's recorded per-leg totals are named.
+   */
   const shorts = S !== null;
+  const sides = shorts;
   const row = (label: string, all: Cell, f?: (x: TradeStats) => Cell) => (
     <MetricRow key={label} label={label} all={all}
-      long={f ? (L ? f(L) : dash) : blank} short={!shorts ? null : f ? (S ? f(S) : dash) : blank} />
+      long={!sides ? null : f ? (L ? f(L) : dash) : blank} short={!sides ? null : f ? (S ? f(S) : dash) : blank} />
   );
   return (
     <div data-metrics-table="">
         <h4 className="pb-2 text-sm font-semibold text-ink">Metrics</h4>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[420px] text-sm">
+          {/* R25 review (phones): a long-only run's one-column table fits a phone — labels wrap, no sideways scroll. */}
+          <table className={`w-full min-w-[420px] text-sm ${sides ? "" : "max-sm:min-w-0"}`}>
             <thead>
               <tr className="border-b border-border text-xs text-ink-muted">
                 <th className="py-1.5 text-left font-normal"><span className="sr-only">Metric</span></th>
-                <th className="py-1.5 pl-4 text-right font-normal">All</th>
-                <th className="py-1.5 pl-4 text-right font-normal">Long</th>
-                {shorts && <th className="py-1.5 pl-4 text-right font-normal">Short</th>}
+                <th className="py-1.5 pl-4 text-right font-normal">{sides ? "All" : "All (long only)"}</th>
+                {sides && <th className="py-1.5 pl-4 text-right font-normal">Long</th>}
+                {sides && <th className="py-1.5 pl-4 text-right font-normal">Short</th>}
               </tr>
             </thead>
             <tbody>
               {row("Net P&L (closed)", { value: `${money(m.netProfit, cur)} · ${fmtPct(m.netProfitPct)}`, cls: tone(m.netProfit), note: "net of commission, slippage and spread" },
                 (x) => moneyCell(x.net))}
-              {row("Gross profit", { value: money(m.grossProfit, cur), note: "winning legs, net" }, (x) => moneyCell(x.grossProfit, "text-ink"))}
-              {row("Gross loss", { value: money(m.grossLoss === 0 ? 0 : -Math.abs(m.grossLoss), cur), note: "losing legs, net" },
+              {row("Gross profit", { value: none ? money(0, cur) : money(s.grossProfit, cur),
+                note: `winning entries, net${none ? "" : ` · per exit leg ${money(m.grossProfit, cur)}`}` }, (x) => moneyCell(x.grossProfit, "text-ink"))}
+              {row("Gross loss", { value: money(none || s.grossLoss === 0 ? 0 : -s.grossLoss, cur),
+                note: `losing entries, net${none ? "" : ` · per exit leg ${money(m.grossLoss === 0 ? 0 : -Math.abs(m.grossLoss), cur)}`}` },
                 (x) => moneyCell(x.grossLoss === 0 ? 0 : -x.grossLoss, "text-ink"))}
               {row("Profit factor (entries)", { value: none ? "—" : s.profitFactor === null ? "no losing entries" : fmtNum(s.profitFactor) },
                 (x) => ({ value: x.profitFactor === null ? "—" : fmtNum(x.profitFactor) }))}
@@ -596,7 +611,7 @@ export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: Backtest
           </table>
         </div>
         <p className="pt-2 text-xs text-ink-faint">
-          Whole window, including the validation window. All: the run&apos;s recorded totals; {shorts ? "Long / Short" : "Long"}: its closed entries on that side{shorts ? "" : " (this run took no short entries)"}.
+          Whole window, including the validation window. Net P&amp;L, commission and drawdown are the run&apos;s recorded totals; trade figures are per closed entry{sides ? "; Long / Short: the entries on that side" : " (this run took no short entries, so there is no side split)"}.
         </p>
     </div>
   );
@@ -1483,6 +1498,14 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
   tradeActions?: ReactNode;
 }) {
   const marks = useMemo(() => curveMarks(model, trades), [model, trades]);
+  /* R25 review: a selected SECOND leg (#6 of an entry opened by #5) must emphasise its entry's dot, keyed by the first leg. */
+  const selectedMark = useMemo(() => {
+    if (selectedTrade === null) return null;
+    const t = trades.find((x) => String(x.tradeNo) === selectedTrade);
+    if (!t) return selectedTrade;
+    const first = trades.filter((x) => x.direction === t.direction && x.entryTime === t.entryTime).reduce((a, b) => (b.tradeNo < a.tradeNo ? b : a), t);
+    return String(first.tradeNo);
+  }, [selectedTrade, trades]);
   const wide = width >= 1000;
   const phone = width > 0 && width < 640;
   /* R25: a dot clicked on the curve is inspected right under it (the list view has the full inspector). */
@@ -1498,7 +1521,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
         {notices}
         <ReconcileNotice checks={model.checks} />
         <OpenPositionStrip bt={bt} currency={model.currency} />
-        <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} plotHeight={260} compact marks={marks} selected={selectedTrade}
+        <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} plotHeight={260} compact marks={marks} selected={selectedMark}
           onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
         {inspected}
         <GlanceStats bt={bt} model={model} />
@@ -1512,7 +1535,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
         <ReconcileNotice checks={model.checks} />
         <OpenPositionStrip bt={bt} currency={model.currency} />
         <div className={`min-h-0 flex-1 ${wide ? "grid grid-cols-[minmax(0,1fr)_264px] gap-2" : "flex flex-col"}`}>
-          <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} fill marks={marks} selected={selectedTrade}
+          <ReportCurves key={`curves-${bt.id}`} bt={bt} model={model} fill marks={marks} selected={selectedMark}
             onMarkClick={onSelectTrade} {...(loadCandles ? { loadCandles } : {})} />
           {wide && <GlanceStats bt={bt} model={model} />}
         </div>
@@ -1525,7 +1548,7 @@ export function ReportWorkspace({ tab, bt, trades, strategies, model, width, loa
       <div className={phone ? "h-[min(70vh,560px)] p-2" : "h-full min-h-0 p-2"} data-report-view="trades" data-report-trades="">
         <TradeWorkbench trades={trades} commissionPct={Number.isFinite(bt.commissionPct) ? bt.commissionPct : null}
           currency={model.currency} excursionAllowance={excursionAllowanceOf(bt)} selected={selectedTrade} onSelect={onSelectTrade}
-          wide={width >= 1000} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
+          wide={width >= 1000} phone={phone} actions={tradeActions} {...(onShowOnChart ? { onShowOnChart } : {})} />
       </div>
     );
   }

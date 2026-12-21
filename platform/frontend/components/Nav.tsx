@@ -37,7 +37,7 @@ export function Nav() {
   const path = usePathname() ?? "";
   const activeTab = useRef<HTMLAnchorElement>(null);
   const search = useLocationSearch();
-  const stripRef = useRef<HTMLElement>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
   const [edges, setEdges] = useState<{ left: boolean; right: boolean }>({ left: false, right: false });
   const measureStrip = () => {
     const el = stripRef.current;
@@ -90,20 +90,22 @@ export function Nav() {
         being sliced against the account cell.
       */}
       {/* R25 (review F7): on a phone the strip fades at whichever edge has more tabs past it, so a cut tab reads as "scroll". */}
-      <nav aria-label="This page" data-nav-strip="" ref={stripRef} onScroll={measureStrip}
-        style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
-        className="no-scrollbar flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto px-1.5">
+      {/* R25 (re-review F8): the section name is pinned; only the tabs beside it scroll (and fade at either edge). */}
+      <nav aria-label="This page" data-nav-strip="" className="flex min-w-0 flex-1 items-stretch px-1.5">
         {title && (
           // With a tab strip beside it the section title repeats what the
           // active tab already says, and on a phone it is what pushed that
           // tab off the edge — so below `sm` the tabs have the row to
           // themselves.
           /* R25 (review F7): on a phone the section stays named — small and muted, so the tabs keep the room; the strip fades and scrolls. */
-          <span className={`flex shrink-0 items-center px-2 font-semibold ${showTabs ? "text-[13px] text-ink-muted sm:text-[15px] sm:text-ink" : "text-[15px] text-ink"}`}>{title}</span>
+          <span className={`flex shrink-0 items-center pl-1 pr-2 font-semibold sm:px-2 ${showTabs ? "text-[13px] text-ink-muted sm:text-[15px] sm:text-ink" : "text-[15px] text-ink"}`}>{title}</span>
         )}
         {showTabs && (
           <>
-            <span aria-hidden="true" className="my-2 hidden w-px shrink-0 bg-[var(--ts-rail-separator)] sm:block" />
+            <span aria-hidden="true" className="my-2 w-px shrink-0 bg-[var(--ts-rail-separator)]" />
+            <div ref={stripRef} onScroll={measureStrip} data-nav-tabs=""
+              style={fade ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
+              className="no-scrollbar flex min-w-0 flex-1 items-stretch gap-0.5 overflow-x-auto pl-0.5">
             {tabs.map((t) => {
               const active = isTabCurrent(t, path, search, tabs);
               /*
@@ -135,6 +137,7 @@ export function Nav() {
                 </Link>
               );
             })}
+            </div>
           </>
         )}
       </nav>

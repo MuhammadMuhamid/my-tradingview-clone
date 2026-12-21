@@ -485,15 +485,20 @@ export function displayDescription(raw: string): string {
  * two-letter monogram in a hue derived from its name. Identity colours are
  * data, not chrome, which is why they are literals here and not tokens.
  */
-interface KnownMark { glyph: string; background: string; ink: string }
+interface KnownMark {
+  /** A currency sign that stays legible at 16px; absent where the sign is ambiguous small (Ξ reads ≡, ◎ a target). */
+  glyph?: string;
+  background: string; ink: string;
+}
 const KNOWN_MARKS: Readonly<Record<string, KnownMark>> = Object.freeze({
   BTC: { glyph: "\u20bf", background: "#f7931a", ink: "#111111" },
-  ETH: { glyph: "\u039e", background: "#627eea", ink: "#f5f5f5" },
-  SOL: { glyph: "\u25ce", background: "linear-gradient(135deg, #9945ff 0%, #5b8cf0 55%, #14c98f 100%)", ink: "#ffffff" },
+  // R25 review (theme-B-J #4): Ξ and ◎ are illegible at watchlist size — the ticker on the asset's colour instead.
+  ETH: { background: "#627eea", ink: "#f5f5f5" },
+  SOL: { background: "linear-gradient(135deg, #9945ff 0%, #5b8cf0 55%, #14c98f 100%)", ink: "#ffffff" },
   USDT: { glyph: "\u20ae", background: "#26a17b", ink: "#f5f5f5" },
   USDC: { glyph: "$", background: "#2775ca", ink: "#f5f5f5" },
-  BNB: { glyph: "B", background: "#f3ba2f", ink: "#111111" },
-  XRP: { glyph: "X", background: "#2b3138", ink: "#f5f5f5" },
+  BNB: { background: "#f3ba2f", ink: "#111111" },
+  XRP: { background: "#2b3138", ink: "#f5f5f5" },
   ADA: { glyph: "\u20b3", background: "#0033ad", ink: "#f5f5f5" },
   DOGE: { glyph: "\u00d0", background: "#c2a633", ink: "#111111" },
   LTC: { glyph: "\u0141", background: "#345d9d", ink: "#f5f5f5" },
@@ -515,17 +520,22 @@ export function markAsset(raw: string): string {
   return (canonical?.base ?? splitBareTicker(displayTicker(raw))?.[0] ?? displayTicker(raw)).toUpperCase();
 }
 
-/** The mark for a base asset (`BTC`, `SOL`, `AAPL`). */
-export function assetMark(asset: string): InstrumentMark {
+/**
+ * The mark for a base asset (`BTC`, `SOL`, `AAPL`) at a disc size in px.
+ *
+ * A legible currency sign where one exists (₿ ₮ $ ₳ Ð Ł); otherwise the
+ * ticker itself — three letters from a 22px disc up, two below — on the
+ * asset's recognisable colour, or on a hue derived from its name.
+ */
+export function assetMark(asset: string, size = 20): InstrumentMark {
   const key = asset.toUpperCase();
+  const letters = key.replace(/[^A-Z0-9]/g, "").slice(0, size >= 22 ? 3 : 2) || "?";
   const known = KNOWN_MARKS[key];
-  if (known) return { initial: known.glyph, background: known.background, ink: known.ink, kind: "sign" };
+  if (known?.glyph) return { initial: known.glyph, background: known.background, ink: known.ink, kind: "sign" };
+  if (known) return { initial: letters, background: known.background, ink: known.ink, kind: "monogram" };
   let hue = 0;
   for (const c of key) hue = (hue * 31 + c.charCodeAt(0)) % 360;
-  return {
-    initial: key.replace(/[^A-Z0-9]/g, "").slice(0, 2) || "?",
-    background: `hsl(${hue} 38% 30%)`, ink: `hsl(${hue} 70% 86%)`, kind: "monogram",
-  };
+  return { initial: letters, background: `hsl(${hue} 38% 30%)`, ink: `hsl(${hue} 70% 86%)`, kind: "monogram" };
 }
 
 /** The disc this installation draws for an instrument. */

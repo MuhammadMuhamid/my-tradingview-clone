@@ -698,7 +698,8 @@ function CompareButton(props: ChartToolbarProps & { className: string }) {
  */
 function WideLabel({ children }: { children: React.ReactNode }) {
   return (
-    <span className="hidden shrink-0 pl-1 pr-2 text-sm leading-[18px] text-ink 2xl:inline">
+    /* R25: no colour of its own — the word takes its control's role (184 at rest, ink lit), as its glyph does. */
+    <span className="hidden shrink-0 pl-1 pr-2 text-sm leading-[18px] 2xl:inline">
       {children}
     </span>
   );

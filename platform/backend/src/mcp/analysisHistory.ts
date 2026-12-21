@@ -47,6 +47,9 @@ const CANONICAL = z.string().min(12).max(200).regex(/^instrument:v1:[A-Za-z0-9:.
   "an exact canonical instrument id from market_search (instrument:v1:…)");
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "a UTC date YYYY-MM-DD");
 
+/** A source whose terms do not permit serving its data through an API (owner decision pending). */
+export const MCP_EXCLUDED_SOURCE = "bgeometrics";
+
 /** The Platform's panel contract (`src/analysis/panels.ts`), only the fields read. */
 export interface WireSeries {
   key: string; label: string; unit: string; axis?: string; kind?: string; role?: string; tone?: string;
@@ -161,7 +164,14 @@ export function registerAnalysisHistory(server: McpServer, api: PlatformApi): vo
     }
     // The HTTP answer sends a repeated price line once (`shared`, analysis/panels.ts foldShared): restore whole series first.
     const body = hydrateShared((await api<WireAnswer>("GET", `${ROUTE[family]}${encodeURIComponent(instrument_id)}`)).body as never) as WireAnswer;
-    const panels = Array.isArray(body.panels) ? body.panels : [];
+    // BGeometrics' terms class serving its data through an API as commercial redistribution: its panels are not served
+    // over MCP until the owner decides (docs/ANALYSIS_DATA_SOURCES.md). They are named among the unavailable families.
+    const allPanels = Array.isArray(body.panels) ? body.panels : [];
+    const panels = allPanels.filter((p) => !(p.sources ?? []).includes(MCP_EXCLUDED_SOURCE));
+    if (panels.length < allPanels.length) {
+      body.unavailable = [...(body.unavailable ?? []), ...allPanels.filter((p) => !panels.includes(p)).map((p) => ({ key: p.key, title: p.title,
+        reason: "Shown in the app, not served over MCP: BGeometrics' terms treat API/data-feed access as commercial redistribution (owner decision)." }))];
+    }
     const who = body.identity ?? body.underlying ?? {};
     const head = {
       instrument_id, family, asset: { id: who.entryId ?? null, name: cut(who.entryName, 80) },

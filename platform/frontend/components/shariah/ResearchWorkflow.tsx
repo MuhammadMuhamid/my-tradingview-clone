@@ -13,7 +13,7 @@
  * is published until that account approves it here (OWNER17:ACCT-B).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput, TickerChip } from "@/components/ui";
+import { Button, Card, CardHeader, Checkbox, Disclosure, Empty, Notice, Segmented, Select, TextInput, TickerChip, STACK } from "@/components/ui";
 import { PreviewRow } from "@/components/shariah/PreviewRow";
 import { FindMarketButton } from "@/components/tv/FindMarketButton";
 import type { SymbolSearchResult } from "@/lib/api";
@@ -458,11 +458,11 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
 
   return (
     <div className="flex flex-col gap-3">
-      <ol aria-label="Research steps" className="flex flex-wrap gap-x-5 gap-y-1 rounded-md border border-border bg-surface-2/40 px-3 py-2 text-sm">
+      <ol aria-label="Research steps" className="flex flex-wrap gap-x-5 gap-y-0 rounded-md bg-surface-2 px-3 py-1 text-sm max-sm:flex-col">
         {steps.map(([n, label]) => (
           <li key={n} data-step-active={n === activeStep ? "" : undefined}>
             <a href={`#shariah-step-${n}`} aria-current={n === activeStep ? "step" : undefined}
-              className={n === activeStep ? "font-medium text-ink" : "text-ink-muted hover:text-ink hover:underline"}>
+              className={`inline-flex min-h-10 items-center sm:min-h-8 ${n === activeStep ? "font-medium text-ink" : "text-ink-muted hover:text-ink hover:underline"}`}>
               <span className={`mr-1 inline-flex h-5 w-5 items-center justify-center rounded-full border text-xs font-semibold ${
                 n === activeStep ? "border-transparent bg-[var(--ts-menu-selected-bg)] text-[var(--ts-menu-selected-ink)]" : "border-border"}`}>{n}</span>
               {label}
@@ -595,9 +595,10 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                 )}
               </div>
               <div role="region" aria-label="Available assets" tabIndex={0}
-                className="max-h-[480px] w-full min-w-0 overflow-x-auto overflow-y-auto rounded-md border border-border">
-                <table className="ts-page-table w-full min-w-[34rem] text-left">
-                  <thead className="sticky top-0 bg-surface text-xs text-ink-faint">
+                className="w-full min-w-0 rounded-md border border-border sm:max-h-[480px] sm:overflow-x-auto sm:overflow-y-auto">
+                {/* R25 (pages review F4): on a phone no scroller inside the page's scroller — the rows stack, each a 40px-touch line. */}
+                <table className={`ts-page-table w-full min-w-[34rem] text-left ${STACK.table}`}>
+                  <thead className={`sticky top-0 bg-surface text-xs text-ink-faint ${STACK.head}`}>
                     <tr>
                       {canManage && <th scope="col" className="w-16 px-2 py-1.5 font-medium">Select</th>}
                       <th scope="col" className="px-2 py-1.5 font-medium">{listingMarket ? "Pair" : "Ticker"}</th>
@@ -606,15 +607,15 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                       <th scope="col" className="px-2 py-1.5 font-medium">Research files</th>
                     </tr>
                   </thead>
-                  <tbody>
+                  <tbody className={STACK.body}>
                     {rendered.map((a) => {
                       const status = researchStatusLabel(a);
                       const key = catalogKeyOf(a);
                       const name = listingMarket && a.pair ? a.pair : a.baseAsset;
                       return (
-                        <tr key={key} className="border-t border-border">
+                        <tr key={key} className={`border-t border-border max-md:px-3 ${STACK.row}`}>
                           {canManage && (
-                            <td className="px-2 py-1">
+                            <td className={`px-2 py-1 ${STACK.cell}`}>
                               {/* R24c: a flex cell, so the box sits on the row's centre line, not its text baseline. */}
                               <span className="flex items-center">
                                 <Checkbox checked={selected.has(key)} onChange={(on) => toggle(key, on)}
@@ -622,7 +623,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                               </span>
                             </td>
                           )}
-                          <td className="px-2 py-1 font-medium text-ink">
+                          <td className={`px-2 py-1 font-medium text-ink ${STACK.cell}`}>
                             {/* R24c: TradingView's ticker chip, with the full listing name. */}
                             <TickerChip>{name}</TickerChip>
                             {!a.listed && <span className="ml-2 text-[11px] font-normal text-ink-faint">not listed now</span>}
@@ -632,14 +633,14 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
                             )}
                             {a.tracked && <span className="ml-2 text-[11px] font-normal text-ink-faint">tracked</span>}
                           </td>
-                          <td className="px-2 py-1">
+                          <td className={`px-2 py-1 ${STACK.cell}`}>
                             {/* R23 D5: one status; the policy code is its definition, not a second word glued on. */}
                             <span className="text-ink" data-help={researchStatusDefinition(status.code)}
                               aria-description={researchStatusDefinition(status.code)}>{status.label}</span>
                             {a.dueForReReview && <span className="ml-1 text-[11px] text-warn">due for re-review</span>}
                           </td>
-                          <td className="px-2 py-1 text-xs text-ink-muted">{a.lastResearchedAt ? fmtUtcStamp(a.lastResearchedAt) : "—"}</td>
-                          <td className="px-2 py-1 text-xs text-ink-muted">
+                          <td className={`px-2 py-1 text-xs text-ink-muted ${STACK.cell}`}>{a.lastResearchedAt ? fmtUtcStamp(a.lastResearchedAt) : "—"}</td>
+                          <td className={`px-2 py-1 text-xs text-ink-muted ${STACK.cell}`}>
                             {a.openBatch ? `Out in ${a.openBatch.batchId}-F${a.openBatch.fileNo}` : "—"}
                           </td>
                         </tr>
@@ -768,7 +769,7 @@ export function ResearchWorkflow({ canManage, canRefreshSharedList = false, mode
             </>)}
 
             <div className="mt-2 border-t border-border pt-2">
-              <div className="mb-1 text-xs font-medium uppercase tracking-wide text-ink-faint">Research batches</div>
+              <div className="mb-1 text-[13px] font-medium text-ink-muted">Research batches</div>
               {batches.length === 0 && <p className="text-xs text-ink-muted">No batch yet.</p>}
               {batches.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2">

@@ -188,6 +188,8 @@ export interface ChartPaneProps {
   markers: ChartMarker[];
   priceLines: ChartPriceLine[];
   strategyTrades: Trade[];
+  /** R25 review: names the Strategy Tester strategy whose trades are drawn here (null: none drawn). */
+  strategyLabel?: string | null;
   onAnnotationSelect?: (id: string) => void;
   /** Set only while the workspace is waiting for a price to be clicked. */
   onPriceSelect?: (price: number) => void;
@@ -1778,7 +1780,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
               it first in that column, and takes the symbol and the interval out
               of the row below, so they are named once.
             */
-            identity={
+            identity={<>
               <PaneLegend
                 paneId={paneId}
                 symbol={pane.symbol}
@@ -1817,7 +1819,14 @@ function ChartPaneImpl(props: ChartPaneProps) {
                 onToggleMaximize={props.onToggleMaximize}
                 onClose={props.onClose}
               />
-            }
+              {props.strategyLabel && !replayActive && (
+                <span className="pointer-events-none hidden max-w-[220px] shrink-0 items-center gap-1 truncate rounded border border-border px-1.5 text-[11px] text-ink-muted sm:inline-flex"
+                  data-tester-legend="" title={`Trade marks on this chart: the Strategy Tester's run of ${props.strategyLabel}`}>
+                  <svg width="9" height="9" viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1l3 4H2zM5 9L2 5h6z" fill="currentColor" /></svg>
+                  Tester: {props.strategyLabel}
+                </span>
+              )}
+            </>}
             candles={visibleCandles}
             dataset={history.dataset}
             /* CH-03: the relay's DATA-06 state, else the session calendar, stops the countdown. */

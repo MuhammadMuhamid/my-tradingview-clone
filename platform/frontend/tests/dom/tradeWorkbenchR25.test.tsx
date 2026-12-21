@@ -85,3 +85,18 @@ test(`a large run (2,500 legs) renders a window of rows, not all of them, and ev
   assert.equal(trades[Number(rendered()[0]) - 1]!.pnl, worst);
   console.log(`# 2,500-leg list mounted in ${ms.toFixed(0)} ms (jsdom), ${n} rows in the DOM`);
 });
+
+test("on a phone each leg is a two-line card (no 14-column table), still selectable and sortable", async () => {
+  const trades = rows(8);
+  function Phone() {
+    const [sel, setSel] = useState<string | null>(null);
+    return <TradeWorkbench trades={trades} commissionPct={0.1} currency="USD" selected={sel} onSelect={setSel} wide={false} phone />;
+  }
+  render(<Phone />);
+  await settle();
+  assertPresent(document.querySelector("[data-trade-cards]"), "cards");
+  assert.equal(document.querySelector("[data-trade-table]"), null, "no wide table");
+  assert.equal(rendered().length, 8);
+  fireEvent.click(document.querySelector('[data-trade-row="3"]')!);
+  assertPresent(document.querySelector('[data-trade-inspector="3"]'), "the tapped trade is inspected");
+});

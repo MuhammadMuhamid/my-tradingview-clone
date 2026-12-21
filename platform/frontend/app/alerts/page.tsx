@@ -2,7 +2,7 @@
 import { useHydrated } from "@/lib/useHydrated";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader, Section } from "@/components/ui";
+import { Button, Card, CardHeader, Chip, Empty, ErrorNotice, FIELD, LinkButton, Loading, Notice, PageShell, Select, TextInput, PageHeader, Section, Checkbox } from "@/components/ui";
 import { PushSetup } from "@/components/tv/PushSetup";
 import { LevelAlertModal } from "@/components/tv/LevelAlertModal";
 import { AlertEditor } from "@/components/tv/AlertEditor";
@@ -92,6 +92,7 @@ export default function AlertsPage() {
    * deliberate step that makes that the whole list.
    */
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [bulkEditing, setBulkEditing] = useState(false);
   /**
    * C-03: whether this install evaluates any of this. The rows, counts and
@@ -178,6 +179,13 @@ export default function AlertsPage() {
   // but will never fire again, and counting it as armed would overstate what is
   // actually being watched.
   const activeCount = (alerts ?? []).filter(isAlertActive).length;
+  /* R25 (pages review F6): armed but on a market this server cannot read — said in the count, not only per row. */
+  const unreachableCount = (alerts ?? []).filter((a) => alertFeedBadge(a, evaluatorOff)?.tone === "down").length;
+  /** The one reason every alert of a market shares (e.g. the venue refuses this server), or null. */
+  const sharedFeedMessage = (list: readonly MaAlert[]): string | null => {
+    const msgs = list.map((a) => alertFeedBadge(a, evaluatorOff)).map((b) => (b && b.tone !== "ok" ? b.message : null));
+    return msgs.length > 0 && msgs[0] !== null && msgs.every((m) => m === msgs[0]) ? msgs[0] : null;
+  };
 
   const act = async (id: string, fn: () => Promise<unknown>, message: string) => {
     setBusy(id);
@@ -296,13 +304,14 @@ export default function AlertsPage() {
           title={
             alerts === null
               ? "Active alerts"
-              : alertInventoryTitle(activeCount, alerts.length, evaluatorOff)
+              : `${alertInventoryTitle(activeCount, alerts.length, evaluatorOff)}${unreachableCount > 0
+                ? ` · ${unreachableCount} cannot be checked here` : ""}`
           }
           right={
             // The button keeps its one line and the symbol field keeps its full
             // width at every size: a ticker like SOLUSDT is never clipped. On a
             // phone the whole block drops under the title (CardHeader wraps).
-            <div className="flex flex-wrap items-center gap-2">
+            <div className={`flex flex-wrap items-center gap-2 ${toolsOpen ? "" : "max-sm:hidden"}`}>
               <input
                 // The control shows a ticker, never a canonical id (UI contract).
                 value={onboardingDefault ? displayTicker(onboardingDefault.symbol)
@@ -349,7 +358,14 @@ export default function AlertsPage() {
           in this page where proximity has to mean "these belong together".
         */}
         {alerts !== null && alerts.length > 0 && (
-          <div className="space-y-2 border-b border-border bg-surface-2/20 px-4 py-2.5">
+          <>
+          {/* R25 (pages review F3): on a phone the add block and the filters fold behind one row, so the alerts start on the first screen. */}
+          <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((o) => !o)}
+            className="tvc-control flex min-h-10 w-full items-center justify-between border-b border-border px-4 text-left text-[14px] text-ink sm:hidden">
+            <span>New alert · search and filters</span>
+            <span aria-hidden="true" className="text-ink-faint">{toolsOpen ? "Hide" : "Show"}</span>
+          </button>
+          <div className={`space-y-2 border-b border-border bg-surface-2/20 px-4 py-2.5 ${toolsOpen ? "" : "max-sm:hidden"}`}>
             <div className="flex flex-wrap items-center gap-2">
               <label className="min-w-[170px] basis-full sm:max-w-[260px] sm:flex-1 sm:basis-auto">
                 <span className="sr-only">Search alert symbols</span>
@@ -421,13 +437,11 @@ export default function AlertsPage() {
                 one deliberate step that widens a selection to the filter.
               */}
               <label className="flex items-center gap-1.5 text-xs text-ink-muted">
-                <input
-                  type="checkbox"
-                  className="accent-accent"
+<Checkbox
                   checked={allShownSelected}
                   onChange={() => setSelected(allShownSelected
                     ? new Set() : new Set(filteredAlerts.map((a) => a.id)))}
-                  aria-label={allShownSelected ? "Clear selection" : `Select all ${filteredAlerts.length} shown`}
+                  label={allShownSelected ? "Clear selection" : `Select all ${filteredAlerts.length} shown`}
                 />
                 {allShownSelected ? "Clear selection" : "Select all shown"}
               </label>
@@ -468,6 +482,7 @@ export default function AlertsPage() {
               </Button>
             </div>
           </div>
+          </>
         )}
         {alerts === null ? (
           <Loading>Loading alerts…</Loading>
@@ -483,13 +498,11 @@ export default function AlertsPage() {
             {bySymbol.map(([symbol, list]) => (
               <div key={symbol}>
                 <div className="flex items-baseline gap-2 border-b border-border/60 px-4 pb-1.5 pt-3">
-                  <input
-                    type="checkbox"
-                    className="relative top-[2px] accent-accent"
+                  <span className="relative top-[3px]"><Checkbox
                     checked={list.every((a) => selected.has(a.id))}
                     onChange={() => toggleGroup(list.map((a) => a.id))}
-                    aria-label={`Select all ${symbol} alerts`}
-                  />
+                    label={`Select all ${symbol} alerts`}
+                  /></span>
                   {(() => {
                     const head = alertGroupHeader(list[0]?.canonicalInstrumentId ?? symbol,
                       list[0]?.providerId, list[0]?.priceBasis);
@@ -506,16 +519,18 @@ export default function AlertsPage() {
                     {list.length} alert{list.length === 1 ? "" : "s"}
                   </span>
                 </div>
+                {/* R25 (pages review F3): a market-wide reason is said ONCE per market, not under every alert. */}
+                {sharedFeedMessage(list) && (
+                  <p data-alert-group-feed className="border-b border-border/60 px-4 py-1.5 text-[12.5px] text-warn">{sharedFeedMessage(list)}</p>
+                )}
                 {list.map((a) => (
                   <div key={a.id}
                     className={`group flex items-center gap-2 pl-4 pr-2 text-[14px] hover:bg-state-hover ${
                       selected.has(a.id) ? "bg-state-active" : ""}`}>
-                    <input
-                      type="checkbox"
-                      className="shrink-0 accent-accent"
+                    <Checkbox
                       checked={selected.has(a.id)}
                       onChange={() => toggleSelected(a.id)}
-                      aria-label={`Select ${alertMarketName(a)} ${alertLineLabel(a)}`}
+                      label={`Select ${alertMarketName(a)} ${alertLineLabel(a)}`}
                     />
                     {/*
                       The description is the edit affordance. Making the whole
@@ -535,7 +550,7 @@ export default function AlertsPage() {
                       <span className={`w-[84px] shrink-0 truncate font-medium ${isAlertActive(a) ? "text-ink" : "text-ink-faint"}`}>
                         {alertLineLabel(a)}
                       </span>
-                      <span className={`truncate ${isAlertActive(a) ? "text-ink-muted" : "text-ink-faint"}`}>
+                      <span className={`min-w-0 break-words ${isAlertActive(a) ? "text-ink-muted" : "text-ink-faint"}`}>
                         {describeAlert(a)}
                       </span>
                       <span className="shrink-0 rounded bg-surface-3 px-1.5 py-0.5 text-[12px] tabular text-ink-muted">
@@ -568,8 +583,8 @@ export default function AlertsPage() {
                               data-alert-feed-state={a.feedStatus?.state ?? "pending"}>
                               {badge.label}
                             </span>
-                            {badge.tone !== "ok" && (
-                              <span className="basis-full text-[11px] text-ink-faint" data-alert-feed-message>
+                            {badge.tone !== "ok" && badge.message !== sharedFeedMessage(list) && (
+                              <span className="basis-full text-[12px] text-ink-faint" data-alert-feed-message>
                                 {badge.message}
                               </span>
                             )}
@@ -597,7 +612,7 @@ export default function AlertsPage() {
                         aria-label={`${isAlertActive(a) ? "Pause" : "Re-arm"} ${alertMarketName(a)} ${alertLineLabel(a)}`}
                         className={`min-h-10 rounded px-2.5 text-[12.5px] transition-colors disabled:opacity-40 sm:min-h-[28px] ${
                           isAlertActive(a)
-                            ? evaluatorOff
+                            ? evaluatorOff || alertFeedBadge(a, evaluatorOff)?.tone === "down"
                               // Armed, and watched by nothing: not the green
                               // of a working alert.
                               ? "bg-warn/15 text-warn hover:bg-warn/25"

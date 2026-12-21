@@ -179,7 +179,7 @@ export const COLUMNS: ColumnSpec[] = [
     { id: `rsi_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} RSI`,
       title: `RSI(50) on ${slot}. Length 50, matching the strategy — not the 14 used elsewhere.`,
       kind: "number", digits: 1, accessor: m(slot, "rsi", "rsi") },
-    { id: `rsi_state_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} St`,
+    { id: `rsi_state_${slot}`, group: "RSI", slot, indicator: null, header: `${slot} RSI state`,
       title: "oversold <30, neutral, overbought >70",
       kind: "category", accessor: m(slot, "rsi", "state") },
   ]),
@@ -230,12 +230,12 @@ export const COLUMNS: ColumnSpec[] = [
   { id: "vwap_5m_bias", group: "VWAP", slot: "5m", indicator: null, header: "5m Bias",
     title: "Close above the 5m session VWAP reads bullish, below reads bearish.",
     kind: "category", accessor: m("5m", "vwap", "bias") },
-  { id: "vwap_5m_pct", group: "VWAP", slot: "5m", indicator: null, header: "5m %",
+  { id: "vwap_5m_pct", group: "VWAP", slot: "5m", indicator: null, header: "5m VWAP %",
     title: "Signed distance from the 5m session VWAP, in percent.",
     kind: "signed", digits: 2, accessor: m("5m", "vwap", "dist_pct") },
 
   // --- Candles (unchanged; reads its own configured timeframe) -------
-  { id: "candles_top", group: "Candles", slot: null, indicator: "candles", header: "Pattern",
+  { id: "candles_top", group: "Candles", slot: null, indicator: "candles", header: "Candle pattern",
     title: "Most recent pattern within the lookback. Expand the row for the full list.",
     kind: "text", accessor: (r) => ind(r, "candles", "top_pattern") },
   { id: "candles_bias", group: "Candles", slot: null, indicator: "candles", header: "Bias",
@@ -244,7 +244,7 @@ export const COLUMNS: ColumnSpec[] = [
 
   // --- Classical chart patterns (confirmed 5/5 pivots, primary timeframe) ---
   { id: "classical_top", group: "Chart Patterns", slot: null, indicator: "classical",
-    header: "Pattern", title: "Most recently detected deterministic classical formation.",
+    header: "Chart pattern", title: "Most recently detected deterministic classical formation.",
     kind: "text", accessor: (r) => ind(r, "classical", "top_pattern") },
   { id: "classical_family", group: "Chart Patterns", slot: null, indicator: "classical",
     header: "Family", title: "Filterable canonical family of the most recent formation.",

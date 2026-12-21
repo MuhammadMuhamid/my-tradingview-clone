@@ -353,8 +353,8 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
         {summary.stats.activeCount === 0 && summary.stats.closedCount === 0 && summary.stats.activeBotCount === 0
           && summary.stats.stoppedBotCount === 0 && !summary.stats.upnl && !summary.stats.locked && !summary.stats.totalRealizedPnl
           ? <p className="px-4 py-3 text-sm text-ink-muted" data-bot-summary-empty>
-              No bots and no trades on your account yet. Create one under <Link href="/bot/bots" className="text-ink underline">Bots</Link>;
-              exchange keys are added under <Link href="/bot/accounts" className="text-ink underline">Exchange accounts</Link> and stay on the Bot.
+              No bots and no trades on your account yet. Create one under <Link href="/bot/bots" className="text-ink underline max-sm:inline-block max-sm:py-2.5">Bots</Link>;
+              exchange keys are added under <Link href="/bot/accounts" className="text-ink underline max-sm:inline-block max-sm:py-2.5">Exchange accounts</Link> and stay on the Bot.
             </p>
           : <div className="grid grid-cols-2 divide-border sm:grid-cols-3 lg:grid-cols-6">
           <Figure label="Open P&L" value={money(summary.stats.upnl)} className={pnlClass(summary.stats.upnl)} />

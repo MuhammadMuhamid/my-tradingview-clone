@@ -25,7 +25,8 @@
  * unavailable: every provider (LunarCrush, Santiment, X, Reddit) needs keys
  * and paid commercial terms.
  */
-import { SourceCache, getJson, type Fetcher } from "./sourceCache";
+import { SourceCache, SourceError, getJson, patientFetcher, type Fetcher } from "./sourceCache";
+import { DiskCache } from "./diskCache";
 import { DAY_MS, series, type Panel, type Point, type Unavailable } from "./panels";
 import type { AnalysisSource } from "./cryptoFundamentals";
 
@@ -86,10 +87,15 @@ export interface NewsAnswer {
   sources: AnalysisSource[];
 }
 
-export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; minGapMs?: number } = {}) {
+export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; minGapMs?: number; cacheDir?: string | null } = {}) {
   const fetcher: Fetcher = deps.fetcher ?? ((url, init) => fetch(url, init));
+  // GDELT often takes > 10 s to connect/answer (observed 12.8 s): Node's fetch gives up at 10 s, so GDELT goes through the
+  // patient fetcher (30 s) unless a fetcher is injected (tests).
+  const gdeltFetcher: Fetcher = deps.fetcher ?? patientFetcher;
   const now = deps.now ?? Date.now;
-  const articles = new SourceCache<Article[]>({ ttlMs: 3_600_000, maxStaleMs: 24 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
+  // Last good list on disk, refreshed in the background after 1 h; a failure waits 10 min and says so.
+  const articles = new DiskCache<Article[]>("gdelt", { ttlMs: 3_600_000, maxStaleMs: 7 * 24 * 3_600_000, retryAfterMs: 10 * 60_000, now,
+    dir: deps.cacheDir !== undefined ? deps.cacheDir : deps.fetcher ? null : undefined });
   const views = new SourceCache<Point[]>({ ttlMs: 12 * 3_600_000, maxStaleMs: 72 * 3_600_000, maxEntries: 16, retryAfterMs: 10 * 60_000, now });
   // GDELT: one request at a time, at least `minGapMs` apart, across the whole server.
   let gdeltChain: Promise<unknown> = Promise.resolve();
@@ -113,9 +119,10 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
       const subject = NEWS_SOCIAL_SUBJECTS[entryId]!;
       const q = encodeURIComponent(subject.gdeltQuery);
       // GDELT matches any mention in the body; only articles whose HEADLINE names the asset are kept (stated in the view).
-      const read = await articles.get(entryId, () => gdelt(async () => parseGdeltArticles(await getJson(fetcher, "GDELT",
-        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=7d`, HEADERS, 20_000))
-        .filter((a) => subject.headline.test(a.title)).slice(0, 60)));
+      const read = await articles.get(entryId, () => gdelt(async () => parseGdeltArticles(await getJson(gdeltFetcher, "GDELT",
+        `https://api.gdeltproject.org/api/v2/doc/doc?query=${q}&mode=artlist&format=json&maxrecords=250&sort=datedesc&timespan=7d`, HEADERS, 35_000))
+        .filter((a) => subject.headline.test(a.title)).slice(0, 60)))
+        .catch((e: unknown) => { throw new SourceError(e instanceof Error ? e.message : String(e), "unavailable"); });
       return { contractVersion: "analysis.v1", subject: { entryId, entryName, query: subject.gdeltQuery }, articles: read.value,
         sources: [{ id: "gdelt", name: "GDELT Project", url: "https://www.gdeltproject.org/", attribution: "News index: The GDELT Project",
           licence: "GDELT: free and open for any use, with citation; headlines belong to their publishers (linked, not reproduced)",
@@ -133,7 +140,7 @@ export function createNewsSocial(deps: { fetcher?: Fetcher; now?: () => number; 
       const px = price ? series({ key: "price", label: "Price", unit: "USD", axis: "right", kind: "line", role: "price" }, price) : null;
       const panels: Panel[] = pv ? [{ key: "wikipedia_views", title: "Public attention", logAllowed: true, scale: "log", defaultRange: "5Y",
         description: `Daily views of the English Wikipedia article “${subject.wikipedia.replace(/_/g, " ")}” — a measure of public interest.`,
-        definition: "Wikimedia pageviews, all access methods, agent = user (automated traffic excluded by Wikimedia), per UTC day since July 2015. Attention, not social-media activity or sentiment: it does not say who looked or what they thought.",
+        definition: `Wikimedia pageviews, all access methods, agent = user (automated traffic excluded by Wikimedia), per UTC day since ${read.value.length ? new Date(read.value[0]![0]).toISOString().slice(0, 10) : "the article's first day"}. Attention, not social-media activity or sentiment: it does not say who looked or what they thought.`,
         series: [pv, ...(px ? [px] : [])], sources: px ? ["wikimedia", "coinmetrics"] : ["wikimedia"] }] : [];
       const unavailable: Unavailable[] = [
         { key: "social_rank", title: "Social rank, contributors, posts", reason: "Only keyed, paid providers publish them (LunarCrush, Santiment); X and Reddit APIs need paid commercial access. Nothing is scraped." },

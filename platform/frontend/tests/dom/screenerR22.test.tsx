@@ -127,11 +127,13 @@ test("numbers are right-aligned under right-aligned headers, text left; only the
   const th = (name: string) => [...document.querySelectorAll<HTMLElement>("thead tr:last-child th")]
     .find((el) => el.textContent?.replace(/[↑↓]/g, "").trim() === name)!;
   for (const name of ["Price", "24h %", "24h value"]) assert.match(th(name).className, /\btext-right\b/, name);
-  for (const name of ["Symbol", "Market", "Shariah", "Bias"]) assert.match(th(name).className, /\btext-left\b/, name);
+  // R25 (pages review F2): one venue on every row — the Market column is dropped (the venue is the page's chip).
+  assert.equal(th("Market"), undefined, "a single-venue list repeats no Market column");
+  for (const name of ["Symbol", "Shariah", "Bias"]) assert.match(th(name).className, /\btext-left\b/, name);
   assert.deepEqual([...document.querySelectorAll("thead tr:last-child th.sticky-col")].map((el) => el.textContent?.trim()), ["Symbol"]);
   const btc = screen.getByRole("row", { name: /^BTC\/USD, ok/ });
   assert.match(cellUnder(btc, "Price").className, /\bnum\b/);
-  assert.match(cellUnder(btc, "Market").className, /\btext-left\b/);
+  assert.match(cellUnder(btc, "Bias").className, /\btext-left\b/);
   // Sorting is on every header, and the open row is the selected one.
   fireEvent.click(screen.getByRole("button", { name: "Sort by 24h value" }));
   await settle(2);

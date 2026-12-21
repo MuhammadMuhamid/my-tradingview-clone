@@ -32,7 +32,7 @@ import { SourceCache, SourceError, getJson, type Cached, type Fetcher } from "./
 import { CM_ASSETS, CM_SOURCE, coinMetricsEnabled, createCoinMetrics, type CmAsset, type CmData } from "./coinMetrics";
 import { buildFinancialPanels, buildNetworkPanels, buildOwnershipPanels, normalizeChainFees } from "./onchainAnalysis";
 import type { Panel, Unavailable } from "./panels";
-import { BG_SOURCE, bgeometricsEnabled, createBgeometrics } from "./bgeometrics";
+import { BG_OFF_REASON, BG_SOURCE, bgeometricsEnabled, createBgeometrics } from "./bgeometrics";
 
 export const ANALYSIS_CONTRACT_VERSION = "analysis.v1";
 
@@ -377,7 +377,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         readCm(identity.entryId),
       ]);
       // BGeometrics covers Bitcoin only (three cached requests a day at most).
-      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read(["sopr", "supplyProfit", "nvt", "dominance"]) : null;
+      const bg = identity.entryId === "BTC" && bgEnabled ? await bgeometrics.read(["sopr", "supplyProfit", "dominance"]) : null;
       const chain = chainOf(chainsAnswer, id);
       const tvlFull: Cached<Point[]> | Error | null = chain ? await tvlHistory(chain.name) : null;
       // The headline series keeps its one-year window (MCP and older readers); the panel gets the full history.
@@ -393,7 +393,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         tvl: chain && tvlFull && !(tvlFull instanceof Error) ? { chain: chain.name, points: tvlFull.value } : null,
         tvlWhy: !chain ? `DefiLlama lists no single chain whose CoinGecko id is ${id}` : tvlFull instanceof Error ? tvlFull.message : null,
         bg: bg?.data ?? null,
-        bgWhy: identity.entryId === "BTC" && !bgEnabled ? "BGeometrics is switched off on this server (BGEOMETRICS=off); Coin Metrics publishes it only in its paid tier" : null,
+        bgWhy: identity.entryId === "BTC" && !bgEnabled ? `${BG_OFF_REASON}; Coin Metrics publishes it only in its paid tier` : null,
       });
       const bgSrc = bgSource(bg);
       const cmSrc = cmSource(cmRead);
@@ -411,7 +411,7 @@ export function createCryptoFundamentals(deps: { fetcher?: Fetcher; now?: () => 
         cmEntry: cmRead.entry, cm: cmRead.cm?.value ?? null, cmWhy: cmRead.why,
         fees: feeRead instanceof Error ? null : feeRead.value, feesWhy: feeRead instanceof Error ? feeRead.message : null,
         difficulty: bg?.data.difficulty ?? null,
-        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? "BGeometrics is switched off on this server (BGEOMETRICS=off)" : null });
+        difficultyWhy: bg ? (bg.reads[0] instanceof Error ? bg.reads[0].message : null) : identity.entryId === "BTC" ? `Coin Metrics' free tier has no difficulty; ${BG_OFF_REASON}` : null });
       if (panels.length === 0) throw new SourceError(`No network data could be read for ${identity.entryName}: ${unavailable.map((u) => u.reason).slice(0, 2).join("; ")}`, "unavailable");
       const cmSrc = cmSource(cmRead);
       const dlSrc: AnalysisSource = { id: "defillama", name: DL, url: `https://defillama.com/chain/${encodeURIComponent(identity.entryName)}?fees=true`,

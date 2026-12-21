@@ -31,6 +31,26 @@ export function curveValue(view: EquityView, unit: CurveUnit, raw: number, initi
   return view === "realized" ? (raw / initialCapital) * 100 : (raw / initialCapital - 1) * 100;
 }
 
+/**
+ * R25 review: a stored point's drawdown in money — peak − trough, where the
+ * trough is the point's LOW-marked equity and the peak follows from the
+ * point's own stored % (peak = trough / (1 − dd%)), the same derivation as the
+ * headline amount (`markedDrawdown`). Null without a stored low: the % was
+ * measured from a low that is not on record, so the amount is unknown.
+ */
+export function drawdownAmount(p: EquityPoint & { low?: number }): number | null {
+  if (typeof p.low !== "number" || !Number.isFinite(p.low)) return null;
+  const pct = Math.abs(p.drawdownPct);
+  if (!(pct < 100)) return null;
+  const trough = Math.min(p.equity, p.low);
+  return pct === 0 ? 0 : (trough * pct) / (100 - pct);
+}
+
+/** True when every stored point can say its drawdown in money. */
+export function drawdownHasAmounts(points: readonly EquityPoint[]): boolean {
+  return points.length > 0 && points.every((p) => drawdownAmount(p) !== null);
+}
+
 /** The crosshair's moment, said in UTC: a date for daily bars, the minute otherwise. */
 function readoutTime(ms: number, intraday: boolean): string {
   const iso = new Date(ms).toISOString();
@@ -104,8 +124,10 @@ function snapTo(times: readonly number[], t: number): number | null {
 export function EquityCurve({
   points, initialCapital, split = null, view = "equity", className = "h-[260px]",
   realized = null, benchmark = null, unit = "money", currency = null,
-  underwater = false, marks = null, selected = null, onMarkClick, zoom = null,
+  underwater = false, marks = null, selected = null, onMarkClick, zoom = null, onUserRange,
 }: {
+  /** R25 review: the reader zoomed or panned (wheel / drag) — the range buttons stop claiming "All". */
+  onUserRange?: () => void;
   /** R23 D6: money or % of the initial capital (equity, realized, buy & hold). */
   unit?: CurveUnit;
   /** The run's currency, for the crosshair readout. */
@@ -154,6 +176,10 @@ export function EquityCurve({
   const marksAt = useRef<Map<number, string>>(new Map());
   const onMarkRef = useRef(onMarkClick);
   onMarkRef.current = onMarkClick;
+  const onUserRangeRef = useRef(onUserRange);
+  onUserRangeRef.current = onUserRange;
+  /** Until this time, a visible-range change is ours (fit / preset / data), not the reader's. */
+  const ownRangeUntil = useRef(0);
   /** A run on bars shorter than a day says the minute; a daily run, the date. */
   const intraday = useMemo(() => points.some((p, i) => i > 0 && p.t - points[i - 1]!.t < 86_400_000), [points]);
 
@@ -161,7 +187,8 @@ export function EquityCurve({
     if (!ref.current) return;
     const chart = createChart(ref.current, {
       ...baseChartOptions(),
-      timeScale: { ...baseChartOptions().timeScale, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
+      // R25 review: a little room right of the last point, so the right-most time label is not cut at the price scale.
+      timeScale: { ...baseChartOptions().timeScale, rightOffset: 3, tickMarkFormatter: (t: Time, k: TickMarkType) => curveTick(t, k) },
       localization: { timeFormatter: (t: Time) => (typeof t === "number" ? readoutTime(t * 1000, true) : String(t)) },
     });
     const unsubscribeTheme = subscribeChartTheme(chart);
@@ -207,6 +234,9 @@ export function EquityCurve({
       if (!datum || typeof datum.value !== "number" || param.time === undefined) { out.textContent = ""; return; }
       const uw = uwRef.current ? param.seriesData.get(uwRef.current) as { value?: number } | undefined : undefined;
       out.textContent = readoutLabel.current(Number(param.time) * 1000, datum.value, typeof uw?.value === "number" ? uw.value : null);
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (performance.now() > ownRangeUntil.current) onUserRangeRef.current?.();
     });
     chart.subscribeClick((param) => {
       if (param.time === undefined) return;
@@ -261,11 +291,13 @@ export function EquityCurve({
         { time: time(points[0]!.t), value: v("equity", initialCapital) },
         { time: time(points[points.length - 1]!.t), value: v("equity", initialCapital) },
       ]);
+      const ddMoney = unit === "money" && drawdownHasAmounts(points);
       dd.applyOptions({
         lineColor: dn, topColor: mixToward(dn, ground, 0.05), bottomColor: mixToward(dn, ground, 0.3),
+        priceFormat: ddMoney ? money : { type: "custom", formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
       });
       const ddData = points.map((p) => ({ time: time(p.t), value: -Math.abs(p.drawdownPct) }));
-      dd.setData(ddData);
+      dd.setData(ddMoney ? points.map((p) => ({ time: time(p.t), value: -(drawdownAmount(p) ?? 0) })) : ddData);
       uw.applyOptions({
         topLineColor: "rgba(0,0,0,0)", topFillColor1: "rgba(0,0,0,0)", topFillColor2: "rgba(0,0,0,0)",
         bottomLineColor: mixToward(dn, ground, 0.75), bottomFillColor1: mixToward(dn, ground, 0.12), bottomFillColor2: mixToward(dn, ground, 0.4),
@@ -313,7 +345,7 @@ export function EquityCurve({
           markers.push({
             time: time(t), position: "inBar", shape: "circle",
             color: isSel ? ink : m.outcome === "win" ? up : m.outcome === "loss" ? dn : muted,
-            size: isSel ? 1.6 : 0.6,
+            size: isSel ? 2.4 : 0.6,
             ...(isSel ? { text: m.label } : {}),
           });
         }
@@ -324,14 +356,14 @@ export function EquityCurve({
       const name = view === "equity" ? "Equity" : view === "drawdown" ? "Drawdown" : "Cumulative P&L";
       const showUw = underwater && view !== "drawdown";
       readoutLabel.current = (ms, value, ddv) => `${readoutTime(ms, intraday)} · ${name} ${
-        view === "drawdown" || pct ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}${
+        (view === "drawdown" && !ddMoney) || (view !== "drawdown" && pct) ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}${
         showUw && ddv !== null ? ` · Drawdown ${fmtNum(ddv)}%` : ""}`;
       if (readoutRef.current) readoutRef.current.textContent = "";
       for (const s of [area, dd, real]) s.setMarkers(s === shown ? markers : []);
 
       // R25: with the underwater band the line keeps the upper four fifths.
       for (const s of [area, base, real, bench]) {
-        s.priceScale().applyOptions({ scaleMargins: { top: 0.08, bottom: showUw ? 0.24 : 0.08 } });
+        s.priceScale().applyOptions({ scaleMargins: { top: 0.12, bottom: showUw ? 0.24 : 0.08 } });
       }
       area.applyOptions({ visible: view === "equity" });
       base.applyOptions({ visible: view === "equity" });
@@ -341,6 +373,7 @@ export function EquityCurve({
       bench.applyOptions({ visible: view !== "drawdown" && (benchmark?.length ?? 0) > 0 });
     };
     repaint.current = paint;
+    ownRangeUntil.current = performance.now() + 400;
     paint();
   }, [points, initialCapital, split, view, realized, benchmark, unit, currency, intraday, underwater, marks, selected]);
 
@@ -350,6 +383,7 @@ export function EquityCurve({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart || points.length === 0) return;
+    ownRangeUntil.current = performance.now() + 400;
     try {
       if (zoomDays === null) { chart.timeScale().fitContent(); return; }
       const last = points[points.length - 1]!.t;
