@@ -909,6 +909,7 @@ export default function TvWorkspace() {
   }, [isMobile, panel, panelRestored]);
   /** FG-04: bumped to toggle the bottom workstation from the keyboard. */
   const [bottomToggle, setBottomToggle] = useState(0);
+  const [workstationUnsaved, setWorkstationUnsaved] = useState(false);
   /** R25 C4: open the dock on one view (command search). */
   const [dockOpenRequest, setDockOpenRequest] = useState<{ view: DockView; nonce: number } | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -3485,6 +3486,8 @@ export default function TvWorkspace() {
           {displayTicker(symbol)} {interval} chart{paneCount > 1 ? ` — ${paneCount}-chart layout` : ""}
         </h1>
         <ChartToolbar
+          onToggleWorkstation={() => setBottomToggle((n) => n + 1)}
+          workstationUnsaved={workstationUnsaved}
           symbol={symbol}
           interval={interval}
           resolutions={resolutions}
@@ -3727,6 +3730,7 @@ export default function TvWorkspace() {
         <div aria-hidden="true" data-dock-seam="" className="h-1 shrink-0" />
         <ChartBottomPanel
           toggleSignal={bottomToggle}
+          onUnsavedChange={setWorkstationUnsaved}
           openRequest={dockOpenRequest}
           symbol={symbol}
           chartAdjustment={activeAdjustment}

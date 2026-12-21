@@ -52,13 +52,12 @@ async function collapse(container: HTMLElement): Promise<void> {
   await settle();
 }
 
-test("FG-04 / R23 D6 — a collapsed panel leaves one compact dock row, not the panel", async () => {
+test("FG-04 / R25 C4 — a collapsed panel leaves nothing on the chart", async () => {
   /*
-   * R23 D6 (owner, intended contract change): FG-04's "nothing at all" made
-   * the tester and editor reachable only by a chord or the account menu. The
-   * owner asked for a discoverable compact dock, so a collapsed panel is now
-   * ONE 28px row of plain buttons naming the views. What FG-04 removed stays
-   * removed: no tab strip, no second bar, no view body.
+   * R25 owner review 07:13 C4 (intended contract change): the R23 D6 dock row,
+   * later a pill in the range row, is gone — the owner asked for the whole
+   * launcher to go. A closed dock takes no height and draws no control; ⋯,
+   * the product menu, the command search and ⇧⌥P are the ways back.
    */
   const chart = await mountChart();
   await settle();
@@ -69,11 +68,8 @@ test("FG-04 / R23 D6 — a collapsed panel leaves one compact dock row, not the 
   assert.equal(tabStrip(chart.container), null,
     "the tab strip is still there, so the chart still carries two stacked bars "
     + "where the reference carries one");
-  const dock = chart.container.querySelector<HTMLElement>('[role="toolbar"][aria-label="Chart workspace dock"]');
-  assert.ok(dock, "the collapsed panel leaves no discoverable way back");
-  // R25 C4: a closed dock takes no height; its entry sits IN the range row (28px), or — with no
-  // range row on the pane — behind the corner button, the toolbar kept for keyboard / screen readers.
-  assert.equal(dock.className.includes("h-[28px]") || dock.className.includes("sr-only"), true, "the dock entry is in the range row or behind the corner button");
+  assert.equal(chart.container.querySelector('[role="toolbar"][aria-label="Chart workspace dock"], [data-dock-handle-phone], [data-dock-slot]'), null,
+    "a closed dock still draws a launcher on the chart");
   assert.equal(chart.container.querySelector<HTMLElement>("[data-dock]")?.getAttribute("data-dock"), "collapsed");
   assert.equal(chart.container.querySelectorAll('[role="tab"]').length > 0
     && [...chart.container.querySelectorAll('[role="tab"]')].some((t) => /Pine Editor|Strategy Tester/.test(t.textContent ?? "")), false,

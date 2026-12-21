@@ -168,7 +168,7 @@ function useTheme(): [ThemeName, () => void] {
  * The hint is therefore derived from `BINDINGS`, so it cannot drift from the
  * binding, and the modifier is the platform's own if one is ever added.
  */
-function useShortcutHint(action: "shortcuts-sheet" | "bottom-panel" = "shortcuts-sheet"): string | null {
+export function useShortcutHint(action: "shortcuts-sheet" | "bottom-panel" = "shortcuts-sheet"): string | null {
   const [mac, setMac] = useState(false);
   useEffect(() => { setMac(isMacPlatform()); }, []);
   const binding = BINDINGS.find((b) => b.action === action);
