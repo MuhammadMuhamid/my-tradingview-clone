@@ -6272,6 +6272,8 @@ export function CandleChart({
               </button>
             </>
           )}
+          {/* R25 C4: where the closed workstation dock's entry sits — in this row, after the range controls (ChartBottomPanel portals into it). */}
+          {showBottomBar && <span data-dock-slot="" className="ml-2 flex min-w-0 shrink-0 items-center" />}
           {rangeNote && (
             <span role="status" data-range-note=""
               className="ml-3 min-w-0 truncate text-[12px] leading-[18px] text-ink-muted" title={rangeNote}>
