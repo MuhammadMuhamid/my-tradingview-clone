@@ -442,8 +442,8 @@ export function ChartSettingsModal(props: {
               */
               className={`tvc-control flex h-[42px] w-auto shrink-0 items-center gap-2.5 rounded-md px-3 text-left text-[15px] sm:w-full ${
                 tab === item.id
-                  ? "font-semibold text-[var(--ts-menu-selected-bg)]"
-                  : "text-ink hover:text-[var(--ts-menu-selected-bg)]"
+                  ? "font-semibold text-[var(--ts-overlay-ink-strong)]"
+                  : "text-ink hover:text-[var(--ts-overlay-ink-strong)]"
               }`}>
               <span className="flex h-7 w-7 shrink-0 items-center justify-center">{item.glyph}</span>
               {item.label}

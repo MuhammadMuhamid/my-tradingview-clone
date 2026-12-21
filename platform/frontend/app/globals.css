@@ -51,9 +51,9 @@
  * neutral greys (primary 219, table/secondary 184, headers 140 — measured);
  * candles and gain/loss are
  * TradingView's default pair #089981 / #F23645.
- * Secondary text and icons are warm-neutral greys, primary text crisp; the
+ * Secondary text and icons are neutral greys (R25: the last warm greys went), primary text crisp; the
  * accent is the one restrained blue of the TS mark. Light keeps its own
- * measured set (off-white ground, white sheets, warm-neutral greys).
+ * measured set (off-white ground, white sheets, neutral greys).
  *
  * Precedence (one, everywhere): these tokens/defaults → a colour the user set
  * explicitly in Chart settings → transient interaction state. The chart
@@ -80,9 +80,9 @@
   --ts-line-strong: #2e2e2e;
   /* The watchlist's row separator (R7b-13) and the selected row's ring. */
   --ts-line-soft: #191919;
-  --ts-ring: #8b8883;
+  --ts-ring: #8c8c8c;
   /* A neutral text field's border while it holds focus (R7b-15). */
-  --ts-control-border-strong: #79756f;
+  --ts-control-border-strong: #777777;
   /* The hairline between the drawing rail's blocks: a line that must read on the rail. */
   --ts-rail-separator: #2a2a2a;
   /* The rail's tooltip pill (TVP8 R2c-07); its ink is white in both themes at the call site. */
@@ -116,7 +116,7 @@
    * dark-only: #dbdbdb plain text on a white light-theme sheet).
    */
   --ts-code-plain: var(--ts-ink);
-  --ts-code-comment: #8f8a83;
+  --ts-code-comment: #8a8a8a;
   --ts-code-string: #3fbf8f;
   --ts-code-number: #e0b04a;
   --ts-code-keyword: #c792ea;
@@ -216,11 +216,21 @@
    * to the opaque `--ts-popover`. Tooltips stay solid (tiny type).
    */
   --ts-overlay-glass: rgb(19 19 19 / 0.86);
+  /*
+   * R25 (addendum 4 §1): TEXT ROLES INSIDE A DIALOG, measured on the reference
+   * (s110750 settings, s110805/02 search; sRGB): body text, labels, titles and
+   * select values 184; the CHOSEN item (selected section, active tab) and the
+   * outlined Cancel 255; section headers 140. Ours drew all of it at 219, so a
+   * dialog read flatter (no white for "this one") and brighter (219 labels).
+   */
+  --ts-overlay-ink: #b8b8b8;
+  --ts-overlay-ink-rgb: 184 184 184;
+  --ts-overlay-ink-strong: #ffffff;
   --ts-overlay-filter: blur(28px) saturate(1.35);
   --ts-popover-filter: blur(18px) saturate(1.25);
 
   /* Outlined form controls: 1px, transparent inside. */
-  --ts-control-border: #4a4744;
+  --ts-control-border: #4a4a4a;
 
   /* A selected row in a dropdown is an INVERTED chip, not a tinted one. */
   --ts-menu-selected-bg: #dbdbdb;
@@ -242,15 +252,15 @@
   --ts-viz-1: #257de0;
   --ts-viz-2: #f47230;
   --ts-viz-3: #00b894;
-  --ts-bg: #f3f3f2;
+  --ts-bg: #f3f3f3;
   --ts-surface: #ffffff;
-  --ts-surface-2: #f7f7f6;
-  --ts-surface-3: #eeeeec;
-  --ts-line: #e3e3e1;
+  --ts-surface-2: #f7f7f7;
+  --ts-surface-3: #eeeeee;
+  --ts-line: #e3e3e3;
   --ts-ink: #161616;
-  --ts-ink-muted: #514e4a;
-  --ts-ink-faint: #67635e;
-  --ts-icon: #57544f;
+  --ts-ink-muted: #4f4f4f;
+  --ts-ink-faint: #666666;
+  --ts-icon: #555555;
   --ts-accent: #2b6be0;
   --ts-positive: #087f69;
   --ts-negative: #d42f3c;
@@ -265,38 +275,38 @@
   --ts-code-builtin: #1f5fcf;
   --ts-code-func: #0b7285;
   --ts-plot-rgb: 255 255 255;
-  --ts-bg-rgb: 243 243 242;
+  --ts-bg-rgb: 243 243 243;
   --ts-surface-rgb: 255 255 255;
-  --ts-surface-2-rgb: 247 247 246;
-  --ts-line-rgb: 227 227 225;
+  --ts-surface-2-rgb: 247 247 247;
+  --ts-line-rgb: 227 227 227;
   --ts-ink-rgb: 22 22 22;
-  --ts-ink-muted-rgb: 81 78 74;
-  --ts-ink-faint-rgb: 103 99 94;
-  --ts-icon-rgb: 87 84 79;
+  --ts-ink-muted-rgb: 79 79 79;
+  --ts-ink-faint-rgb: 102 102 102;
+  --ts-icon-rgb: 85 85 85;
   --ts-accent-rgb: 43 107 224;
   --ts-positive-rgb: 8 127 105;
   --ts-negative-rgb: 212 47 60;
   --ts-caution-rgb: 148 98 0;
   /* The light canvas: white plot, the same sparse-dot grid in a mid-light neutral (a dot every 5px carries a fifth of the ink). */
-  --ts-chart-grid: #cfcfcc;
+  --ts-chart-grid: #cfcfcf;
   --ts-chart-black-ground: var(--ts-plot);
   --ts-chart-black-grid: var(--ts-chart-grid);
   /* Graphite on light: a soft grey sheet under a solid hairline grid. */
-  --ts-chart-graphite-ground: #f4f4f3;
-  --ts-chart-graphite-grid: #e2e2df;
-  --ts-chart-crosshair: #9b9893;
-  --ts-chart-label: #514e4a;
-  --ts-chart-muted: #d6d5d2;
+  --ts-chart-graphite-ground: #f4f4f4;
+  --ts-chart-graphite-grid: #e2e2e2;
+  --ts-chart-crosshair: #999999;
+  --ts-chart-label: #4f4f4f;
+  --ts-chart-muted: #d6d6d6;
   --ts-chart-volume-alpha: 0.5;
 
-  --ts-state-hover: #f2f2f1;
-  --ts-state-active: #e7e7e5;
-  --ts-line-strong: #d7d6d3;
+  --ts-state-hover: #f2f2f2;
+  --ts-state-active: #e7e7e7;
+  --ts-line-strong: #d7d7d7;
   /* R7b-13: a soft row separator lighter than the line, and a selected ring in near-ink. */
-  --ts-line-soft: #efefed;
+  --ts-line-soft: #efefef;
   --ts-ring: #2d2d2d;
-  --ts-control-border-strong: #8f8b85;
-  --ts-rail-separator: #e3e3e1;
+  --ts-control-border-strong: #8a8a8a;
+  --ts-rail-separator: #e3e3e3;
   /* A dark pill over a white chart: a step lighter than dark's, so it does not read as a hole. */
   --ts-tooltip-bg: #363636;
   --ts-popover: #ffffff;
@@ -304,7 +314,10 @@
   --ts-popover-glass: rgb(255 255 255 / 0.86);
   --ts-popover-edge: rgb(0 0 0 / 0.09);
   --ts-overlay-glass: rgb(252 252 251 / 0.84);
-  --ts-control-border: #b5b3ae;
+  --ts-overlay-ink: #1e1e1e;
+  --ts-overlay-ink-rgb: 30 30 30;
+  --ts-overlay-ink-strong: #000000;
+  --ts-control-border: #b4b4b4;
   /* Inverted, as in dark: the selected menu row is the opposite of the sheet. */
   /* R24: TradingView's #F23645 is 3.9:1 on white — light keeps a deeper sell red for legible quote text. */
   --ts-sell: #d42f3c;
@@ -1246,6 +1259,19 @@ select:not([multiple]):not([size]) {
 /* R25: a dialog's search field is cleared with Escape / the dialog's own controls, not WebKit's stray glyph. */
 [data-dialog-search]::-webkit-search-cancel-button,
 [data-dialog-search]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
+/* R25 (addendum 4 §1): a dialog's text roles — see `--ts-overlay-ink`. */
+.ts-dialog {
+  --ts-ink: var(--ts-overlay-ink);
+  --ts-ink-rgb: var(--ts-overlay-ink-rgb);
+}
+.ts-dialog [role="tab"][aria-selected="true"] {
+  color: var(--ts-overlay-ink-strong);
+}
+/* The outlined secondary action (Cancel) is the reference's white outline and white word. */
+.ts-dialog [data-dialog-footer] .tvc-control.border-control-border:not([aria-haspopup]) {
+  border-color: var(--ts-overlay-ink-strong);
+  color: var(--ts-overlay-ink-strong);
+}
 /* R25 (3J): the opaque fallback for the whole overlay family. */
 @media (prefers-reduced-transparency: reduce) {
   .ts-dialog,
