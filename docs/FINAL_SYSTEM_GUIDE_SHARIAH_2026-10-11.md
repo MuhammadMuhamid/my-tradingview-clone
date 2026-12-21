@@ -188,8 +188,12 @@ Binance"*. It holds **no registry and does no screening**. It verifies the decis
 freshness and symbol binding, admits a BUY only if it says ELIGIBLE (a module-private clearance
 token is required to reach `marketBuyQuote`), and admits any SELL unconditionally (it only records
 what the SELL asserted). **Bot floor:** turning Mode ON first arms the Bot over the HMAC control
-channel and persists locally only if that succeeded. Turning OFF persists first, then disarms. The
-stricter state always wins (`src/shariah/botEnforcement.ts`). This closes direct-webhook BUYs the
+channel, then persists. Since R25 (audit M-2), if the Bot cannot be armed the Mode is still
+stored, so every Platform path enforces at once. The answer says the Bot is not armed yet, and the
+Platform retries the arming until the Bot confirms. Turning OFF persists first, then disarms. If the
+Bot cannot be told, it keeps enforcing until the operator turns Mode off again, and no automatic
+retry loosens it. The stricter state always wins (`src/shariah/botEnforcement.ts`,
+`src/api/routes/shariah.ts`). This closes direct-webhook BUYs the
 Platform never sees.
 
 ## 13. Halt, reduce-only, cancel, stop-loss, operator close
