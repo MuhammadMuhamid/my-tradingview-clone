@@ -262,3 +262,78 @@ function statsOf(cells: readonly MonthCell[]): MonthStats[] {
 
 /** Daily bars to request: ten calendar years and a margin, bounded. */
 export const SEASONALITY_BARS = 3700;
+
+// ── R25 §3E: the average trajectory and point lookups for the seasonal chart ──
+//
+// Pure additions; nothing above changes. A year's value on template day `x`
+// is its close on the latest market date at or before `x` (the cumulative
+// change AS OF that date — on a weekend, a holiday or 29 February in a
+// non-leap year it is the last close before it, never an interpolation).
+// Before a year's first close it is 0 %: the basis is the previous year's
+// last close, which is where every complete year starts.
+
+/** A year's cumulative change as of template day `x`, with the market date it comes from. */
+/** A year has a value at `day` only over the dates it covers (not before a part-year's first close, not after the year in progress). */
+export function yearCovers(v: YearPath, day: number): boolean {
+  return day >= (v.basis === "prior_year_close" ? 0 : v.points[0]!.x) && (v.flags.length === 0 || day <= v.points[v.points.length - 1]!.x);
+}
+
+/**
+ * R25 review A2-1: the crosshair readout at ONE calendar day. The pointer is snapped once, and that
+ * day is used for every year row, the Average and the label — never the raw fractional position for
+ * some rows and the rounded day for others.
+ */
+export function seasonalReadout(years: readonly YearPath[], average: readonly { x: number; pct: number }[] | null, pointerDay: number): {
+  day: number; rows: Array<{ year: number | "average"; pct: number }>;
+} {
+  const day = Math.max(0, Math.min(365, Math.round(pointerDay)));
+  const rows: Array<{ year: number | "average"; pct: number }> = [];
+  for (const v of years) {
+    if (!yearCovers(v, day)) continue;
+    const at = valueAt(v, day);
+    if (at) rows.push({ year: v.year, pct: at.pct });
+  }
+  const avg = average?.[day];
+  if (avg) rows.push({ year: "average", pct: avg.pct });
+  return { day, rows };
+}
+
+export function valueAt(year: YearPath, x: number): { pct: number; date: string | null } | null {
+  let found: YearPath["points"][number] | null = null;
+  for (const p of year.points) { if (p.x <= x) found = p; else break; }
+  if (found) return { pct: found.pct, date: found.date };
+  if (year.basis === "prior_year_close" && year.points.length > 0) return { pct: 0, date: year.basisDate };
+  return null;
+}
+
+/**
+ * Years whose path can enter an average: COMPLETE calendar years only —
+ * measured from the previous year's last close, ending at the year's end, not
+ * the year in progress (`flags` empty) — inside the chosen range.
+ */
+export function averageEligible(years: readonly YearPath[], from: number, to: number): YearPath[] {
+  return years.filter((y) => y.year >= from && y.year <= to && y.flags.length === 0 && y.points.length > 0);
+}
+
+/**
+ * The mean of the eligible years' cumulative change on every template day
+ * (0 … 365, 29 Feb included). Null when fewer than two years are eligible: a
+ * one-year "average" is just that year.
+ */
+export function averagePath(eligible: readonly YearPath[]): { x: number; pct: number }[] | null {
+  if (eligible.length < 2) return null;
+  const out: { x: number; pct: number }[] = [];
+  for (let x = 0; x <= 365; x++) {
+    let sum = 0;
+    for (const y of eligible) sum += valueAt(y, x)!.pct;
+    out.push({ x, pct: sum / eligible.length });
+  }
+  return out;
+}
+
+/** "Mar 1" for a template day (leap template: day 59 is 29 Feb). */
+export function templateLabel(x: number): string {
+  let m = 11;
+  while (m > 0 && LEAP_OFFSETS[m]! > x) m--;
+  return `${MONTHS[m]} ${x - LEAP_OFFSETS[m]! + 1}`;
+}
