@@ -195,17 +195,17 @@ test("C-03/C-04 — timezone, countdown, and the required scales rows operate on
 
   fireEvent.click(screen.getByRole("tab", { name: "Scales and lines" }));
   await settle();
-  for (const label of ["No overlapping labels", "Plus button", "Countdown to bar close"]) {
+  for (const label of ["No overlapping labels", "Plus button"]) {
     assert.ok(screen.getByRole("checkbox", { name: label }));
   }
   assert.ok(screen.getByRole("button", { name: "Previous day close" }));
   assert.ok(screen.getByRole("button", { name: "High and low" }));
-  // R25 C3: OFF by default — no countdown until the row is switched on, then mm:ss, then off again.
-  assert.equal(chart.container.querySelector("[data-bar-close-countdown]") === null, true);
-  await toggle("Countdown to bar close");
+  // R25 owner C3: Auto / On / Off (Auto's rule is pinned in tests/countdownPolicy). On → mm:ss; Off → gone.
+  assert.ok(screen.getByRole("button", { name: "Countdown to bar close" }));
+  await chooseInDropdown("Countdown to bar close", "On");
   assert.match(chart.container.querySelector<HTMLElement>("[data-bar-close-countdown]")?.textContent ?? "",
     /^(\d{2}:)?\d{2}:\d{2}$/, "mm:ss under an hour, hh:mm:ss from one (F-07)");
-  await toggle("Countdown to bar close");
+  await chooseInDropdown("Countdown to bar close", "Off");
   assert.equal(chart.container.querySelector("[data-bar-close-countdown]") === null, true);
 
   /*
