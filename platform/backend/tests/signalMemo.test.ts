@@ -208,20 +208,30 @@ test("review F6: the memo's byte count is at least the heap its entries really r
   const vm = require("node:vm") as typeof import("node:vm");
   v8.setFlagsFromString("--expose-gc");
   const gc = vm.runInNewContext("gc") as () => void;
+  // GC until the heap stops shrinking, so garbage from the run is gone before either reading.
+  const settle = (): number => {
+    let prev = Infinity, now = v8.getHeapStatistics().used_heap_size;
+    for (let k = 0; k < 10 && now < prev; k++) { gc(); prev = now; now = v8.getHeapStatistics().used_heap_size; }
+    return now;
+  };
   for (const s of SEARCHES) {
     const golden = s.key === "ma_rr_v9" ? goldenMaRr() : null;
     const input = golden?.input ?? syntheticInput(s.key, s.tf, 20_000, s.base);
-    const memo = new SignalMemo(6, 4 * 1024 ** 3);
     const params = golden?.base ?? s.base;
-    withSignalMemo(memo, () => simulateNative({ ...input, row: { ...input.row, params: params as never } }));
-    // What the entry retains: the heap with it, minus the heap once it is dropped.
-    gc(); gc();
-    const withEntry = process.memoryUsage().heapUsed;
-    const bytes = memo.stats().bytes;
-    memo.clear();
-    gc(); gc();
-    const retained = withEntry - process.memoryUsage().heapUsed;
+    // What one entry retains: the heap with it minus the heap once it is dropped. Unrelated memory V8 frees
+    // at the same moment (code, feedback) can only ADD to that difference, so the least of 3 readings is
+    // the entry's own size.
+    let retained = Infinity;
+    let bytes = 0;
+    for (let r = 0; r < 3; r++) {
+      const memo = new SignalMemo(6, 4 * 1024 ** 3);
+      withSignalMemo(memo, () => simulateNative({ ...input, row: { ...input.row, params: params as never } }));
+      const withEntry = settle();
+      bytes = memo.stats().bytes;
+      memo.clear();
+      retained = Math.min(retained, withEntry - settle());
+    }
     assert.ok(retained > 0, `${s.key}: the entry retained something`);
-    assert.ok(bytes >= retained * 0.9, `${s.key}: counted ${bytes} B, retained ${retained} B`);
+    assert.ok(bytes >= retained, `${s.key}: counted ${bytes} B, retained ${retained} B`);
   }
 });

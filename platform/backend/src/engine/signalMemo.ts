@@ -129,13 +129,13 @@ class Uncacheable extends Error {}
  * array is a header plus an 8-byte slot per element, and a number in an array
  * that also holds objects/null/strings is a boxed 16-byte heap number; a plain
  * object is ~32 bytes plus 16 a property (and a boxed number per number
- * value); a string ~16 bytes plus its characters. That structure alone still
- * undercounted the heap the five strategies' signals really retain by up to
- * 2.5× (numbers boxed in generic arrays, which JS cannot see), so it is scaled
- * by RETAINED_FACTOR; measured at 100k bars it is ≥ the retained heap for all
- * five (tests/signalMemo.test.ts pins that).
+ * value); a string ~16 bytes plus its characters. All-number arrays are
+ * copied unboxed (below), so their size is known exactly. Measured against the
+ * heap an entry really retains (GC to a fixed point, with and without it) the
+ * structure is 0.97–1.11× for all five strategies; it is scaled by
+ * RETAINED_FACTOR for margin (tests/signalMemo.test.ts pins count ≥ retained).
  */
-const RETAINED_FACTOR = 2.6;
+const RETAINED_FACTOR = 1.25;
 function cloneSignals(value: unknown): { value: unknown; bytes: number } {
   let bytes = 0;
   const copies = new Map<object, unknown>();
@@ -151,6 +151,21 @@ function cloneSignals(value: unknown): { value: unknown; bytes: number } {
   };
   const copyOf = (v: object): unknown => {
     if (Array.isArray(v)) {
+      /*
+       * An all-number array is rebuilt element by element, so the copy is unboxed doubles (8 B a value)
+       * whatever representation the original had: a generic-elements original (numbers boxed, ~24 B a value
+       * — msb_st's signals) would otherwise be copied boxed and its real size be invisible from JS. Same
+       * values, Object.is for every element (NaN, -0 included); an all-number array has no holes.
+       */
+      let allNumbers = true;
+      for (let i = 0; i < v.length; i++) if (typeof v[i] !== "number") { allNumbers = false; break; }
+      if (allNumbers) {
+        const out = new Array<number>(v.length);
+        for (let i = 0; i < v.length; i++) out[i] = v[i] as number;
+        copies.set(v, out);
+        bytes += 16 + 8 * out.length;
+        return out;
+      }
       // slice keeps holes as holes; only nested objects need a copy of their own.
       const out = v.slice();
       copies.set(v, out);
