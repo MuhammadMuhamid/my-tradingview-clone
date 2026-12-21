@@ -75,7 +75,7 @@ test("financial panels: realized price = price ÷ MVRV the same day; CoinGecko's
   assert.deepEqual(mvrv.series.find((s) => s.key === "realized_price")!.values, [50, 100, 200]);
   assert.deepEqual(panels.find((p) => p.key === "supply")!.refLines, [{ value: 21e6, label: "Maximum supply", axis: "left" }]);
   assert.ok(unavailable.some((u) => u.key === "nvt" && /paid tier/.test(u.reason)));
-  assert.ok(unavailable.some((u) => u.key === "valuation_models" && /not presented as fair value/.test(u.reason)));
+  assert.ok(unavailable.some((u) => u.key === "valuation_models" && /fair value/.test(u.reason) && /owner decision/.test(u.reason)));
   // Solana: Coin Metrics has price only → market cap is CoinGecko's year, supply/MVRV refused with the reason.
   const sol = buildFinancialPanels({ entryId: "SOL", entryName: "Solana", symbol: "SOL", cmEntry: CM_ASSETS.SOL!, cm: { PriceUSD: days(3, () => 60) }, cmWhy: null,
     marketCap365: days(3, () => 3.5e10), maxSupply: null, tvl: null, tvlWhy: "DefiLlama did not answer" });

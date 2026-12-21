@@ -142,7 +142,7 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
     series: [nvt, ...(price ? [price] : [])], sources: price ? ["bgeometrics", CM] : ["bgeometrics"] });
   else unavailable.push({ key: "nvt", title: "NVT", reason: i.bgWhy ? i.bgWhy : `Needs on-chain transfer value in USD: Coin Metrics paid tier; BGeometrics publishes NVT for Bitcoin only. NVT is never computed from unrelated volumes.` });
   unavailable.push(
-    { key: "valuation_models", title: "Stock-to-flow / power-law models", reason: "Not shown by policy: predictive models are not presented as fair value." },
+    { key: "valuation_models", title: "Stock-to-flow / power-law models", reason: "Not shown: both are curves fitted to price history and read as forecasts; drawn beside the price they invite reading them as fair value, which this product does not present. Whether to show them as clearly-labelled models is an owner decision." },
   );
   return { panels, unavailable };
 }
