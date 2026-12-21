@@ -13,7 +13,7 @@ import { Avatar, GithubMark, GoogleMark } from "@/components/AuthShell";
 import {
   EmailVerificationCard, LoginHistoryCard, TwoFactorCard, sendAccountRequest as send,
 } from "@/components/AccountSecurity";
-import { Button, Card as Panel, CardHeader, PAGE_TAB, PageHeader, PageShell, TextInput } from "@/components/ui";
+import { Button, Card as Panel, CardHeader, FormRow, PAGE_TAB, PageHeader, PageShell, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { ConnectedApps } from "./ConnectedApps";
 
@@ -164,30 +164,27 @@ export default function ProfilePage() {
       <div className="min-w-0 space-y-4">
           {section === "profile" && (
             <Card title="Public profile">
-              <div className="flex items-center gap-4">
-                <Avatar name={name || user.displayName} url={user.avatarUrl} size={64} />
-                <p className="text-[13px] text-ink-muted">
-                  {user.avatarUrl ? "Your picture comes from your Google account." : "Link Google to use your Google picture."}
-                </p>
+              {/* R25: a settings form — each label and its help on the left, the control on the right, one edge. */}
+              <div className="-my-3.5">
+                <FormRow label="Picture"
+                  help={user.avatarUrl ? "Your picture comes from your Google account." : "Link Google to use your Google picture."}>
+                  <Avatar name={name || user.displayName} url={user.avatarUrl} size={56} />
+                </FormRow>
+                <FormRow label="Display name" htmlFor="display-name">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <TextInput id="display-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)}
+                      className="block w-full max-w-sm" />
+                    <Button variant="primary" disabled={busy || !name.trim() || name.trim() === user.displayName}
+                      onClick={() => void saveName()}>Save</Button>
+                  </div>
+                  {nameMsg && <Notice ok={nameMsg.ok}>{nameMsg.text}</Notice>}
+                </FormRow>
+                <FormRow label="Email"><p className="truncate pt-1.5 text-[14px] text-ink">{user.email ?? "—"}</p></FormRow>
+                {operator && (
+                  <FormRow label="Installation"><p className="pt-1.5 text-[13px] text-ink-muted">{INSTALLATION_CONTROLS_COPY}</p></FormRow>
+                )}
+                <FormRow label="Member since"><p className="pt-1.5 text-[14px] text-ink">{since}</p></FormRow>
               </div>
-              <label className="mt-5 block text-[13px] text-ink-muted" htmlFor="display-name">Display name</label>
-              <TextInput id="display-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)}
-                className="mt-1.5 block w-full max-w-sm" />
-              <div className="mt-4">
-                <Button variant="primary" disabled={busy || !name.trim() || name.trim() === user.displayName}
-                  onClick={() => void saveName()}>Save</Button>
-              </div>
-              {nameMsg && <Notice ok={nameMsg.ok}>{nameMsg.text}</Notice>}
-              <dl className="mt-6 grid max-w-sm grid-cols-[120px_1fr] gap-y-2 text-[13px]">
-                <dt className="text-ink-faint">Email</dt><dd className="truncate">{user.email ?? "—"}</dd>
-                {operator && (<>
-                  <dt className="text-ink-faint">Installation</dt>
-                  <dd className="text-[12px] text-ink-faint">
-                    {INSTALLATION_CONTROLS_COPY}
-                  </dd>
-                </>)}
-                <dt className="text-ink-faint">Member since</dt><dd>{since}</dd>
-              </dl>
             </Card>
           )}
 
