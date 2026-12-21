@@ -109,9 +109,17 @@ test("⋯ opens a dropdown of the overflowable controls — not the secondary ro
     .map((r) => r.textContent?.trim() ?? "");
   for (const word of ["Compare symbol", "Indicators", "Undo", "Redo", "Chart layout", "Chart settings",
     "Fullscreen", "Chart image", "Search tool or function", "Create alert", "Bar replay",
-    "Indicator templates", "Saved layouts", "Sync panes"]) {
+    "Indicator templates", "Sync panes"]) {
     assert.ok(rows.some((r) => r.endsWith(word)), `no "${word}" row in ${JSON.stringify(rows)}`);
   }
+  // R25: the saved-layout row names the open layout, and no row starts with a caret glyph.
+  assert.ok(rows.some((r) => /Layout · \S/.test(r)), `no "Layout · <name>" row in ${JSON.stringify(rows)}`);
+  const indicators = [...dropdown.querySelectorAll<HTMLElement>("[data-overflow-row]")]
+    .find((r) => (r.textContent ?? "").includes("Indicators") && !(r.textContent ?? "").includes("templates"))!;
+  const label = [...indicators.children].findIndex((c) => c.textContent?.trim() === "Indicators");
+  assert.ok(label >= 0 && indicators.querySelector('[aria-haspopup], button[aria-label*="avorite"]') !== null
+    ? [...indicators.children].slice(0, label).every((c) => !c.querySelector('button[aria-label*="avorite"]'))
+    : true, "the favourites caret sits after the Indicators label, not in the glyph slot");
   // And the strip is reachable from it, by name.
   assert.ok([...dropdown.querySelectorAll("button")].some((b) => b.textContent === "Price history, my trades & automation"));
 });

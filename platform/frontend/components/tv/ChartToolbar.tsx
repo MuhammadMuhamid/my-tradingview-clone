@@ -321,8 +321,13 @@ const tier = (id: OverflowControlId, placement: Placement): string => TOOLBAR_TI
  * `aria-hidden` because the cell already carries the control's accessible
  * name, and a row that announced itself twice would say it twice.
  */
-function OverflowRow({ label, className, children }: {
+function OverflowRow({ label, className, children, trailing }: {
   label: string; className: string; children: React.ReactNode;
+  /**
+   * R25: a control's secondary half (Indicators' favourites caret) goes AFTER
+   * the label. In the glyph slot it read as "˅Indicators" on a phone.
+   */
+  trailing?: React.ReactNode;
 }) {
   return (
     <div data-overflow-row
@@ -334,6 +339,7 @@ function OverflowRow({ label, className, children }: {
       className={`h-[38px] cursor-pointer items-center gap-1 rounded-md pr-3 hover:bg-state-hover ${className}`}>
       <span className="flex shrink-0 items-center">{children}</span>
       <span aria-hidden="true" className="min-w-0 flex-1 truncate text-sm text-ink">{label}</span>
+      {trailing && <span className="flex shrink-0 items-center">{trailing}</span>}
     </div>
   );
 }
@@ -368,11 +374,12 @@ function overflowedNow(): ReadonlySet<OverflowControlId> {
 function placed(
   placement: Placement, id: OverflowControlId, label: string, node: React.ReactNode,
   overflowed: ReadonlySet<OverflowControlId> | null,
+  trailing?: React.ReactNode,
 ) {
   if (overflowed && overflowed.has(id) === (placement === "row")) return null;
   return placement === "menu"
-    ? <OverflowRow label={label} className={tier(id, "menu")}>{node}</OverflowRow>
-    : <div className={`shrink-0 items-center ${tier(id, "row")}`}>{node}</div>;
+    ? <OverflowRow label={label} className={tier(id, "menu")} trailing={trailing}>{node}</OverflowRow>
+    : <div className={`shrink-0 items-center ${tier(id, "row")}`}>{node}{trailing}</div>;
 }
 
 /**
@@ -400,7 +407,9 @@ function WorkspaceActions(props: ClusterProps) {
       {props.overflowed && props.overflowed.has("savedLayouts") === (placement === "row")
         ? null
         : placement === "menu"
-          ? <OverflowRow label="Saved layouts" className={tier("savedLayouts", "menu")}>
+          /* R25: the row names the layout that is open, not a bare "Saved layouts" beside a lone caret. */
+          ? <OverflowRow label={`Layout · ${props.layouts.find((l) => l.id === props.currentLayoutId)?.name ?? "Unnamed"}`}
+            className={tier("savedLayouts", "menu")}>
             <SavedLayoutIdentity {...props} className="flex" />
           </OverflowRow>
           : <SavedLayoutIdentity {...props} className={tier("savedLayouts", "row")} />}
@@ -766,8 +775,8 @@ function FavoriteIndicatorsMenu({ onAdd }: { onAdd: (id: string) => void }) {
  */
 function ContextActions(props: ClusterProps) {
   const { replayActive, replayBlocksLiveActions, placement } = props;
-  const place = (id: OverflowControlId, label: string, node: React.ReactNode) =>
-    placed(placement, id, label, node, props.overflowed);
+  const place = (id: OverflowControlId, label: string, node: React.ReactNode, trailing?: React.ReactNode) =>
+    placed(placement, id, label, node, props.overflowed, trailing);
   return (
     <div className={placement === "menu" ? "flex flex-col" : "flex items-center"}>
       {place("indicators", "Indicators", <>
@@ -802,9 +811,9 @@ function ContextActions(props: ClusterProps) {
           </Glyph>
           {placement === "row" && <WideLabel>Indicators</WideLabel>}
         </button>
-        {/* The favourites caret travels with Indicators; it is that button's other half. */}
-        <FavoriteIndicatorsMenu onAdd={props.onAddFavoriteIndicator} />
-      </>)}
+      </>,
+      /* The favourites caret travels with Indicators; it is that button's other half. */
+      <FavoriteIndicatorsMenu onAdd={props.onAddFavoriteIndicator} />)}
 
       {/* The reference's 2×2-grid Indicator templates button, beside Indicators. */}
       {place("templates", "Indicator templates",
