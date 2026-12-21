@@ -136,9 +136,11 @@ export function logTicks(lo: number, hi: number, count = 5): number[] {
   if (out.length <= count) return out;
   const decades = out.filter((v) => Math.abs(Math.log10(v) - Math.round(Math.log10(v))) < 1e-9);
   if (decades.length >= 2 && decades.length <= count) return decades;
-  if (decades.length > count) { const k = Math.ceil(decades.length / count); return decades.filter((_, i) => i % k === 0); }
-  const step = Math.ceil(out.length / count);
-  return out.filter((_, i) => i % step === 0);
+  // Thinning keeps the TOP of the axis (counted from the last tick down): thinning from the bottom dropped the
+  // highest decades of a wide price history ($0.05 → $50 K ended its ticks at $1,000).
+  const thin = <T,>(list: T[], k: number): T[] => list.filter((_, i) => (list.length - 1 - i) % k === 0);
+  if (decades.length > count) return thin(decades, Math.ceil(decades.length / count));
+  return thin(out, Math.ceil(out.length / count));
 }
 
 /** Which ranges the data supports (a range longer than the history is just "All"). */

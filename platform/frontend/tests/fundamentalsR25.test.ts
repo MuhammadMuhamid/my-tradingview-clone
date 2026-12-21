@@ -63,3 +63,13 @@ test("chart formatting and ticks", () => {
   assert.deepEqual(availableRanges(181), ["1M", "3M", "All"]);
   assert.deepEqual(availableRanges(6500), ["1M", "3M", "6M", "1Y", "5Y", "All"]);
 });
+
+test("R26 polish: logTicks thins from the bottom, so the highest decade always survives", () => {
+  for (const [lo, hi] of [[0.045, 55_000], [0.036, 66_000], [0.001, 11_000_000], [0.3, 1_100_000]] as const) {
+    const ticks = logTicks(lo, hi);
+    const top = Math.max(...ticks);
+    assert.ok(ticks.length >= 2 && ticks.length <= 5, String(ticks));
+    assert.ok(top * 10 > hi, `top tick ${top} is within a decade of ${hi}: ${ticks}`);
+  }
+  assert.ok(logTicks(0.045, 55_000).includes(10_000));
+});
