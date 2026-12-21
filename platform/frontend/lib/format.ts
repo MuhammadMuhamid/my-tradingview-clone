@@ -1,3 +1,11 @@
+/**
+ * General-purpose number: always exactly `digits` decimals, locale grouping
+ * at every magnitude ("12,345.00"). Use this everywhere except the screener.
+ *
+ * NOT the same function as `fmtNum`/`fmtPrice` in `lib/scanner/format.ts`
+ * (screener cells: >= 1000 drops decimals, price digits 1/3/5/8 by magnitude).
+ * The two differ on purpose and are pinned by separate tests; do not merge them.
+ */
 export function fmtNum(n: number | null | undefined, digits = 2): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   return n.toLocaleString(undefined, { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -24,6 +32,12 @@ export function fmtQty(n: number | null | undefined): string {
   return fixed === "" || fixed === "-" ? "0" : fixed;
 }
 
+/**
+ * Price with adaptive precision (`magnitudePriceDigits`: 2/4/6+ decimals) —
+ * the chart legend's rule. Use this for prices outside the screener; where the
+ * instrument's tick is known prefer `fmtPriceAt`. The screener has its own,
+ * intentionally different `fmtPrice` in `lib/scanner/format.ts`.
+ */
 export function fmtPrice(n: number | null | undefined): string {
   if (n === null || n === undefined || Number.isNaN(n)) return "—";
   const digits = magnitudePriceDigits(n);

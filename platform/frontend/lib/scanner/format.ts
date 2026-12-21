@@ -1,5 +1,12 @@
 /** Formatting and direction colour. Colour never carries meaning on its own. */
 
+/**
+ * SCREENER-ONLY number cell: untyped input, >= 1000 shown with no decimals,
+ * otherwise `toFixed(digits)` (no grouping below 1000). Intentionally different
+ * from `fmtNum` in `lib/format.ts` (fixed decimals + grouping at every
+ * magnitude) — outside `components/scanner/` and `app/screener/` use that one.
+ * Do not merge the two; tests/scannerFormat.test.ts pins this behaviour.
+ */
 export function fmtNum(value: unknown, digits = 2): string {
   if (value === null || value === undefined || typeof value !== "number") return "—";
   if (!Number.isFinite(value)) return "—";
@@ -7,6 +14,11 @@ export function fmtNum(value: unknown, digits = 2): string {
   return value.toFixed(digits);
 }
 
+/**
+ * SCREENER-ONLY price: 1 / 3 / 5 / 8 decimals by magnitude (>=1000 / >=1 /
+ * >=0.01 / below), tuned for the table's dense columns. Intentionally different
+ * from `fmtPrice` in `lib/format.ts` (2/4/6+ decimals, the chart legend's rule).
+ */
 export function fmtPrice(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
   // Crypto spans nine orders of magnitude; fixed decimals would be useless.
