@@ -28,13 +28,19 @@ export class ProviderNetworkError extends Error {
   }
 }
 
+/** R25 finish-2 m3: the rate-limit wait the official venue adapters use. */
+export const RATE_LIMIT_BACKOFF = Object.freeze({ extraAttempts: 2, baseDelayMs: 1_000, maximumDelayMs: 15_000 });
+
 export async function withProviderRetry<T>(
   operation: (attempt: number) => Promise<T>,
-  policy: { maxAttempts: number; baseDelayMs: number; maximumDelayMs: number; retryableStatuses: readonly number[] },
+  policy: { maxAttempts: number; baseDelayMs: number; maximumDelayMs: number; retryableStatuses: readonly number[];
+    /** R25 finish-2 m3: how a 429 is waited out, when the policy says (official adapters do). */
+    rateLimit?: { extraAttempts: number; baseDelayMs: number; maximumDelayMs: number } },
   sleep: (delayMs: number) => Promise<void> = (delayMs) => new Promise((resolve) => setTimeout(resolve, delayMs)),
 ): Promise<T> {
   let last: unknown;
-  for (let attempt = 1; attempt <= policy.maxAttempts; attempt += 1) {
+  let limit = policy.maxAttempts;
+  for (let attempt = 1; attempt <= limit; attempt += 1) {
     try { return await operation(attempt); }
     catch (error) {
       last = error;
@@ -42,10 +48,19 @@ export async function withProviderRetry<T>(
       // OWNER17:BT-02: a dropped connection or one request's own timeout is as
       // transient as a 503. A caller's abort (cancel) and a refusal are not.
       const retryable = (status !== null && policy.retryableStatuses.includes(status)) || isTransientNetworkError(error);
-      if (!retryable || attempt === policy.maxAttempts) throw error;
-      const exponential = Math.min(policy.maximumDelayMs, policy.baseDelayMs * 2 ** (attempt - 1));
+      /*
+       * R25 finish-2 m3: a RATE LIMIT is waited out longer than a blip — two
+       * more attempts, from a 1 s floor doubling to 15 s — because retrying
+       * a 429 at 300/600/1200 ms is the burst that earned it.
+       */
+      const rateLimit = status === 429 && retryable ? policy.rateLimit : undefined;
+      if (rateLimit) limit = policy.maxAttempts + rateLimit.extraAttempts;
+      if (!retryable || attempt >= limit) throw error;
+      const ceiling = rateLimit ? Math.max(policy.maximumDelayMs, rateLimit.maximumDelayMs) : policy.maximumDelayMs;
+      const base = rateLimit ? Math.max(policy.baseDelayMs, rateLimit.baseDelayMs) : policy.baseDelayMs;
+      const exponential = Math.min(ceiling, base * 2 ** (attempt - 1));
       const retryAfter = error instanceof ProviderHttpError ? error.retryAfterMs : null;
-      await sleep(Math.min(policy.maximumDelayMs, Math.max(exponential, retryAfter ?? 0)));
+      await sleep(Math.min(ceiling, Math.max(exponential, retryAfter ?? 0)));
     }
   }
   throw last;

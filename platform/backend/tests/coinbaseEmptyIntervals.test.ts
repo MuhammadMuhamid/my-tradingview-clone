@@ -129,3 +129,21 @@ test("data-3: the 5m bar over those rows closes at the last trade, and an all-fi
   const quiet = normalizeEmptyIntervalPrices([filler(Date.parse("2026-12-21T11:00:00Z"), 45176.42)] as never, 45125.94);
   assert.equal(quiet[0]!.close, 45125.94);
 });
+
+test("finish-2 m3: a 429 is waited out longer (more attempts, 1 s floor) than a blip", async () => {
+  const { withProviderRetry, ProviderHttpError, RATE_LIMIT_BACKOFF } = await import("../src/market/retry");
+  const waits: number[] = [];
+  let calls = 0;
+  await assert.rejects(withProviderRetry(async () => {
+    calls += 1;
+    throw new ProviderHttpError("x.example rate-limited the history request (HTTP 429)", 429, null);
+  }, { maxAttempts: 4, baseDelayMs: 300, maximumDelayMs: 5_000, retryableStatuses: [429, 503], rateLimit: RATE_LIMIT_BACKOFF },
+  async (ms) => { waits.push(ms); }), /rate-limited/);
+  assert.equal(calls, 6, "two attempts beyond the policy's four");
+  assert.deepEqual(waits, [1000, 2000, 4000, 8000, 15000]);
+  waits.length = 0; calls = 0;
+  await assert.rejects(withProviderRetry(async () => { calls += 1; throw new ProviderHttpError("503", 503, null); },
+    { maxAttempts: 4, baseDelayMs: 300, maximumDelayMs: 5_000, retryableStatuses: [429, 503], rateLimit: RATE_LIMIT_BACKOFF }, async (ms) => { waits.push(ms); }));
+  assert.equal(calls, 4, "a 503 keeps the policy");
+  assert.deepEqual(waits, [300, 600, 1200]);
+});
