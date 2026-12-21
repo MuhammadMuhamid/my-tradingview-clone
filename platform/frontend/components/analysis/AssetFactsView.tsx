@@ -99,12 +99,12 @@ export function orderFinancialPanels(panels: Panel[]): { lead: Panel[]; rest: Pa
 function definitions(a: CryptoAnalysis, panels: Panel[]): Array<{ term: string; text: ReactNode }> {
   const f = (key: string) => a.facts.find((x) => x.key === key);
   const has = (k: string) => panels.some((p) => p.key === k);
-  const domWhy = a.unavailable?.find((u) => u.key === "dominance_history")?.reason;
+  const domWhy = a.unavailable?.some((u) => u.key === "dominance_history");
   const out: Array<{ term: string; text: ReactNode }> = [
     { term: "Market capitalization", text: "Circulating supply × price: the asset's size in dollars. In the summary CoinGecko's live figure; the history chart uses Coin Metrics' daily reference rate and supply, so the two can differ slightly." },
     { term: "Market-cap dominance", text: <>This asset's market cap ÷ the market cap of every crypto asset CoinGecko tracks — a share in %, not a size. {has("dominance")
       ? "The dominance chart is BGeometrics' daily series; today's figure in the summary is CoinGecko's (different coin universes)."
-      : `Only today's value is shown${domWhy ? `: ${domWhy.replace(/\.$/, "")}` : ""}. The market-cap chart is not a dominance chart.`}</> },
+      : `Only today's value is shown: no free source this product may use publishes its history${domWhy ? " (the exact reason is under \"Not shown\")" : ""}. The market-cap chart is not a dominance chart.`}</> },
     { term: "Fully diluted valuation (FDV)", text: `Price × total supply as CoinGecko reports it${f("max_supply")?.value ? "; the qualifier also gives price × maximum supply" : ""}. Coins not yet issued are valued at today's price — an upper bound, not a forecast.` },
     { term: "Drawdown vs all-time high", text: "The summary's \"Below all-time high\" compares the live price with CoinGecko's intraday high. The drawdown chart uses daily closes (Coin Metrics' reference rate), so its high is lower and its percentages are smaller in magnitude." },
     { term: "Time windows", text: `Summary figures are live reads (see "read" time); 24h volume is a rolling 24 hours. Charts are UTC daily values; each chart's sources line says through which day. CoinGecko's free history covers the last 365 days only.` },

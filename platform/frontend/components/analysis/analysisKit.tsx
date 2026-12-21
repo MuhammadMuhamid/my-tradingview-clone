@@ -94,9 +94,10 @@ export function Definitions({ items, summary = "How these figures are defined" }
   if (items.length === 0) return null;
   return (
     <Disclosure summary={summary}>
-      <dl className="grid max-w-[1100px] gap-x-8 gap-y-2 pt-1 text-[12.5px] leading-[18px] md:grid-cols-2" data-definitions="">
+      {/* Two balanced text columns (no ragged grid rows between definitions of different lengths). */}
+      <dl className="max-w-[1100px] gap-x-8 pt-1 text-[12.5px] leading-[18px] md:columns-2" data-definitions="">
         {items.map((d) => (
-          <div key={d.term}><dt className="inline font-medium text-ink">{d.term}. </dt><dd className="inline text-ink-muted">{d.text}</dd></div>
+          <div key={d.term} className="mb-2 break-inside-avoid"><dt className="inline font-medium text-ink">{d.term}. </dt><dd className="inline text-ink-muted">{d.text}</dd></div>
         ))}
       </dl>
     </Disclosure>

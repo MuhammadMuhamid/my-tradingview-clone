@@ -331,7 +331,12 @@ export function AnalyticsChart({ panel, height: wideHeight = 300, toolbar }: {
       e.preventDefault();
       const cur = hover ?? tEnd;
       setHover(Math.min(tEnd, Math.max(tStart, cur + (e.key === "ArrowLeft" ? -step : step) * DAY)));
-    } else if (e.key === "Escape") setHover(null);
+    } else if (e.key === "Escape" && hover !== null) {
+      // The first Escape clears the readout and is consumed (the page's Escape → chart skips a handled key);
+      // a second Escape, with nothing to clear, closes the view as everywhere else.
+      e.preventDefault();
+      setHover(null);
+    }
   };
 
   const ticksX = timeTicks(tStart, tEnd, Math.max(3, Math.floor(plotW / 90)));
