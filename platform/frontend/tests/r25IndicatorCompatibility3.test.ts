@@ -257,6 +257,19 @@ test("Volume with MA (20) and OBV MA", () => {
   check("Volume MA(20)", out.ma, sma(V, 20));
 });
 
+test("Ichimoku Cloud (9, 26, 52, 26) — leading spans, lagging span and TradingView's offsets", () => {
+  const def = studyById("ichimoku")!;
+  const out = def.compute({ candles: CANDLES, params: defaultParams(def), interval: "4h" });
+  const donch = (n: number) => zip(highest(H, n), lowest(L, n), (a, b) => (a + b) / 2);
+  const conv = donch(9);
+  const base = donch(26);
+  check("Ichimoku Lead A (unshifted)", out.plots.spanA, zip(conv, base, (a, b) => (a + b) / 2));
+  check("Ichimoku Lead B (unshifted)", out.plots.spanB, donch(52));
+  check("Ichimoku Lagging (unshifted)", out.plots.lagging, C);
+  // TradingView's script: plot(leadLine1, offset = displacement - 1), plot(close, offset = -displacement + 1).
+  assert.deepEqual((out as { plotOffsets?: Record<string, number> }).plotOffsets, { spanA: 25, spanB: 25, lagging: -25 });
+});
+
 test("R25 COMPAT batch 3 — summary", () => {
   console.log(`\n# R25 COMPAT batch 3 reference diffs (${N} bars)\n${RESULTS.join("\n")}`);
 });
