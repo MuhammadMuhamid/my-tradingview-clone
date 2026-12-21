@@ -135,10 +135,10 @@
   },
   {
     "id": "obv",
-    "name": "On-Balance Volume",
+    "name": "On Balance Volume",
     "aliases": [
       "OBV",
-      "on balance volume"
+      "on-balance volume"
     ],
     "category": "volume",
     "overlay": false,
@@ -254,9 +254,9 @@
   },
   {
     "id": "envelopes",
-    "name": "Envelopes",
+    "name": "Envelope",
     "aliases": [
-      "envelope",
+      "envelopes",
       "moving average envelope",
       "ENV"
     ],
@@ -547,7 +547,7 @@
   },
   {
     "id": "bbpercent",
-    "name": "Bollinger %B",
+    "name": "Bollinger Bands %b",
     "aliases": [
       "%B",
       "percent b",

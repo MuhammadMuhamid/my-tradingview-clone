@@ -454,8 +454,8 @@ export const volumeStudy: NativeStudyDef = {
 
 export const obvStudy: NativeStudyDef = {
   id: "obv",
-  name: "On-Balance Volume",
-  aliases: ["OBV", "on balance volume"],
+  name: "On Balance Volume",
+  aliases: ["OBV", "on-balance volume"],
   category: "volume",
   overlay: false,
   description: "Volume signed by the direction of the close, accumulated.",

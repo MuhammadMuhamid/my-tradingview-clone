@@ -325,8 +325,8 @@ export const linregChannelStudy: NativeStudyDef = {
 
 export const envelopesStudy: NativeStudyDef = {
   id: "envelopes",
-  name: "Envelopes",
-  aliases: ["envelope", "moving average envelope", "ENV"],
+  name: "Envelope",
+  aliases: ["envelopes", "moving average envelope", "ENV"],
   category: "trend",
   overlay: true,
   description: "A moving average displaced by a fixed percentage either side.",

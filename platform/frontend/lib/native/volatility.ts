@@ -36,7 +36,7 @@ import {
 
 export const bbPercentBStudy: NativeStudyDef = {
   id: "bbpercent",
-  name: "Bollinger %B",
+  name: "Bollinger Bands %b",
   aliases: ["%B", "percent b", "bollinger bands %b", "bollinger %b"],
   category: "volatility",
   overlay: false,

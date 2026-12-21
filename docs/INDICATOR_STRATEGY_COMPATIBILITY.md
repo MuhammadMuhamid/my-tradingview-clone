@@ -358,6 +358,9 @@ The established name always wins. Use TradingView's study title where one exists
 | Auto fib extension | **Auto Fib Extension** | `frontend/lib/native/batches/structureBatchStudies.ts` |
 | Accumulation / Distribution | **Accumulation/Distribution** | `frontend/lib/native/volatility.ts` |
 | Bollinger Band Width | **Bollinger BandWidth** | `frontend/lib/native/volatility.ts` (with the ×100 fix, §E-11) |
+| Bollinger %B | **Bollinger Bands %b** | `frontend/lib/native/volatility.ts` |
+| Envelopes | **Envelope** | `frontend/lib/native/trend.ts` |
+| On-Balance Volume | **On Balance Volume** | `frontend/lib/native/tier1.ts` |
 | Auto fib levels / Auto fib level (alert type labels) | **Auto Fib levels / Auto Fib level** | `frontend/lib/alertManagement.ts`, `frontend/lib/alertEditing.ts` |
 
 `backend/src/mcp/nativeCatalog.json` was regenerated (`frontend/scripts/generate-mcp-catalog.ts`). Search already matches the old spellings, case-insensitively.
@@ -420,7 +423,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `stoch` | Stochastic | momentum | pane | kLength=14, kSmooth=1, dSmooth=3 | 54 | windowed | **Verified numerically** (R25, every bar vs textbook ref) |
 | `stochrsi` | Stochastic RSI | momentum | pane | rsiLength=14, stochLength=14, kSmooth=3, dSmooth=3, source=close | 560 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `volume` | Volume | volume | pane | showMa=true, maLength=20 | 60 | windowed | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
-| `obv` | On-Balance Volume | volume | pane | showMa=false, maLength=20 | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `obv` | On Balance Volume | volume | pane | showMa=false, maLength=20 | 0 | full history | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `adx` | ADX / DMI | trend | pane | diLength=14, adxLength=14 | 560 | windowed | **Verified numerically** (R25, every bar vs textbook ref); TradingView read-out parity: ADX(14,14) |
 | `kama` | Kaufman's Adaptive Moving Average | moving-average | overlay | length=10, fast=2, slow=30, source=close | 50 | full history | Implemented from the published definition; not independently verified numerically |
 | `mcginley` | McGinley Dynamic | moving-average | overlay | length=14, source=close | 70 | full history | **Verified numerically** (R25 batch 3, every bar vs TradingView/Pine definition) |
@@ -430,7 +433,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `vortex` | Vortex Indicator | trend | pane | length=14 | 42 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregcurve` | Linear Regression Curve | trend | overlay | length=100, source=close | 200 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `linregchannel` | Linear Regression Channel | trend | overlay | length=100, mult=2, source=close | 200 | windowed | Implemented from the published definition; not independently verified numerically |
-| `envelopes` | Envelopes | trend | overlay | length=20, percent=10, maType=SMA, source=close | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `envelopes` | Envelope | trend | overlay | length=20, percent=10, maType=SMA, source=close | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `alma` | Arnaud Legoux Moving Average | moving-average | overlay | length=9, offset=0.85, sigma=6, source=close | 18 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `alligator` | Williams Alligator | trend | overlay | jawLength=13, jawOffset=8, teethLength=8, teethOffset=5, lipsLength=5, lipsOffset=3 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `chandelier` | Chandelier Exit | trend | overlay | length=22, mult=3 | 440 | windowed | Verified numerically (TA-01 independent Python ref) |
@@ -456,7 +459,7 @@ Generated from `NATIVE_STUDIES` (`frontend/lib/native/catalog.ts`) with `default
 | `rvgi` | Relative Vigor Index | momentum | pane | length=10 | 32 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bop` | Balance of Power | momentum | pane |  | 1 | windowed | Verified numerically (TA-01 independent Python ref) |
 | `bull_bear_power` | Bull Bear Power | momentum | pane | length=13 | 260 | windowed | Verified numerically (TA-01 independent Python ref) |
-| `bbpercent` | Bollinger %B | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
+| `bbpercent` | Bollinger Bands %b | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `bbwidth` | Bollinger BandWidth | volatility | pane | length=20, mult=2, source=close | 80 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `keltner` | Keltner Channels | volatility | overlay | length=20, mult=2, atrLength=10 | 400 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
 | `donchian` | Donchian Channels | volatility | overlay | length=20 | 40 | windowed | **Verified numerically** (R25 batch 2, every bar vs TradingView definition) |
