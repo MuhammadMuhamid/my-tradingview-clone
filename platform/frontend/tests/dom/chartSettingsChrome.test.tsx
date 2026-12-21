@@ -92,7 +92,9 @@ test("R6b-05 — the rail's ink is one step brighter on both states", async () =
   const symbol = screen.getByRole("tab", { name: "Symbol" });
   const canvas = screen.getByRole("tab", { name: "Canvas" });
   assert.equal(symbol.getAttribute("aria-selected"), "true");
-  assert.match(symbol.className, /text-\[var\(--ts-menu-selected-bg\)\]/,
+  // R25 addendum4 §1: dialog text roles from the measured reference — the chosen label is
+  // `--ts-overlay-ink-strong` (255), the strongest dialog ink.
+  assert.match(symbol.className, /text-\[var\(--ts-overlay-ink-strong\)\]/,
     "the selected label is the brightest ink the theme defines");
   assert.match(canvas.className, /text-ink\b/,
     "and the unselected one is `--ts-ink` (219), not `--ts-ink-muted` (168)");
@@ -116,7 +118,8 @@ test("R6b-06 — the Status tab's value column is fixed, not `max-content`", asy
     "`Last day change values` (179px) used to push the Title dropdown to x=790");
   assert.match(panel.className, /sm:\[grid-template-columns:var\(--ts-settings-cols\)\]/,
     "the measured two-column grammar must still apply wherever there is room");
-  assert.match(panel.className, /grid-cols-1/, "and collapse to one column below it");
+  // R25 theme-4: below `sm` the controls keep a fixed 168px column beside a flexible label.
+  assert.match(panel.className, /grid-cols-\[minmax\(0,1fr\)_168px\]/, "and a fixed phone control column below it");
 
   // Every other tab keeps the floor-and-grow column it was measured with.
   fireEvent.click(screen.getByRole("tab", { name: "Canvas" }));

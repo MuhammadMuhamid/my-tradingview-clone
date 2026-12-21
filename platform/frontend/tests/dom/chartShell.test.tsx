@@ -171,8 +171,19 @@ test("a symbol with no stored bars is repaired once rather than shown empty", as
   const chart = await mountChart();
   await settle();
 
+  /*
+   * R25 re-review #3: a deep pane paints first from a short window, then loads its
+   * full depth in the same slot. Each of the two windows is backfilled once; the
+   * defect this guards (a backfill on every render) would repeat a window.
+   */
   const backfills = server.callsTo("/api/data/backfill");
-  assert.equal(backfills.length, 1,
+  // A window by its interval and depth in hours (the timestamps move with the clock).
+  const windows = backfills.map((c) => {
+    const body = (c as { body?: { interval?: string; start?: string; end?: string } }).body ?? {};
+    return `${body.interval} ${Math.round((Date.parse(body.end ?? "") - Date.parse(body.start ?? "")) / 3_600_000)}h`;
+  });
+  assert.ok(backfills.length >= 1 && backfills.length <= 2, `backfills: ${windows.join(", ")}`);
+  assert.equal(new Set(windows).size, windows.length,
     "a window with no history is backfilled exactly once, not on every render");
   assert.match(loadedBarsNote(chart), /0 bars|No candles|bars/,
     "and the pane says what it has rather than pretending");
@@ -228,7 +239,10 @@ function toolbarGlyphs(container: HTMLElement): SVGSVGElement[] {
   return [...row.querySelectorAll<SVGSVGElement>("svg")]
     // The 8x4 disclosure chevron is its own 10x6 box by design and is already
     // at parity (R1c: "carets 24x38 with an 8x4 glyph at (8,17) in both").
-    .filter((svg) => svg.getAttribute("viewBox") !== TOOL_CARET_GLYPH.viewBox);
+    .filter((svg) => svg.getAttribute("viewBox") !== TOOL_CARET_GLYPH.viewBox)
+    // R25 OR-A: the instrument-view pill's semantic glyphs are their own 16-unit family at a
+    // documented 1.25 stroke (R25/REPORTS/ws.md), not toolbar line work.
+    .filter((svg) => !svg.closest("[data-instrument-view-switcher]"));
 }
 
 test("R1c-02 — every toolbar glyph is 1px of stroke on a one-unit-one-pixel grid", async () => {
