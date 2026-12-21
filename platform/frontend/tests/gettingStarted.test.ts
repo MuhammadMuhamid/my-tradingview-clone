@@ -65,8 +65,8 @@ test("the route exists, has an h1, and is a static server component", () => {
   const ui = read("components/ui.tsx")
     .replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
   assert.match(ui,
-    // R24c (intentional, owner round 3): TradingView's 22px semibold page title, state chips beside it.
-    /export function PageHeader[\s\S]{0,1400}?<h1 className="text-\[22px\] font-semibold leading-\[28px\] tracking-\[-0\.01em\] text-ink">\{title\}<\/h1>/,
+    // R25 (intentional, owner addendum §3): the page header is one toolbar row — a 20px title with its state chips.
+    /export function PageHeader[\s\S]{0,1400}?<h1 className="text-\[20px\] font-semibold leading-\[26px\] tracking-\[-0\.01em\] text-ink">\{title\}<\/h1>/,
     "…and PageHeader is what turns that title into the heading");
   assert.match(page, /title: "Manual · Trading Scene"/, "the document title must carry the same name");
 

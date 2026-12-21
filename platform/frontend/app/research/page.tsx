@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Button, Card, CardHeader, Checkbox, Chip, Empty, Notice, PageHeader, PageShell, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
+import { Button, Checkbox, Chip, Empty, Notice, PageHeader, PageShell, Section, Select, StatusBadge, TextInput, Loading } from "@/components/ui";
 import { useAsk } from "@/components/AskDialog";
 import { describeAction, shortReason, type FailureCopy } from "@/lib/errorCopy";
 import { ApiError } from "@/lib/api";
@@ -18,7 +18,7 @@ import {
 } from "@/lib/backtestFigures";
 import type { JobFields } from "@/lib/api";
 import { CancelRunButton, jobEnding, jobStatusLabel } from "@/components/research/jobState";
-import { ResearchTabPurpose, ResearchTabStrip, useResearchTab } from "@/components/research/ResearchTabs";
+import { TAB_LABEL, TAB_PURPOSE, useResearchTab } from "@/components/research/ResearchTabs";
 import { OptimizeTab, RECIPES_ANCHOR } from "@/components/research/OptimizeTab";
 import { RecipeLeaderboards } from "@/components/research/RecipeLeaderboards";
 import { SearchesList, StressPanel } from "@/components/research/ResearchPanels";
@@ -163,14 +163,10 @@ function BacktestsView() {
   const shown = rows.filter((r) => runMatches(r, strategyFor(r, strategies), filterText, filterStatus));
 
   const runsCard = (
-      <Card>
-        <CardHeader title="Recent runs" right={
-          <span className="text-xs text-ink-faint">
-            {shown.length === rows.length ? `${rows.length} runs` : `${shown.length} of ${rows.length} runs`}
-          </span>
-        } />
-        {rows.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+      /* R25: the runs are the Backtest task's subject — a full-width Section with its filter at the heading, not a boxed card. */
+      <Section title={tab === "results" ? "Backtests · compare or delete" : "Recent runs"} flush
+        count={shown.length === rows.length ? `${rows.length} runs` : `${shown.length} of ${rows.length} runs`}
+        actions={rows.length > 0 && <>
             <TextInput type="search" aria-label="Filter runs" placeholder="Filter by symbol, strategy or status"
               value={filterText} onChange={(e) => setFilterText(e.target.value)} className="w-72 max-w-full" />
             <Select aria-label="Status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
@@ -180,10 +176,9 @@ function BacktestsView() {
             {(filterText !== "" || filterStatus !== "all") && (
               <Button variant="ghost" onClick={() => { setFilterText(""); setFilterStatus("all"); }}>Clear filter</Button>
             )}
-          </div>
-        )}
+          </>}>
         {deleteErr && (
-          <div className="px-4 pt-3">
+          <div className="pt-3">
             <Notice tone="error" role="alert" onDismiss={() => setDeleteErr(null)}>
               <span title={deleteErr.detail || undefined}>{deleteErr.headline}</span>
             </Notice>
@@ -198,28 +193,28 @@ function BacktestsView() {
         ) : !loaded ? (
           <Loading>Loading backtests…</Loading>
         ) : rows.length === 0 ? (
-          <Empty>No backtests yet. Configure one above and hit “Run backtest”.</Empty>
+          <Empty title="No backtests yet">Set the strategy, market and dates above, then Run backtest. Each run is listed here with its result.</Empty>
         ) : shown.length === 0 ? (
           <Empty>No run matches this filter.</Empty>
         ) : (
           <div className="relative overflow-x-auto">
             {/* `relative`: the sr-only header labels are clipped here, not by the page panel (UX-02). */}
-            <table className="w-full min-w-[940px] text-sm tabular">
+            <table className="ts-page-table w-full min-w-[940px] tabular">
               <thead>
-                <tr className="border-b border-border text-left text-xs text-ink-muted">
-                  <th className="w-8 py-2 pl-4 font-medium"><span className="sr-only">Compare</span></th>
-                  <th className="px-4 py-2 font-medium">Symbol</th>
-                  <th className="px-4 py-2 font-medium">Strategy</th>
-                  <th className="px-4 py-2 font-medium">TF</th>
-                  <th className="px-4 py-2 font-medium" title={UTC_DATE_NOTE}>Window (UTC)</th>
-                  <th className="px-4 py-2 font-medium">Status</th>
-                  <th className="px-4 py-2 font-medium text-right">Net %</th>
-                  <th className="px-4 py-2 font-medium text-right">PF</th>
-                  <th className="px-4 py-2 font-medium text-right"
+                <tr className="border-b border-border text-left">
+                  <th className="w-8 py-2 pl-1"><span className="sr-only">Compare</span></th>
+                  <th className="px-3 py-2">Symbol</th>
+                  <th className="px-3 py-2">Strategy</th>
+                  <th className="px-3 py-2">TF</th>
+                  <th className="whitespace-nowrap px-3 py-2" title={UTC_DATE_NOTE}>Window (UTC)</th>
+                  <th className="px-3 py-2">Status</th>
+                  <th className="px-3 py-2 text-right">Net %</th>
+                  <th className="px-3 py-2 text-right">PF</th>
+                  <th className="px-3 py-2 text-right"
                     title="Entries. A run recorded before entries were counted separately shows exit legs, and says so.">Trades</th>
-                  <th className="px-4 py-2 font-medium text-right">Win %</th>
-                  <th className="px-4 py-2 font-medium">When</th>
-                  <th className="px-4 py-2 font-medium"><span className="sr-only">Actions</span></th>
+                  <th className="px-3 py-2 text-right">Win %</th>
+                  <th className="px-3 py-2">When</th>
+                  <th className="px-3 py-2"><span className="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -255,7 +250,7 @@ function BacktestsView() {
                         and no Enter handler, so opening a result was impossible
                         without a mouse, and this is the ONLY route to one.
                       */}
-                      <td className="py-2 pl-4" onClick={(e) => e.stopPropagation()}>
+                      <td className="py-2 pl-1" onClick={(e) => e.stopPropagation()}>
                         {clickable && (
                           <Checkbox checked={isPicked}
                             disabled={!isPicked && picked.length >= COMPARE_MAX}
@@ -263,7 +258,7 @@ function BacktestsView() {
                             onChange={(on) => setPicked((p) => on ? [...p, r.id].slice(-COMPARE_MAX) : p.filter((x) => x !== r.id))} />
                         )}
                       </td>
-                      <td className="px-4 py-2 font-medium" title={runSymbolTitle(r.symbol)}>
+                      <td className="whitespace-nowrap px-3 py-2 font-medium text-ink" title={runSymbolTitle(r.symbol)}>
                         {clickable ? (
                           <Link href={`/research/${r.id}`}
                             onClick={(e) => e.stopPropagation()}
@@ -298,12 +293,12 @@ function BacktestsView() {
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-2 text-ink-muted" title={strategy ? `key ${strategy.key}` : undefined}>
+                      <td className="px-3 py-2 text-ink-muted" title={strategy ? `key ${strategy.key}` : undefined}>
                         {strategy ? strategy.name : strategies.length === 0 ? "—" : `#${r.strategyId}`}
                       </td>
-                      <td className="px-4 py-2 text-ink-muted">{r.timeframe}</td>
-                      <td className="px-4 py-2 text-ink-muted">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
-                      <td className="px-4 py-2">
+                      <td className="px-3 py-2 text-ink-muted">{r.timeframe}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-muted">{fmtDate(r.startTime)} → {fmtDate(r.endTime)}</td>
+                      <td className="px-3 py-2">
                         <StatusBadge status={jobStatusLabel(r)} />
                         {/*
                           The engine's own words (`invalid SOLUSDT 1h backfill:
@@ -314,17 +309,17 @@ function BacktestsView() {
                         {failure && <div data-run-failure className={`mt-1 line-clamp-3 max-w-[260px] text-xs ${r.endReason === "cancelled" ? "text-ink-muted" : "text-down"}`}
                           title={[failure.detail, failureLineage(r, r.error)].filter(Boolean).join(" — ")}>{failure.headline}</div>}
                       </td>
-                      <td className={`px-4 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
-                      <td className={`px-4 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""}`}>
+                      <td className={`px-3 py-2 text-right ${m ? signClass(m.netProfitPct) : "text-ink-faint"}`}>{m ? fmtPct(m.netProfitPct) : "—"}</td>
+                      <td className={`px-3 py-2 text-right ${pfTone === "up" ? "text-up" : pfTone === "down" ? "text-down" : ""}`}>
                         {f ? profitFactorText(f) : "—"}
                       </td>
-                      <td className="px-4 py-2 text-right">
+                      <td className="px-3 py-2 text-right">
                         {f ? f.count : "—"}
                         {f?.basis === "legs" && <span className="ml-1 text-xs text-ink-faint">legs</span>}
                       </td>
-                      <td className="px-4 py-2 text-right">{f ? winRateText(f) : "—"}</td>
-                      <td className="px-4 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
-                      <td className="px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}>
+                      <td className="px-3 py-2 text-right">{f ? winRateText(f) : "—"}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-ink-faint">{fmtAgo(r.createdAt)}</td>
+                      <td className="whitespace-nowrap px-3 py-2 text-right" onClick={(e) => e.stopPropagation()}>
                         <CancelRunButton run={r} label={`Cancel ${runSymbolLabel(r.symbol)} ${r.timeframe} run from ${fmtDate(r.createdAt)}`}
                           onChanged={(row) => setRows((all) => all.map((x) => (x.id === row.id ? row : x)))} />
                         <Button variant="ghost" disabled={blocked !== null || deleting === r.id}
@@ -340,13 +335,13 @@ function BacktestsView() {
               </tbody>
             </table>
             {picked.length < COMPARE_MAX && rows.some((r) => r.status === "done") && (
-              <p className="px-4 py-2 text-xs text-ink-faint">
+              <p className="px-1 py-2 text-[12.5px] text-ink-faint">
                 Tick two finished runs to compare them side by side.
               </p>
             )}
           </div>
         )}
-      </Card>
+      </Section>
   );
   const compare = (() => {
         const [a, b] = picked.map((id) => rows.find((r) => r.id === id)).filter((r): r is Backtest => r !== undefined);
@@ -355,21 +350,44 @@ function BacktestsView() {
 
   return (
     <PageShell>
-      {/* R24 F (pages lane, shell only): the private-to-you note is part of the header's one sentence,
-          not a separate paragraph between the title and the tabs. */}
+      {/*
+        R25: Research's five tasks are the top bar's tabs (`SECTION_TABS["/research"]`), as every
+        section's are; the page is titled by the open task, with its one-sentence purpose. The
+        private-to-you note and where each kind of research lives are one click away.
+      */}
       <PageHeader
-        title="Research"
+        title={TAB_LABEL[tab]}
         meta={<Chip help="Backtests, searches and stress analyses only simulate. Nothing here sends an order.">Simulation only</Chip>}
-        description={<>Test strategies on past prices, find better settings, and see how they behave in the worst periods. Nothing here places an order.{" "}
-          <span data-research-private-note>{RESEARCH_PRIVATE_NOTE}</span></>}
-        tabs={<ResearchTabStrip value={tab} onChange={chooseTab} />}
+        description={<span data-tab-purpose>{TAB_PURPOSE[tab]}</span>}
+        about={<>
+          <p data-research-private-note>{RESEARCH_PRIVATE_NOTE} Nothing here places an order.</p>
+          {tab === "backtest" && (
+            /*
+              R20-03: where each kind of research lives, inside Research. Recipes
+              (walk-forward, holdout, replay) start from Optimize's recipe section and
+              run on the account's computers (Computers); the Research service's own
+              page is an optional diagnostic offered there, from the server's config,
+              never a step a run needs.
+            */
+            <p data-research-map>
+              Backtest tests one set of settings; Optimize tries many. Walk-forward, holdout and replay checks are{" "}
+              {/* accent-is-meaning: a link's colour; nothing is "selected". */}
+              <button type="button" className="text-accent underline" onClick={() => {
+                const url = new URL(window.location.href);
+                url.hash = RECIPES_ANCHOR;
+                window.history.replaceState(window.history.state, "", url.toString());
+                chooseTab("optimize");
+              }}>research recipes under Optimize</button>; the computers that run them are under{" "}
+              <button type="button" className="text-accent underline" onClick={() => chooseTab("computers")}>Computers</button>.
+            </p>
+          )}
+        </>}
       />
       {strategiesFailed && (
         <Notice tone="error" role="alert">
           <span data-strategies-failed>{strategiesFailed.headline} A search cannot start until they load; reload the page to try again.</span>
         </Notice>
       )}
-      <ResearchTabPurpose value={tab} />
 
       {tab === "backtest" && (<>
       {/*
@@ -383,24 +401,6 @@ function BacktestsView() {
         had just started among the others; the result page waits for a queued
         run itself, and the list is one Back away.
       */}
-      {/*
-        R20-03: where each kind of research lives, inside Research. Recipes
-        (walk-forward, holdout, replay) start from Optimize's recipe section and
-        run on the account's computers (Computers); the Research service's own
-        page is an optional diagnostic offered there, from the server's config,
-        never a step a run needs.
-      */}
-      <section data-research-map className="text-xs text-ink-muted">
-            Backtest tests one set of settings; Optimize tries many. Walk-forward, holdout and replay checks are{" "}
-            {/* accent-is-meaning: a link's colour; nothing is "selected". */}
-            <button type="button" className="text-accent underline" onClick={() => {
-              const url = new URL(window.location.href);
-              url.hash = RECIPES_ANCHOR;
-              window.history.replaceState(window.history.state, "", url.toString());
-              chooseTab("optimize");
-            }}>research recipes under Optimize</button>; the computers that run them are under{" "}
-            <button type="button" className="text-accent underline" onClick={() => chooseTab("computers")}>Computers</button>.
-          </section>
       <div id="new-backtest" />
           <BacktestForm key={preset ? `${preset.id}:${strategies.length > 0}` : "new"}
         symbols={symbols} strategies={strategies} preset={preset}

@@ -407,8 +407,8 @@ test("a finished run stops saying Running in the list without a reload", async (
   });
   render(<AppRoute path="/stress"><StressPage /></AppRoute>);
   await settle(6);
-  const list = (): string => screen.getByText("Previous stress runs").closest("div")!
-    .parentElement!.textContent ?? "";
+  // R25: the list is a Section (heading + rows); the heading's section holds the rows.
+  const list = (): string => screen.getByText("Previous stress runs").closest("section")!.textContent ?? "";
   assert.match(list(), /running/i);
   await advance(2700);
   assert.ok(listed >= 2, "the list was never read again");
@@ -468,7 +468,7 @@ test("C-06 the result header and the history row say whose settings were stresse
   await mountRun({ ...stressRun(), sourceBacktestId: SOURCE_ID });
   const header = document.querySelector("[data-stress-result] h2, [data-stress-result] h3")?.textContent ?? "";
   assert.match(header, /settings of run 3f1c2a9e/, `the result does not say whose settings it ran: ${header}`);
-  const list = screen.getByText("Previous stress runs").closest("div")!.parentElement!.textContent ?? "";
+  const list = screen.getByText("Previous stress runs").closest("section")!.textContent ?? "";
   assert.match(list, /settings of run 3f1c2a9e/);
   assert.doesNotMatch(list, /explicit parameters/, "a copied run's settings are named, not called explicit");
 });
@@ -511,7 +511,7 @@ test("opening a previous run puts it in the address, and keeps the source", () =
     server.routes.set(`GET /api/stress/runs/${RUN_ID}`, () => stressRun());
     server.routes.set(`GET /api/stress/runs/${RUN_ID}/benchmark`, () => ({ symbol: "BTCUSDT", interval: "1d", path: [] }));
     await mountFrom();
-    const row = screen.getByText("Previous stress runs").closest("div")!.parentElement!
+    const row = screen.getByText("Previous stress runs").closest("section")!
       .querySelector("button") as HTMLButtonElement;
     fireEvent.click(row);
     await settle(4);

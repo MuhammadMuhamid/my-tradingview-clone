@@ -15,6 +15,7 @@ import { assertPresent, closeBrowser, render, resetBrowser, server, settle } fro
 import ResearchPage from "@/app/research/page";
 import OptimizersPage from "@/app/optimizers/page";
 import { resetSessionForTests } from "@/lib/session";
+import { Nav } from "@/components/Nav";
 import type { RunHistoryItem } from "@/lib/api";
 
 beforeEach(() => { resetBrowser(); resetSessionForTests(); window.history.replaceState(null, "", "/research?tab=results"); });
@@ -26,12 +27,20 @@ function Route({ children }: { children: ReactNode }) {
     <AppRouterContext.Provider value={ROUTER as never}>
       <PathnameContext.Provider value="/research">
         <PathParamsContext.Provider value={{}}>
-          <SearchParamsContext.Provider value={new URLSearchParams() as never}>{children}</SearchParamsContext.Provider>
+          <SearchParamsContext.Provider value={new URLSearchParams() as never}><Nav />{children}</SearchParamsContext.Provider>
         </PathParamsContext.Provider>
       </PathnameContext.Provider>
     </AppRouterContext.Provider>
   );
 }
+
+/*
+ * R25: Research's five tasks are the top bar's tabs (Nav's "This page" strip), as every section's are;
+ * the page itself no longer draws a second strip. These read and click that strip.
+ */
+const taskStrip = () => screen.getByRole("navigation", { name: "This page" });
+const taskTabs = () => within(taskStrip()).getAllByRole("link");
+const taskTab = (name: string | RegExp) => within(taskStrip()).getByRole("link", { name });
 
 const COINBASE = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
 const SEARCH_ID = "5e5e5e5e-0000-4000-8000-000000000001";
@@ -105,7 +114,7 @@ const cells = (el: Element) => [...el.querySelectorAll("td")].map((c) => (c.text
 test("Results lists every kind with what ran, the market by ticker and venue, dates, status in words and where it ran", async () => {
   serve();
   await mount();
-  assert.equal(screen.getByRole("tab", { name: "Results" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Results").getAttribute("aria-current"), "page");
   historyTable();
   const search = cells(rowOf("search", SEARCH_ID));
   assert.deepEqual(search.slice(0, 4), ["Search (Pine)", "My RSI", "ETHUSDT · Binance", "15m"]);
@@ -134,7 +143,7 @@ test("Reopen opens each run by its own id on the page that shows it", async () =
   assert.equal(reopen("stress", STRESS_ID).getAttribute("href"), `/stress?run=${STRESS_ID}`);
   fireEvent.click(reopen("search", SEARCH_ID));
   await settle(8);
-  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Optimize").getAttribute("aria-current"), "page");
   assert.ok(server.callsTo(`/api/optimizer/runs/${SEARCH_ID}`).length > 0, "the search is read from the server by its id");
   const url = new URL(window.location.href);
   assert.equal(url.searchParams.get("run"), SEARCH_ID, "the open search is in the address, so a reload reopens it");
@@ -145,7 +154,7 @@ test("a reload (or another device) with the address reopens the same search, on 
   serve();
   window.history.replaceState(null, "", `/research?tab=optimize&run=${SEARCH_ID}`);
   await mount();
-  assert.equal(screen.getByRole("tab", { name: "Optimize" }).getAttribute("aria-selected"), "true");
+  assert.equal(taskTab("Optimize").getAttribute("aria-current"), "page");
   assert.ok(server.callsTo(`/api/optimizer/runs/${SEARCH_ID}`).length > 0);
   cleanup();
   // Reload: nothing in the browser but the address.
@@ -166,8 +175,8 @@ test("ACCT-A: an ordinary account has Results with its own history; the owner's 
     error: "Recipe leaderboards are this installation owner's own Research results, so they are not shared with other accounts." }),
   { status: 404, headers: { "content-type": "application/json" } }));
   await mount();
-  assert.deepEqual(screen.getAllByRole("tab").map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
-  assert.equal(screen.getByRole("tab", { name: "Results" }).getAttribute("aria-selected"), "true");
+  assert.deepEqual(taskTabs().map((t) => t.textContent), ["Backtest", "Optimize", "Stress", "Results", "Computers"]);
+  assert.equal(taskTab("Results").getAttribute("aria-current"), "page");
   rowOf("search", SEARCH_ID);
   rowOf("backtest", BT_ID);
   await settle(4);
