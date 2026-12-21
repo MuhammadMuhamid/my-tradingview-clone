@@ -10,10 +10,12 @@ import { assetMark } from "@/lib/instrument";
  * disc so a 16px watchlist chip and a 20px status-line disc read as the same
  * object. `aria-hidden`: the ticker beside it is the accessible name.
  */
-export function AssetMark({ asset, size, className = "", title }: {
+export function AssetMark({ asset, size, className = "", title, identity }: {
   asset: string; size: number; className?: string; title?: string;
+  /** The instrument's canonical id when known — keys the mark on the instrument, not the ticker text. */
+  identity?: string | null;
 }) {
-  const mark = assetMark(asset, size);
+  const mark = assetMark(asset, size, identity);
   const sign = mark.kind === "sign";
   return (
     <span
@@ -23,7 +25,10 @@ export function AssetMark({ asset, size, className = "", title }: {
       className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-semibold leading-none ${className}`}
       style={{
         width: size, height: size,
-        fontSize: Math.round(size * (sign ? 0.58 : mark.initial.length > 2 ? 0.32 : mark.initial.length > 1 ? 0.4 : 0.5)),
+        // R25 (theme-3 #4): never below 9px for two letters / 8px for three — 7px on an 18px chip was unreadable.
+        fontSize: sign ? Math.round(size * 0.58)
+          : mark.initial.length > 2 ? Math.max(8, Math.round(size * 0.34))
+            : mark.initial.length > 1 ? Math.max(9, Math.round(size * 0.48)) : Math.max(9, Math.round(size * 0.52)),
         letterSpacing: mark.initial.length > 2 ? "-0.02em" : undefined,
         background: mark.background, color: mark.ink,
       }}

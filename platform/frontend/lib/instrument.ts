@@ -527,20 +527,28 @@ export function markAsset(raw: string): string {
  * ticker itself — three letters from a 22px disc up, two below — on the
  * asset's recognisable colour, or on a hue derived from its name.
  */
-export function assetMark(asset: string, size = 20): InstrumentMark {
+export function assetMark(asset: string, size = 20, identity?: string | null): InstrumentMark {
   const key = asset.toUpperCase();
   const letters = key.replace(/[^A-Z0-9]/g, "").slice(0, size >= 22 ? 3 : 2) || "?";
-  const known = KNOWN_MARKS[key];
+  /*
+   * R25 (theme-3 #4): keyed on the INSTRUMENT, not the ticker text. The known
+   * table is crypto assets; an equity, ETF, FX pair or index that happens to
+   * share letters with one (the "USD" ETF, USD in a forex pair) never borrows
+   * its colour, and two such instruments get different hues.
+   */
+  const type = identity ? canonicalDisplayParts(identity)?.type ?? null : null;
+  const crypto = type === null || type === "spot" || type === "perpetual" || type === "future";
+  const known = crypto ? KNOWN_MARKS[key] : undefined;
   if (known?.glyph) return { initial: known.glyph, background: known.background, ink: known.ink, kind: "sign" };
   if (known) return { initial: letters, background: known.background, ink: known.ink, kind: "monogram" };
   let hue = 0;
-  for (const c of key) hue = (hue * 31 + c.charCodeAt(0)) % 360;
+  for (const c of `${crypto ? "" : `${type}:`}${key}`) hue = (hue * 31 + c.charCodeAt(0)) % 360;
   return { initial: letters, background: `hsl(${hue} 38% 30%)`, ink: `hsl(${hue} 70% 86%)`, kind: "monogram" };
 }
 
 /** The disc this installation draws for an instrument. */
 export function instrumentMark(raw: string): InstrumentMark {
-  return assetMark(markAsset(raw));
+  return assetMark(markAsset(raw), 20, raw);
 }
 
 /**

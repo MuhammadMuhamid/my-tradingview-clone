@@ -1773,7 +1773,7 @@ export function Watchlist({
                       );
                     })}
                     {prefs.mark && (
-                      <AssetMark asset={s.baseAsset} size={18}
+                      <AssetMark asset={s.baseAsset} size={18} identity={s.canonicalId ?? s.symbol}
                         className="col-start-1 row-start-1" />
                     )}
                   </button>

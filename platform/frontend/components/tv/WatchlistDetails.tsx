@@ -145,7 +145,7 @@ export function WatchlistDetails({
       className="shrink-0 border-t border-border bg-surface px-4 pb-3 pt-3"
     >
       <div className="flex items-center gap-2">
-        <AssetMark asset={base} size={24} />
+        <AssetMark asset={base} size={24} identity={qualifiedName} />
         <h2 className="min-w-0 flex-1 truncate text-[16px] font-semibold leading-none text-ink"
           title={qualifiedName}>
           {ticker_}

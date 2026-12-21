@@ -6212,7 +6212,7 @@ function InstrumentLogo({ symbol }: { symbol: string }) {
   /* R25: the shared disc at 20px — a step under the 16px title's line, as the reference's mark is. */
   return (
     <span data-status-logo="" className="flex shrink-0 self-center">
-      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} />
+      <AssetMark asset={markAsset(symbol)} size={20} title={displayName(symbol)} identity={symbol} />
     </span>
   );
 }

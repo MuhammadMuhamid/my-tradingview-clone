@@ -169,3 +169,19 @@ test("R25 v5: the warm last-value grey of v4 becomes the neutral one, silently; 
   assert.equal(normalizeChartSettings({ appearanceVersion: 4, lastValueLineColor: "#777777" }).lastValueLineColor, "#777777");
   assert.equal(NEUTRAL_LINE, "#8c8c8c");
 });
+
+test("R25 theme-3 #4: an asset mark is keyed on the instrument, not the ticker text", async () => {
+  const { assetMark } = await import("../lib/instrument");
+  const crypto = assetMark("BTC", 18, "instrument:v1:BINANCE:spot:BTC:USDT:USDT:spot");
+  assert.equal(crypto.kind, "sign");
+  assert.equal(assetMark("BTC", 18).kind, "sign", "a bare crypto ticker still gets its sign");
+  // An ETF that shares letters with a crypto asset never borrows its mark.
+  const etf = assetMark("SOL", 18, "instrument:v1:NYSEARCA:etf:SOL:USD:USD:cash");
+  assert.equal(etf.kind, "monogram");
+  assert.notEqual(etf.background, assetMark("SOL", 18).background);
+  // The "USD" ETF and USD in a forex pair are different instruments, so different marks.
+  assert.notEqual(assetMark("USD", 18, "instrument:v1:NASDAQ:etf:USD:USD:USD:cash").background,
+    assetMark("USD", 18, "instrument:v1:OANDA:fx_pair:USD:JPY:JPY:cash").background);
+  assert.equal(assetMark("ETH", 18).initial, "ET");
+  assert.equal(assetMark("ETH", 24).initial, "ETH");
+});

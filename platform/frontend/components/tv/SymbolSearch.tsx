@@ -117,9 +117,9 @@ interface FilterMenu {
  * grey block holding three letters of a ticker that was already printed 8px
  * to its right.
  */
-function AssetMark({ asset }: { asset: string }) {
-  // R25: the one shared disc (status line, watchlist, this dialog).
-  return <SharedAssetMark asset={asset} size={24} />;
+function AssetMark({ asset, identity }: { asset: string; identity?: string | null }) {
+  // R25: the one shared disc (status line, watchlist, this dialog), keyed on the instrument.
+  return <SharedAssetMark asset={asset} size={24} identity={identity} />;
 }
 
 function VenueMark({ label }: { label: string }) {
@@ -1033,7 +1033,7 @@ export function SymbolSearch({
                   ? "bg-state-hover"
                   : "hover:bg-state-hover"}`}
               >
-                <AssetMark asset={r.baseAsset} />
+                <AssetMark asset={r.baseAsset} identity={r.canonicalId ?? null} />
                 {/* accent-is-meaning: the ticker is the link — the reference's
                     row grammar spends accent on the instrument's name and on
                     nothing else in this list. `truncate` is a guard now, not
@@ -1126,7 +1126,7 @@ export function SymbolResultLine({ row, venueLabel, term, highlighted, inList }:
       className={`grid h-10 w-full grid-cols-[24px_minmax(0,1fr)_auto] items-center gap-x-2 px-2 text-left ${
         highlighted ? "bg-state-hover" : "hover:bg-state-hover"}`}
     >
-      <AssetMark asset={row.baseAsset} />
+      <AssetMark asset={row.baseAsset} identity={row.canonicalId ?? null} />
       <span className="flex min-w-0 items-baseline gap-1.5">
         <span className="shrink-0 text-sm text-ink" data-result-ticker>
           {hit === null ? ticker : <>{hit.pre}<span className="font-semibold">{hit.hit}</span>{hit.post}</>}
