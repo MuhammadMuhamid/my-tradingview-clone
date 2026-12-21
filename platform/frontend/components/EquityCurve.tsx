@@ -313,7 +313,7 @@ export function EquityCurve({
           markers.push({
             time: time(t), position: "inBar", shape: "circle",
             color: isSel ? ink : m.outcome === "win" ? up : m.outcome === "loss" ? dn : muted,
-            size: isSel ? 1.6 : 0.6,
+            size: isSel ? 2.4 : 0.6,
             ...(isSel ? { text: m.label } : {}),
           });
         }

@@ -420,7 +420,7 @@ test("an attached run says when its result was computed", async () => {
   assert.equal(screen.getByText("computed 2026-11-30 08:15 UTC") !== null, true);
 });
 
-test("R25: a newest run that was cancelled is said, and the last completed run of the same market and strategy is one click away", async () => {
+test("R25: a later cancelled run does not hide the last completed report; it is named and one click away, and back", async () => {
   history([
     row({ id: "cancel-0002", status: "error", error: "cancelled", endReason: "cancelled", startTime: "2026-12-14T00:00:00.000Z" } as never),
     row({ id: "done-0001-y", metrics: metrics as never }),
@@ -428,12 +428,17 @@ test("R25: a newest run that was cancelled is said, and the last completed run o
   const s = spies();
   render(ui(SOL, s));
   await settle();
-  assert.ok(document.querySelector('[data-tester-state="cancelled"]'), "the cancelled run is said, not hidden");
-  const offer = screen.getByRole("button", { name: /^Show the last completed run \(2026-11-01 → 2026-12-17\)/ });
-  fireEvent.click(offer);
-  await settle();
-  assert.equal(screen.getByText("Net P&L") !== null, true, "the completed run's report");
+  assert.equal(screen.getByText("Net P&L") !== null, true, "the completed run's report is shown");
   assert.equal(runLink()?.getAttribute("href"), "/research/done-0001-y");
   assert.deepEqual(s.trades.at(-1), [trade]);
+  const later = document.querySelector<HTMLButtonElement>("[data-later-run]");
+  assert.ok(later, "the later cancelled run is named");
+  assert.match(later.getAttribute("title") ?? "", /was cancelled/);
+  fireEvent.click(later);
+  await settle();
+  assert.ok(document.querySelector('[data-tester-state="cancelled"]'), "the cancelled run is shown on request");
+  fireEvent.click(screen.getByRole("button", { name: /^Show the last completed run \(2026-11-01 → 2026-12-17\)/ }));
+  await settle();
+  assert.equal(screen.getByText("Net P&L") !== null, true, "and back to the completed report");
   assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing re-run");
 });

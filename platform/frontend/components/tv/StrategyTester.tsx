@@ -95,6 +95,8 @@ export function StrategyTester({
   const [cancelling, setCancelling] = useState(false);
   /** R25: the newest COMPLETED run of this market and strategy, offered when the newest one was cancelled or failed. */
   const [lastDone, setLastDone] = useState<Backtest | null>(null);
+  /** R25 review: a newer run of this market and strategy that did not finish, while the completed one is shown. */
+  const [laterRun, setLaterRun] = useState<Backtest | null>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const width = useElementWidth(wrapRef);
   /*
@@ -242,6 +244,7 @@ export function StrategyTester({
     setTrades([]);
     setErr(null);
     setLastDone(null);
+    setLaterRun(null);
     setPineBusy(false);
     // A change, not the mount: the chart's markers are the previous run's.
     if (attachedOnce.current) { onTrades([]); onOpenTrade?.(null); }
@@ -259,6 +262,19 @@ export function StrategyTester({
           ? rows.find((r) => r.symbol === backtestSymbol && r.timeframe === backtestTimeframe && r.strategyId === strategyId
             && !r.stressRunId && r.status === "done") ?? null
           : null;
+        /*
+         * R25 review: a later run that was cancelled or failed must not hide the
+         * last completed report. The completed one is shown; the later one is
+         * named in the report bar and one click away.
+         */
+        if (done) {
+          const asked0 = requestedRangeRef.current;
+          if (!asked0 || (asked0.start === done.startTime.slice(0, 10) && asked0.end === done.endTime.slice(0, 10))) {
+            setLaterRun(found);
+            await show(done, token);
+            return;
+          }
+        }
         setLastDone(done);
         // A range applied upstream (layout, optimizer) wins: its dates stay,
         // and a run over other dates is not passed off as its result.
@@ -366,6 +382,7 @@ export function StrategyTester({
   };
 
   const launch = async (startDate = start, endDate = end) => {
+    setLaterRun(null);
     if (pineMode) { void launchPine(); return; }
     if (!strategy || backtestTimeframe === null || backtestSymbol === null) return;
     const token = ++attachSeq.current;
@@ -718,6 +735,14 @@ export function StrategyTester({
               title="Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run. Changing the chart's settings never re-runs a stored result.">
               <span aria-hidden="true">●</span>{w >= 1250 ? "Settings changed since this run" : w >= 1000 ? "Settings changed" : "Changed"}
             </span>
+          )}
+          {laterRun && run && laterRun.id !== run.id && run.status === "done" && (
+            <button type="button" data-later-run="" onClick={() => { const later = laterRun; setLaterRun(null); setLastDone(run); void show(later, ++attachSeq.current).catch(() => {}); }}
+              title={`A later run (${laterRun.startTime.slice(0, 10)} → ${laterRun.endTime.slice(0, 10)}) ${(laterRun as Backtest & { endReason?: string | null }).endReason === "cancelled" ? "was cancelled" : "failed"}. Shown: the last completed run. Click to see the later one.`}
+              className="tvc-control inline-flex h-6 items-center gap-1 rounded border border-border px-1.5 text-[11px] text-ink-muted">
+              <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-ink-faint" />
+              {w >= 1250 ? `Later run ${(laterRun as Backtest & { endReason?: string | null }).endReason === "cancelled" ? "cancelled" : "failed"}` : "Later run"}
+            </button>
           )}
           <span className="inline-flex items-center gap-1.5 text-xs" data-run-status={statusTone}
             title={computed ? `Result computed ${computed}${chartRun ? " · Pine run, not stored" : ""}` : undefined}>
