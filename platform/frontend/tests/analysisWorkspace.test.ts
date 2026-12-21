@@ -46,33 +46,46 @@ test("a recorded origin is used only for the same origin, its own page, and whil
   assert.equal(recordedOrigin("chart", 2_000), null, "no storage");
 });
 
-/* ── R24 B: the instrument view switcher's catalogue ── */
-import { instrumentView, instrumentViews, viewForSection } from "../lib/analysis/workspace";
+/* ── R25: the instrument-analysis category registry ── */
+import { ANALYSIS_CATEGORIES, instrumentView, instrumentViews, offeredViews, viewForSection } from "../lib/analysis/workspace";
+import { chartChrome } from "../lib/analysis/chartChrome";
 
 const SOL = "instrument:v1:COINBASE:spot:SOL:USDT:USDT:spot";
 const AAPL = "instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash";
 const PERP = "instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual";
 const EURUSD = "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash";
+const SPY = "instrument:v1:ARCA:etf:SPY:USD:USD:cash";
+const ALL_IDS = ["chart", "fundamentals", "network", "derivatives", "ownership", "social", "technicals", "seasonality", "news", "community"];
 
-test("every listing gets every view, in menu order and groups — available or with its specific reason", () => {
-  for (const s of [SOL, AAPL, PERP, EURUSD, "instrument:v1:ARCA:etf:SPY:USD:USD:cash"]) {
+test("the registry declares every category, in order and groups, for every market — available or with its specific reason", () => {
+  assert.deepEqual(ANALYSIS_CATEGORIES.map((c) => c.id), ALL_IDS);
+  for (const s of [SOL, AAPL, PERP, EURUSD, SPY, "BTCUSDT"]) {
     const views = instrumentViews(s);
-    assert.deepEqual(views.map((v) => v.id),
-      ["chart", "fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news", "community"], s);
+    assert.deepEqual(views.map((v) => v.id), ALL_IDS, s);
     assert.deepEqual(views.map((v) => v.group),
-      ["chart", "fundamentals", "fundamentals", "fundamentals", "fundamentals", "analysis", "analysis", "analysis", "analysis"]);
+      ["chart", "fundamentals", "fundamentals", "fundamentals", "fundamentals", "fundamentals", "analysis", "analysis", "analysis", "analysis"]);
     for (const v of views) {
-      // Exactly one of: an available view (section, or the chart itself) / a reason with its detail.
-      assert.equal(v.reason === null, v.section !== null || v.id === "chart", `${s} ${v.id}`);
-      if (v.reason) assert.ok(v.detail && v.detail.length > v.reason.length, `${s} ${v.id} explains itself`);
+      assert.equal(v.available, v.reason === null, `${s} ${v.id}`);
+      assert.equal(v.available, v.section !== null || v.id === "chart", `${s} ${v.id}: available ⇔ it renders a section`);
+      if (!v.available) assert.ok(v.detail && v.detail.length > v.reason!.length, `${s} ${v.id} explains itself`);
     }
-    // Every available section of the /analysis page is reachable from the switcher, and nothing else is.
-    assert.deepEqual(views.filter((v) => v.section).map((v) => v.section).sort(), [...analysisSections(s)].sort(), s);
+    // Every section the /analysis page has is reachable, and nothing else is.
+    assert.deepEqual(offeredViews(s).filter((v) => v.section).map((v) => v.section).sort(), [...analysisSections(s)].sort(), s);
   }
 });
 
-test("fundamentals is Asset facts for a crypto asset, Financials for a company; derivatives only where wired", () => {
-  assert.equal(instrumentView(SOL, "fundamentals").label, "Asset facts");
+test("only genuinely available categories are offered — what each market has today", () => {
+  const offered = (s: string) => offeredViews(s).map((v) => v.id);
+  assert.deepEqual(offered(SOL), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+  assert.deepEqual(offered("BTCUSDT"), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+  assert.deepEqual(offered(AAPL), ["chart", "fundamentals", "technicals", "seasonality"]);
+  assert.deepEqual(offered(PERP), ["chart", "derivatives", "technicals", "seasonality"]);
+  assert.deepEqual(offered(SPY), ["chart", "technicals", "seasonality"]);
+  assert.deepEqual(offered(EURUSD), ["chart", "technicals", "seasonality"]);
+});
+
+test("Financials is the label for every market's fundamentals; reasons name the missing provider or the market", () => {
+  assert.equal(instrumentView(SOL, "fundamentals").label, "Financials");
   assert.equal(instrumentView(SOL, "fundamentals").section, "asset");
   assert.equal(instrumentView(AAPL, "fundamentals").label, "Financials");
   assert.equal(instrumentView(AAPL, "fundamentals").section, "filings");
@@ -81,12 +94,21 @@ test("fundamentals is Asset facts for a crypto asset, Financials for a company; 
   assert.equal(instrumentView(SOL, "derivatives").section, "derivatives");
   assert.match(instrumentView(AAPL, "derivatives").reason ?? "", /options\/futures/);
   assert.equal(instrumentView(AAPL, "derivatives").ownerDecision, true);
-  // Missing providers are owner decisions, and say so; a crypto-only view says why for a stock.
   assert.match(instrumentView(SOL, "network").reason ?? "", /on-chain data provider/);
   assert.equal(instrumentView(SOL, "network").ownerDecision, true);
   assert.match(instrumentView(AAPL, "network").reason ?? "", /crypto only/);
-  for (const id of ["social", "news", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  for (const id of ["ownership", "social", "news", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
   assert.equal(viewForSection("asset"), "fundamentals");
   assert.equal(viewForSection("filings"), "fundamentals");
   assert.equal(viewForSection("technicals"), "technicals");
+});
+
+test("chart chrome: one decision — every chart-only control hidden in any analysis view, all of it back on the chart", () => {
+  assert.deepEqual(chartChrome("chart"),
+    { analysis: false, toolbar: "chart", drawingRail: true, dateRangeBar: true, bottomDock: true, chartShortcuts: true });
+  assert.deepEqual(chartChrome(undefined), chartChrome("chart"));
+  for (const id of ALL_IDS.filter((v) => v !== "chart") as Parameters<typeof chartChrome>[0][]) {
+    assert.deepEqual(chartChrome(id),
+      { analysis: true, toolbar: "instrument", drawingRail: false, dateRangeBar: false, bottomDock: false, chartShortcuts: false }, String(id));
+  }
 });

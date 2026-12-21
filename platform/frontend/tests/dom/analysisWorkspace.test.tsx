@@ -87,7 +87,7 @@ const analysisCalls = () => server.calls.filter((c) => /analysis\/|\/compare|cor
 test("crypto spot: its four sections; only the open one reads; Back returns to the chart", async () => {
   open(new URLSearchParams({ symbol: BTC, from: "chart", tf: "4h" }).toString());
   await settle(10);
-  assert.deepEqual(tabs(), ["Technicals", "Seasonality", "Asset facts", "Derivatives"]);
+  assert.deepEqual(tabs(), ["Financials", "Derivatives", "Technicals", "Seasonality"]);
   assert.equal(screen.getByRole("tab", { name: "Technicals" }).getAttribute("aria-selected"), "true");
   assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
@@ -96,7 +96,7 @@ test("crypto spot: its four sections; only the open one reads; Back returns to t
   const backLink = screen.getByRole("link", { name: "Back to Chart" });
   assert.equal(backLink.getAttribute("href"), "/chart");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Asset facts" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Financials" }));
   await settle(8);
   assert.equal(server.callsTo("/analysis/crypto/").length, 1);
   assert.match(screen.getByText("Market capitalization").closest("[data-fact]")!.textContent!, /\$935\.32 B/);
@@ -139,7 +139,7 @@ test("an unmapped crypto listing explains why there are no asset facts", async (
 test("a U.S. stock: Financials instead of asset facts; valuation from a compatible price; Back to the Screener", async () => {
   open(new URLSearchParams({ symbol: AAPL, from: "screener" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Technicals", "Seasonality", "Financials"]);
+  assert.deepEqual(tabs(), ["Financials", "Technicals", "Seasonality"]);
   assert.equal(screen.getByRole("link", { name: "Back to Screener" }).getAttribute("href"), "/screener");
   assert.equal(screen.getByRole("link", { name: "Open chart" }).getAttribute("href"),
     `/chart?source=scanner&symbol=${encodeURIComponent(AAPL)}`);
@@ -168,7 +168,7 @@ test("a contract listing shows its own venue figures and never a code-matched co
   }));
   open(new URLSearchParams({ symbol: PERP, from: "chart", section: "derivatives" }).toString());
   await settle(8);
-  assert.deepEqual(tabs(), ["Technicals", "Seasonality", "Derivatives"]);
+  assert.deepEqual(tabs(), ["Derivatives", "Technicals", "Seasonality"]);
   assert.ok(screen.getByRole("row", { name: /KRAKEN_FUTURES · PF_XBTUSD/ }));
   assert.equal(server.callsTo("/compare").length, 0);
   assert.equal(server.callsTo("/analysis/crypto/").length, 0);
