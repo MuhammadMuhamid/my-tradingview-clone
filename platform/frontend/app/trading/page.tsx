@@ -298,7 +298,7 @@ function AutomationsView() {
               <Empty>No simulated fills yet. The strategy has not signalled since paper mode was set.</Empty>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[560px] text-sm tabular">
+                <table className="ts-page-table w-full min-w-[560px] tabular">
                   <thead>
                     <tr className="border-b border-border text-xs text-ink-muted">
                       <th className="px-2 py-1.5 text-left">Bar ({CHART_TIME_ZONE})</th>

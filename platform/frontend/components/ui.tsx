@@ -61,15 +61,15 @@ export function CardHeader({ title, right, description }: {
   description?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-[42px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2">
+    <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border px-4 py-2.5">
       {/* The heading stays a direct child of the header row unless there is a line under it:
           callers (and their tests) find the card as the heading's grandparent. */}
       {description ? (
         <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-ink">{title}</h2>
-          <p className="mt-0.5 text-[12px] leading-snug text-ink-muted">{description}</p>
+          <h2 className="text-[16px] font-semibold text-ink">{title}</h2>
+          <p className="mt-0.5 text-[13px] leading-snug text-ink-muted">{description}</p>
         </div>
-      ) : <h2 className="text-sm font-semibold text-ink">{title}</h2>}
+      ) : <h2 className="text-[16px] font-semibold text-ink">{title}</h2>}
       {right}
     </div>
   );
@@ -122,12 +122,17 @@ export function PageShell({
    * it, and `wide` is 1680px so a wide table gets the room a wide window has;
    * `narrow` keeps a reading measure for prose pages.
    */
-  const max = width === "full" ? "" : width === "narrow" ? "max-w-[1100px]" : "max-w-[1680px]";
+  /*
+   * R24c: `wide` fills the panel, as TradingView's pages do. The 1680px cap
+   * left a dead black band at the right of every page at the owner's 2048px;
+   * prose keeps its reading measure through `max-w-[88ch]` on its own lines.
+   */
+  const max = width === "narrow" ? "max-w-[1100px]" : "";
   return (
     <div
       role={role}
       aria-label={ariaLabel}
-      className={`ts-app w-full ${max} space-y-4 px-4 py-4 sm:px-6 ${className}`}
+      className={`ts-app w-full ${max} space-y-4 px-4 py-4 sm:px-6 sm:py-5 ${className}`}
     >
       {children}
     </div>
@@ -177,26 +182,30 @@ export function PageHeader({ title, description, actions, leading, meta, about, 
   tabs?: ReactNode;
 }) {
   /*
-   * R24 F: one compact header band for every page — 18px title with its state
-   * chips on the same line, one muted sentence, actions at the right, and a
-   * hairline under the band so the page's content starts at a visible edge
-   * (before, pages opened on three lines of 14px prose and no edge at all).
+   * R24 F: one compact header band for every page — the title with its state
+   * chips on the same line, one muted sentence, actions at the right.
+   *
+   * R24c (owner: "make it like TradingView"): the title is TradingView's page
+   * title — 22px semibold (measured: a 15px cap height) — not an 18px label; the explanation is 14px; the
+   * page's views sit under it as TV's pill chips (`PAGE_TAB`); and there is no
+   * hairline under the band — TV's pages separate by whitespace, and the
+   * first card or table header supplies the edge.
    */
   return (
-    <header data-page-header className="border-b border-border">
-      <div className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${tabs ? "pb-2" : "pb-3"}`}>
+    <header data-page-header className={tabs ? "pb-1" : "pb-2"}>
+      <div className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${tabs ? "pb-3" : ""}`}>
       {/* `min-w-[min(100%,18rem)]`: on a phone the actions wrap under the title instead of squeezing it to a column. */}
       <div className="flex min-w-[min(100%,18rem)] flex-1 items-center gap-3">
         {leading}
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className="text-[18px] font-semibold leading-tight tracking-tight text-ink">{title}</h1>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">{title}</h1>
             {meta && <div data-page-meta className="flex flex-wrap items-center gap-1.5">{meta}</div>}
           </div>
           {description && (
-            <p className="mt-1 max-w-[88ch] text-[13px] leading-snug text-ink-muted">{description}</p>
+            <p className="mt-1.5 max-w-[96ch] text-[14px] leading-[20px] text-ink-muted">{description}</p>
           )}
-          {about && <Disclosure summary={aboutLabel} className="mt-1.5 max-w-[88ch]">{about}</Disclosure>}
+          {about && <Disclosure summary={aboutLabel} className="mt-2 max-w-[96ch]">{about}</Disclosure>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -229,7 +238,7 @@ export function Chip({ tone = "neutral", children, title, help }: {
   }[tone];
   return (
     <span title={title} {...(help === undefined ? {} : { "data-help": help })}
-      className={`inline-flex h-[22px] shrink-0 items-center whitespace-nowrap rounded border px-1.5 text-[12px] font-medium ${skin}`}>
+      className={`inline-flex h-6 shrink-0 items-center whitespace-nowrap rounded-full border px-2.5 text-[12.5px] font-medium ${skin}`}>
       {children}
     </span>
   );
@@ -245,7 +254,7 @@ export function Facts({ items, className = "" }: {
   className?: string;
 }) {
   return (
-    <dl className={`flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-[13px] ${className}`}>
+    <dl className={`flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-[14px] ${className}`}>
       {items.map((f, i) => (
         <div key={f.key ?? i} className="flex items-baseline gap-1.5">
           <dt className="text-ink-muted">{f.label}</dt>
@@ -289,17 +298,46 @@ export function Disclosure({ summary, children, defaultOpen, open, onToggle, cla
 
 /**
  * R24 F: the shared table grammar. Forty-four tables used eleven padding and
- * type recipes; these are the one recipe — 13px rows 32px tall, a muted 12px
- * header on a hairline, right-aligned numbers by the caller's `text-right`.
+ * type recipes; these are the one recipe, right-aligned numbers by the
+ * caller's `text-right`.
+ *
+ * R24c: TradingView's table density — 14px rows ~41px tall on a hairline, a
+ * muted 13px regular-weight header — instead of 13px rows 32px tall.
  */
 export const TABLE = {
   wrap: "overflow-x-auto",
-  table: "w-full text-[13px] tabular",
-  headRow: "border-b border-border text-left text-[12px] text-ink-muted",
-  th: "px-3 py-1.5 font-medium whitespace-nowrap",
+  /* `ts-page-table` (globals.css) carries the type and row height, so a hand-written table opts in with one class. */
+  table: "ts-page-table w-full tabular",
+  headRow: "border-b border-border text-left",
+  th: "px-3 whitespace-nowrap",
   row: "border-b border-border/70 last:border-b-0 hover:bg-state-hover",
-  td: "px-3 py-1.5 align-middle",
+  td: "px-3 align-middle",
 } as const;
+
+/**
+ * R24c: a page's own views or sections (Execution Bot's Overview · Bots ·
+ * Exchange accounts, Shariah's views, Profile's sections, Research's tasks),
+ * as TradingView draws them on its pages: outlined pill chips, the current one
+ * the inverted chip. The state is read from `aria-pressed` / `aria-selected` /
+ * `aria-current="page"` (globals.css `.ts-pill`), so the look and the
+ * announced state are one fact. One class, so the four strips cannot drift.
+ */
+export const PAGE_TAB = "ts-pill";
+
+/**
+ * R24c: an instrument's ticker as TradingView's tables print it — a small
+ * filled chip (measured: rgb 34 — the `--ts-line` value — under the ticker),
+ * so the identity column reads as identities, not as prose. The
+ * text is the caller's, never shortened here (BTCUSDT must not become BTCUSD).
+ */
+export function TickerChip({ children, title }: { children: ReactNode; title?: string }) {
+  return (
+    <span data-ticker-chip="" title={title}
+      className="inline-flex h-[22px] items-center whitespace-nowrap rounded-[4px] bg-border px-2 text-[13px] font-medium text-ink">
+      {children}
+    </span>
+  );
+}
 
 /**
  * Anything the page needs to say about itself: an error, a caution, a note.
@@ -501,15 +539,22 @@ export function Segmented<T extends string>({ options, value, onChange, label, d
   filled?: boolean;
 }) {
   return (
+    /*
+     * R24c: the default is TradingView's view/preset chips — separate outlined
+     * pills, the current one inverted (`.ts-pill`) — as its screener draws
+     * "All stocks · Most capitalized …". `filled` keeps the report's track.
+     */
     <span role="group" aria-label={label} {...(filled ? { "data-seg": "filled" } : {})}
-      className={`inline-flex flex-wrap items-center gap-0.5 rounded-md p-0.5 ${filled ? "" : "border border-control-border"}`}>
+      className={`inline-flex flex-wrap items-center ${filled ? "gap-0.5 rounded-md p-0.5" : "gap-2"}`}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={value === o.value} disabled={disabled}
           {...(o.help === undefined ? {} : { "data-help": o.help })}
           {...(o.title === undefined ? {} : { title: o.title })}
           onClick={() => { if (value !== o.value) onChange(o.value); }}
-          className={`tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
-            value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+          className={filled
+            ? `tvc-control inline-flex h-[28px] items-center whitespace-nowrap rounded px-2.5 text-sm disabled:cursor-not-allowed disabled:opacity-50 ${
+              value === o.value ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`
+            : `${PAGE_TAB} disabled:cursor-not-allowed disabled:opacity-50`}>
           {o.label}
         </button>
       ))}

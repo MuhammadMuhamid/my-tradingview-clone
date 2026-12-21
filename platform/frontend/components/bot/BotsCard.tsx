@@ -76,7 +76,7 @@ export function BotsCard({ bots, canCommand, commandsBlocked, canManage, manageN
       ) : shown.length === 0 ? <Empty>No {filter} bots.</Empty> : (
         <>
           <div className="relative hidden overflow-x-auto sm:block" data-bots-layout="desktop">
-            <table className="w-full min-w-[760px] text-sm tabular">
+            <table className="ts-page-table w-full min-w-[760px] tabular">
               <thead>
                 <tr className="border-b border-border text-xs text-ink-muted">
                   <th className="px-3 py-1.5 text-left">Bot</th>

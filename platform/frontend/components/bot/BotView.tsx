@@ -22,7 +22,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, Select, TextInput,
+  Button, Card, CardHeader, Checkbox, Empty, Field, Loading, Notice, PAGE_TAB, Select, TextInput,
 } from "@/components/ui";
 import {
   api, ApiError, botControlApi,
@@ -275,12 +275,13 @@ export function BotView({ view: shown = "overview" }: { view?: "overview" | "bot
   // R22-05: one trades card, shown with the account's own activity on the overview (before the installation section).
   const tradesCard = !off && <Card>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-          <div role="group" aria-label="Trades" className="flex gap-1">
+          {/* R24c: the card's two views are the page's pill chips (`PAGE_TAB`), as TradingView draws views. */}
+          <div role="group" aria-label="Trades" className="flex gap-2">
             {(["active", "closed"] as const).map((value) => (
-              <Button key={value} pressed={tab === value} variant="ghost"
-                onClick={() => showTrades({ tab: value })} className="min-h-11 sm:min-h-0">
+              <button key={value} type="button" aria-pressed={tab === value}
+                onClick={() => showTrades({ tab: value })} className={PAGE_TAB}>
                 {value === "active" ? "Open trades" : "Trade history"}
-              </Button>
+              </button>
             ))}
           </div>
           {tab === "closed" && tradeArchive === "yes" && <label className="flex items-center gap-2 text-xs text-ink-muted">

@@ -234,9 +234,12 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
    * string again fails rather than passes.
    */
   const ui = read("components/ui.tsx");
-  // R23 V1/D3: bounded but LEFT-aligned at the rail (no centring margin at 2048px), 1680 wide.
-  assert.match(ui, /width === "narrow" \? "max-w-\[1100px\]" : "max-w-\[1680px\]"/,
+  // R23 V1/D3: LEFT-aligned at the rail (no centring margin at 2048px).
+  // R24c (intentional, owner round 3 "like TradingView"): `wide` fills the panel as TV's pages do —
+  // the 1680px cap left a dead band at the right at 2048px; reading pages keep the 1100px measure.
+  assert.match(ui, /const max = width === "narrow" \? "max-w-\[1100px\]" : "";/,
     "the shell's own width, which is what the constraint actually is");
+  assert.match(ui, /className=\{`ts-app w-full \$\{max\}/, "the shell always has an explicit width inside the flex main");
   // R24 F (intentional): a tighter vertical rhythm under the new header band.
   assert.match(ui, /ts-app w-full \$\{max\} space-y-4 px-4 py-4 sm:px-6/);
 

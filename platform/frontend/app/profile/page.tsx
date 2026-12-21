@@ -13,7 +13,7 @@ import { Avatar, GithubMark, GoogleMark } from "@/components/AuthShell";
 import {
   EmailVerificationCard, LoginHistoryCard, TwoFactorCard, sendAccountRequest as send,
 } from "@/components/AccountSecurity";
-import { Button, Card as Panel, CardHeader, PageHeader, PageShell, TextInput } from "@/components/ui";
+import { Button, Card as Panel, CardHeader, PAGE_TAB, PageHeader, PageShell, TextInput } from "@/components/ui";
 import { OneTimeCodeInput } from "@/components/OneTimeCodeInput";
 import { ConnectedApps } from "./ConnectedApps";
 
@@ -148,14 +148,12 @@ export default function ProfilePage() {
         description={<>{user.displayName}{user.email ? ` · ${user.email}` : ""}</>}
         actions={<Button variant="ghost" className="text-down hover:bg-down/10" onClick={() => void signOut()}>Sign out</Button>}
         tabs={
-      <nav className="no-scrollbar flex gap-0.5 overflow-x-auto" aria-label="Profile sections">
+      <nav className="no-scrollbar flex gap-2 overflow-x-auto" aria-label="Profile sections">
         {SECTIONS.map((s) => (
           <button key={s.id} type="button" onClick={() => setSection(s.id)}
             aria-current={section === s.id ? "page" : undefined}
             aria-pressed={section === s.id}
-            className={`tvc-control mb-1 flex h-[32px] shrink-0 items-center whitespace-nowrap px-3 text-[14px] ${
-              section === s.id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"
-            }`}>
+            className={PAGE_TAB}>
             {s.label}
           </button>
         ))}

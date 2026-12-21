@@ -224,7 +224,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
           )}
         </div>
         <div className="relative overflow-x-auto">
-          <table className="w-full min-w-[980px] text-sm tabular" aria-label="Run history">
+          <table className="ts-page-table w-full min-w-[980px] tabular" aria-label="Run history">
             <thead>
               <tr className="border-b border-border text-left text-xs text-ink-muted">
                 <th className="px-4 py-2 font-medium">Kind</th>

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { shortReason, unresolvedCause, unresolvedIsExchangeFault, unresolvedSymbolReason } from "@/lib/errorCopy";
 import { useAsk } from "@/components/AskDialog";
-import { Button, Card, Notice, Segmented } from "@/components/ui";
+import { Button, Card, Chip, Notice, Segmented } from "@/components/ui";
 import { useIsOperator } from "@/lib/session";
 import { EMPTY_FILTERS, FilterPanel, countActive, type Filters } from "@/components/scanner/FilterPanel";
 import { ScreenerTable } from "@/components/scanner/ScreenerTable";
@@ -559,12 +559,10 @@ export default function ScannerPage() {
     const unconfigured = /not configured/i.test(error);
     return (
       <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-surface">
-        <header className="border-b border-border bg-surface px-3 py-2">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-semibold text-ink">Market Screener</h1>
-            <span className="rounded-md border border-border-strong bg-surface-2 px-1.5 py-0.5 text-xs font-medium text-ink-muted">
-              {marketLabel}
-            </span>
+        <header className="border-b border-border bg-surface px-4 pb-3 pt-4 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">Market Screener</h1>
+            <Chip>{marketLabel}</Chip>
             <select value={category} onChange={(event) => setCategory(event.target.value as WorkstationCategory)}
               className="scanner-select" aria-label="Screener market category">
               {WORKSTATION_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -608,7 +606,7 @@ export default function ScannerPage() {
   return (
     /* R22-04: on a phone the controls wrap tall, so the page scrolls and the table keeps a usable height (it scrolls sideways). */
     <div className="ts-app scanner-workspace flex h-full min-h-0 flex-col bg-surface max-sm:overflow-y-auto">
-      <header className="border-b border-border bg-surface px-3 py-2">
+      <header className="border-b border-border bg-surface px-4 pb-3 pt-4 sm:px-6">
         {/*
           R22-04: the controls in the order they are used — WHAT is screened
           (market category, list, finding a market to add), then HOW it is
@@ -616,46 +614,50 @@ export default function ScannerPage() {
           and indicator timeframes, presets). Both rows wrap on a narrow
           screen, so every control stays reachable.
         */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs" data-screener-toolbar="universe">
-          <div className="mr-1 min-w-[200px]">
-            <div className="flex items-center gap-2">
-              <h1 className="text-lg font-semibold text-ink">Market Screener</h1>
-              <span className="rounded-md border border-border-strong bg-surface-2 px-1.5 py-0.5 font-medium text-ink-muted">
-                {marketLabel}
-              </span>
-            </div>
-            {/*
-              "market identity loading" is a claim that something is still
-              happening. Once the scanner service has failed, nothing is: the
-              snapshot stays null, and this line sat next to a "Scanner service
-              unavailable" banner insisting it was still loading.
-            */}
-            <p className="mt-0.5 text-[11px] text-ink-muted">
-              {spotCategory && !onStarter ? "Your list · exact markets on any venue" : spotCategory ? "Exact Spot instruments" : "Separate market semantics"} · {!spotCategory
-                ? "no compatible compute snapshot installed"
-                : !onStarter ? ownList ? "scored from your own market data" : mineError ? "your list could not be scored" : "scoring your list…"
-                  : error ? "market identity unknown"
-                    : !snapshot ? "market identity loading"
-                      : !state.resolvedAny
-                        ? state.total === 0
-                          ? "no instruments in this snapshot"
-                          : "no instrument resolved against the exchange"
-                        : snapshot.market.spot ? "API provenance verified"
-                          : "market identity unknown"}
-            </p>
+        {/*
+          R24c: TradingView's screener heading — the page title at 22px with
+          the market it scores beside it, one muted provenance line under it,
+          then the chip rows.
+        */}
+        <div className="mb-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <h1 className="text-[22px] font-semibold leading-[28px] tracking-[-0.01em] text-ink">Market Screener</h1>
+            <Chip>{marketLabel}</Chip>
           </div>
+          {/*
+            "market identity loading" is a claim that something is still
+            happening. Once the scanner service has failed, nothing is: the
+            snapshot stays null, and this line sat next to a "Scanner service
+            unavailable" banner insisting it was still loading.
+          */}
+          <p className="mt-1 text-[13px] text-ink-muted">
+            {spotCategory && !onStarter ? "Your list · exact markets on any venue" : spotCategory ? "Exact Spot instruments" : "Separate market semantics"} · {!spotCategory
+              ? "no compatible compute snapshot installed"
+              : !onStarter ? ownList ? "scored from your own market data" : mineError ? "your list could not be scored" : "scoring your list…"
+                : error ? "market identity unknown"
+                  : !snapshot ? "market identity loading"
+                    : !state.resolvedAny
+                      ? state.total === 0
+                        ? "no instruments in this snapshot"
+                        : "no instrument resolved against the exchange"
+                      : snapshot.market.spot ? "API provenance verified"
+                        : "market identity unknown"}
+          </p>
+        </div>
 
-          <label className="flex items-center gap-1 text-ink-muted">
-            <span>Category</span>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm" data-screener-toolbar="universe">
+          {/* R24c: TradingView's filter chips show their value, not a caption; the name is the control's label. */}
+          <label className="flex items-center">
+            <span className="sr-only">Category</span>
             <select value={category} onChange={(event) => setCategory(event.target.value as WorkstationCategory)}
               className="scanner-select" aria-label="Screener market category">
               {WORKSTATION_CATEGORIES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
             </select>
           </label>
           {spotCategory && (
-            <label className="flex items-center gap-1 text-ink-muted"
+            <label className="flex items-center"
               data-help="Which markets the Screener scores for you. The starter list is shared by everyone; your own lists are your watchlists and can hold stocks, ETFs, FX, metals and crypto on any venue the chart reads.">
-              <span>List</span>
+              <span className="sr-only">List</span>
               <select aria-label="Screener list" className="scanner-select max-w-[14rem]" disabled={preferences === null || busy !== null}
                 value={onStarter ? "" : ownListId ?? ""} onChange={(event) => void chooseList(event.target.value)}>
                 <option value="">Starter · {starterLabel}</option>
@@ -671,7 +673,7 @@ export default function ScannerPage() {
           )}
 
           {spotCategory && !onStarter && (
-            <FindMarketButton className="h-7 px-2 text-xs" label="Add market…" ariaLabel={`Add a market to ${listName} by name`}
+            <FindMarketButton className="!rounded-lg" label="Add market…" ariaLabel={`Add a market to ${listName} by name`}
               help="Search by ticker or name (Apple, EUR/USD, Solana) on any venue, then pick one to add it to this list."
               onPick={(symbol) => addToOwnList(symbol)} />
           )}
@@ -685,7 +687,7 @@ export default function ScannerPage() {
                 onClick={() => void run("Adding symbol", () => api.addSymbol(newSymbol.trim()), () => setNewSymbol(""))}>
                 Add
               </button>
-              <FindMarketButton className="h-7 px-2 text-xs" ariaLabel="Find a Spot pair to add by name"
+              <FindMarketButton className="!rounded-lg" ariaLabel="Find a Spot pair to add by name"
                 help="Search by ticker or name, for example Solana, or browse A to Z. A pair on the Screener's exchange fills the field; press Add to add it."
                 onPick={(symbol, row) => {
                   const pick = screenerPick(row, symbol, snapshot?.market);
@@ -737,7 +739,7 @@ export default function ScannerPage() {
         </div>
 
         {spotCategory && (
-          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs" data-screener-toolbar="view">
+          <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm" data-screener-toolbar="view">
             <Segmented label="Screener view" value={columnSet} disabled={preferences === null}
               options={VIEWS.map((view) => ({ value: view, label: COLUMN_SET_LABELS[view] }))}
               onChange={(view) => void savePreferences({ columnSet: view })} />

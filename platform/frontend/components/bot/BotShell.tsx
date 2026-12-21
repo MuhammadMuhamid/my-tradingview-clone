@@ -7,7 +7,7 @@
  */
 import Link from "next/link";
 import { useEffect, type ReactNode } from "react";
-import { PageHeader, PageShell } from "@/components/ui";
+import { PAGE_TAB, PageHeader, PageShell } from "@/components/ui";
 import { forget } from "@/lib/browserStorage";
 import { LOCAL_TIME_NOTE } from "@/lib/format";
 
@@ -47,12 +47,12 @@ export function BotShell({ section, title, description, actions, leading, childr
     <PageShell>
       <PageHeader title={title} description={description} actions={actions} leading={leading} tabs={
         <nav aria-label="Execution Bot" className="flex w-full flex-wrap items-center justify-between gap-x-4">
-          <div className="flex flex-wrap gap-0.5">
+          <div className="flex flex-wrap gap-2">
             {BOT_TABS.map((tab) => {
               const current = tab.sections.includes(section);
               return (
                 <Link key={tab.href} href={tab.href} aria-current={current ? "page" : undefined} aria-pressed={current}
-                  className="tvc-control mb-1 flex h-[32px] items-center whitespace-nowrap px-3 text-[14px] text-ink">
+                  className={PAGE_TAB}>
                   {tab.label}
                 </Link>
               );
@@ -60,7 +60,7 @@ export function BotShell({ section, title, description, actions, leading, childr
           </div>
           {/* R20-06: Journal is the Trading header's tab and Operations the System
               menu's; the duplicate links that sat here are gone (owner, 2026-12-18). */}
-          <span className="mb-1 text-xs text-ink-faint">{LOCAL_TIME_NOTE}</span>
+          <span className="text-xs text-ink-faint">{LOCAL_TIME_NOTE}</span>
         </nav>
       } />
       {children}

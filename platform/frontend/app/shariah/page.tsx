@@ -11,7 +11,7 @@ import {
 } from "@/lib/shariah";
 import {
   Button, Card, CardHeader, Chip, Disclosure, Dropdown, Empty, Field, Notice, PageShell, Select,
-  TextInput, Textarea, PageHeader,
+  TextInput, Textarea, PageHeader, PAGE_TAB,
 } from "@/components/ui";
 import { fmtUtcStamp } from "@/lib/format";
 import { PreviewRow, StatusPill } from "@/components/shariah/PreviewRow";
@@ -480,7 +480,7 @@ export default function ShariahPage() {
           </Button>
         )}
         tabs={
-      <div role="tablist" aria-label="Shariah views" className="flex flex-wrap gap-0.5">
+      <div role="tablist" aria-label="Shariah views" className="flex flex-wrap gap-2">
         {/* A reader who cannot publish is shown what is there, not offered a workflow. */}
         {([["research", "Research"], ["screening", "Screened assets"], ["status", "Status"]] as const).map(([id, label]) => (
           <button
@@ -488,10 +488,8 @@ export default function ShariahPage() {
             role="tab"
             aria-selected={view === id}
             onClick={() => setView(id)}
-            /* `.tvc-control` reads `aria-selected`, so the chip and the announced state are the same fact. */
-            className={`tvc-control mb-1 flex h-[32px] items-center whitespace-nowrap px-3 text-[14px] ${
-              view === id ? "font-medium text-ink" : "text-ink-muted hover:text-ink"
-            }`}
+            /* `.ts-pill` reads `aria-selected`, so the chip and the announced state are the same fact. */
+            className={PAGE_TAB}
           >
             {label}
           </button>

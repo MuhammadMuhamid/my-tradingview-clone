@@ -356,7 +356,7 @@ export function LoginHistoryCard() {
             session on every device, this one included, and anyone using your account has to sign in again.
           </p>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[520px] text-[13px] tabular">
+            <table className="ts-page-table w-full min-w-[520px] text-[13px] tabular">
               <thead>
                 <tr className="border-b border-border text-left text-xs text-ink-muted">
                   <th className="py-1.5 pr-3">When</th><th className="py-1.5 pr-3">How</th>

@@ -322,7 +322,7 @@ export default function GettingStarted() {
               boundary that matters most is the last column of this table.
             </p>
             <div className="overflow-x-auto">
-              <table className="min-w-[46rem] w-full border-collapse text-left text-sm">
+              <table className="ts-page-table min-w-[46rem] w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-border text-xs uppercase tracking-wide text-ink-faint">
                     <th scope="col" className="py-2 pr-3 font-medium">Program</th>

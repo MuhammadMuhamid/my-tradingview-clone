@@ -7,20 +7,19 @@
  * The chart, and the account screens, draw their own frame and get a plain
  * `main`.
  *
- * ── The rail says what its icons are, when there is room (UX-01) ───────────
+ * ── R24c: the rail IS the chart's drawing rail ──────────────────────────────
  *
- * `7554a53` replaced the labelled header with a 52px rail of icons whose only
- * names were native `title`s, and "it used to be easier to find things" was
- * the result (Fable H-03). At 1280px and wider the rail now draws each
- * destination's NAME beside its icon; below that it stays the 52px icon
- * column, each cell named by `aria-label` and by the shared tooltip. The reader
- * can collapse it to icons at any width with the button at its foot, and that
- * choice is remembered in this browser (browser storage is per account — see
- * `lib/session` — so it is effectively that account's choice).
- *
- * The width decision is a media query read in script rather than a Tailwind
- * breakpoint because it decides more than paint: with the label drawn, the
- * link's text is its name, and the name-only tooltip has nothing to add.
+ * The owner rejected the 184px text sidebar (a generic admin-site column) for
+ * a frame that matches the chart workstation, as TradingView keeps one frame
+ * across its workspace. So the rail is the chart's left rail: 52px, black,
+ * 38px cells with the 34px selected chip, 28px glyphs at a hairline stroke,
+ * the rail's hairline separator between the five destinations and the
+ * operator/reference pages, and TradingView's measured 4px `--ts-line` seam
+ * between the rail, the top bar and the page (TV: 0,0,0 panels, 34,34,34
+ * seams). Each cell is named by `aria-label` and by the shared tooltip
+ * (`ChromeTooltip`: the name at once, the explanation after a dwell or on
+ * keyboard focus) — the UX-01 finding that names must be findable is met by
+ * the tooltip and by the account menu, which lists every destination in words.
  *
  * ── When the account could not be read ─────────────────────────────────────
  *
@@ -32,11 +31,10 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { pageNameFor, pageReportsSession, primaryFor, PRIMARY_LINKS, SYSTEM_LINKS } from "@/lib/navigation";
 import { pageTitle } from "@/lib/documentTitle";
 import { refreshSession, useSession } from "@/lib/session";
-import { recall, remember } from "@/lib/browserStorage";
 import { GLYPHS } from "@/components/tv/ProductMenu";
 import { BARE_ROUTES } from "@/components/Nav";
 import { Button, ChromeTooltip, Notice } from "@/components/ui";
@@ -44,36 +42,8 @@ import { Button, ChromeTooltip, Notice } from "@/components/ui";
 /** The rail's destinations: the five, then the operator and reference pages. */
 const RAIL = [...PRIMARY_LINKS, ...SYSTEM_LINKS.filter((l) => l.href !== "/getting-started")];
 
-/** At and above this width the rail names its destinations. */
-export const RAIL_LABELS_QUERY = "(min-width: 1280px)";
-/** `"icons"` once the reader has collapsed the rail; absent otherwise. */
-export const RAIL_PREFERENCE_KEY = "ts.rail.labels.v1";
-
 export const SESSION_CHECK_NOTICE =
   "We could not confirm your account, so your own things may not show until we can. Trying again automatically.";
-
-function useWideViewport(): boolean {
-  const [wide, setWide] = useState(false);
-  useEffect(() => {
-    const mq = window.matchMedia?.(RAIL_LABELS_QUERY);
-    if (!mq) return;
-    const read = (): void => setWide(mq.matches);
-    read();
-    mq.addEventListener?.("change", read);
-    return () => mq.removeEventListener?.("change", read);
-  }, []);
-  return wide;
-}
-
-function useRailCollapsed(): [boolean, (next: boolean) => void] {
-  const [collapsed, setCollapsed] = useState(false);
-  useEffect(() => { setCollapsed(recall(RAIL_PREFERENCE_KEY) === "icons"); }, []);
-  const set = (next: boolean): void => {
-    setCollapsed(next);
-    remember(RAIL_PREFERENCE_KEY, next ? "icons" : "labels");
-  };
-  return [collapsed, set];
-}
 
 export function PageFrame({ children }: { children: ReactNode }) {
   const path = usePathname() ?? "";
@@ -94,8 +64,6 @@ export function PageFrame({ children }: { children: ReactNode }) {
     }
     document.title = pageTitle(pageNameFor(path));
   }, [path]);
-  const wide = useWideViewport();
-  const [collapsed, setCollapsed] = useRailCollapsed();
   const main = (className: string, notice?: ReactNode) => (
     <main id="main" tabIndex={-1} className={className}>{notice}{children}</main>
   );
@@ -105,55 +73,44 @@ export function PageFrame({ children }: { children: ReactNode }) {
     return main("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden bg-surface outline-none");
   }
 
-  const labelled = wide && !collapsed;
   const current = primaryFor(path)?.href ?? path;
   return (
-    <div className="ts-app flex min-h-0 flex-1 gap-1 bg-bg pt-1">
+    /*
+     * `bg-border`: the ground between the panels is TradingView's 4px seam
+     * (`--ts-line`, #222 in dark), measured on its captures; the panels on it
+     * are `surface` (#000). With the ground also black the rail, the bar and the
+     * page ran into one undivided black sheet.
+     */
+    <div className="ts-app flex min-h-0 flex-1 gap-1 bg-border pt-1">
       {/* One live tooltip for every page; the chart mounts its own, and only one listens. */}
       <ChromeTooltip />
-      <nav aria-label="Destinations" data-rail-labels={labelled ? "on" : "off"}
-        className={`hidden shrink-0 flex-col gap-0.5 bg-surface py-1 md:flex ${
-          labelled ? "w-[184px] items-stretch px-1" : "w-[52px] items-center"}`}>
-        {RAIL.map((l) => {
+      <nav aria-label="Destinations" data-drawing-rail="true" data-page-rail=""
+        className="hidden w-[52px] shrink-0 flex-col items-center bg-surface pt-[6px] md:flex">
+        {RAIL.map((l, i) => {
           const active = current === l.href || path === l.href || path.startsWith(`${l.href}/`);
           return (
-            <Link
-              key={l.href}
-              href={l.href}
-              aria-label={labelled ? undefined : l.label}
-              data-tooltip={labelled ? undefined : l.label}
-              data-help={l.help}
-              aria-current={active ? "page" : undefined}
-              aria-pressed={active}
-              className={labelled
-                ? "tvc-control flex h-[38px] items-center gap-2.5 px-2.5 text-[14px] text-ink"
-                : "tvc-control flex h-[46px] w-[45px] items-center justify-center text-ink"}
-            >
-              <svg width={labelled ? 20 : 24} height={labelled ? 20 : 24} viewBox="0 0 24 24" fill="none"
-                stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"
-                aria-hidden="true" className="shrink-0">
-                {GLYPHS[l.href] ?? GLYPHS.fallback}
-              </svg>
-              {labelled && <span className="min-w-0 truncate">{l.label}</span>}
-            </Link>
+            <Fragment key={l.href}>
+              {/* The rail's own block separator, between the five destinations and the operator pages. */}
+              {i === PRIMARY_LINKS.length && (
+                <span aria-hidden="true" className="my-[6px] h-px w-9 shrink-0 bg-[var(--ts-rail-separator)]" />
+              )}
+              <Link
+                href={l.href}
+                aria-label={l.label}
+                data-tooltip={l.label}
+                data-help={l.help}
+                aria-current={active ? "page" : undefined}
+                aria-pressed={active}
+                className="tvc-control flex h-[38px] w-[52px] shrink-0 items-center justify-center text-ink"
+              >
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  {GLYPHS[l.href] ?? GLYPHS.fallback}
+                </svg>
+              </Link>
+            </Fragment>
           );
         })}
-        {wide && (
-          <button
-            type="button"
-            onClick={() => setCollapsed(!collapsed)}
-            aria-label={collapsed ? "Show page names" : "Hide page names"}
-            data-tooltip={collapsed ? "Show page names" : "Hide page names"}
-            data-help="Shows or hides the names beside these icons. Your choice is remembered in this browser."
-            className={`tvc-control mt-auto flex h-[38px] items-center text-ink-faint ${
-              labelled ? "justify-end px-2.5" : "w-[45px] justify-center"}`}
-          >
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
-              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              {collapsed ? <path d="M6 3.5L10.5 8 6 12.5" /> : <path d="M10 3.5L5.5 8 10 12.5" />}
-            </svg>
-          </button>
-        )}
       </nav>
       {/*
         UX-02: `relative` makes the panel the containing block of every
