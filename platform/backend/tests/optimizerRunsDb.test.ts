@@ -230,6 +230,15 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     assert.equal(list.length, 0, "no combination is listed as a hand-started backtest");
     const runs = (await get("/api/optimizer/runs")).runs;
     assert.equal(runs.length, 2);
+    // R25 (pages review B1): the list states each search's rank-1 outcome — the same row the detail ranks first.
+    const listed = runs.find((r: { id: string }) => r.id === firstId);
+    const top = first.rows.find((r: { rank: number | null }) => r.rank === 1);
+    assert.ok(listed && top, "the finished search and its rank-1 row");
+    assert.equal(listed.best?.backtestId, top.backtestId, "best is the detail's rank-1 row");
+    assert.equal(listed.best?.score, top.score);
+    assert.deepEqual(listed.best?.inSample, top.inSample);
+    assert.deepEqual(listed.best?.outOfSample, top.outOfSample);
+    for (const r of runs as { best: unknown }[]) assert.ok("best" in r, "every listed search carries best (null when none is ranked)");
   });
 
   // ── RES-01 completion: ownership, inputs, determinism, separation, restart ──
