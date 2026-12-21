@@ -233,8 +233,18 @@ const STREAM_INTERVALS: Readonly<Record<string, readonly Resolution[]>> = {
   HYPERLIQUID: ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "8h", "12h", "1d"],
 };
 
+/** The REST tail poll: a slow fallback beside a stream, the only source without one (R25 P0). */
+export const STREAM_FALLBACK_POLL_MS = 15_000;
+export const POLL_ONLY_MS = 5_000;
+
 /** Intervals the server relay folds from provider minutes (backend market/liveRelay.ts). */
 export const RELAY_STREAM_INTERVALS: readonly Resolution[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "1d"];
+
+/** A 24/7 crypto venue (spot/perpetual/future): the only kind polled at the fast rate when it has no stream. */
+function continuousVenue(symbol: string): boolean {
+  const parts = canonicalDisplayParts(symbol);
+  return !!parts && ["spot", "perpetual", "future"].includes(parts.type);
+}
 
 /** Avoid asking for a stream the provider contract says cannot exist. */
 export function canonicalCandleStreamSupported(symbol: string, interval: Resolution): boolean {
@@ -566,8 +576,18 @@ export function useCandleHistory(
   const canonicalStreamReady = datasetKey(held.dataset) === datasetKey({ symbol, interval }) &&
     held.candles.length > 0;
   useEffect(() => {
-    if (!live || !isCanonicalInstrumentId(symbol) || !canonicalStreamReady ||
-      !canonicalCandleStreamSupported(symbol, interval)) return;
+    /*
+     * R25 review P0: the REST tail poll is NOT conditional on stream support.
+     * R24 took COINBASE out of `STREAM_INTERVALS` (its public feed has no candle
+     * channel) and this effect returned early for it — so the venue the comment
+     * above says "refreshes from the REST tail poll" got neither a stream nor
+     * the poll, and the owner's default Coinbase chart froze on its last bar
+     * and turned "Data delayed". A venue with no stream is POLLED (faster, as
+     * the poll is then its only source); one with a stream keeps the slow poll
+     * as its fallback. Calendar bars have their own poll below.
+     */
+    if (!live || !isCanonicalInstrumentId(symbol) || !canonicalStreamReady || isCalendarResolution(interval)) return;
+    const streaming = canonicalCandleStreamSupported(symbol, interval);
     let stopped = false;
     let gapFilling = false;
     let release: (() => void) | null = null;
@@ -595,7 +615,7 @@ export function useCandleHistory(
         }
       }
     };
-    void api.marketStream(symbol, "candle", interval, controller.signal).then((config) => {
+    if (streaming) void api.marketStream(symbol, "candle", interval, controller.signal).then((config) => {
       if (stopped) return;
       const tail = heldRef.current.candles;
       release = subscribeCanonicalMarket(config, "candle", interval, {
@@ -663,7 +683,8 @@ export function useCandleHistory(
       }
     });
     void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 15_000);
+    const timer = window.setInterval(() => { void refresh(); },
+      streaming || !continuousVenue(symbol) ? STREAM_FALLBACK_POLL_MS : POLL_ONLY_MS);
     return () => { stopped = true; controller.abort(); release?.(); window.clearInterval(timer); };
   }, [live, symbol, interval, adjustment, canonicalStreamReady, mergeLiveBars]);
 
