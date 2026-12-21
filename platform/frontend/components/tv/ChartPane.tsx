@@ -1577,7 +1577,7 @@ function ChartPaneImpl(props: ChartPaneProps) {
           // R25 (P-12): in a small grid pane a plain "Market closed" chip sat
           // on the price scale's top labels; the legend's status dot already
           // says closed (its tooltip names it). Warnings and errors stay.
-          if (words.tone === "closed" && (density === "small" || density === "tiny")) return null;
+          if (multiPane && words.tone === "closed" && (density === "small" || density === "tiny")) return null;
           return (
             <div
               role="status"
@@ -1858,7 +1858,10 @@ function ChartPaneImpl(props: ChartPaneProps) {
             replaying={replayActive}
             fill
             compact={density !== "large"}
-            paneSize={density}
+            /* Theme-3 review #1: only a CELL of a multi-chart grid sheds the
+               quote row and the rest; a single chart on a 390px phone or a
+               768px tablet keeps them, whatever its width. */
+            paneSize={multiPane ? density : "large"}
             rangeRowTarget={props.rangeRowTarget}
             onLiveBarBoundary={replayActive ? undefined : liveBarBoundary}
             /* R24b: range buttons switch this pane's interval (and any panes

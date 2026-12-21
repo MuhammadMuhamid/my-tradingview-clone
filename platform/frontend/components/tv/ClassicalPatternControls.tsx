@@ -5,7 +5,7 @@ import type {
   ClassicalAnalysisState, ClassicalOverlayState,
 } from "@/lib/useClassicalPatterns";
 import { patternBarsNote, requestPatternManager } from "@/lib/patternLibrary";
-import { patternCountsText, type PatternTally } from "@/lib/patternPresentation";
+import { PATTERN_VIEW_HELP, patternCountsText, type PatternTally } from "@/lib/patternPresentation";
 import {
   PatternChoiceRows, PatternPanelHeader, PatternViewChoice, PatternViewEmpty, usePanelDismiss,
 } from "@/components/tv/PatternChoices";
@@ -58,7 +58,7 @@ export function ClassicalPatternControls(props: {
   return (
     <section ref={panelRef} role="dialog" aria-label="Chart patterns settings" data-pattern-panel="chart"
       data-pattern-dock-empty={empty ? "" : undefined}
-      className="tvc-popover pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh]
+      className="tvc-popover pointer-events-auto fixed inset-x-2 bottom-[calc(env(safe-area-inset-bottom)+3.75rem)] z-50 max-h-[60dvh] sm:max-h-none
         overflow-auto text-base text-ink sm:static sm:w-80 sm:max-w-full sm:text-xs">
       <PatternPanelHeader title="Chart patterns" onClose={props.onClose} status={props.result.loading ? "scanning…"
         : props.result.error ? "could not scan" : empty ? "none found" : null} warn={!!props.result.error} />
@@ -66,17 +66,12 @@ export function ClassicalPatternControls(props: {
         {!props.result.loading && !props.result.error && !empty && (
           <p data-pattern-counts className="text-[11px] leading-4 text-ink">{countsText}</p>
         )}
-        <p className="text-[11px] leading-4 text-ink-muted">
-          Confirmed {props.overlay.catalog?.pivot_confirmation.left_bars ?? 5}/
-          {props.overlay.catalog?.pivot_confirmation.right_bars ?? 5} pivots. Formed structures await a close breakout;
-          targets are measured geometry, not return forecasts.
-        </p>
         <button type="button" onClick={requestPatternManager}
           data-help="Opens the Indicators dialog on its Patterns tab: every pattern, what it looks like, and its switch."
           className="min-h-11 text-[11px] text-ink underline underline-offset-2 hover:text-ink-muted sm:min-h-0">
           Manage in Indicators
         </button>
-        <PatternViewChoice kind="chart" value={props.overlay.view} onChange={props.overlay.setView} />
+        <PatternViewChoice kind="chart" value={props.overlay.view} onChange={props.overlay.setView} showHelp={false} />
         {/*
           Review M2: the lifecycle — awaiting, reached, failed — is the VIEW's
           (Active = awaiting; Recent and All show every state, coloured by it).
@@ -120,6 +115,20 @@ export function ClassicalPatternControls(props: {
           selectedIds={props.overlay.selectedIds} onSelect={props.overlay.setSelectedIds}
           allLabel="All 16 catalog patterns"
           trailing={(pattern) => <span className="text-[10px] text-ink-faint">{pattern.direction}</span>} />
+        {/*
+          R25 review m6: the method and the view definitions, on demand. Six
+          lines of them stood above the list, so at 1280 the panel showed one
+          pattern row and the export buttons were cut off.
+        */}
+        <details data-pattern-about className="text-[11px] leading-4 text-ink-muted">
+          <summary className="cursor-pointer text-ink">How these are found</summary>
+          <p className="mt-1">
+            Confirmed {props.overlay.catalog?.pivot_confirmation.left_bars ?? 5}/
+            {props.overlay.catalog?.pivot_confirmation.right_bars ?? 5} pivots. Formed structures await a close breakout;
+            targets are measured geometry, not return forecasts.
+          </p>
+          <p className="mt-1">{PATTERN_VIEW_HELP.chart}</p>
+        </details>
         {patternBarsNote(props.result.analysis?.source) && (
           <p data-pattern-bars className="text-[11px] leading-4 text-ink-muted">{patternBarsNote(props.result.analysis?.source)}</p>
         )}

@@ -13,8 +13,10 @@ import {
   type PatternKind, type PatternTally, type PatternView,
 } from "@/lib/patternPresentation";
 
-export function PatternViewChoice({ kind, value, onChange }: {
+export function PatternViewChoice({ kind, value, onChange, showHelp = true }: {
   kind: PatternKind; value: PatternView; onChange: (next: PatternView) => void;
+  /** R25: a panel that keeps the explanation behind a disclosure passes false. */
+  showHelp?: boolean;
 }) {
   const current = viewFor(kind, value);
   return (
@@ -29,7 +31,7 @@ export function PatternViewChoice({ kind, value, onChange }: {
           </button>
         ))}
       </div>
-      <p className="text-[11px] leading-4 text-ink-muted">{PATTERN_VIEW_HELP[kind]}</p>
+      {showHelp && <p className="text-[11px] leading-4 text-ink-muted">{PATTERN_VIEW_HELP[kind]}</p>}
     </div>
   );
 }

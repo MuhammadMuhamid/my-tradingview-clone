@@ -83,3 +83,36 @@ test("on a phone, picking a tool in the Draw sheet closes the sheet and arms the
     window.matchMedia = desktopMatchMedia;
   }
 });
+
+/*
+ * R25 review BLOCKER 1: under a live feed the chart re-renders mid-stroke.
+ * The pointer listeners were re-registered whenever the geometry callbacks
+ * changed, which reset the gesture and cut the stroke. A change to what the
+ * layer draws, mid-gesture, changes those callbacks the same way a tick does.
+ */
+test("a re-render in the middle of a finger stroke does not cut it", async () => {
+  const chart = await mountChart();
+  await selectTool(chart.container, "Brush");
+  // A first stroke, to have a real drawing to copy below.
+  touch(chart.plot, "touchStart", 150, 200);
+  for (let i = 1; i <= 5; i += 1) touch(chart.plot, "touchMove", 150 + i * 10, 200);
+  touch(chart.plot, "touchEnd", 200, 200);
+  await settle();
+  await selectTool(chart.container, "Brush");
+  const before = drawingStore.get(SYMBOL).length;
+  assert.ok(before >= 1, "the first stroke exists");
+
+  touch(chart.plot, "touchStart", 200, 300);
+  for (let i = 1; i <= 8; i += 1) touch(chart.plot, "touchMove", 200 + i * 10, 300 + i * 2);
+  // Something else changes what the layer draws: a drawing arrives from elsewhere.
+  const other = drawingStore.get(SYMBOL)[0]!;
+  drawingStore.set(SYMBOL, [...drawingStore.get(SYMBOL), { ...other, id: "elsewhere" }]);
+  await settle();
+  for (let i = 9; i <= 20; i += 1) touch(chart.plot, "touchMove", 200 + i * 10, 300 + i * 2);
+  touch(chart.plot, "touchEnd", 400, 340);
+  await settle();
+
+  const list = drawingStore.get(SYMBOL).filter((d) => d.id !== "elsewhere");
+  assert.equal(list.length, before + 1, "the stroke was committed");
+  assert.ok(list[list.length - 1]!.points.length >= 18, `the stroke kept its samples after the re-render (got ${list[list.length - 1]!.points.length})`);
+});
