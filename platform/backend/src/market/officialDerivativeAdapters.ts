@@ -868,7 +868,8 @@ function gateDependencies(): OfficialDerivativeDependencies {
       const prefix = `${product(symbol)}/${currency(symbol)}`;
       const [contract, tickers] = await Promise.all([
         json(`https://api.gateio.ws/api/v4/${prefix}/contracts/${encodeURIComponent(symbol)}`, {}, signal),
-        product(symbol) === "delivery" ? json(`https://api.gateio.ws/api/v4/${prefix}/tickers?contract=${encodeURIComponent(symbol)}`, {}, signal) : Promise.resolve([]),
+        // R25: the ticker also for perpetuals — the contract record carries no 24h volume; the ticker states it in the quote currency.
+        json(`https://api.gateio.ws/api/v4/${prefix}/tickers?contract=${encodeURIComponent(symbol)}`, {}, signal).catch(() => []),
       ]);
       const x = record(contract), ticker = objects(tickers).find((row) => row.contract === symbol) ?? {};
       const perpetual = product(symbol) === "futures";
@@ -877,7 +878,8 @@ function gateDependencies(): OfficialDerivativeDependencies {
         ...(perpetual ? { fundingRate: num(x.funding_rate), fundingIntervalMs: num(x.funding_interval) * 1000,
           nextFundingAt: num(x.funding_next_apply) * 1000 } : {}),
         openInterest: { value: num(x.position_size ?? ticker.total_size), unit: "contracts" as const },
-        volume24h: { value: num(x.volume_24h ?? ticker.volume_24h), unit: "contracts" as const },
+        volume24h: num(ticker.volume_24h_quote) > 0 ? { value: num(ticker.volume_24h_quote), unit: "quote" as const }
+          : { value: num(x.volume_24h ?? ticker.volume_24h), unit: "contracts" as const },
         maintenanceMarginRate: num(x.maintenance_rate), riskLimit: { value: num(x.risk_limit_base), unit: "quote" as const } }; })),
     fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(await json(`https://api.gateio.ws/api/v4/futures/${currency(symbol)}/funding_rate?contract=${encodeURIComponent(symbol)}&limit=1000`, {}, signal))
       .map((x) => ({ rate: num(x.r), fundingAt: num(x.t) * 1000 })), fundingIntervals.get(symbol))
@@ -918,7 +920,12 @@ export function krakenDependencies(fetchJson: (url: string, signal?: AbortSignal
         return ({ symbol: String(x.symbol), observedAt: Date.now(),
         last: num(x.last), mark: num(x.markPrice), index: num(x.indexPrice),
         openInterest: { value: num(x.openInterest), unit: inverse ? "contracts" as const : "base" as const },
-        volume24h: { value: num(x.vol24h), unit: inverse ? "contracts" as const : "base" as const }, ...liquidation.get(String(x.symbol)) }); }); },
+        volume24h: { value: num(x.vol24h), unit: inverse ? "contracts" as const : "base" as const },
+        // R25: Kraken's multi-collateral perpetuals fund hourly; the ticker's relativeFundingRate is that hour's rate
+        // (the same figure its funding history publishes). Inverse contracts' absolute rate is not converted here.
+        ...(!inverse && String(x.symbol).startsWith("PF_") && Number.isFinite(num(x.relativeFundingRate))
+          ? { fundingRate: num(x.relativeFundingRate), fundingIntervalMs: 3_600_000, nextFundingAt: Math.ceil(Date.now() / 3_600_000) * 3_600_000 } : {}),
+        ...liquidation.get(String(x.symbol)) }); }); },
     fundingHistory: async (symbol, startMs, endMs, signal) => fundingRows(objects(record(await fetchJson(
       `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${encodeURIComponent(symbol)}`, signal)).rates).map((x) => ({ rate: num(x.relativeFundingRate), fundingAt: Date.parse(String(x.timestamp)) }))
       .filter((x) => x.fundingAt >= startMs && x.fundingAt <= endMs), 3_600_000) };

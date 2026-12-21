@@ -143,6 +143,8 @@ test("derivatives history: venues side by side (never summed), partial days of f
       kraken: at([]) as never, hyperliquid: at([0, 1].map((k) => ({ at: D0 + k * 3_600_000, rate: 0.00001 }))) as never } });
   const oi = h.panels.find((p) => p.key === "open_interest")!;
   assert.deepEqual(oi.series.filter((s) => s.role === "metric").map((s) => s.key), ["oi_okx", "oi_gate"], "one line per venue, no total");
+  assert.deepEqual(oi.series.find((s) => s.key === "oi_gate")!.values, [5, 5, 5, 5], "Gate's two-sided statistics halved to one-sided open interest");
+  assert.deepEqual(h.panels.find((p) => p.key === "liquidations")!.series.find((s) => s.key === "liq_short")!.tone, "down");
   const liq = h.panels.find((p) => p.key === "liquidations")!;
   assert.equal(liq.series.find((s) => s.key === "liq_long")!.values.length, 3, "the day in progress is left out");
   assert.deepEqual(liq.series.find((s) => s.key === "liq_short")!.values, [-4, -4, -4]);

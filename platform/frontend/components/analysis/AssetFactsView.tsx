@@ -46,7 +46,8 @@ export function keyFigures(a: CryptoAnalysis): KeyFigure[] {
     { key: "market_cap", label: "Market capitalization", value: cap === null ? "—" : usd(cap), missing: why("market_cap"),
       sub: rank !== null ? `#${rank} by market cap` : undefined, help: "Circulating supply × aggregate price (CoinGecko)." },
     { key: "fdv", label: "Fully diluted valuation", value: fdv === null ? "—" : usd(fdv), missing: why("fdv"),
-      sub: cap !== null && fdv && cap / fdv < 0.9995 ? `market cap is ${((cap / fdv) * 100).toFixed(1)}% of it` : "equal to market cap at the source",
+      sub: cap !== null && fdv && cap / fdv < 0.9995 ? `market cap is ${((cap / fdv) * 100).toFixed(1)}% of it`
+        : v("price_aggregate") !== null && max !== null ? `CoinGecko uses total supply; at max supply ${usd(v("price_aggregate")! * max)}` : "equal to market cap at the source",
       help: "Price × maximum (or total) supply, as CoinGecko reports it." },
     { key: "circulating_supply", label: "Circulating supply", value: amount(circ), missing: why("circulating_supply"),
       sub: total !== null && total !== circ ? `total ${amount(total)}` : undefined },

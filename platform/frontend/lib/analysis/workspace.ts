@@ -48,10 +48,17 @@ const ONCHAIN_SECTIONS: Readonly<Record<string, readonly AnalysisSection[]>> = {
   ETH: ["network", "ownership", "news", "social"], SOL: ["network", "news", "social"],
 };
 
+/** Venues whose own metadata verifies the asset on the server (shariah mapping + analysis extension). Others are refused there. */
+const VERIFIED_VENUES: ReadonlySet<string> = new Set(["BINANCE", "COINBASE", "KRAKEN", "OKX", "GATEIO"]);
+
 function onchainSections(symbol: string): AnalysisSection[] {
   const id = isCanonicalInstrumentId(symbol) ? symbol : canonicalizeLegacySpotSymbol(symbol);
-  const base = id ? canonicalDisplayParts(id)?.base : undefined;
-  return base ? [...(ONCHAIN_SECTIONS[base.toUpperCase()] ?? [])] : [];
+  const parts = id ? canonicalDisplayParts(id) : null;
+  // Only where the server will answer: a verified venue, and Kraken's own code for Bitcoin (XBT, not BTC).
+  if (!parts || !VERIFIED_VENUES.has(parts.venue.toUpperCase())) return [];
+  const base = parts.base.toUpperCase();
+  if ((parts.venue.toUpperCase() === "KRAKEN") !== (base === "XBT") && (base === "XBT" || base === "BTC")) return [];
+  return [...(ONCHAIN_SECTIONS[base] ?? [])];
 }
 
 const ORIGINS: readonly AnalysisOrigin[] = ["chart", "screener", "watchlist"];

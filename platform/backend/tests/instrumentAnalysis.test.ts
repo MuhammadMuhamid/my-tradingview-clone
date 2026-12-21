@@ -124,7 +124,9 @@ test("assembled crypto facts: dominance and mcap/TVL derived; provenance, units 
   assert.match(get("dominance").reason!, /rate limit/);
   assert.equal(get("tvl").value, 540_710_710.53);
   assert.equal(get("tvl").source, "DefiLlama");
-  assert.ok(Math.abs(get("mcap_tvl").value! - 935_321_911_330 / 540_710_710.53) < 1e-6);
+  // R25 review: market cap ÷ DeFi TVL is only for smart-contract platforms; for Bitcoin it is withheld with the reason.
+  assert.equal(get("mcap_tvl").value, null);
+  assert.match(get("mcap_tvl").reason ?? "", /not meaningful for Bitcoin/);
   assert.match(get("price_aggregate").note!, /not this listing's quote/);
   assert.match(get("volume_24h").note!, /not this listing's volume/);
   assert.equal(out.series.marketCap?.points.length, 2);

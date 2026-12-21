@@ -66,6 +66,9 @@ export const ANALYSIS_VENUE_EXTENSION: ReadonlyArray<{ venueId: string; baseAsse
     evidence: `OKX GET /api/v5/public/instruments (SPOT ${code}-USDT) baseCcy ${code}; OKX's own ${code}-USDT index (GET /api/v5/market/index-components) is computed from the ${code} spot pairs of Binance, Coinbase and others — OKX itself treats its ${code} as that same asset. Read 2026-12-21.` })),
 ]);
 
+/** Assets whose network is a smart-contract platform (market cap ÷ DeFi TVL is meaningful). */
+export const SMART_CONTRACT_PLATFORMS: ReadonlySet<string> = new Set(["ETH", "SOL"]);
+
 export type CryptoIdentity =
   | { ok: true; entryId: string; entryName: string; definition: string; mappingVersion: string;
     venueId: string; baseAsset: string; coingeckoId: string; evidence: string }
@@ -242,7 +245,8 @@ export function buildCryptoAnalysis(input: {
     value: chain?.tvlUsd ?? null, unit: "USD", source: DL, asOf: chainsAt,
     note: "Value locked in DeFi protocols on the network (DefiLlama's chain TVL), not the asset's market value.",
     ...(chain?.tvlUsd == null ? { reason: chainWhy ?? "DefiLlama does not report it" } : {}) };
-  const mcapTvl = coin?.marketCapUsd != null && chain?.tvlUsd ? coin.marketCapUsd / chain.tvlUsd : null;
+  // Market cap ÷ TVL describes smart-contract platforms whose value rests on the DeFi they host; for Bitcoin it is noise.
+  const mcapTvl = SMART_CONTRACT_PLATFORMS.has(identity.entryId) && coin?.marketCapUsd != null && chain?.tvlUsd ? coin.marketCapUsd / chain.tvlUsd : null;
 
   const facts: Fact[] = [
     fact("market_cap", "Market capitalization", coin?.marketCapUsd, "USD"),
@@ -262,7 +266,8 @@ export function buildCryptoAnalysis(input: {
     fact("ath_drawdown", "Below all-time high", coin?.athChangePct, "%", CG, asOf),
     tvlFact,
     { key: "mcap_tvl", label: "Market cap ÷ network TVL", value: mcapTvl, unit: "ratio", source: `${CG} + ${DL}`,
-      asOf: asOf ?? chainsAt, ...(mcapTvl === null ? { reason: "needs both market cap and network TVL" } : {}) },
+      asOf: asOf ?? chainsAt, ...(mcapTvl === null ? { reason: SMART_CONTRACT_PLATFORMS.has(identity.entryId)
+        ? "needs both market cap and network TVL" : `not meaningful for ${identity.entryName}: DeFi on its network is a side market, not what the asset's value rests on` } : {}) },
   ];
 
   const tvlHist = chain ? input.tvlHistory(chain.name) : null;

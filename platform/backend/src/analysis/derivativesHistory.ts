@@ -77,6 +77,14 @@ export function parseOkxOiVolume(raw: unknown): { oi: Point[]; volume: Point[] }
   return { oi, volume };
 }
 
+/**
+ * Gate's contract_stats `open_interest(_usd)` counts BOTH sides of every position: it equals the ticker's
+ * `total_size`, which is twice the contract's one-sided `position_size` (checked 2026-12-21: stats 728.7 M ≈
+ * ticker total_size 729.2 M contracts; contract position_size ≈ 367 M). Open interest everywhere else in
+ * this view (OKX, the venue table) is one-sided, so Gate's figure is halved here — never drawn at 2×.
+ */
+export const GATE_TWO_SIDED_FACTOR = 2;
+
 export function parseGateStats(raw: unknown): { oi: Point[]; longLiq: Point[]; shortLiq: Point[]; mark: Point[] } {
   if (!Array.isArray(raw)) throw new Error("Gate sent no contract statistics");
   const out = { oi: [] as Point[], longLiq: [] as Point[], shortLiq: [] as Point[], mark: [] as Point[] };
@@ -86,7 +94,7 @@ export function parseGateStats(raw: unknown): { oi: Point[]; longLiq: Point[]; s
     const t = num(r.time) * 1000;
     if (!Number.isFinite(t)) continue;
     const push = (list: Point[], v: number) => { if (Number.isFinite(v) && v >= 0) list.push([t, v]); };
-    push(out.oi, num(r.open_interest_usd));
+    push(out.oi, num(r.open_interest_usd) / GATE_TWO_SIDED_FACTOR);
     push(out.longLiq, num(r.long_liq_usd));
     push(out.shortLiq, num(r.short_liq_usd));
     push(out.mark, num(r.mark_price));
@@ -165,7 +173,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   ].filter((s): s is DailySeries => s !== null);
   if (oiLines.length) panels.push({ key: "open_interest", title: "Open interest by venue", logAllowed: false, scale: "linear", defaultRange: "All",
     description: "The USD value of open contracts at each venue, end of each UTC day.",
-    definition: "Each venue's own USD figure: OKX's open interest across its futures and perpetuals on the coin (rubik statistics), Gate's for its USDT-margined perpetual (contract_stats). Different scopes, so the lines are shown side by side and never added into a market total. Gate's statistics figure has run at about twice the open interest its live ticker reports (716 M vs 367 M contracts on 2026-12-21) — it appears to count both sides of each position; it is shown as Gate publishes it, for its trend rather than its level.",
+    definition: "Each venue's own USD figure: OKX's open interest across its futures and perpetuals on the coin (rubik statistics), Gate's for its USDT-margined perpetual (contract_stats). Different scopes, so the lines are shown side by side and never added into a market total. Gate's statistics count both sides of each position (they equal its ticker's total_size, twice the one-sided position_size), so Gate's figure is halved to the one-sided open interest every other number here uses.",
     series: [...oiLines, ...(price ? [price] : [])], sources: [...(okxOi ? ["okx"] : []), ...(gate ? ["gate"] : [])] });
   else unavailable.push({ key: "open_interest", title: "Open-interest history", reason: "Neither OKX nor Gate answered." });
 
@@ -202,6 +210,7 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
 
   if (gate) {
     const long = series({ key: "liq_long", label: "Long liquidations", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "up" }, gate.longLiq, "sum");
+    // Drawn below zero for direction; the tooltip and tags show the magnitude (tone "down").
     const short = series({ key: "liq_short", label: "Short liquidations", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "down" },
       gate.shortLiq.map(([t, v]) => [t, -v] as Point), "sum");
     if (long || short) panels.push({ key: "liquidations", title: "Liquidations (Gate)", logAllowed: false, scale: "linear", defaultRange: "All",
@@ -279,17 +288,17 @@ export function createDerivativesHistory(deps: { fetcher?: Fetcher; now?: () => 
           `https://futures.kraken.com/derivatives/api/v4/historicalfundingrates?symbol=${c.kraken}`, HEADERS, 20_000))
           .filter((e) => e.at >= t - 180 * DAY_MS))),
         settle(fundingCache.get(`hyperliquid:${c.hyperliquid}`, async () => {
-          // 500 hourly rows per query: four queries walk ≈ 83 days forward from 90 days ago.
+          // ≤ 500 hourly rows per query: four windows of 480 h walk BACKWARD from now (≈ 80 days), so the newest hours are always read
+          // (R25 review: paging forward from 90 days ago stopped a week short of today).
           let rows: FundingEvent[] = [];
-          let start = t - 90 * DAY_MS;
+          const WINDOW = 480 * 3_600_000;
           for (let page = 0; page < 4; page++) {
-            const batch = parseHyperliquidFunding(await getJson(fetcher, "Hyperliquid", "https://api.hyperliquid.xyz/info", HEADERS, 12_000,
-              { body: { type: "fundingHistory", coin: c.hyperliquid, startTime: start } }));
-            rows = rows.concat(batch);
-            if (batch.length < 500) break;
-            start = Math.max(...batch.map((e) => e.at)) + 1;
+            const end = t - page * WINDOW;
+            rows = rows.concat(parseHyperliquidFunding(await getJson(fetcher, "Hyperliquid", "https://api.hyperliquid.xyz/info", HEADERS, 12_000,
+              { body: { type: "fundingHistory", coin: c.hyperliquid, startTime: end - WINDOW, endTime: end } })));
           }
-          return rows;
+          const unique = new Map(rows.map((e) => [e.at, e]));
+          return [...unique.values()].sort((a, b) => a.at - b.at);
         })),
         settle(fundingCache.get(`deribit:${c.deribit}`, async () => {
           // ≤ 744 hourly rows per query: three 30-day windows ≈ 90 days.

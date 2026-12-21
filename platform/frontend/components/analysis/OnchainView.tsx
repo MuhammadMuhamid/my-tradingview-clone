@@ -52,7 +52,10 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: "network" 
   const figures = SUMMARY[kind].map(([pk, sk, label]) => {
     const p = a.panels.find((x) => x.key === pk);
     return p ? latestFigure(p, sk, label) : null;
-  }).filter((f): f is KeyFigure => f !== null);
+  }).filter((f): f is KeyFigure => f !== null)
+    // Coin Metrics' exchange figures are preliminary ("flash") for recent days: the card says so, not only the ⓘ.
+    .map((f) => f.key.startsWith("exchange_supply") ? { ...f, sub: <>{f.sub} · <span className="text-warn">preliminary</span></>,
+      help: `${f.help ?? ""} Coin Metrics marks recent exchange figures "flash" (preliminary); they can be revised.` } : f);
   return (
     <div className="space-y-8 pb-6" data-onchain={kind}>
       <section className="space-y-4">

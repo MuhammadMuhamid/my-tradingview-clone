@@ -100,7 +100,8 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
     const realized = series({ key: "realized_price", label: "Realized price", unit: "USD", axis: "right", kind: "line", role: "metric" },
       joinDaily(i.cm.PriceUSD, i.cm.CapMVRVCur, (p, m) => m > 0 ? p / m : null));
     // Log by default: in the first years realized cap was tiny and MVRV ran past 100, which flattens a linear axis.
-    if (mvrv && realized) panels.push({ key: "mvrv", title: "Valuation vs holders' cost basis", logAllowed: true, scale: "log", defaultRange: "All",
+    // Opens on 5 years, linear: the 0.5–4 band that matters is readable; Log + All shows the early years (MVRV past 100).
+    if (mvrv && realized) panels.push({ key: "mvrv", title: "Valuation vs holders' cost basis", logAllowed: true, scale: "linear", defaultRange: "5Y",
       description: "Market value against the value at which each coin last moved — above 1, the average holder is in profit.",
       definition: `MVRV = ${CM_METRICS.CapMVRVCur} (Coin Metrics). Realized price = price ÷ MVRV, the same day — equal to realized capitalization ÷ supply, since MVRV = (price × supply) ÷ realized cap. Descriptive history, not a fair value.`,
       refLines: [{ value: 1, label: "MVRV = 1", axis: "left" }],
