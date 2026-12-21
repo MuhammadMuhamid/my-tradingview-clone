@@ -5058,7 +5058,10 @@ export function CandleChart({
     if (!primitive) return;
     const last = candles[candles.length - 1];
     const shown = !priceHidden && last !== undefined;
-    const counting = shown && settings.countdownToBarClose;
+    // R25 (P-12): a small grid pane's plate is the price alone — the second
+    // row ("Market closed" / the countdown) doubled a plate that already
+    // covered a fifth of a 190px-tall plot.
+    const counting = shown && settings.countdownToBarClose && paneSize !== "small" && paneSize !== "tiny";
     primitive.update({
       /*
        * The last CANDLE's close, the anchor the primitive falls back to when
@@ -5079,7 +5082,7 @@ export function CandleChart({
       ownsPriceRow: shown && settings.lastValueLabel,
     });
   }, [
-    nowMs, candles, settings.countdownToBarClose, countdownLabel,
+    nowMs, candles, settings.countdownToBarClose, countdownLabel, paneSize,
     settings.lastValueLabel, priceHidden, upColor, downColor,
     // Re-stated after a re-attach: a rebuilt primitive starts empty, and
     // waiting for the next second to fill it is a second with no plate.
