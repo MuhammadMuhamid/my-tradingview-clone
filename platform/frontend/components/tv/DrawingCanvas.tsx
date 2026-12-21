@@ -921,7 +921,10 @@ export function DrawingCanvas({
         // A held, unmoving pointer adds nothing; a move adds exactly where it is.
         if (!prev || prev.time !== sample.time || prev.price !== sample.price) draft.points.push(sample);
         previewRef.current = sample;
-        e.stopPropagation();
+        // R25 review m10: NOT stopped. The press that began the stroke was
+        // claimed, so the chart cannot start a pan from it; letting the move
+        // through keeps the crosshair (and its axis labels) on the pointer
+        // instead of frozen where the stroke began.
         return;
       }
       if (pickingRef.current) {
@@ -1103,6 +1106,10 @@ export function DrawingCanvas({
       const touch = e.changedTouches[0];
       if (touch) onUp(asMouse(e, touch));
       touchDrawing = false;
+      // R25 review m10: the browser's compatibility mouse events for this tap
+      // (mousedown/up/click at the lift point) would land in cursor mode and
+      // deselect the stroke just committed. The gesture was ours; end it here.
+      if (e.cancelable) e.preventDefault();
     };
 
     container.addEventListener("touchstart", onTouchStart, { capture: true, passive: false });
