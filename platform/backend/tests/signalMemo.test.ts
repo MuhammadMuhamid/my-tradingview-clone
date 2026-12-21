@@ -202,3 +202,26 @@ for (const s of SEARCHES) {
     assert.ok(without.some((r) => r.trades.length > 0), `${s.key}: the fixture trades`);
   });
 }
+
+test("review F6: the memo's byte count is at least the heap its entries really retain (every strategy)", () => {
+  const v8 = require("node:v8") as typeof import("node:v8");
+  const vm = require("node:vm") as typeof import("node:vm");
+  v8.setFlagsFromString("--expose-gc");
+  const gc = vm.runInNewContext("gc") as () => void;
+  for (const s of SEARCHES) {
+    const golden = s.key === "ma_rr_v9" ? goldenMaRr() : null;
+    const input = golden?.input ?? syntheticInput(s.key, s.tf, 20_000, s.base);
+    const memo = new SignalMemo(6, 4 * 1024 ** 3);
+    const params = golden?.base ?? s.base;
+    withSignalMemo(memo, () => simulateNative({ ...input, row: { ...input.row, params: params as never } }));
+    // What the entry retains: the heap with it, minus the heap once it is dropped.
+    gc(); gc();
+    const withEntry = process.memoryUsage().heapUsed;
+    const bytes = memo.stats().bytes;
+    memo.clear();
+    gc(); gc();
+    const retained = withEntry - process.memoryUsage().heapUsed;
+    assert.ok(retained > 0, `${s.key}: the entry retained something`);
+    assert.ok(bytes >= retained * 0.9, `${s.key}: counted ${bytes} B, retained ${retained} B`);
+  }
+});

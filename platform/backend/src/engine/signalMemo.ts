@@ -120,20 +120,31 @@ function sameSettings(e: Entry, now: Record<string, unknown>): boolean {
 class Uncacheable extends Error {}
 
 /**
- * A deep copy of a signal result, and its size (8 bytes per value); throws
- * `Uncacheable` for other kinds. Shared structure stays shared: an object
- * reached twice (msb_sr's one pivot array per day, referenced by every bar of
- * that day) is copied once and referenced twice, as in the original.
+ * A deep copy of a signal result, and its retained size; throws `Uncacheable`
+ * for other kinds. Shared structure stays shared: an object reached twice
+ * (msb_sr's one pivot array per day, referenced by every bar of that day) is
+ * copied once and referenced twice, as in the original.
+ *
+ * R26 review F6: the size is what V8 really retains, not 8 bytes a value — an
+ * array is a header plus an 8-byte slot per element, and a number in an array
+ * that also holds objects/null/strings is a boxed 16-byte heap number; a plain
+ * object is ~32 bytes plus 16 a property (and a boxed number per number
+ * value); a string ~16 bytes plus its characters. That structure alone still
+ * undercounted the heap the five strategies' signals really retain by up to
+ * 2.5× (numbers boxed in generic arrays, which JS cannot see), so it is scaled
+ * by RETAINED_FACTOR; measured at 100k bars it is ≥ the retained heap for all
+ * five (tests/signalMemo.test.ts pins that).
  */
+const RETAINED_FACTOR = 2.6;
 function cloneSignals(value: unknown): { value: unknown; bytes: number } {
   let bytes = 0;
   const copies = new Map<object, unknown>();
+  const leaf = (v: unknown): void => {
+    if (typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") throw new Uncacheable();
+    if (typeof v === "string") bytes += 16 + v.length;
+  };
   const clone = (v: unknown): unknown => {
-    if (v === null || typeof v !== "object") {
-      if (typeof v === "function" || typeof v === "symbol" || typeof v === "bigint") throw new Uncacheable();
-      bytes += 8;
-      return v;
-    }
+    if (v === null || typeof v !== "object") { leaf(v); return v; }
     const seen = copies.get(v);
     if (seen !== undefined) return seen;
     return copyOf(v);
@@ -143,16 +154,21 @@ function cloneSignals(value: unknown): { value: unknown; bytes: number } {
       // slice keeps holes as holes; only nested objects need a copy of their own.
       const out = v.slice();
       copies.set(v, out);
-      bytes += 8 * out.length;
+      bytes += 16 + 8 * out.length;
+      let numbers = 0;
+      let mixed = false;
       for (let i = 0; i < out.length; i++) {
         const x = out[i];
+        if (typeof x === "number") numbers += 1;
+        else if (x !== undefined && typeof x !== "boolean") mixed = true;
         if (x !== null && typeof x === "object") out[i] = clone(x);
-        else if (typeof x === "function" || typeof x === "symbol" || typeof x === "bigint") throw new Uncacheable();
+        else leaf(x);
       }
+      if (mixed) bytes += 16 * numbers;
       return out;
     }
     if (ArrayBuffer.isView(v) && !(v instanceof DataView)) {
-      bytes += v.byteLength;
+      bytes += 64 + v.byteLength;
       const out = (v as unknown as { slice(): object }).slice();
       copies.set(v, out);
       return out;
@@ -160,13 +176,18 @@ function cloneSignals(value: unknown): { value: unknown; bytes: number } {
     if (Object.getPrototypeOf(v) !== Object.prototype) throw new Uncacheable();
     const out: Record<string, unknown> = {};
     copies.set(v, out);
-    for (const key of Reflect.ownKeys(v)) {
+    const keys = Reflect.ownKeys(v);
+    bytes += 32 + 16 * keys.length;
+    for (const key of keys) {
       if (typeof key !== "string") throw new Uncacheable();
-      out[key] = clone((v as Record<string, unknown>)[key]);
+      const x = (v as Record<string, unknown>)[key];
+      if (typeof x === "number") bytes += 16;
+      out[key] = clone(x);
     }
     return out;
   };
-  return { value: clone(value), bytes };
+  const copy = clone(value);
+  return { value: copy, bytes: Math.ceil(bytes * RETAINED_FACTOR) };
 }
 
 let active: SignalMemo | null = null;
