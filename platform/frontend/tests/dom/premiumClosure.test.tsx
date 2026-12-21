@@ -154,7 +154,7 @@ test("the bottom workstation has a pointer route, not only a chord", async () =>
   // decides which one is on screen, and either opens the same menu.
   fireEvent.click(screen.getAllByRole("button", { name: /go to another part of the application/ })[0]!);
   await settle();
-  const row = screen.getByRole("menuitem", { name: /Positions, tester and Pine editor/ });
+  const row = screen.getByRole("menuitem", { name: /Workstation dock — Positions & Orders, Strategy Tester, Pine Editor/ });
   assert.match(row.textContent ?? "", /P$/, "the row prints the chord that does the same thing");
   fireEvent.click(row);
   await settle();
@@ -183,7 +183,7 @@ test("Positions & Orders states what it knows, instead of reading for ever", asy
   await mountChart();
   fireEvent.click(screen.getAllByRole("button", { name: /go to another part of the application/ })[0]!);
   await settle();
-  fireEvent.click(screen.getByRole("menuitem", { name: /Positions, tester and Pine editor/ }));
+  fireEvent.click(screen.getByRole("menuitem", { name: /Workstation dock — Positions & Orders, Strategy Tester, Pine Editor/ }));
   await settle();
   // The panel opens on this tab; clicking an already-selected tab closes it.
   const tradingTab = screen.getAllByRole("tab", { name: /^Positions & Orders/ })[0]!;

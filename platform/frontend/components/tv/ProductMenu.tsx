@@ -614,8 +614,9 @@ export function ProductMenu(
                 <rect x="3" y="4" width="18" height="16" rx="2" />
                 <path d="M3 14h18M8 17h.01M12 17h.01" />
               </Glyph>
-              {/* OWNER17 ACCT-A/ACCT-C: every account's panel holds its positions, the tester and the editor. */}
-              <span className={ROW_LABEL}>Positions, tester and Pine editor</span>
+              {/* OWNER17 ACCT-A/ACCT-C: every account's panel holds its positions, the tester and the editor.
+                  R25 C4: the same label as the shortcuts sheet and the command search. */}
+              <span className={ROW_LABEL} title="Workstation dock — Positions & Orders, Strategy Tester, Pine Editor">Workstation dock — Positions & Orders, Strategy Tester, Pine Editor</span>
               {bottomPanelHint && (
                 <span aria-hidden="true" className="shrink-0 text-[13px] text-ink-faint">
                   {bottomPanelHint}

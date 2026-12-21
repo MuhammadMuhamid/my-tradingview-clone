@@ -118,7 +118,16 @@ export function maximizedHeight(windowHeight: number): number {
  */
 function defaultHeight(): number {
   if (typeof window === "undefined") return DEFAULT_HEIGHT;
-  // R25: ~58% (the tester's headline strip, views and a large curve need the room), 380–640px.
+  /*
+   * R25 C4 review: a first open is modest (~40 %, 300–420 px) — 65 % of the
+   * window to say "No result yet" was too much. When a report appears and the
+   * reader has not sized the dock, it grows to `reportHeight` (below).
+   */
+  return Math.max(300, Math.min(420, Math.round(window.innerHeight * 0.4), dockCap(window.innerHeight)));
+}
+
+/** The room a shown report gets while the reader has not sized the dock: ~58 %, 380–640 px. */
+function reportHeight(): number {
   return Math.max(DEFAULT_HEIGHT, Math.min(640, Math.round(window.innerHeight * 0.58), dockCap(window.innerHeight)));
 }
 
@@ -318,6 +327,11 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * initial `false` straight back over the stored preference.
    */
   useEffect(() => { setHeight(storedHeight()); }, []);
+  /** R25: the reader's own size (a drag / keys) is theirs; until then a report may claim more room once. */
+  const onReportShown = useCallback(() => {
+    if (recall(HEIGHT_KEY) !== null || restoreHeight !== null) return;
+    setHeight((h) => Math.max(h, reportHeight()));
+  }, [restoreHeight]);
 
   /*
    * Drag the top edge. Pointer events rather than mouse, so this works on a
@@ -479,10 +493,10 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
    * the command palette ("Workstation dock", and "Open Strategy Tester / Pine Editor / Positions & Orders") open it too.
    */
   const dockBar = collapsed && (<>
-        {/* Phones: one 36 px button in the corner under the price scale (the centred pill covered the time labels); it reopens the last view. */}
+        {/* Phones: one 36 px button at the plot's bottom-right, above the time axis and left of the price scale (it covered their labels); it reopens the last view. */}
         <button type="button" onClick={toggleBottom} aria-label={`Open the workstation (${(visibleTabs.find(([id]) => id === shown) ?? visibleTabs[0])?.[1] ?? "dock"})`}
           title="Open the workstation: Positions & Orders, Strategy Tester, Pine Editor (⇧⌥P)" data-dock-handle-phone=""
-          className="absolute bottom-full right-1 z-20 mb-1 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface/90 text-ink-muted shadow-sm backdrop-blur-sm sm:hidden">
+          className="absolute bottom-full right-[84px] z-20 mb-9 flex h-9 w-9 items-center justify-center rounded-md border border-border bg-surface/90 text-ink-muted shadow-sm backdrop-blur-sm sm:hidden">
           <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
             <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 10.5h13M6 7l3-2.5L12 7" />
           </svg>
@@ -682,6 +696,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           strategiesFailed={props.strategiesFailed ?? false}
           {...(props.onRetryStrategies ? { onRetryStrategies: props.onRetryStrategies } : {})}
           {...(props.onTesterLabel ? { onTesterLabel: props.onTesterLabel } : {})}
+          onReportShown={onReportShown}
         />
         </div>
       )}

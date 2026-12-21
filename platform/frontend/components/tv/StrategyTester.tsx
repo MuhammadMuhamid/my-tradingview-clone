@@ -65,8 +65,10 @@ function sameParams(a: StrategyParams, b: StrategyParams): boolean {
 export function StrategyTester({
   symbol, timeframe, strategies, strategy, onStrategyChange, onOpenSettings,
   properties, params, requestedRange, onTrades, onOpenTrade, chartAdjustment, height, onJumpTo, pickRequest, onInspectTrade,
-  strategiesFailed = false, onRetryStrategies, onTesterLabel,
+  strategiesFailed = false, onRetryStrategies, onTesterLabel, onReportShown,
 }: {
+  /** R25 C4: a report is on screen (the dock may give it room once, if the reader has not sized it). */
+  onReportShown?: () => void;
   /** R25 review: what the chart says about the trades it draws from this tester ("MSB + VWAP + pivots · 39 trades"), null when none. */
   onTesterLabel?: (label: string | null) => void;
   /** R25: the engine strategy list could not be read (after retries). */
@@ -495,6 +497,8 @@ export function StrategyTester({
   // Leaving the tester (another dock view, Replay) takes the inspected trade's lines off the chart.
   useEffect(() => () => { onInspectTrade?.(null); }, [onInspectTrade]);
 
+  const reportReady = Boolean(run && run.status === "done" && run.metrics);
+  useEffect(() => { if (reportReady) onReportShown?.(); }, [reportReady, onReportShown]);
   const testerLabel = run && run.status === "done" && trades.length > 0
     ? `${pineMode ? pineScript.name : strategy?.name ?? "Strategy"} · ${(() => {
       // The headline's own count and unit (entries; exit legs on a run that recorded only legs).
