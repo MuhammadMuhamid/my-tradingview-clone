@@ -81,8 +81,9 @@ import * as accountSecurity from "../../repositories/accountSecurity";
 import { isEmailConfigured, sendVerificationEmail } from "../../email/mailer";
 import {
   clearCookie, hashPassword, readCookie, safeEqual, sessionCookie,
-  signUserSession, verifyPassword, verifySession, verifyUserSession,
+  signUserSession, verifyPassword, verifySession, verifyUserSession, SESSION_COOKIE,
 } from "../../security/session";
+import { revokeSession } from "../../repositories/revokedSessions";
 import {
   GoogleSignInError, OAUTH_COOKIE, authorizeUrl, clearOauthCookie, exchangeCode,
   newOAuthState, oauthCookie, openState, safeNext, sealState, type OAuthState,
@@ -171,7 +172,11 @@ export async function authenticate(
   if (claims) {
     const user = await loadRequestUser(claims.userId);
     if (!user || user.sessionVersion !== claims.version) return null;
-    return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret) };
+    // R25 F-PLAT-4: a browser that signed out revoked its session id; no copy of that cookie works.
+    if (claims.sessionId && user.revokedSessionIds?.includes(claims.sessionId)) return null;
+    // Renewal keeps this browser's session id (a `u2` token from before ids gets its first one).
+    return { user, renewed: signUserSession(user.id, user.sessionVersion, config.sessionSecret,
+      Date.now(), claims.sessionId ?? undefined) };
   }
   // A cookie from before accounts: the admin's, signed for the admin's name.
   // X-06(a): LEGACY_ADMIN_SESSION=reject stops accepting it (default: accepted).
@@ -400,8 +405,21 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
   });
 
-  /** This browser only: its session cookie and its step-up grant (OD-2). */
+  /**
+   * This browser only: its session cookie and its step-up grant (OD-2) — and,
+   * on the server, its session (R25 F-PLAT-4): the session id is revoked, so a
+   * copy of this cookie stops working too, while the account's other devices
+   * stay signed in. (A `u2` cookie from before session ids has none to revoke;
+   * every active browser's cookie is re-issued with one on its next request.)
+   */
   app.post("/api/auth/logout", async (req, reply) => {
+    // Only a session that is still good is revoked (it names a live account and its current version).
+    const token = readCookie(req.headers.cookie, SESSION_COOKIE);
+    const claims = token ? verifyUserSession(token, config.sessionSecret) : null;
+    if (claims?.sessionId && (await authenticate(token))?.user.id === claims.userId) {
+      await revokeSession(claims.sessionId, claims.userId);
+      forgetUser(claims.userId);
+    }
     await revokeThisGrant(req);
     setSessionCookies(reply, [clearCookie(config.cookieSecure), clearStepUpCookie()]);
     return { ok: true };

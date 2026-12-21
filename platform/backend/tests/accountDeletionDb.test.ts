@@ -82,6 +82,7 @@ const USER_FOREIGN_KEYS: Record<string, "c" | "n"> = {
   "packages.created_by": "n",
   "pine_scripts.user_id": "c",
   "push_subscriptions.user_id": "c",
+  "revoked_sessions.user_id": "c", // R25 F-PLAT-4 (100): a signed-out browser's session id goes with its account
   "step_up_grants.user_id": "c",
   "totp_recovery_codes.user_id": "c",
   "watchlists.user_id": "c",
@@ -299,6 +300,9 @@ test("account deletion", async (t) => {
         quote_amount, fee, position_qty_after, cost_basis_after, entry_price_after)
       VALUES ($1, 'deletion-paper-0000001', 'h', 'instrument:v1:COINBASE:spot:BTC:USD:USD:spot', 'spot', 'coinbase',
         'BUY', 'MARKET', 1, 10, 'last_close', now(), now(), 0, 'Fixture', 0.1, 'filled', 10, 1, 10, 0.01, 1, 10.01, 10)`, [full.id]);
+    // R25 F-PLAT-4 (100): a browser of this account that signed out.
+    await query(`INSERT INTO revoked_sessions (session_id, user_id, expires_at)
+      VALUES ('deletion-fixture-sid-00', $1, now() + interval '1 day')`, [full.id]);
     await appendAdminAudit(full.id, "test.acted", "user:someone", { note: "kept" });
     // Money: joined, deposited 100, cohort ran and settled, paid out in full.
     const membership = await packages.addMember(full.id, settledCohort, ADMIN_USER_ID);

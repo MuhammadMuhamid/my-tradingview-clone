@@ -23,9 +23,13 @@ const USER = "22222222-2222-4222-8222-222222222222";
 test("a session names one account and the version it was issued under", () => {
   const now = 1_800_000_000_000;
   const token = signUserSession(USER, 3, SECRET, now);
-  assert.deepEqual(verifyUserSession(token, SECRET, now + 1), {
-    userId: USER, version: 3, expiresAt: now + 90 * 24 * 3600 * 1000,
-  });
+  const { sessionId, ...claims } = verifyUserSession(token, SECRET, now + 1)!;
+  assert.deepEqual(claims, { userId: USER, version: 3, expiresAt: now + 90 * 24 * 3600 * 1000 });
+  // R25 F-PLAT-4: a per-sign-in id, kept when the gate renews the token, and signed.
+  assert.match(sessionId ?? "", /^[A-Za-z0-9_-]{22}$/);
+  assert.equal(verifyUserSession(signUserSession(USER, 3, SECRET, now, sessionId!), SECRET, now)!.sessionId, sessionId);
+  assert.equal(verifyUserSession(token.replace(sessionId!, "A".repeat(22)), SECRET, now), null,
+    "the session id cannot be swapped under the signature");
   assert.equal(verifyUserSession(token, "another-secret-000000000000000000000", now), null);
   assert.equal(verifyUserSession(token.replace(USER, ADMIN_USER_ID), SECRET, now), null,
     "the account cannot be swapped under the signature");

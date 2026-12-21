@@ -456,6 +456,10 @@ test("step-up grants", async (t) => {
     const out = await call(jar(admin, mine), "POST", "/api/auth/logout");
     assert.equal(out.statusCode, 200);
     assert.match(rawSetCookie(out, "srtrend_stepup") ?? "", /Max-Age=0/);
+    // R25 F-PLAT-4: the signed-out session itself is revoked on the server, so
+    // the grants are checked from a fresh sign-in of the same account.
+    assert.equal((await call(admin, "GET", "/api/auth/me")).json().authenticated, false);
+    admin = await adminSignIn();
     assert.equal((await status(jar(admin, mine))).grant.valid, false);
     assert.equal((await status(jar(admin, other))).grant.valid, true);
   });
