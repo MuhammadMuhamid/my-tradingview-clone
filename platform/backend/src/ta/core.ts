@@ -1897,50 +1897,57 @@ export function priceVolumeTrend(close: number[], volume: number[]): number[] {
 }
 
 /**
- * Volume Flow Indicator.
+ * Volume Flow Indicator [LazyBear] — the owner's reference script
+ * (platform/indicators2.rtf), transcribed statement for statement; the same
+ * definition the Screener scores with (screener/backend/app/indicators/vfi.py):
  *
- * Cutoff-filtered, volume-capped money flow: intrabar moves smaller than a
- * volatility-scaled threshold are ignored, and a single outsized volume bar is
- * capped so it cannot dominate the series. Both are part of the definition.
+ *   typical = hlc3;  inter = log(typical) − log(typical[1])
+ *   vinter  = stdev(inter, 30)              (population σ, a FIXED 30)
+ *   cutoff  = coef · vinter · close         (price units)
+ *   vave    = sma(volume, length)[1]        (the PREVIOUS bar's average)
+ *   vc      = volume < vave·vcoef ? volume : vave·vcoef
+ *   mf      = typical − typical[1]
+ *   vcp     = mf > cutoff ? vc : mf < −cutoff ? −vc : 0
+ *   vfi     = ma(sum(vcp, length) / vave, 3) — ma() is the identity unless
+ *             smoothVFI (default false), then SMA 3
+ *   vfima   = ema(vfi, signalLength)
+ *
+ * Pine's na comparisons are false, so while `cutoff` is na the flow is 0 —
+ * kept, because it decides which early windows exist.
+ *
+ * R25 COMPAT: replaces an earlier variant (σ over `length`, log-return cutoff,
+ * EMA-3 smoothing always on, no signal line) that drew a different curve.
  */
 export function volumeFlowIndicator(
   high: number[], low: number[], close: number[], volume: number[],
-  len: number, coef: number, volumeCoef: number, smoothLen: number
-): number[] {
+  len: number, coef: number, volumeCoef: number, signalLen = 5, smoothVfi = false,
+): { vfi: number[]; vfima: number[] } {
   const n = close.length;
   const typical = hlc3(high, low, close);
   const inter = new Array<number>(n).fill(NaN);
   for (let i = 1; i < n; i++) {
     const a = typical[i]!;
     const b = typical[i - 1]!;
-    if (!(a > 0) || !(b > 0)) continue;
-    inter[i] = Math.log(a) - Math.log(b);
+    if (a > 0 && b > 0) inter[i] = Math.log(a) - Math.log(b);
   }
-  const cutoff = stdev(inter, len).map((v) => (Number.isNaN(v) ? NaN : v * coef));
+  const vinter = stdev(inter, 30);
   const volAvg = sma(volume, len);
-  const raw = new Array<number>(n).fill(NaN);
-  for (let i = 1; i < n; i++) {
-    const c = cutoff[i]!;
-    const avg = volAvg[i - 1];
-    const move = inter[i]!;
+  const vcp = new Array<number>(n).fill(NaN);
+  const vave = new Array<number>(n).fill(NaN);
+  for (let i = 0; i < n; i++) {
+    const avg = i > 0 ? volAvg[i - 1]! : NaN;
+    vave[i] = avg;
+    const cutoff = coef * vinter[i]! * close[i]!;
+    const vmax = avg * volumeCoef;
     const v = volume[i]!;
-    if (Number.isNaN(c) || avg === undefined || Number.isNaN(avg) ||
-        Number.isNaN(move) || Number.isNaN(v)) {
-      continue;
-    }
-    const capped = Math.min(v, avg * volumeCoef);
-    raw[i] = move > c ? capped : move < -c ? -capped : 0;
+    const vc = v < vmax ? v : vmax; // na vmax → na, as Pine's iff
+    const mf = i > 0 ? typical[i]! - typical[i - 1]! : NaN;
+    vcp[i] = mf > cutoff ? vc : mf < -cutoff ? -vc : 0;
   }
-  const sumRaw = rollSum(raw, len);
-  const normalised = sumRaw.map((v, i) => {
-    // The PREVIOUS bar's average, matching the cap above. Katsanos's VFI uses
-    // `sma(volume, length)[1]` for both; using the current bar's here made the
-    // two disagree systematically whenever volume was trending.
-    const avg = volAvg[i - 1];
-    if (avg === undefined || Number.isNaN(v) || Number.isNaN(avg) || avg === 0) return NaN;
-    return finite(v / avg);
-  });
-  return ema(normalised, smoothLen);
+  const sums = rollSum(vcp, len);
+  const raw = sums.map((v, i) => div(v, vave[i]!));
+  const vfi = smoothVfi ? sma(raw, 3) : raw;
+  return { vfi, vfima: ema(vfi, signalLen) };
 }
 
 // ── Structure and levels ────────────────────────────────────────────────────

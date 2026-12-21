@@ -653,7 +653,7 @@
   },
   {
     "id": "ad",
-    "name": "Accumulation / Distribution",
+    "name": "Accumulation/Distribution",
     "aliases": [
       "A/D",
       "accumulation",
@@ -692,11 +692,13 @@
     "id": "vfi",
     "name": "Volume Flow Indicator",
     "aliases": [
-      "VFI"
+      "VFI",
+      "LazyBear VFI",
+      "Volume Flow Indicator [LazyBear]"
     ],
     "category": "volume",
     "overlay": false,
-    "description": "Cutoff-filtered, volume-capped money flow: noise and spikes both bounded."
+    "description": "LazyBear's VFI: cutoff-filtered, volume-capped money flow, with its EMA signal line."
   },
   {
     "id": "chaikin_osc",
@@ -854,7 +856,7 @@
   },
   {
     "id": "auto_fib",
-    "name": "Auto fib retracement",
+    "name": "Auto Fib Retracement",
     "aliases": [
       "fib",
       "fibonacci",
@@ -1077,7 +1079,7 @@
   },
   {
     "id": "auto_fib_ext",
-    "name": "Auto fib extension",
+    "name": "Auto Fib Extension",
     "aliases": [
       "auto fib extension",
       "fib extension",

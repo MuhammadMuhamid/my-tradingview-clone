@@ -240,6 +240,35 @@ function refAdx(diLen: number, adxLen: number): { adx: number[]; plus: number[];
   return { adx, plus, minus };
 }
 
+/**
+ * LazyBear "Volume Flow Indicator" (platform/indicators2.rtf), defaults:
+ * length 130, coef 0.2, vcoef 2.5, signalLength 5, smoothVFI false.
+ */
+function refVfiLazyBear(length: number, coef: number, vcoef: number, signalLength: number): { vfi: number[]; vfima: number[] } {
+  const typical = H.map((h, i) => (h + L[i]! + C[i]!) / 3);
+  const inter = typical.map((t, i) => (i === 0 ? NaN : Math.log(t) - Math.log(typical[i - 1]!)));
+  const vinter = refStdevPop(inter, 30);
+  const smaVol = refSma(V, length);
+  const vave = smaVol.map((_, i) => (i === 0 ? NaN : smaVol[i - 1]!));
+  const vcp = typical.map((t, i) => {
+    const cutoff = coef * vinter[i]! * C[i]!;
+    const vmax = vave[i]! * vcoef;
+    const vc = V[i]! < vmax ? V[i]! : vmax;
+    const mf = i === 0 ? NaN : t - typical[i - 1]!;
+    return mf > cutoff ? vc : mf < -cutoff ? -vc : 0; // Pine: na comparisons are false
+  });
+  const vfi = nan();
+  for (let i = length - 1; i < N; i++) {
+    let s = 0;
+    let ok = true;
+    for (let j = i - length + 1; j <= i; j++) { if (Number.isNaN(vcp[j]!)) { ok = false; break; } s += vcp[j]!; }
+    if (ok && Number.isFinite(vave[i]!) && vave[i] !== 0) vfi[i] = s / vave[i]!;
+  }
+  const first = vfi.findIndex((x) => !Number.isNaN(x));
+  const vfima = [...new Array<number>(first).fill(NaN), ...refEma(vfi.slice(first), signalLength)];
+  return { vfi, vfima };
+}
+
 // ── Comparison ──────────────────────────────────────────────────────────────
 
 const TOLERANCE = 1e-9;
@@ -405,6 +434,18 @@ test("R25 COMPAT — ADX / DMI (14, 14) matches TradingView's ADX script", () =>
     check(`${label} after bar ${lastBad + 1}`, mine.map((x, i) => (i <= lastBad ? NaN : x)), want.map((x, i) => (i <= lastBad ? NaN : x)));
     RESULTS.push(`(info) ${label} warm-up: max rel diff ${early.toExponential(2)}, converged (<1e-9) from bar ${lastBad + 1}`);
   }
+});
+
+test("R25 COMPAT — Volume Flow Indicator is LazyBear's script (VFI and its EMA signal)", () => {
+  const def = studyById("vfi")!;
+  const d = defaultParams(def);
+  assert.deepEqual(
+    { length: d.length, coef: d.coef, volumeCoef: d.volumeCoef, signalLength: d.signalLength, smoothVFI: d.smoothVFI },
+    { length: 130, coef: 0.2, volumeCoef: 2.5, signalLength: 5, smoothVFI: false });
+  const out = run("vfi");
+  const ref = refVfiLazyBear(130, 0.2, 2.5, 5);
+  check("VFI(130) default", out.vfi, ref.vfi);
+  check("VFI signal EMA(5) default", out.vfima, ref.vfima);
 });
 
 test("R25 COMPAT — summary of max differences", () => {
