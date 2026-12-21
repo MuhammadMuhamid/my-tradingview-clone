@@ -121,7 +121,7 @@ function BacktestsView() {
     }
   };
 
-  const refresh = () => api.listBacktests()
+  const refresh = () => api.listBacktestSummaries()
     .then((r) => { setRows(r); setError(null); })
     .catch((e) => setError((e as Error).message))
     .finally(() => setLoaded(true));

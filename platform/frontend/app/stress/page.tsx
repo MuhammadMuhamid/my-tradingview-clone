@@ -484,7 +484,7 @@ function StressWorkspace() {
       .catch(() => {});
     api.listStressRuns().then(setRuns)
       .catch((e) => setErr(describeFailure(e, "Previous stress runs")));
-    api.listBacktests().then(setRecent).catch(() => {});
+    api.listBacktestSummaries().then(setRecent).catch(() => {});
   }, []);
 
   /*

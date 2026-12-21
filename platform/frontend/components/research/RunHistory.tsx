@@ -169,7 +169,7 @@ export function RunHistory({ onOpenSearch, onOpenRecipe }: {
   const [sources, setSources] = useState<OutcomeSources>({ backtests: new Map(), searches: new Map(), stress: new Map() });
   const readOutcomes = useCallback(async () => {
     const [b, o, st] = await Promise.all([
-      api.listBacktests().catch(() => []),
+      api.listBacktestSummaries().catch(() => []),
       researchApi.listOptimizations().then((x) => x.runs).catch(() => []),
       api.listStressRuns().catch(() => []),
     ]);
