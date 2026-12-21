@@ -36,7 +36,21 @@ import { type ChartMarker, type ChartPriceLine } from "@/components/CandleChart"
 import { ChartPane } from "@/components/tv/ChartPane";
 import { ChartToolbar } from "@/components/tv/ChartToolbar";
 import dynamic from "next/dynamic";
-import { isInstrumentViewId, type InstrumentViewId } from "@/lib/analysis/workspace";
+import { INSTRUMENT_VIEW_GROUP_LABEL, isInstrumentViewId, offeredViews, type InstrumentViewId } from "@/lib/analysis/workspace";
+import { useViewContext } from "@/lib/analysis/useViewContext";
+
+/** Other words people type for an instrument view (its former label included). */
+const VIEW_ALIASES: Partial<Record<InstrumentViewId, readonly string[]>> = {
+  chart: ["back to chart", "close view"],
+  fundamentals: ["fundamentals", "financial statements", "company facts", "market cap"],
+  network: ["on-chain", "onchain", "blockchain", "fundamentals"],
+  derivatives: ["funding", "open interest", "perpetual", "fundamentals"],
+  ownership: ["holders", "fundamentals"],
+  social: ["attention", "sentiment", "fundamentals"],
+  technicals: ["technical ratings", "rating", "pivots", "analysis"],
+  seasonality: ["seasonality", "seasonal", "calendar", "analysis"],
+  news: ["headlines", "filings", "analysis"],
+};
 import { chartChrome } from "@/lib/analysis/chartChrome";
 import { ProductMenu } from "@/components/tv/ProductMenu";
 import { ChartWorkspace } from "@/components/tv/ChartWorkspace";
@@ -2999,6 +3013,8 @@ export default function TvWorkspace() {
     navigate: (href: string) => { window.location.assign(href); },
     // R25 C4: "Open Strategy Tester / Pine Editor / Positions & Orders" open the dock on that view.
     dock: (view: DockView) => setDockOpenRequest({ view, nonce: Date.now() }),
+    // R25 OR-A: "Technicals", "Seasonals", "News"… open that view of the focused listing (Chart returns).
+    view: (id: string) => { if (isInstrumentViewId(id)) openInstrumentView(id); },
     pattern: (kind: PatternKind, id: string) => {
       const entry = findPattern(kind, id);
       if (!entry) return;
@@ -3015,7 +3031,16 @@ export default function TvWorkspace() {
       }
     },
   }), [activeNativeStudies, changeChartType, workspace.activePaneId, candleOverlays, classicalOverlays,
-    symbol, replayActive, openPatternManager]);
+    symbol, replayActive, openPatternManager, openInstrumentView]);
+  /*
+   * R25 OR-A: the function search offers the focused listing's instrument views by name — the same
+   * registry and server verification as the view menu, so it never offers a view the menu hides.
+   */
+  const paletteViewCtx = useViewContext(symbol);
+  const paletteViews = offeredViews(symbol, paletteViewCtx).map((v) => ({
+    id: v.id, label: v.id === "chart" ? "Chart" : v.label, group: INSTRUMENT_VIEW_GROUP_LABEL[v.group],
+    keywords: VIEW_ALIASES[v.id] ?? [],
+  }));
 
   const shortcutActionRef = useRef<((action: ShortcutAction) => boolean) | null>(null);
 
@@ -3953,6 +3978,7 @@ export default function TvWorkspace() {
         // What can act right now: the palette does not offer a Replay step
         // with no session, or a drawing command with nothing selected.
         context={{ replayActive, drawingSelected: selectedDrawing !== null }}
+        views={paletteViews}
       />
       <GoToDateModal
         open={goToOpen}

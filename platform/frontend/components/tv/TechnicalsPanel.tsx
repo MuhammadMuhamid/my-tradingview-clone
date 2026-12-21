@@ -23,7 +23,7 @@ export function TechnicalsPanel({ symbol, interval }: { symbol: string; interval
         </div>
         {/* R23 §4: the whole read-only analysis workspace for this pane's listing; Back returns here. */}
         <Link href={analysisHref(symbol, "chart", interval)} data-open-analysis onClick={() => rememberAnalysisOrigin("chart")}
-          data-tooltip="Open the analysis workspace — technicals, seasonality and, where available, fundamentals"
+          data-tooltip="Open the analysis workspace — technicals, seasonals and, where available, fundamentals"
           className="tvc-control flex h-7 shrink-0 items-center rounded-md border border-border px-2 text-[11px] text-ink">
           Full analysis
         </Link>

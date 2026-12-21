@@ -16,30 +16,37 @@
  * here. Read-only: nothing here writes the layout, preferences or an order.
  */
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Resolution } from "@/lib/resolution";
 import {
-  SECTION_PURPOSE, instrumentView, instrumentViews, offeredViews,
+  INSTRUMENT_VIEW_GROUP_LABEL, SECTION_PURPOSE, instrumentView, instrumentViews, offeredViews,
   type InstrumentViewId,
 } from "@/lib/analysis/workspace";
 import {
-  canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel,
+  canonicalDisplayParts, displayName, displayTicker, displayVenue, instrumentTypeLabel, markAsset,
 } from "@/lib/instrument";
+import { AssetMark } from "@/components/tv/AssetMark";
 import { Notice } from "@/components/ui";
 import { InstrumentSection } from "@/components/analysis/InstrumentSection";
-import { ViewGlyph } from "@/components/analysis/InstrumentViewSwitcher";
 import { useIssuerName, useViewContext } from "@/lib/analysis/useViewContext";
 import type { ViewContext } from "@/lib/analysis/workspace";
 import type { EquityAdjustment } from "@/lib/equityAdjustment";
 
 export type AnalysisViewId = Exclude<InstrumentViewId, "chart">;
 
-const BACK_CLASS = "tvc-control flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border-strong px-2.5 text-[13px] text-ink hover:bg-state-hover";
+/*
+ * R25 owner review 07:13 (A): one compact identity row (mark · ticker · name · venue chip) with the way back
+ * as a quiet × at its right end, then ONE grouped navigation row. The old "‹ Chart" button duplicated the
+ * view menu's own Chart entry and the × here, so it is gone; the "Not covered (n)" counter became a quiet
+ * info button. Content uses the workspace's width (a generous cap only on very wide screens).
+ */
+const SHELL_INSET = "px-4 lg:px-6";
+const SHELL_WIDTH = "w-full max-w-[1920px]";
 
-function BackGlyph(): ReactNode {
+function CloseGlyph(): ReactNode {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M10 3.5L5.5 8l4.5 4.5" /></svg>
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4"
+      strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" /></svg>
   );
 }
 
@@ -49,16 +56,19 @@ export function InstrumentIdentity({ symbol, view }: { symbol: string; view?: st
   const ticker = displayTicker(symbol);
   const issuer = useIssuerName(symbol, parts?.type === "stock" || parts?.type === "etf");
   const name = issuer ?? displayName(symbol);
+  const type = parts ? instrumentTypeLabel(parts.type) : "SPOT";
   return (
-    <span className="flex min-w-0 items-baseline gap-x-2" data-analysis-identity="">
-      <b className="shrink-0 text-[16px] font-semibold text-ink">{ticker}</b>
+    <span className="flex min-w-0 items-center gap-x-2" data-analysis-identity="">
+      <AssetMark asset={markAsset(symbol)} size={20} identity={symbol} />
+      <b className="shrink-0 text-[15px] font-semibold leading-5 text-ink">{ticker}</b>
       {/* Review G1-10: a stock whose name is only its ticker does not repeat it ("AAPL AAPL"). */}
-      {name && name !== ticker && <span className="min-w-0 truncate text-[14px] text-ink-muted">{name}</span>}
-      {venue && <span className="shrink-0 text-[13px] text-ink-faint">{venue}</span>}
-      <span className="shrink-0 self-center rounded border border-border-strong px-1 text-[10px] font-semibold leading-[16px] tracking-wide text-ink-muted">
-        {parts ? instrumentTypeLabel(parts.type) : "SPOT"}
+      {name && name !== ticker && <span className="hidden min-w-0 truncate text-[13px] leading-5 text-ink-muted sm:inline">{name}</span>}
+      {/* One venue chip: where this listing trades and what kind of listing it is. */}
+      <span className="shrink-0 whitespace-nowrap rounded border border-border px-1.5 text-[11px] leading-[18px] text-ink-muted"
+        data-analysis-venue="" title={venue ? `${venue} · ${type}` : type}>
+        {venue ? <>{venue}<span className="text-ink-faint"> · {type}</span></> : type}
       </span>
-      {view && <span className="shrink-0 text-[14px] text-ink-faint">· {view}</span>}
+      {view && <span className="shrink-0 text-[13px] text-ink-faint">· {view}</span>}
     </span>
   );
 }
@@ -77,19 +87,22 @@ function CoverageNote({ symbol, ctx }: { symbol: string; ctx: ViewContext }): Re
     return () => { window.removeEventListener("mousedown", onDown); window.removeEventListener("keydown", onKey, true); };
   }, [open]);
   if (missing.length === 0) return null;
+  const ticker = displayTicker(symbol);
   return (
     <div ref={box} className="relative shrink-0" data-analysis-coverage="">
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="analysis-coverage" aria-label={`Not covered for ${displayTicker(symbol)}: ${missing.length} views`}
-        className="tvc-control flex h-8 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-faint hover:text-ink">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
+      {/* A quiet info button, not a counter: it answers "why isn't X here?" when asked. */}
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-controls="analysis-coverage"
+        aria-label={`Views not covered for ${ticker} (${missing.length})`}
+        data-tooltip="Why some views are not listed"
+        className={`tvc-control flex h-8 w-8 items-center justify-center ${open ? "text-ink" : "text-ink-faint hover:text-ink"}`}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.2" aria-hidden="true">
           <circle cx="8" cy="8" r="6.2" /><path d="M8 7.2v4M8 4.9v.1" strokeLinecap="round" />
         </svg>
-        <span className="hidden sm:inline">Not covered </span>({missing.length})
       </button>
       {open && (
-        <div id="analysis-coverage" role="region" aria-label={`Views not available for ${displayTicker(symbol)}`}
+        <div id="analysis-coverage" role="region" aria-label={`Views not available for ${ticker}`}
           className="tvc-popover absolute right-0 top-full z-50 mt-1 w-[min(340px,calc(100vw-24px))] p-3 text-[12px]">
-          <p className="mb-2 text-ink-muted">Not available for {displayTicker(symbol)} — so not offered:</p>
+          <p className="mb-2 text-ink-muted">Not covered for {ticker} — so not offered:</p>
           <ul className="space-y-2">
             {missing.map((v) => (
               <li key={v.id} data-coverage-view={v.id}>
@@ -133,6 +146,30 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
     // Centre the selected tab in the scrolling row (layout-relative, so it holds on first paint too).
     row.scrollLeft = Math.max(0, tab.offsetLeft - row.offsetLeft - (row.clientWidth - tab.offsetWidth) / 2);
   }, [view, tabCount]);
+  /*
+   * The group names ("Fundamentals", "Analysis") head their tabs only while the whole row fits: when the
+   * workspace is narrower (watchlist open on a laptop, a tablet, a phone) they give their room to the tabs
+   * and the divider alone separates the groups. Measured, not guessed from the viewport — the workspace's
+   * width depends on the side panels. `needed` remembers the width the labelled row took.
+   */
+  const [groupLabels, setGroupLabels] = useState(true);
+  const needed = useRef(0);
+  useLayoutEffect(() => {
+    const row = tabs.current;
+    if (!row || typeof ResizeObserver === "undefined") return;
+    const fit = () => {
+      if (row.querySelector("[data-view-group-label]") && row.scrollWidth > row.clientWidth + 1) {
+        needed.current = row.scrollWidth;
+        setGroupLabels(false);
+      } else if (needed.current > 0 && row.clientWidth >= needed.current) {
+        setGroupLabels(true);
+      }
+    };
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [groupLabels, tabCount]);
   /* Review G1-10: tabs are one Tab stop with arrow-key roving (Home/End too), as ARIA tabs are. */
   const onTabKey = (e: React.KeyboardEvent) => {
     const i = order.indexOf(view);
@@ -144,43 +181,60 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
     onView(next);
     requestAnimationFrame(() => tabs.current?.querySelector<HTMLElement>(`[data-view-chip="${next}"]`)?.focus());
   };
+  const closeLabel = `Back to ${back.label}`;
+  const closeClass = "tvc-control flex h-8 w-8 shrink-0 items-center justify-center text-ink-muted hover:text-ink";
+  const closeTip = back.href ? `Back to ${back.label}` : `Back to ${back.label} (Esc)`;
   return (
     <div className="flex h-full min-h-0 flex-col bg-surface" data-analysis-shell={view}>
       <header className="shrink-0 border-b border-border">
-        <div className="mx-auto flex w-full max-w-[1520px] items-center gap-x-3 px-4 pt-2.5 sm:gap-x-4 lg:px-6">
-          {back.href ? (
-            <Link href={back.href} onClick={back.onBack} data-return-to-chart="" data-analysis-back=""
-              aria-label={`Back to ${back.label}`} className={BACK_CLASS}>
-              <BackGlyph /> {back.label}
-            </Link>
-          ) : (
-            <button type="button" onClick={() => back.onBack()} data-return-to-chart=""
-              aria-label={`Back to ${back.label}`} className={BACK_CLASS}>
-              <BackGlyph /> <ViewGlyph id="chart" size={15} /> {back.label}
-            </button>
-          )}
+        <div className={`mx-auto flex h-11 items-center gap-x-3 ${SHELL_WIDTH} ${SHELL_INSET}`}>
           <InstrumentIdentity symbol={symbol} />
-          {actions && <span className="ml-auto flex shrink-0 items-center gap-2">{actions}</span>}
+          <span className="ml-auto flex shrink-0 items-center gap-1">
+            {actions}
+            {back.href ? (
+              <Link href={back.href} onClick={back.onBack} data-return-to-chart="" data-analysis-back=""
+                aria-label={closeLabel} data-tooltip={closeTip} className={closeClass}>
+                <CloseGlyph />
+              </Link>
+            ) : (
+              <button type="button" onClick={() => back.onBack()} data-return-to-chart=""
+                aria-label={closeLabel} data-tooltip={closeTip} className={closeClass}>
+                <CloseGlyph />
+              </button>
+            )}
+          </span>
         </div>
-        <div className="mx-auto flex w-full max-w-[1520px] items-center gap-2 pb-2 pt-2 pl-4 pr-2 lg:pl-6 lg:pr-4">
+        <div className={`mx-auto flex items-center gap-2 pb-2 ${SHELL_WIDTH} ${SHELL_INSET}`}>
         {/* Review G1-7: a scroll-snap row; edge fades say there is more on a narrow screen. */}
         <div ref={tabs} role="tablist" aria-label={`Views of ${displayTicker(symbol)}`} data-analysis-nav="" onKeyDown={onTabKey}
-          className="flex min-w-0 flex-1 snap-x items-center gap-1 overflow-x-auto [scrollbar-width:none]"
-          style={{ maskImage: "linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%)",
-            WebkitMaskImage: "linear-gradient(to right, transparent 0, #000 12px, #000 calc(100% - 20px), transparent 100%)" }}>
+          className="-ml-1 flex min-w-0 flex-1 snap-x items-center gap-1 overflow-x-auto pl-1 [scrollbar-width:none]"
+          style={{ maskImage: "linear-gradient(to right, transparent 0, #000 4px, #000 calc(100% - 20px), transparent 100%)",
+            WebkitMaskImage: "linear-gradient(to right, transparent 0, #000 4px, #000 calc(100% - 20px), transparent 100%)" }}>
           {groups.map(({ g, items }, gi) => (
             <div key={g} role="presentation" data-view-group={g} className="flex shrink-0 items-center gap-1">
-              {gi > 0 && <span aria-hidden="true" className="mx-1.5 h-5 w-px bg-border-strong" />}
-              {items.map((v) => (
-                <button key={v.id} type="button" role="tab" aria-selected={v.id === view} data-view-chip={v.id}
-                  id={`analysis-tab-${v.id}`} aria-controls="analysis-view-panel" tabIndex={v.id === view ? 0 : -1}
-                  onClick={() => onView(v.id)}
-                  title={v.section ? SECTION_PURPOSE[v.section] : undefined}
-                  className={`tvc-control flex h-9 shrink-0 snap-start items-center gap-2 whitespace-nowrap rounded-md px-3 text-[14px] ${
-                    v.id === view ? "bg-state-active font-medium text-ink" : "text-ink-muted hover:bg-state-hover hover:text-ink"}`}>
-                  <ViewGlyph id={v.id} size={16} /><span>{v.label}</span>
-                </button>
-              ))}
+              {gi > 0 && <span aria-hidden="true" className="mx-2 h-4 w-px bg-border-strong" />}
+              {/* The group's name heads its tabs: Fundamentals | Analysis. */}
+              {groupLabels && (
+                <span aria-hidden="true" data-view-group-label=""
+                  className="mr-1 hidden select-none text-[11px] uppercase tracking-[0.04em] text-ink-faint sm:inline">
+                  {INSTRUMENT_VIEW_GROUP_LABEL[g]}
+                </span>
+              )}
+              {items.map((v) => {
+                const on = v.id === view;
+                return (
+                  <button key={v.id} type="button" role="tab" aria-selected={on} data-view-chip={v.id}
+                    id={`analysis-tab-${v.id}`} aria-controls="analysis-view-panel" tabIndex={on ? 0 : -1}
+                    onClick={() => onView(v.id)}
+                    title={v.section ? SECTION_PURPOSE[v.section] : undefined}
+                    /* Active = the shared `.tvc-control` selected chip (as Technicals' timeframe chips); others quiet until hovered. */
+                    /* Text-only tabs: the view menu carries the glyphs; here eight labels and two group names fit one row. */
+                    className={`tvc-control flex h-8 shrink-0 snap-start items-center whitespace-nowrap px-2.5 text-[13px] ${
+                      on ? "font-medium text-ink" : "text-ink-muted hover:text-ink"}`}>
+                    <span>{v.label}</span>
+                  </button>
+                );
+              })}
             </div>
           ))}
         </div>
@@ -189,7 +243,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
       </header>
       <div className="min-h-0 flex-1 overflow-auto" data-analysis-scroll="">
         <div id="analysis-view-panel" role="tabpanel" aria-labelledby={`analysis-tab-${view}`}
-          className="mx-auto w-full max-w-[1520px] px-4 pb-10 pt-4 lg:px-6">
+          className={`mx-auto pb-10 pt-4 ${SHELL_WIDTH} ${SHELL_INSET}`}>
           {entry.section === null ? (
             <div className="max-w-[640px] pt-2" data-view-unavailable={view}>
               <Notice tone="info">

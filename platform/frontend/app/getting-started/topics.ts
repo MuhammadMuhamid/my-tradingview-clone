@@ -68,20 +68,20 @@ export const TOPICS: readonly ManualTopicSpec[] = [
   },
   {
     id: "guide-analysis",
-    title: "Analysis views (Technicals, Seasonality, Financials and more)",
+    title: "Analysis views (Technicals, Seasonals, Financials and more)",
     group: "start",
     what: "The analysis workspace gathers everything Trading Scene knows about one market on one page.",
     steps: [
       "On the Chart, look at the symbol name at the top-left. The small round chip at its right end is Instrument views.",
-      "Click the chip and choose a view: Chart, Technicals, Seasonality, Financials, Derivatives, Network, Ownership, News or Social. Only the views this market actually has are listed.",
-      "The chart area shows that view. The chart keeps its state meanwhile; choose Chart in the same menu to go back.",
-      "For everything on one page, use the round Analysis button beside the symbol in the watchlist's details panel, or Full analysis in the Technicals panel. Use the back link at the top to return.",
+      "Click the chip and choose a view: Chart; Fundamentals (Financials, Network, Derivatives, Ownership, Social); Analysis (Technicals, Seasonals, News). Only the views this market actually has are listed.",
+      "The chart area shows that view, with the market's name at the top and its other views in one row beneath it. The chart keeps its state meanwhile; press × at the top right, Esc, or choose Chart in the same menu to go back.",
+      "For everything on one page, use the round Analysis button beside the symbol in the watchlist's details panel, or Full analysis in the Technicals panel. Use × at the top right to return.",
     ],
-    example: "To see whether a coin usually rises in a particular month, open its analysis workspace and choose Seasonality.",
+    example: "To see whether a coin usually rises in a particular month, open its analysis workspace and choose Seasonals.",
     more: [
       "Technicals summarises many standard indicators into one rating, with standard pivot levels. It is a summary, not a recommendation.",
-      "Seasonality shows how the market moved in each calendar month and year in the past. It is history, not a forecast.",
-      "Financials, Derivatives, Network, Ownership, Social and News exist only where a data source covers that market. A view the market does not have is simply not offered; its Not covered note lists the missing views and why, instead of showing empty numbers.",
+      "Seasonals shows how the market moved in each calendar month and year in the past. It is history, not a forecast.",
+      "Financials, Derivatives, Network, Ownership, Social and News exist only where a data source covers that market. A view the market does not have is simply not offered; the ⓘ button at the end of the views row (Not covered) lists the missing views and why, instead of showing empty numbers.",
     ],
     advanced: [
       "Every analysis view is read-only: nothing in the workspace places an order or changes a setting.",

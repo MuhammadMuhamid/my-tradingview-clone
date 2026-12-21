@@ -94,7 +94,7 @@ test("the workspace answers 'why is X not here?' from the registry, without offe
   assert.deepEqual([...host.querySelectorAll("[data-view-chip]")].map((el) => el.getAttribute("data-view-chip")),
     ["fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
   assert.equal(host.querySelector('[data-view-chip="technicals"]')!.getAttribute("aria-selected"), "true");
-  fireEvent.click(within(host).getByRole("button", { name: /Not covered for SOLUSDT: 2 views/ }));
+  fireEvent.click(within(host).getByRole("button", { name: /Views not covered for SOLUSDT \(2\)/ }));
   const note = within(host).getByRole("region", { name: /Views not available for SOLUSDT/ });
   assert.deepEqual([...note.querySelectorAll("[data-coverage-view]")].map((el) => el.getAttribute("data-coverage-view")),
     ["ownership", "community"]);
