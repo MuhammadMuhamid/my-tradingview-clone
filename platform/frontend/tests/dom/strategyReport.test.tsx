@@ -110,7 +110,8 @@ test("an old result without entry figures, curve or trade rows still renders, wi
     metrics: metrics({ netProfit: 12, netProfitPct: 1.2, totalTrades: 3, winningTrades: 2, losingTrades: 1, winRatePct: 66.7, profitFactor: 2 }),
     equityCurve: null, resultProvenance: null,
   }), []);
-  assertPresent(screen.queryByText("Trades (exit legs)"), "an old headline stays in legs");
+  // R24: the headline is four cards; an old run's trade figures are still said in legs.
+  assert.match(screen.getByText("Profitable trades").parentElement!.textContent ?? "", /legs/, "an old headline stays in legs");
   assertPresent(screen.queryByText("No equity data"), "no curve is said, not drawn");
   assertPresent(allMetrics(), "All metrics is there for an old run too");
   assert.match(metricRow("Annualized return"), /not meaningful under 365 days/);
@@ -121,7 +122,7 @@ test("an old result without entry figures, curve or trade rows still renders, wi
 
 test("a native run: breakevens said, both drawdowns named, periodic and time patterns in UTC", async () => {
   await openPage(run(), TRADES);
-  const winTile = screen.getByText("Win rate").parentElement!;
+  const winTile = screen.getByText("Profitable trades").parentElement!;
   assert.match(winTile.textContent ?? "", /3W \/ 2L \/ 1BE entries/, "the exactly-zero entry is a breakeven, not a loss");
   assert.match(metricRow("Wins / losses / breakevens"), /3 \/ 2 \/ 1/);
   assert.match(metricRow("Max drawdown (closed trades only)"), /−0\.30% · 3\.00 USDT/, "realized peak 1007 → 1004");
@@ -129,8 +130,8 @@ test("a native run: breakevens said, both drawdowns named, periodic and time pat
   assert.match(metricRow("Net P&L (closed)"), /6\.00 USDT/);
   assertAbsent(document.querySelector("[data-reconcile-failed]"), "rows, curve and totals agree");
 
-  fireEvent.click(screen.getByRole("tab", { name: "Periodic" }));
-  const panel = screen.getByRole("tabpanel");
+  fireEvent.click(screen.getByRole("tab", { name: "Periodical" }));
+  const panel = screen.getByRole("tabpanel", { name: "Periodical" });
   assert.equal(within(panel).getByRole("button", { name: "Daily" }).getAttribute("aria-pressed"), "true");
   assertPresent(within(panel).queryByText("Period (UTC)"), "the zone is named");
   assert.ok(within(panel).getAllByText("no exits").length > 0, "a day with no exit is listed as such, not as a result");
@@ -146,7 +147,7 @@ test("the curve switches to realized P&L, and buy & hold is drawn only when aske
   await openPage(run(), TRADES);
   const chart = (): Element => document.querySelector("[data-view]")!;
   assert.equal(chart().getAttribute("data-benchmark"), null);
-  fireEvent.click(screen.getByRole("button", { name: "Realized P&L" }));
+  fireEvent.click(screen.getByRole("button", { name: "Cumulative P&L" }));
   await settle();
   assert.equal(chart().getAttribute("data-view"), "realized");
   assert.match(document.querySelector("[data-curve-basis]")!.textContent ?? "", /closed legs, net of costs, a step at each exit/);
@@ -187,15 +188,16 @@ test("the tester reads the run as recorded: compact report, analysis, settings t
   );
   await settle(6);
   assertPresent(screen.queryByText("Net P&L"), "the compact headline");
-  assertPresent(document.querySelector("[data-run-assumptions]"), "the run's own capital, sizing, fees and slippage");
+  assert.match(document.querySelector("[data-run-settings-list]")?.textContent ?? "", /Initial capital.*Commission.*Slippage/,
+    "the run's own capital, sizing, fees and slippage");
   assertPresent(document.querySelector("[data-settings-differ]"), "rrRatio 3 on the chart, 2 on the run: said, not re-run");
   assert.equal(server.calls.filter((c) => c.method === "POST").length, 0, "nothing was queued");
 
-  // R24 F: the dock's report navigation (Overview · Performance · Trades analysis · List of trades · Assumptions).
-  fireEvent.click(screen.getByRole("tab", { name: "Trades analysis" }));
-  assertPresent(screen.queryByRole("tablist", { name: "Trade analysis" }), "the same analysis as Research");
+  // R24 (owner round 2): one scrolling report, as Research's; the list of trades is the table view.
+  assertPresent(screen.queryByRole("tablist", { name: "Trades analysis" }), "the same analysis as Research");
+  assertPresent(screen.queryByRole("tablist", { name: "Performance analysis" }));
 
-  fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
   assertAbsent(screen.queryByRole("columnheader", { name: "Side" }), "a long-only run carries no side column");
   fireEvent.click(screen.getByRole("button", { name: "Show trade 2 on the chart" }));
   assert.deepEqual(jumps, [TRADES[1]!.entryTime]);
@@ -213,11 +215,12 @@ test("REVIEW M1: periods and the realized curve follow the bars that ran, not a 
   }), TRADES);
   assert.match(metricRow("Annualized return"), /not meaningful under 365 days \(bars covered: 10 days\)/,
     "410 requested days are not used to annualize 10 days of bars");
-  fireEvent.click(screen.getByRole("tab", { name: "Periodic" }));
-  const panel = screen.getByRole("tabpanel");
+  fireEvent.click(screen.getByRole("tab", { name: "Periodical" }));
+  const panel = screen.getByRole("tabpanel", { name: "Periodical" });
   assert.equal(within(panel).getByRole("button", { name: "Daily" }).getAttribute("aria-pressed"), "true",
     "the period follows a 10-day covered span");
-  assertPresent(within(panel).queryByText("2026-01-05"), "the first row is the first covered day");
+  // R24: the period is both a bar label and a table row.
+  assert.ok(within(panel).queryAllByText("2026-01-05").length > 0, "the first row is the first covered day");
   assertAbsent(within(panel).queryByText("2024-12-01"), "no rows before data existed");
 });
 
@@ -232,5 +235,5 @@ test("REVIEW M2: a stored curve without lows claims no drawdown amount", async (
   const withLow = curve.map((p, i) => (i === 4 ? { ...p, low: 1004 * (1 - 0.003) } : p));
   resetBrowser();
   await openPage(run({ equityCurve: withLow as never }), TRADES);
-  assert.match(screen.getByText("Max drawdown").parentElement!.textContent ?? "", /3\.01 USDT/, "with the low stored, the exact amount");
+  assert.match(screen.getByText("Max drawdown").parentElement!.textContent ?? "", /3\.01\s*USDT/, "with the low stored, the exact amount");
 });

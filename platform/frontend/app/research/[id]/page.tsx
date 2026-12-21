@@ -4,17 +4,17 @@ import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  Button, Card, CardHeader, Notice, PageHeader, PageShell, StatusBadge, shortReason,
+  Button, Card, CardHeader, Notice, PageHeader, PageShell, Segmented, StatusBadge, shortReason,
 } from "@/components/ui";
 import { Metrics } from "@/components/Metrics";
 import { RunWindows } from "@/components/RunWindows";
 import { excursionAllowanceOf } from "@/lib/strategyReport";
-import { AllMetrics, ReportAnalysis, ReportCurves, RunReportHead, useReportModel } from "@/components/report/StrategyReport";
+import { ReportCurves, StrategyReportView, useReportModel, type ReportView } from "@/components/report/StrategyReport";
 import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
 import { api } from "@/lib/api";
-import { failureLineage, olderEngineNotice, refusedSettingsNotice, runFailure, runSymbolLabel } from "@/lib/backtestFigures";
+import { failureLineage, olderEngineNotice, refusedSettingsNotice, runFailure, runSettings, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
 import { fmtDate, UTC_DATE_NOTE } from "@/lib/format";
@@ -28,7 +28,9 @@ function BacktestDetailView() {
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [candles, setCandles] = useState<Candle[]>([]);
-  const [tab, setTab] = useState<"chart" | "trades">("chart");
+  /** R24: the report or its list of trades — the same toggle as the chart's tester. The price chart is its own card. */
+  const [view, setView] = useState<ReportView>("report");
+  const tab = "chart" as const;
   /** R20-03A: a trade row's "Chart" scrolls the price chart to it. */
   const [goTo, setGoTo] = useState<{ time: number; signal: number } | null>(null);
   const [pendingJump, setPendingJump] = useState<number | null>(null);
@@ -169,34 +171,17 @@ function BacktestDetailView() {
   const olderEngine = olderEngineNotice(bt);
   const refused = refusedSettingsNotice(bt);
 
-  const curveCard = (
-    <Card>
-      <div className="p-2">
-        {model ? (
-          <ReportCurves key={bt.id} bt={bt} model={model}
-            split={bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null}
-            loadCandles={() => Promise.resolve(candles)} className="h-[320px]"
-            title={(view) => (
-              <h2 className="px-2 text-sm font-semibold text-ink">
-                {view === "equity" ? "Equity curve" : view === "realized" ? "Realized P&L" : "Drawdown"}
-              </h2>
-            )} />
-        ) : <div className="py-10 text-center text-ink-faint">No equity data</div>}
-        {bt.stressRunId === null && bt.segments?.available && bt.equityCurve && bt.equityCurve.length > 0 && (
-          <p className="px-1 pt-1 text-xs text-ink-faint">
-            The shaded band is the validation window ({Math.round(bt.segments.holdoutFraction * 100)}% of the
-            range); the markers show where the out-of-sample and validation windows begin. The curve runs
-            through both — it is one simulation.
-          </p>
-        )}
-      </div>
-    </Card>
-  );
+  const split = bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null;
+  const curveCard = model ? (
+    <ReportCurves key={bt.id} bt={bt} model={model} split={split} loadCandles={() => Promise.resolve(candles)} plotHeight={320} />
+  ) : <Card><div className="py-10 text-center text-ink-faint">No equity data</div></Card>;
+  const strategyName = runSettings(bt, strategies).find((r) => r.label === "Strategy")?.value;
 
   return (
     <PageShell>
       <PageHeader
         title={`${runSymbolLabel(bt.symbol)} · ${bt.timeframe}`}
+        {...(strategyName ? { description: strategyName } : {})}
         leading={<Link href="/research"><Button variant="ghost">← Backtests</Button></Link>}
         actions={<>
           <StatusBadge status={jobStatusLabel(bt)} />
@@ -269,85 +254,73 @@ function BacktestDetailView() {
           ) : (
             <>
               {/*
-                R23 D6: the same head the chart's dock shows (what ran, the
-                key-performance strip, any reconcile notice, an open position),
-                then the curve, which leads the page's figures.
+                R24: the same report the chart's dock shows (curve, headline
+                cards, All metrics, Performance and Trades analysis, settings
+                and windows), with the same report / list-of-trades toggle.
               */}
-              {bt.metrics && <RunReportHead bt={{ ...bt, metrics: bt.metrics }} trades={trades} strategies={strategies} model={model} />}
-              {curveCard}
-              {/* R20-03A: every recorded and derived figure, one disclosure away; a mismatch is said. */}
-              {bt.metrics && model && <AllMetrics key={bt.id} bt={{ ...bt, metrics: bt.metrics }} model={model} />}
-              <RunWindows segments={bt.segments} execution={bt.executionTruth}
-                initialCapital={bt.initialCapital} stressRunId={bt.stressRunId} />
+              <div className="flex flex-wrap items-center gap-2" data-report-toolbar="">
+                <Segmented filled label="Report view" value={view} onChange={setView}
+                  options={[{ value: "report" as const, label: "Report" }, { value: "trades" as const, label: `List of trades (${trades.length})` }]} />
+                <div className="ml-auto">
+                  {/* HVBO-3: the trade list, as a file, built here from the records shown. */}
+                  <Button variant="ghost" disabled={trades.length === 0}
+                    title={trades.length === 0 ? "This run has no trades to export" : "Download every trade as a CSV file"}
+                    onClick={() => {
+                      const ok = downloadText(tradesCsvName(bt), tradesCsv(trades, bt.commissionPct));
+                      setShareNote(ok ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.`
+                        : "This browser could not save the file.");
+                    }}>
+                    Export trades (CSV)
+                  </Button>
+                </div>
+              </div>
+              {bt.metrics && model ? (
+                <StrategyReportView bt={{ ...bt, metrics: bt.metrics }} trades={trades} strategies={strategies} model={model}
+                  view={view} plotHeight={340} split={split} loadCandles={() => Promise.resolve(candles)}
+                  onJump={(t) => { setPendingJump(t.entryTime); document.querySelector("[data-price-card]")?.scrollIntoView({ block: "center" }); }}
+                  windows={<RunWindows segments={bt.segments} execution={bt.executionTruth}
+                    initialCapital={bt.initialCapital} stressRunId={bt.stressRunId} />}
+                  curveNote={bt.stressRunId === null && bt.segments?.available && bt.equityCurve && bt.equityCurve.length > 0 && (
+                    <p className="-mt-1 px-1 text-xs text-ink-faint">
+                      The shaded band is the validation window ({Math.round(bt.segments.holdoutFraction * 100)}% of the
+                      range); the markers show where the out-of-sample and validation windows begin. The curve runs
+                      through both — it is one simulation.
+                    </p>
+                  )}
+                  settingsNote="Run again below starts a new run with these settings; this one is never recomputed." />
+              ) : <Card><div className="py-10 text-center text-ink-faint">No equity data</div></Card>}
             </>
           )}
 
           {refused && curveCard}
 
-          {model && !refused && (
-            <Card>
-              <CardHeader title="Trade analysis" />
-              <div className="p-3"><ReportAnalysis key={bt.id} model={model} trades={trades} /></div>
-            </Card>
-          )}
-
+          <div data-price-card="">
           <Card>
-            <CardHeader
-              title={tab === "chart" ? "Price & trades" : `Trades (${trades.length})`}
-              right={
-                <div className="flex items-center gap-2">
-                {/* HVBO-3: the trade list, as a file, built here from the records shown. */}
-                <Button variant="ghost" disabled={trades.length === 0}
-                  title={trades.length === 0 ? "This run has no trades to export" : "Download every trade as a CSV file"}
-                  onClick={() => {
-                    const ok = downloadText(tradesCsvName(bt), tradesCsv(trades, bt.commissionPct));
-                    setShareNote(ok ? `Exported ${trades.length} trade${trades.length === 1 ? "" : "s"}.`
-                      : "This browser could not save the file.");
-                  }}>
-                  Export trades (CSV)
-                </Button>
-                <div className="flex rounded-md border border-border p-0.5">
-                  {(["chart", "trades"] as const).map((t) => (
-                    <button
-                      key={t}
-                      onClick={() => setTab(t)}
-                      className={`rounded px-2.5 py-1 text-xs capitalize ${tab === t ? "bg-surface-2 text-ink" : "text-ink-muted"}`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                </div>
-              }
-            />
-            {tab === "chart" ? (
-              <div className="overflow-hidden p-2">
-                {/*
-                  P-B4: above the limit the arrows lose their price labels,
-                  because 600+ text runs across one plot is not readable. Saying
-                  where the prices went is part of that change — silently
-                  dropping them would just be a different kind of wrong.
-                */}
-                {trades.length * 2 > TRADE_LABEL_LIMIT && candles.length > 0 && (
-                  <p className="px-1 pb-2 text-xs text-ink-faint">
-                    {trades.length.toLocaleString()} trades — entries and exits are drawn as arrows
-                    without price labels at this density. Open{" "}
-                    <button onClick={() => setTab("trades")}
-                      className="rounded text-accent underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-                      Trades
-                    </button>{" "}for every fill price.
-                  </p>
-                )}
-                {candles.length > 0
-                  ? <CandleChart symbol={bt.symbol} interval={bt.timeframe} candles={candles} trades={trades}
-                      priceLines={openLines} live={false} goTo={goTo} />
-                  : <div className="py-10 text-center text-ink-faint">No candle data</div>}
-              </div>
-            ) : (
-              <TradeList trades={trades} commissionPct={bt.commissionPct} excursionAllowance={excursionAllowanceOf(bt)}
-                onJump={(t) => { setTab("chart"); setPendingJump(t.entryTime); }} />
-            )}
+            <CardHeader title="Price & trades" />
+            <div className="overflow-hidden p-2">
+              {/*
+                P-B4: above the limit the arrows lose their price labels,
+                because 600+ text runs across one plot is not readable. Saying
+                where the prices went is part of that change — silently
+                dropping them would just be a different kind of wrong.
+              */}
+              {trades.length * 2 > TRADE_LABEL_LIMIT && candles.length > 0 && (
+                <p className="px-1 pb-2 text-xs text-ink-faint">
+                  {trades.length.toLocaleString()} trades — entries and exits are drawn as arrows
+                  without price labels at this density. Open{" "}
+                  <button onClick={() => setView("trades")}
+                    className="rounded text-accent underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+                    the list of trades
+                  </button>{" "}for every fill price.
+                </p>
+              )}
+              {candles.length > 0
+                ? <CandleChart symbol={bt.symbol} interval={bt.timeframe} candles={candles} trades={trades}
+                    priceLines={openLines} live={false} goTo={goTo} />
+                : <div className="py-10 text-center text-ink-faint">No candle data</div>}
+            </div>
           </Card>
+          </div>
 
           {/* The full record of the run's settings, and Run again (a new run, never this one recomputed). */}
           <RunSettings bt={bt} strategies={strategies} onRerun={rerun} />

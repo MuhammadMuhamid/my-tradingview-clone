@@ -4,7 +4,7 @@ import {
   createChart, IChartApi, ISeriesApi, UTCTimestamp, LineStyle, LineType, type SeriesMarker, type Time,
 } from "lightweight-charts";
 import {
-  baseChartOptions, chartAccent, chartInkMuted, chartNegative, chartSurface, mixToward, subscribeChartTheme,
+  baseChartOptions, chartInkMuted, chartNegative, chartPositive, chartSurface, mixToward, subscribeChartTheme,
 } from "@/lib/chartTheme";
 import { equityWindowMarks } from "@/lib/backtestFigures";
 import { downsampleExtrema, type SeriesPoint } from "@/lib/strategyReport";
@@ -83,11 +83,12 @@ export function EquityCurve({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
-  const areaRef = useRef<ISeriesApi<"Area"> | null>(null);
+  /** R24 tester: a baseline series — green above the starting capital, red below (the reference's equity fill). */
+  const areaRef = useRef<ISeriesApi<"Baseline"> | null>(null);
   const baseRef = useRef<ISeriesApi<"Line"> | null>(null);
   const bandRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const ddRef = useRef<ISeriesApi<"Area"> | null>(null);
-  const realizedRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const realizedRef = useRef<ISeriesApi<"Baseline"> | null>(null);
   const benchRef = useRef<ISeriesApi<"Line"> | null>(null);
   /*
    * The data pass, kept for the theme event. A histogram carries one colour
@@ -96,7 +97,7 @@ export function EquityCurve({
    */
   const repaint = useRef<() => void>(() => {});
   /** The series on screen and how its value is said, for the crosshair readout. */
-  const shownRef = useRef<ISeriesApi<"Area"> | ISeriesApi<"Line"> | null>(null);
+  const shownRef = useRef<ISeriesApi<"Area"> | ISeriesApi<"Baseline"> | null>(null);
   const readoutRef = useRef<HTMLSpanElement>(null);
   const readoutLabel = useRef<(ms: number, value: number) => string>(() => "");
   /** A run on bars shorter than a day says the minute; a daily run, the date. */
@@ -111,8 +112,8 @@ export function EquityCurve({
       priceScaleId: "windows", lastValueVisible: false, priceLineVisible: false,
     });
     chart.priceScale("windows").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
-    // R23: the action accent from the shared tokens, not a literal (repainted on a theme flip below).
-    areaRef.current = chart.addAreaSeries({ lineWidth: 2 });
+    // R24: gain/loss tokens, not literals (repainted on a theme flip below).
+    areaRef.current = chart.addBaselineSeries({ lineWidth: 2 });
     baseRef.current = chart.addLineSeries({
       lineWidth: 1, lineStyle: LineStyle.Dashed, crosshairMarkerVisible: false,
       priceLineVisible: false, lastValueVisible: false,
@@ -121,8 +122,8 @@ export function EquityCurve({
       lineWidth: 2, visible: false,
       priceFormat: { type: "custom", formatter: (v: number) => `${v.toFixed(1)}%`, minMove: 0.01 },
     });
-    realizedRef.current = chart.addLineSeries({
-      lineWidth: 2, visible: false, lineType: LineType.WithSteps,
+    realizedRef.current = chart.addBaselineSeries({
+      lineWidth: 2, visible: false, lineType: LineType.WithSteps, baseValue: { type: "price", price: 0 },
     });
     benchRef.current = chart.addLineSeries({
       lineWidth: 1, visible: false, lineStyle: LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false,
@@ -165,11 +166,21 @@ export function EquityCurve({
       const time = (t: number): UTCTimestamp => (t / 1000) as UTCTimestamp;
       const pct = unit === "pct" && initialCapital > 0;
       const v = (which: EquityView, raw: number): number => curveValue(which, unit, raw, initialCapital);
-      const accent = chartAccent();
-      area.applyOptions({
-        lineColor: accent, topColor: mixToward(accent, chartSurface(), 0.25), bottomColor: mixToward(accent, chartSurface(), 0.02),
-      });
-      real.applyOptions({ color: accent });
+      /*
+       * R24 (owner round 2): the curve is filled green above the starting
+       * capital (zero for realized P&L) and red below it, as the reference
+       * draws it — a flat accent area did not say "above or below where it
+       * started" at a glance. The base follows the unit (0 % in % mode).
+       */
+      const up = chartPositive();
+      const dn = chartNegative();
+      const ground = chartSurface();
+      const fills = {
+        topLineColor: up, topFillColor1: mixToward(up, ground, 0.28), topFillColor2: mixToward(up, ground, 0.04),
+        bottomLineColor: dn, bottomFillColor1: mixToward(dn, ground, 0.04), bottomFillColor2: mixToward(dn, ground, 0.28),
+      };
+      area.applyOptions({ ...fills, baseValue: { type: "price", price: v("equity", initialCapital) } });
+      real.applyOptions({ ...fills, baseValue: { type: "price", price: 0 } });
       base.applyOptions({ color: chartInkMuted() });
       const percent = { type: "custom" as const, formatter: (x: number) => `${x.toFixed(2)}%`, minMove: 0.01 };
       const money = { type: "price" as const, precision: 2, minMove: 0.01 };
@@ -187,7 +198,10 @@ export function EquityCurve({
       const muted0 = chartInkMuted();
       real.setData(downsampleExtrema(realized ?? []).map((p) => ({ time: time(p.t), value: v("realized", p.value) })));
       bench.applyOptions({ color: muted0 });
-      bench.setData(downsampleExtrema(benchmark ?? []).map((p) => ({ time: time(p.t), value: v("equity", p.value) })));
+      // R24: on the cumulative P&L view buy & hold is drawn as its P&L (value − the same capital).
+      bench.setData(downsampleExtrema(benchmark ?? []).map((p) => ({
+        time: time(p.t), value: view === "realized" ? v("realized", p.value - initialCapital) : v("equity", p.value),
+      })));
 
       const marks = equityWindowMarks(points, split);
       const muted = chartInkMuted();
@@ -207,7 +221,7 @@ export function EquityCurve({
       }
       const shown = view === "equity" ? area : view === "drawdown" ? dd : real;
       shownRef.current = shown;
-      const name = view === "equity" ? "Equity" : view === "drawdown" ? "Drawdown" : "Realized P&L";
+      const name = view === "equity" ? "Equity" : view === "drawdown" ? "Drawdown" : "Cumulative P&L";
       readoutLabel.current = (ms, value) => `${readoutTime(ms, intraday)} · ${name} ${
         view === "drawdown" || pct ? `${fmtNum(value)}%` : `${fmtNum(value)}${currency ? ` ${currency}` : ""}`}`;
       if (readoutRef.current) readoutRef.current.textContent = "";
@@ -217,7 +231,7 @@ export function EquityCurve({
       base.applyOptions({ visible: view === "equity" });
       dd.applyOptions({ visible: view === "drawdown" });
       real.applyOptions({ visible: view === "realized" });
-      bench.applyOptions({ visible: view === "equity" && (benchmark?.length ?? 0) > 0 });
+      bench.applyOptions({ visible: view !== "drawdown" && (benchmark?.length ?? 0) > 0 });
       chart.timeScale().fitContent();
     };
     repaint.current = paint;

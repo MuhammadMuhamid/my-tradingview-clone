@@ -90,13 +90,15 @@ const tile = (label: string): string => screen.getByText(label).parentElement!.t
 
 test("a Pine run: named by its script, its open-at-end position said, not reported as a mismatch", async () => {
   await openPage(pineRun(), PINE_TRADES);
-  const context = assertPresent(document.querySelector("[data-run-assumptions]"), "what was tested is said before the figures");
-  assert.match(context.textContent ?? "", /Strategy Pine: MA cross \(revision 2\)/);
-  assert.match(context.textContent ?? "", /Validation last 20% of the window/);
+  // R24: what was tested is the report's settings list (the page header and the dock's chips say it up top).
+  const context = assertPresent(document.querySelector("[data-run-settings-list]"), "what was tested is said");
+  assert.match(context.textContent ?? "", /StrategyPine: MA cross \(revision 2\)/);
+  assert.match(context.textContent ?? "", /Validation splitlast 20% of the window/);
   assert.doesNotMatch(document.body.textContent ?? "", /Strategy #null/);
   assertAbsent(document.querySelector("[data-reconcile-failed]"), "realized P&L reconciles; the rest is the open position");
   assert.match(metricRow("Open position at the end (unrealized)"), /26\.20 USD/);
-  assert.match(tile("Net P&L"), /-6\.00 USD \/ 1,000 · open \+26\.20/);
+  assert.match(tile("Net P&L"), /-6\.00\s*USD/);
+  assert.match(tile("Net P&L"), /open position \+26\.20 USD not included/, "the open position is said on the card");
   assert.match(tile("Max drawdown"), /equity incl\. open/, "the basis is on the tile");
   assert.match(document.querySelector("[data-curve-basis]")!.textContent ?? "",
     /ends 26\.20 USD above capital \+ closed net: a position still open at the last close/);
@@ -116,8 +118,8 @@ test("a run with no trades: no gain, no loss, no −0, no drawdown", async () =>
     equityCurve: [pt(T0, 1000), pt(T0 + H, 1000), pt(T0 + 2 * H, 1000)] };
   await openPage(bt, []);
   const net = screen.getByText("Net P&L").nextElementSibling!;
-  assert.equal(net.className.includes("text-up"), false, "zero is not drawn as a gain");
-  assert.match(tile("Avg trade"), /^Avg trade—/, "no trades: no average");
+  assert.equal(net.querySelector(".text-up"), null, "zero is not drawn as a gain");
+  assert.match(tile("Profitable trades"), /^Profitable trades—no trades$/, "no trades: no share");
   assert.match(tile("Max drawdown"), /0\.00%none/);
   assert.match(metricRow("Gross loss"), /^Gross loss0\.00 USD/, "not −0.00");
   assert.match(metricRow("Max drawdown (equity, incl. open)"), /none/);
@@ -148,11 +150,10 @@ test("the tester's list of trades exports the same CSV as Research", async () =>
     );
     await settle(6);
     assertPresent(document.querySelector("[data-tester-report]"), "setup: the run's report is shown");
-    // R24 F: every figure is under the dock's Performance view.
-    fireEvent.click(screen.getByRole("tab", { name: "Performance" }));
+    // R24 (owner round 2): one scrolling report — All metrics is part of it; the list of trades is the table view.
     assertPresent(document.querySelector("[data-all-metrics]"), "the run's full figures");
     assert.deepEqual(reactErrors.filter((e) => /same key/.test(e)), [], "no two siblings share a key");
-    fireEvent.click(screen.getByRole("tab", { name: /^List of trades/ }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Report view" })).getByRole("button", { name: /^List of trades/ }));
     fireEvent.click(screen.getByRole("button", { name: "Export trades (CSV)" }));
     await settle();
     assert.equal(saved.length, 1, "one file is handed over");
