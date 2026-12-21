@@ -44,7 +44,9 @@
  * NEUTRAL, and (owner round 2) MEASURED ON TRADINGVIEW'S OWN CAPTURES:
  * plot, app ground and chrome/panels are one pure black #000 (TradingView's
  * toolbar and rails read 0,0,0), hairline seams #222 (≈33 measured), raised
- * fills #121212/#1e1e1e, overlays one step above; candles and gain/loss are
+ * fills #121212/#1e1e1e, overlays one step above; text is TradingView's
+ * neutral greys (primary 219, table/secondary 184, headers 140 — measured);
+ * candles and gain/loss are
  * TradingView's default pair #089981 / #F23645.
  * Secondary text and icons are warm-neutral greys, primary text crisp; the
  * accent is the one restrained blue of the TS mark. Light keeps its own
@@ -82,10 +84,10 @@
   --ts-rail-separator: #2a2a2a;
   /* The rail's tooltip pill (TVP8 R2c-07); its ink is white in both themes at the call site. */
   --ts-tooltip-bg: #2d2d2d;
-  --ts-ink: #ececea;
-  --ts-ink-muted: #aaa6a0;
-  --ts-ink-faint: #88847e;
-  --ts-icon: #bcb8b2;
+  --ts-ink: #dbdbdb;
+  --ts-ink-muted: #b8b8b8;
+  --ts-ink-faint: #8c8c8c;
+  --ts-icon: #b8b8b8;
   --ts-accent: #4f8ef5;
   --ts-focus: var(--ts-accent);
   /* Gain / loss — text and readouts, theme-tuned for contrast. */
@@ -113,10 +115,10 @@
   --ts-surface-rgb: 0 0 0;
   --ts-surface-2-rgb: 18 18 18;
   --ts-line-rgb: 34 34 34;
-  --ts-ink-rgb: 236 236 234;
-  --ts-ink-muted-rgb: 170 166 160;
-  --ts-ink-faint-rgb: 136 132 126;
-  --ts-icon-rgb: 188 184 178;
+  --ts-ink-rgb: 219 219 219;
+  --ts-ink-muted-rgb: 184 184 184;
+  --ts-ink-faint-rgb: 140 140 140;
+  --ts-icon-rgb: 184 184 184;
   --ts-accent-rgb: 79 142 245;
   --ts-positive-rgb: 8 153 129;
   --ts-negative-rgb: 242 54 69;
@@ -186,7 +188,7 @@
   --ts-control-border: #4a4744;
 
   /* A selected row in a dropdown is an INVERTED chip, not a tinted one. */
-  --ts-menu-selected-bg: #ececea;
+  --ts-menu-selected-bg: #dbdbdb;
   /* R24 (owner round 2): TradingView's sell action red, measured. Themed: light keeps a deeper red. */
   --ts-sell: #f23645;
   --ts-sell-rgb: 242 54 69;
@@ -1247,5 +1249,11 @@ select:not([multiple]):not([size]) {
 .ts-page-table thead th {
   font-size: 13px;
   font-weight: 400;
-  color: var(--ts-ink-muted);
 }
+/*
+ * R24 round 3 (measured on TradingView's screener): cell text grey 184, header
+ * grey 140. Zero specificity, so a cell that states its own colour (a green
+ * change, a red loss, a warning) keeps it.
+ */
+:where(.ts-page-table) :where(tbody td) { color: var(--ts-ink-muted); }
+:where(.ts-page-table) :where(thead th) { color: var(--ts-ink-faint); }

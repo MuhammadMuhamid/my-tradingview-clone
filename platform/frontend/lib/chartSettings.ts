@@ -1175,7 +1175,7 @@ export function resolveBackgroundGradient(top: string, bottom: string): {
   top: string; bottom: string;
 } {
   const surface = themeToken("--ts-surface", "#151515");
-  const ink = themeToken("--ts-ink", "#ececea");
+  const ink = themeToken("--ts-ink", "#dbdbdb");
   return {
     top: top || mix(surface, ink, THEME_GRADIENT_MIX),
     bottom: bottom || surface,

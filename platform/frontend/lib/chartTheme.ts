@@ -23,8 +23,8 @@ import { ColorType, CrosshairMode, LineStyle, type DeepPartial, type ChartOption
 export const CHART_SURFACE = "#000000";
 export const CHART_GRID = "#181818";
 export const CHART_BORDER = "#222222";
-export const CHART_TEXT = "#aaa6a0";
-export const CHART_TEXT_STRONG = "#ececea";
+export const CHART_TEXT = "#b8b8b8";
+export const CHART_TEXT_STRONG = "#dbdbdb";
 
 /**
  * The chart speaks the UI's voice, not a terminal's.
