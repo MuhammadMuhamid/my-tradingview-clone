@@ -271,7 +271,8 @@ async function registerSymbolRoutes(app: FastifyInstance, ctx: {
       throw err;
     }
     // The read holds up to this many source rows in memory, so a deep one takes a slot.
-    const admitted = admitHistoryRequest(req, reply,
+    // R25: a chart pane over the caps waits its turn (bounded) rather than taking a 429 and retrying.
+    const admitted = await admitHistoryRequest.waiting(req, reply,
       Math.min(sourceBarsNeeded(plan, limit), MAX_HISTORY_BARS));
     if (!admitted.ok) return reply;
     let rows;

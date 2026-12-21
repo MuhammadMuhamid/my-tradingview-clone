@@ -426,7 +426,7 @@ async function registerPineRoutes(app: FastifyInstance, registry: ProviderRegist
     }
 
     // A deep run holds its bars for the whole run; every return below releases this.
-    const admitted = admitHistoryRequest(req, reply, sourceBars);
+    const admitted = await admitHistoryRequest.waiting(req, reply, sourceBars);
     if (!admitted.ok) return reply;
     try {
       const interval = plan.id;
@@ -727,7 +727,7 @@ async function runOnCanonical(
         "Shorten the range or choose a coarser resolution.",
     });
   }
-  const admitted = admitHistoryRequest(req, reply, chart.sourceBars);
+  const admitted = await admitHistoryRequest.waiting(req, reply, chart.sourceBars);
   if (!admitted.ok) return reply;
   try {
     let candles: Candle[];
@@ -865,7 +865,7 @@ async function runStrategyOnCanonical(
         + "Shorten the range or choose a coarser resolution.",
     });
   }
-  const admitted = admitHistoryRequest(req, reply, sourceBars);
+  const admitted = await admitHistoryRequest.waiting(req, reply, sourceBars);
   if (!admitted.ok) return reply;
   try {
     /*

@@ -817,7 +817,8 @@ async function registerMarketCatalogRoutes(app: FastifyInstance, registry: Provi
     // A read that still bypasses the cache holds one of the shared history slots;
     // ordinary chart windows (cache-sized) are never gated.
     const admitted = registry.candleCache.bypasses(startMs, endMs, sourceMs)
-      ? admitHistoryRequest(req, reply) : { ok: true as const, release: () => {} };
+      // R25: a chart pane over the caps waits its turn (bounded) rather than taking a 429 and retrying.
+      ? await admitHistoryRequest.waiting(req, reply) : { ok: true as const, release: () => {} };
     if (!admitted.ok) return reply;
     const controller = new AbortController();
     const abort = () => controller.abort();
