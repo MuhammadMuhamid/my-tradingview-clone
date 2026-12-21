@@ -995,7 +995,7 @@ function WorkstationRow({ onToggle, unsaved }: { onToggle: () => void; unsaved: 
   return (
     <button type="button" onClick={onToggle} data-workstation-row=""
       aria-label={`Workstation dock — Positions & Orders, Strategy Tester, Pine Editor${unsaved ? " (unsaved editor changes)" : ""}`}
-      title="Workstation dock — Positions & Orders, Strategy Tester, Pine Editor (open / close)"
+      data-tooltip="Workstation dock — Positions & Orders, Strategy Tester, Pine Editor (open / close)"
       className="flex min-h-[38px] w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm leading-5 text-ink hover:bg-state-hover">
       <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true" className="shrink-0 text-ink-muted">
         <rect x="2.5" y="3" width="13" height="12" rx="1.5" /><path d="M2.5 10.5h13" />
@@ -1004,7 +1004,7 @@ function WorkstationRow({ onToggle, unsaved }: { onToggle: () => void; unsaved: 
         <span>Workstation dock</span>
         <span className="truncate text-[12px] leading-4 text-ink-faint">Positions · Strategy Tester · Pine Editor</span>
       </span>
-      {unsaved && <span aria-hidden="true" title="Unsaved changes in the Pine Editor" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
+      {unsaved && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn" />}
       {hint && <span aria-hidden="true" className="shrink-0 text-[12px] text-ink-faint">{hint}</span>}
     </button>
   );
