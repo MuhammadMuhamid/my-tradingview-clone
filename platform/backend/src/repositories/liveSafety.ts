@@ -401,27 +401,6 @@ export async function updateRiskLimits(patch: {
 
 // ── Realised P&L ledger ─────────────────────────────────────────────────────
 
-export async function recordRealisedPnl(input: {
-  deploymentId: string;
-  alertId?: number | null;
-  pnlQuote: number;
-  entryPrice?: number | null;
-  exitPrice?: number | null;
-  quantity?: number | null;
-  reason?: string | null;
-}): Promise<void> {
-  await query(
-    `INSERT INTO realised_pnl
-       (deployment_id, alert_id, pnl_quote, entry_price, exit_price, quantity, reason)
-     VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-    [
-      input.deploymentId, input.alertId ?? null, input.pnlQuote,
-      input.entryPrice ?? null, input.exitPrice ?? null,
-      input.quantity ?? null, input.reason ?? null,
-    ]
-  );
-}
-
 export async function listRealisedPnl(
   windowHours: number
 ): Promise<{ closedAt: number; pnlQuote: number }[]> {

@@ -328,18 +328,6 @@ export async function listAllAssets(userId: string | null): Promise<ShariahAsset
   return withCrossVenueConflicts(rows.map(toAssetState), userId);
 }
 
-/** Active assets whose effective status is the given public classification. */
-export async function listActiveByEffectiveStatus(status: Classification, userId: string | null): Promise<ShariahAssetState[]> {
-  const all = await listActiveUniverse(userId);
-  return all.filter((a) => a.effectiveStatus === status);
-}
-
-/** Active assets needing screening attention: never screened, or screened but stale. */
-export async function listMaintenanceCandidates(userId: string | null): Promise<ShariahAssetState[]> {
-  const all = await listActiveUniverse(userId);
-  return all.filter((a) => a.lifecycle === "UNSCREENED" || a.lifecycle === "STALE");
-}
-
 export interface ShariahEvidenceInput {
   assetId: string;
   /** OWNER17 SH-01 B1: the account that recorded it. Absent only on legacy rows. */
