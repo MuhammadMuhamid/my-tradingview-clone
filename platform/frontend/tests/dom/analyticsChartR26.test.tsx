@@ -56,3 +56,31 @@ test("log axes keep their top ticks across magnitudes ($10 K), price and metric 
   assert.equal(compact.filter((l) => l === "$10K").length, 2, `a $10 K tick on BOTH axes (price and metric): ${labels.join(" | ")}`);
   assert.ok(!compact.includes("$1,000") || compact.includes("$10K"), "the ticks do not stop at $1,000");
 });
+
+test("R26 stacked panel: each venue a band on the ones before it, only on days every layer reports; the readout keeps each venue's own value", async () => {
+  const stacked: Panel = { key: "oi_breakdown", title: "Exchanges breakdown", description: "", definition: "x", logAllowed: false, scale: "linear",
+    defaultRange: "All", sources: [], stacked: true, series: [
+      { key: "oi_okx", label: "OKX", unit: "USD", axis: "left", kind: "area", role: "metric", t0: 0, values: [1, 1, 1, 1] },
+      { key: "oi_gate", label: "Gate", unit: "USD", axis: "left", kind: "area", role: "metric", t0: 0, values: [2, null, 2, 2] },
+    ] };
+  const view = render(<AnalyticsChart panel={stacked} />);
+  const bands = view.container.querySelectorAll('path[fill-opacity="0.32"]');
+  assert.equal(bands.length, 2, "one filled band per venue");
+  // Day 1 has no Gate value: both bands break there (two runs → two closed sub-paths in the OKX band would need ≥2 days each).
+  assert.equal((bands[0]!.getAttribute("d")!.match(/Z/g) ?? []).length, 1, "days 2–3 form the one run of ≥2 common days");
+  assert.equal(view.container.querySelector("[data-panel-description]"), null, "an empty description draws no line");
+  const svg = view.container.querySelector<SVGElement>("svg[role=img]")!;
+  fireEvent.keyDown(svg, { key: "ArrowLeft" });
+  assert.match(view.container.querySelector("[data-chart-tooltip]")!.textContent!, /Gate\$2/, "the layer's own value, not the stacked height");
+});
+
+test("R26 DivergingBars: short to the left, long to the right of one zero line; a missing side says so", async () => {
+  const { DivergingBars } = await import("@/components/analysis/charts");
+  const view = render(<DivergingBars label="Liquidations by venue" format={(v) => String(v)}
+    rows={[{ key: "OKX", label: "OKX", left: 5, right: 10 }, { key: "Gate", label: "Gate", left: null, right: 2 }]}
+    left={{ label: "Short", colour: "var(--ts-negative)" }} right={{ label: "Long", colour: "var(--ts-positive)" }} />);
+  const img = view.container.querySelector("svg[role=img]")!;
+  assert.match(img.getAttribute("aria-label")!, /OKX Short 5, Long 10; Gate Short not reported, Long 2/);
+  assert.equal(view.container.querySelectorAll('rect[fill="var(--ts-negative)"]').length, 1, "no bar drawn for the missing side");
+  assert.match(view.container.textContent!, /not reported/);
+});
