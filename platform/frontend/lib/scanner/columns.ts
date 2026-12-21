@@ -258,7 +258,7 @@ export const COLUMNS: ColumnSpec[] = [
 
   // --- Supertrend, per timeframe -------------------------------------
   ...SLOTS.map<ColumnSpec>((slot) => ({
-    id: `st_${slot}`, group: "Supertrend", slot, indicator: null, header: slot,
+    id: `st_${slot}`, group: "Supertrend", slot, indicator: null, header: `${slot} Trend`,
     title: `Supertrend direction on ${slot}.`,
     kind: "category",
     accessor: (r) => {
