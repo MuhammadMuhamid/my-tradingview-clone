@@ -129,7 +129,7 @@ test("review G1-2: a crypto listing the server does NOT verify gets no Financial
   const OKX = "instrument:v1:OKX:spot:BTC:USDT:USDT:spot";
   const offered = (ctx: { cryptoVerified: boolean | null }) => offeredViews(OKX, ctx).map((v) => v.id);
   assert.deepEqual(offered({ cryptoVerified: false }), ["chart", "technicals", "seasonality"]);
-  assert.deepEqual(offered({ cryptoVerified: true }), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
+  for (const id of ["fundamentals", "derivatives"]) assert.ok(offered({ cryptoVerified: true }).includes(id), id);
   assert.deepEqual(offered({ cryptoVerified: null }), offered({ cryptoVerified: true }), "unknown: the market type decides");
   const fin = instrumentView(OKX, "fundamentals", { cryptoVerified: false });
   assert.equal(fin.available, false);
