@@ -190,7 +190,7 @@ export function InstrumentAnalysisShell({ symbol, view, onView, back, timeframe,
             <div key={g} role="presentation" data-view-group={g} className="flex shrink-0 items-center gap-1">
               {gi > 0 && <span aria-hidden="true" className="mx-2 h-4 w-px bg-border-strong" />}
               {/* The group's name heads its tabs: Fundamentals | Analysis. */}
-              <span aria-hidden="true" className="mr-1 select-none text-[11px] uppercase tracking-[0.04em] text-ink-faint">
+              <span aria-hidden="true" className="mr-1 hidden select-none text-[11px] uppercase tracking-[0.04em] text-ink-faint sm:inline">
                 {INSTRUMENT_VIEW_GROUP_LABEL[g]}
               </span>
               {items.map((v) => {

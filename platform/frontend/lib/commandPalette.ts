@@ -31,7 +31,17 @@ import { BINDINGS, type Binding, type ShortcutAction } from "./shortcuts";
 import type { DrawingTool } from "./drawings";
 import { CANDLESTICK_PATTERNS, CHART_PATTERNS, type PatternKind } from "./patternLibrary";
 
-export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action" | "navigate" | "dock";
+export type CommandKind = "drawing" | "indicator" | "pattern" | "chartType" | "action" | "navigate" | "dock" | "view";
+
+/** R25 OR-A: one instrument view the focused listing has (from the analysis registry), openable by name. */
+export interface CommandViewLike {
+  id: string;
+  label: string;
+  /** "Fundamentals" / "Analysis" / "Chart" — searchable. */
+  group: string;
+  /** Other words for it (the view's former name, its purpose). */
+  keywords?: readonly string[];
+}
 
 /** R25 C4: the workstation dock's views, each openable by name from the palette. */
 export type DockView = "trading" | "tester" | "pine";
@@ -86,6 +96,8 @@ export interface CommandHandlers {
   navigate?: (href: string) => void;
   /** R25 C4: open the workstation dock on one view. Without it, the dock toggle runs. */
   dock?: (view: DockView) => void;
+  /** R25 OR-A: switch the chart area to one instrument view (Chart, Technicals, Seasonals, …). */
+  view?: (id: string) => void;
 }
 
 /** How one binding is written on a key cap. Mirrors `ShortcutsSheet`. */
@@ -182,6 +194,8 @@ export function buildCommands(
   context: CommandContext = { replayActive: false, drawingSelected: false },
   /** R23 S3: the product's pages, for the "Pages" group (omit to leave it out). */
   pages: readonly { href: string; label: string; help?: string }[] = [],
+  /** R25 OR-A: the focused listing's instrument views (omit to leave the group out). */
+  views: readonly CommandViewLike[] = [],
 ): Command[] {
   const commands: Command[] = [];
   let order = 0;
@@ -331,6 +345,17 @@ export function buildCommands(
       label: page.label,
       group: "Pages",
       keywords: ["go to", "open", "page", page.href.replace(/\//g, " "), ...(page.help ? [page.help] : [])],
+    });
+  }
+
+  for (const view of views) {
+    commands.push({
+      id: `view:${view.id}`,
+      order: order++,
+      kind: "view",
+      label: view.label,
+      group: "Instrument views",
+      keywords: ["view", "open", "instrument", view.group, ...(view.keywords ?? [])],
     });
   }
 
@@ -503,6 +528,7 @@ export function runCommand(command: Command, handlers: CommandHandlers): void {
   }
   else if (command.kind === "chartType") handlers.chartType(value as ChartType);
   else if (command.kind === "navigate") handlers.navigate?.(value);
+  else if (command.kind === "view") handlers.view?.(value);
   else if (command.kind === "dock") {
     if (handlers.dock) handlers.dock(value as DockView);
     else handlers.action("bottom-panel");

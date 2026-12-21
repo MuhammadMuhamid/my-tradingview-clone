@@ -4,8 +4,10 @@ import { Modal } from "@/components/Modal";
 import { GROUPS, Icon } from "./DrawingToolbar";
 import {
   buildCommands, rankCommands, readCommandRecents, recordCommandRecent, runCommand, sectionCommands,
-  type Command, type CommandContext, type CommandHandlers, type CommandKind,
+  type Command, type CommandContext, type CommandHandlers, type CommandKind, type CommandViewLike,
 } from "@/lib/commandPalette";
+import { isInstrumentViewId, type InstrumentViewId } from "@/lib/analysis/workspace";
+import { ViewGlyph } from "@/components/analysis/InstrumentViewSwitcher";
 import { isMacPlatform } from "@/lib/shortcuts";
 import { allNavLinks } from "@/lib/navigation";
 import {
@@ -47,6 +49,8 @@ const readFavourites = (): string[] => [
   ...readDrawingFavourites().map((tool) => `drawing:${tool}`), ...readCommandFavourites(),
 ];
 
+const NO_VIEWS: readonly CommandViewLike[] = [];
+
 /** A small glyph for the commands that are not drawing tools (theirs is the rail's own). */
 function KindGlyph({ kind }: { kind: CommandKind }) {
   const path: Record<Exclude<CommandKind, "drawing">, React.ReactNode> = {
@@ -56,6 +60,7 @@ function KindGlyph({ kind }: { kind: CommandKind }) {
     action: <path d="M13 3L5 14h6l-1 7 8-11h-6z" />,
     navigate: <path d="M5 12h13M13 6l6 6-6 6" />,
     dock: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 14h18" /></>,
+    view: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 9h18M9 9v11" /></>,
   };
   return (
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"
@@ -66,8 +71,10 @@ function KindGlyph({ kind }: { kind: CommandKind }) {
 }
 
 export function CommandPalette({
-  open, onClose, handlers, context,
+  open, onClose, handlers, context, views = NO_VIEWS,
 }: {
+  /** R25 OR-A: the focused listing's instrument views ("Instrument views" group); each row wears its own glyph. */
+  views?: readonly CommandViewLike[];
   open: boolean;
   onClose: () => void;
   handlers: CommandHandlers;
@@ -90,10 +97,14 @@ export function CommandPalette({
    */
   const { replayActive, drawingSelected } = context;
   const canNavigate = handlers.navigate !== undefined;
+  const canView = handlers.view !== undefined;
+  // Keyed by content, not identity: the caller derives the list on every render.
+  const viewKey = views.map((v) => `${v.id}=${v.label}`).join("|");
   const commands = useMemo(
     () => buildCommands(GROUPS, mac, { replayActive, drawingSelected },
-      canNavigate ? allNavLinks().filter((link) => link.href !== "/chart") : []),
-    [mac, replayActive, drawingSelected, canNavigate]);
+      canNavigate ? allNavLinks().filter((link) => link.href !== "/chart") : [], canView ? views : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `views` is represented by viewKey
+    [mac, replayActive, drawingSelected, canNavigate, canView, viewKey]);
   const sections = useMemo(
     () => sectionCommands(rankCommands(commands, query, favourites), query, favourites, 80, recents),
     [commands, query, favourites, recents]);
@@ -267,7 +278,10 @@ export function CommandPalette({
                     </button>
                     <span className="flex h-6 w-6 shrink-0 items-center justify-center" data-command-icon>
                       {command.kind === "drawing" && command.icon
-                        ? <Icon name={command.icon} size={22} /> : <KindGlyph kind={command.kind} />}
+                        ? <Icon name={command.icon} size={22} />
+                        : command.kind === "view" && isInstrumentViewId(command.id.slice(5))
+                          ? <ViewGlyph id={command.id.slice(5) as InstrumentViewId} size={18} />
+                          : <KindGlyph kind={command.kind} />}
                     </span>
                     <span className="min-w-0 flex-1 truncate">{command.label}</span>
                     {/* R25 (theme-3 #6): under Recent / Favourites / Suggested a row still names the group
