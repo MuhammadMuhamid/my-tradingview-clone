@@ -33,6 +33,7 @@ import { isCalendarResolution, resolutionMs, type Resolution } from "@/lib/resol
 import { CandleChart, type ChartMarker, type ChartPriceLine } from "@/components/CandleChart";
 import type { PaneAction } from "@/components/tv/IndicatorPane";
 import { useIndicators, type IndicatorsApi } from "@/lib/useIndicators";
+import { usePineIndicatorStart } from "@/lib/pineIndicatorStart";
 import { mergeDrawings } from "@/lib/pineDrawings";
 import { useNativeStudies, type NativeStudiesApi } from "@/lib/useNativeStudies";
 import { viewportForWindow, type MeasuredViewport } from "@/lib/native/compute";
@@ -621,10 +622,15 @@ function ChartPaneImpl(props: ChartPaneProps) {
   });
 
   // ── this pane's own applied studies ──
+  // R26 (verify 2b): Pine indicators start at this pane's first loaded bar.
+  const historyBars = Math.max(pane.bars, barsForOccurrence, barsForRange);
+  const indicatorStartTime = usePineIndicatorStart(
+    [pane.symbol, pane.interval, historyBars, adjustment ?? ""].join("|"), pane.interval, historyBars,
+    heldForeign || history.dataset.interval !== pane.interval ? null : history.candles[0]?.openTime ?? null);
   const indicators = useIndicators({
     symbol: pane.symbol, timeframe: pane.interval,
     ...(adjustment ? { adjustment } : {}),
-    startTime: props.startTime, endTime: props.endTime,
+    startTime: props.startTime, endTime: props.endTime, indicatorStartTime,
     replay: replay !== null,
     scope: pane.id,
   });
