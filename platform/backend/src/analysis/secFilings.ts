@@ -300,7 +300,7 @@ export function createSecFilings(deps: { fetcher?: Fetcher; now?: () => number; 
       const identity = verifyRegistrant(sub.value, listing, found.cik);
       if (!identity.ok) throw new FilingsRefusal(identity.code, identity.reason);
       const facts = await overviews.get(padded, async () => normalizeCompanyFacts(await getJson(fetcher, "SEC EDGAR",
-        `https://data.sec.gov/api/xbrl/companyfacts/CIK${padded}.json`, headers, 20_000)));
+        `https://data.sec.gov/api/xbrl/companyfacts/CIK${padded}.json`, headers, 20_000), 10));
       const latest = facts.value.latestFiling;
       return {
         contractVersion: ANALYSIS_CONTRACT_VERSION, instrumentId, identity: { ...identity, cikSource: found.source },
@@ -310,6 +310,35 @@ export function createSecFilings(deps: { fetcher?: Fetcher; now?: () => number; 
           fetchedAt: new Date(facts.fetchedAt).toISOString(), stale: facts.stale,
           note: facts.stale ? `refresh failed (${facts.staleReason}); showing the last answer` : null },
       };
+    },
+    /**
+     * R25 News for a U.S. stock: the registrant's own most recent filings
+     * (8-K events, 10-Q/10-K reports, proxy, insider forms) from the same
+     * identity-checked submissions record — official, public-domain, linked to
+     * the document on sec.gov. Nothing is summarised or ranked.
+     */
+    async recentFilings(instrumentId: string, limit = 40): Promise<{ name: string; cik: string; fetchedAt: string; stale: boolean;
+      filings: Array<{ form: string; filed: string; reportDate: string | null; description: string | null; items: string | null; url: string }> }> {
+      const listing = parseStockListing(instrumentId);
+      if (!listing.ok) throw new FilingsRefusal(listing.code, listing.reason);
+      const found = await cikFor(listing);
+      if (!found) throw new FilingsRefusal("no_cik", `${listing.ticker} is not in the SEC registrant list this installation can read.`);
+      const padded = String(found.cik).padStart(10, "0");
+      const sub = await submissions.get(padded, () => getJson(fetcher, "SEC EDGAR",
+        `https://data.sec.gov/submissions/CIK${padded}.json`, headers));
+      const identity = verifyRegistrant(sub.value, listing, found.cik);
+      if (!identity.ok) throw new FilingsRefusal(identity.code, identity.reason);
+      const recent = ((sub.value as { filings?: { recent?: Record<string, unknown[]> } }).filings?.recent ?? {}) as Record<string, unknown[]>;
+      const col = (k: string, i: number) => { const v = recent[k]?.[i]; return typeof v === "string" && v.trim() !== "" ? v : null; };
+      const n = Math.min(limit, recent.form?.length ?? 0);
+      const filings = [];
+      for (let i = 0; i < n; i++) {
+        const form = col("form", i), filed = col("filingDate", i), acc = col("accessionNumber", i), doc = col("primaryDocument", i);
+        if (!form || !filed || !acc) continue;
+        filings.push({ form, filed, reportDate: col("reportDate", i), description: col("primaryDocDescription", i), items: col("items", i),
+          url: `https://www.sec.gov/Archives/edgar/data/${found.cik}/${acc.replace(/-/g, "")}/${doc ?? ""}` });
+      }
+      return { name: identity.name, cik: padded, fetchedAt: new Date(sub.fetchedAt).toISOString(), stale: sub.stale, filings };
     },
     clear(): void { tickerFile.clear(); submissions.clear(); overviews.clear(); },
   };

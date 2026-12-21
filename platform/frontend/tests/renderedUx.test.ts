@@ -240,8 +240,8 @@ test("EVERY PAGE ROOT IS THE SHELL, AND THE SHELL IS BOUNDED", () => {
   assert.match(ui, /const max = width === "narrow" \? "max-w-\[1100px\]" : "";/,
     "the shell's own width, which is what the constraint actually is");
   assert.match(ui, /className=\{`ts-app w-full \$\{max\}/, "the shell always has an explicit width inside the flex main");
-  // R24 F (intentional): a tighter vertical rhythm under the new header band.
-  assert.match(ui, /ts-app w-full \$\{max\} space-y-4 px-4 py-4 sm:px-6/);
+  // R25 (intentional): 20px between sections, now that sections are unboxed and need the air to separate.
+  assert.match(ui, /ts-app w-full \$\{max\} space-y-5 px-4 py-4 sm:px-6/);
 
   // RES-01: both roots render through one `Shell`, which is `PageShell` when standalone (/optimizers)
   // and a plain stack inside Research → Results, where the page's own PageShell bounds it.

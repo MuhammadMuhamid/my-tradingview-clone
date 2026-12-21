@@ -12,6 +12,8 @@ import { SeasonalityView } from "@/components/analysis/SeasonalityView";
 import { AssetFactsView } from "@/components/analysis/AssetFactsView";
 import { FilingsView } from "@/components/analysis/FilingsView";
 import { DerivativesView } from "@/components/analysis/DerivativesView";
+import { OnchainView } from "@/components/analysis/OnchainView";
+import { NewsView } from "@/components/analysis/NewsView";
 
 export function InstrumentSection({ section, symbol, timeframe }: {
   section: AnalysisSection;
@@ -24,5 +26,9 @@ export function InstrumentSection({ section, symbol, timeframe }: {
     case "asset": return <AssetFactsView symbol={symbol} />;
     case "filings": return <FilingsView symbol={symbol} />;
     case "derivatives": return <DerivativesView symbol={symbol} />;
+    case "network": return <OnchainView symbol={symbol} kind="network" />;
+    case "ownership": return <OnchainView symbol={symbol} kind="ownership" />;
+    case "social": return <OnchainView symbol={symbol} kind="social" />;
+    case "news": return <NewsView symbol={symbol} />;
   }
 }

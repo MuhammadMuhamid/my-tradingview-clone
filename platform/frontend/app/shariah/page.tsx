@@ -480,7 +480,7 @@ export default function ShariahPage() {
           </Button>
         )}
         tabs={
-      <div role="tablist" aria-label="Shariah views" className="flex flex-wrap gap-2">
+      <div role="tablist" aria-label="Shariah views" className="no-scrollbar flex gap-6 overflow-x-auto border-b border-border">
         {/* A reader who cannot publish is shown what is there, not offered a workflow. */}
         {([["research", "Research"], ["screening", "Screened assets"], ["status", "Status"]] as const).map(([id, label]) => (
           <button
@@ -488,7 +488,7 @@ export default function ShariahPage() {
             role="tab"
             aria-selected={view === id}
             onClick={() => setView(id)}
-            /* `.ts-pill` reads `aria-selected`, so the chip and the announced state are the same fact. */
+            /* `PAGE_TAB` reads `aria-selected`, so the underline and the announced state are the same fact. */
             className={PAGE_TAB}
           >
             {label}

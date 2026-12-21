@@ -467,7 +467,13 @@ export interface MainSeriesDatum {
  * more, so it can never be the place a synthetic price leaks in.
  */
 export function mainSeriesDatum(
-  type: ChartType, bar: OhlcBar, color?: string | null
+  type: ChartType, bar: OhlcBar, color?: string | null,
+  /**
+   * R25: the chart's own up/down pair (Chart settings). Columns colour each
+   * column by direction and Kagi its yang/yin tones from it, so a recoloured
+   * chart means one thing by up and down in every type. Absent = the default pair.
+   */
+  palette?: { up: string; down: string } | null,
 ): MainSeriesDatum {
   const time = bar.openTime / 1000;
   const kind = renderKind(type);
@@ -482,8 +488,12 @@ export function mainSeriesDatum(
     if (type === "kagi" && bar.kagiTone) {
       return {
         time, value: bar.close,
-        color: bar.kagiTone === "yang" ? KAGI_YANG : KAGI_YIN,
+        color: bar.kagiTone === "yang" ? palette?.up ?? KAGI_YANG : palette?.down ?? KAGI_YIN,
       };
+    }
+    if (type === "columns" && (color || palette)) {
+      // A Pine `barcolor()` override still wins; otherwise the bar's direction in the chart's pair.
+      return { time, value: bar.close, color: color || (bar.close >= bar.open ? palette!.up : palette!.down) };
     }
     return { time, value: bar.close };
   }

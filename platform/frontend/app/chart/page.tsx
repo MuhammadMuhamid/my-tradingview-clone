@@ -1,4 +1,5 @@
 "use client";
+import { chartCaution, chartNegative, chartPositive } from "@/lib/chartTheme";
 import type { LevelKind } from "@/components/tv/LevelAlertModal";
 import type { MaLine } from "@/lib/movingAverages";
 import { applyTemplateTo } from "@/lib/indicatorTemplates";
@@ -113,6 +114,7 @@ import {
   type SymbolInfo, type Trade,
 } from "@/lib/types";
 import { fmtPrice } from "@/lib/format";
+import { chartInkMuted, chartNegative, chartPositive } from "@/lib/chartTheme";
 import { formatInstrumentPrice } from "@/lib/instrumentTick";
 import type { ChartOverlay } from "@/lib/chartSeries";
 import { dataWindowSeriesRows, dataWindowStudies } from "@/lib/dataWindow";
@@ -568,17 +570,29 @@ export default function TvWorkspace() {
   const [properties, setProperties] = useState<StrategyProperties>(DEFAULT_PROPERTIES);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [openTrade, setOpenTrade] = useState<OpenTrade | null>(null);
+  /** R25: the trade inspected in the Strategy Tester — its entry and exit levels are drawn while it is. */
+  const [inspectedTrade, setInspectedTrade] = useState<Trade | null>(null);
 
-  /** Live SL / TP / entry levels for a still-running position. */
+  /** Live SL / TP / entry levels for a still-running position, and the inspected trade's entry / exit. */
   const priceLines = useMemo<ChartPriceLine[]>(() => {
-    if (!openTrade) return [];
-    const lines: ChartPriceLine[] = [
-      { price: openTrade.entryPrice, color: "#f0b90b", title: "ENTRY", dashed: true },
-    ];
-    if (openTrade.target !== null) lines.push({ price: openTrade.target, color: "#089981", title: "TP" });
-    if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: "#f23645", title: "SL" });
+    const lines: ChartPriceLine[] = [];
+    if (openTrade) {
+      // R25 review #8: the theme's own roles, not literals — TP/SL are GAIN/LOSS
+      // (`--ts-positive/-negative`) and the entry is caution.
+      lines.push({ price: openTrade.entryPrice, color: chartCaution(), title: "ENTRY", dashed: true });
+      if (openTrade.target !== null) lines.push({ price: openTrade.target, color: chartPositive(), title: "TP" });
+      if (openTrade.stop !== null) lines.push({ price: openTrade.stop, color: chartNegative(), title: "SL" });
+    }
+    if (inspectedTrade) {
+      const t = inspectedTrade;
+      lines.push({ id: "tester-trade-entry", price: t.entryPrice, color: chartInkMuted(), title: `#${t.tradeNo} ENTRY`, dashed: true });
+      if (t.exitPrice !== null) {
+        lines.push({ id: "tester-trade-exit", price: t.exitPrice, color: (t.pnl ?? 0) >= 0 ? chartPositive() : chartNegative(),
+          title: `#${t.tradeNo} ${(t.exitReason ?? "EXIT").toUpperCase()}`, dashed: true });
+      }
+    }
     return lines;
-  }, [openTrade]);
+  }, [openTrade, inspectedTrade]);
 
   /*
    * ── FG-01: the right side of the screen was empty ─────────────────────────
@@ -3649,6 +3663,7 @@ export default function TvWorkspace() {
           onTrades={setTrades}
           onOpenTrade={setOpenTrade}
           onJumpTo={(time) => goToPaneTime(workspace.activePaneId, time)}
+          onInspectTrade={setInspectedTrade}
           startTime={pineStartTime}
           endTime={pineEndTime}
           indicatorCount={activeIndicatorList.length}

@@ -92,10 +92,12 @@ test("the canvas literals are only fallbacks: each equals its dark token", () =>
     [CHART_TEXT, dark["--ts-ink-muted"]!], [CHART_TEXT_STRONG, dark["--ts-ink"]!], [CHART_ACCENT, dark["--ts-accent"]!],
     [CHART_CROSSHAIR, dark["--ts-chart-crosshair"]!], [CHART_LABEL_BG, dark["--ts-chart-label"]!],
     [CHART_MUTED, dark["--ts-chart-muted"]!], [CHART_BLACK_GROUND, dark["--ts-plot"]!],
-    [CHART_BLACK_GRID, dark["--ts-chart-black-grid"]!],
+    // R25: one grid — the near-black alias resolves to `--ts-chart-grid`, never a second value.
+    [CHART_BLACK_GRID, dark["--ts-chart-grid"]!],
     [CHART_UP, shared["--ts-candle-up"]!], [CHART_DOWN, shared["--ts-candle-down"]!],
   ];
   for (const [literal, token] of pairs) assert.equal(literal.toLowerCase(), token.toLowerCase());
+  assert.equal(dark["--ts-chart-black-grid"], "var(--ts-chart-grid)", "R25: the near-black grid is an alias, not a second grid");
 });
 
 test("the default candle pair IS the token pair; a chart starts with it and nothing else", () => {

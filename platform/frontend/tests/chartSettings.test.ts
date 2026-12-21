@@ -165,10 +165,10 @@ test("THE LINES TAB HAS LINE CONTROLS, AND EVERY ONE REACHES THE ENGINE", () => 
    * (`tests/dom/chartCanvasTone.test.tsx` drives it on a real chart).
    */
   for (const engine of [
-    /visible: settings\.gridVertical,\s*color: canvas\.gridVert,\s*style: lineStyleOf\(settings\.gridVertStyle\),/,
-    /visible: settings\.gridHorizontal,\s*color: canvas\.gridHorz,\s*style: lineStyleOf\(settings\.gridHorzStyle\),/,
-    /gridVert: settings\.gridVertColor \|\| black\?\.grid \|\| themeGrid/,
-    /gridHorz: settings\.gridHorzColor \|\| black\?\.grid \|\| themeGrid/,
+    /visible: settings\.gridVertical,\s*color: canvas\.gridVert,\s*style: chartGridLineStyle\(settings\.gridVertStyle\),/,
+    /visible: settings\.gridHorizontal,\s*color: canvas\.gridHorz,\s*style: chartGridLineStyle\(settings\.gridHorzStyle\),/,
+    /gridVert: settings\.gridVertColor \|\| tone\?\.grid \|\| themeGrid/,
+    /gridHorz: settings\.gridHorzColor \|\| tone\?\.grid \|\| themeGrid/,
   ]) assert.match(chart, engine,
     "each direction's colour and style reach its own set of grid lines");
 });
@@ -687,10 +687,10 @@ test("EVERY NEW R6 KEY REACHES THE ENGINE OR THE MARKUP", () => {
 
     // Canvas.
     // R20-10: through `canvas` — the pinned colour first, then the near-black tone's.
-    ["backgroundColor", "CandleChart", /ground: settings\.backgroundColor \|\| black\?\.ground \|\| ""/],
+    ["backgroundColor", "CandleChart", /ground: settings\.backgroundColor \|\| tone\?\.ground \|\| ""/],
     ["backgroundColor", "CandleChart", /const ground = canvas\.ground \|\| "rgba\(0,0,0,0\)"/],
     // R22-03: near-black for every tone but the explicit `graphite`.
-    ["canvasTone", "CandleChart", /settings\.canvasTone !== "graphite" \? nearBlackCanvas\(\) : null/],
+    ["canvasTone", "CandleChart", /settings\.canvasTone === "graphite" \? graphiteCanvas\(\) : nearBlackCanvas\(\)/],
     ["watermarkMode", "CandleChart", /visible: settings\.watermarkMode === "replay" \? replaying : settings\.watermark/],
     ["watermarkColor", "CandleChart", /color: settings\.watermarkColor \|\| chartWatermarkColor\(\)/],
     ["scaleTextColor", "CandleChart", /settings\.scaleTextColor \? \{ textColor: settings\.scaleTextColor \}/],

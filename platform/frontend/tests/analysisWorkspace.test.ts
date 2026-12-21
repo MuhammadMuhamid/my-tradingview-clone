@@ -4,10 +4,13 @@ import assert from "node:assert/strict";
 import { analysisHref, analysisSections, marketKind, parseAnalysisLink, recordedOrigin, returnTarget } from "../lib/analysis/workspace";
 
 test("sections per market type", () => {
-  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
-  assert.deepEqual(analysisSections("SOLUSDT"), ["technicals", "seasonality", "asset", "derivatives"], "a bare ticker is a Binance spot pair");
+  // R25: on-chain sections follow the free sources' coverage (BTC/ETH: network + ownership; SOL: network only).
+  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:BTC:USD:USD:spot"), ["technicals", "seasonality", "asset", "network", "ownership", "news", "social", "derivatives"]);
+  assert.deepEqual(analysisSections("instrument:v1:KRAKEN:spot:XBT:USD:USD:spot"), ["technicals", "seasonality", "asset", "network", "ownership", "news", "social", "derivatives"]);
+  assert.deepEqual(analysisSections("SOLUSDT"), ["technicals", "seasonality", "asset", "network", "news", "social", "derivatives"], "a bare ticker is a Binance spot pair");
+  assert.deepEqual(analysisSections("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot"), ["technicals", "seasonality", "asset", "derivatives"]);
   assert.deepEqual(analysisSections("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual"), ["technicals", "seasonality", "derivatives"]);
-  assert.deepEqual(analysisSections("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), ["technicals", "seasonality", "filings"]);
+  assert.deepEqual(analysisSections("instrument:v1:NASDAQ:stock:AAPL:USD:USD:cash"), ["technicals", "seasonality", "filings", "news"]);
   for (const id of ["instrument:v1:ARCA:etf:SPY:USD:USD:cash", "instrument:v1:OANDA:fx_pair:EUR:USD:USD:cash",
     "instrument:v1:OANDA:commodity:XAU:USD:USD:cash"]) {
     assert.deepEqual(analysisSections(id), ["technicals", "seasonality"], id);
@@ -76,9 +79,9 @@ test("the registry declares every category, in order and groups, for every marke
 
 test("only genuinely available categories are offered — what each market has today", () => {
   const offered = (s: string) => offeredViews(s).map((v) => v.id);
-  assert.deepEqual(offered(SOL), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
-  assert.deepEqual(offered("BTCUSDT"), ["chart", "fundamentals", "derivatives", "technicals", "seasonality"]);
-  assert.deepEqual(offered(AAPL), ["chart", "fundamentals", "technicals", "seasonality"]);
+  assert.deepEqual(offered(SOL), ["chart", "fundamentals", "network", "derivatives", "social", "technicals", "seasonality", "news"]);
+  assert.deepEqual(offered("BTCUSDT"), ["chart", "fundamentals", "network", "derivatives", "ownership", "social", "technicals", "seasonality", "news"]);
+  assert.deepEqual(offered(AAPL), ["chart", "fundamentals", "technicals", "seasonality", "news"]);
   assert.deepEqual(offered(PERP), ["chart", "derivatives", "technicals", "seasonality"]);
   assert.deepEqual(offered(SPY), ["chart", "technicals", "seasonality"]);
   assert.deepEqual(offered(EURUSD), ["chart", "technicals", "seasonality"]);
@@ -94,10 +97,18 @@ test("Financials is the label for every market's fundamentals; reasons name the 
   assert.equal(instrumentView(SOL, "derivatives").section, "derivatives");
   assert.match(instrumentView(AAPL, "derivatives").reason ?? "", /options\/futures/);
   assert.equal(instrumentView(AAPL, "derivatives").ownerDecision, true);
-  assert.match(instrumentView(SOL, "network").reason ?? "", /on-chain data source/);
-  assert.doesNotMatch(instrumentView(SOL, "network").detail ?? "", /owner decision|licen[cs]e and cost/, "no purchase presumed before the data investigation");
+  assert.equal(instrumentView(SOL, "network").section, "network");
+  assert.equal(instrumentView("BTCUSDT", "ownership").section, "ownership");
+  const DOGE = "instrument:v1:COINBASE:spot:DOGE:USD:USD:spot";
+  assert.match(instrumentView(DOGE, "network").reason ?? "", /free source/);
+  assert.equal(instrumentView(DOGE, "network").ownerDecision, true);
+  assert.match(instrumentView(PERP, "network").reason ?? "", /spot listing/);
   assert.match(instrumentView(AAPL, "network").reason ?? "", /crypto only/);
-  for (const id of ["ownership", "social", "news", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  for (const id of ["ownership", "community"] as const) assert.ok(instrumentView(SOL, id).reason, id);
+  assert.equal(instrumentView(SOL, "social").section, "social");
+  assert.equal(instrumentView(AAPL, "news").section, "news");
+  assert.match(instrumentView(EURUSD, "news").reason ?? "", /No news source/);
+  assert.ok(instrumentView(AAPL, "social").reason);
   assert.equal(viewForSection("asset"), "fundamentals");
   assert.equal(viewForSection("filings"), "fundamentals");
   assert.equal(viewForSection("technicals"), "technicals");

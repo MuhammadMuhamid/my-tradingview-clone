@@ -17,8 +17,51 @@ export interface CryptoAnalysis {
   facts: Fact[];
   series: { marketCap: { unit: "USD"; source: string; points: Point[]; fetchedAt?: string; stale?: boolean } | null;
     tvl: { unit: "USD"; source: string; chain: string; points: Point[]; fetchedAt?: string; stale?: boolean } | null };
-  sources: Array<{ name: string; url: string; attribution: string; fetchedAt: string | null;
-    stale: boolean; note: string | null; error: string | null }>;
+  sources: AnalysisSource[];
+  /** R25: historical panels and the families that cannot be shown (absent from an older server). */
+  panels?: Panel[];
+  unavailable?: Unavailable[];
+}
+
+/**
+ * R25: one analysis chart as the server sends it (`backend/src/analysis/panels.ts`):
+ * daily series as `{ t0, values }` (null = no value that day, drawn as a gap).
+ */
+export interface DailySeries {
+  key: string; label: string; unit: string;
+  axis: "left" | "right"; kind: "line" | "area" | "bar"; role: "metric" | "price";
+  tone?: "up" | "down";
+  t0: number; values: Array<number | null>;
+}
+export type RangeKey = "1M" | "3M" | "6M" | "1Y" | "5Y" | "All";
+export interface Panel {
+  key: string; title: string; description: string; definition: string;
+  group?: string; tab?: string;
+  logAllowed: boolean; scale: "linear" | "log"; defaultRange: RangeKey;
+  refLines?: Array<{ value: number; label: string; axis: "left" | "right" }>;
+  series: DailySeries[];
+  sources: string[];
+}
+export interface Unavailable { key: string; title: string; reason: string }
+export interface AnalysisSource {
+  id?: string; name: string; url: string; attribution: string; licence?: string;
+  fetchedAt: string | null; stale: boolean; note: string | null; error: string | null;
+}
+export interface OnchainAnalysis {
+  contractVersion: "analysis.v1";
+  instrumentId: string;
+  identity: CryptoAnalysis["identity"];
+  panels: Panel[];
+  unavailable: Unavailable[];
+  sources: AnalysisSource[];
+}
+export interface DerivativesHistory {
+  contractVersion: "analysis.v1";
+  underlying: { entryId: string; entryName: string };
+  panels: Panel[];
+  unavailable: Unavailable[];
+  fundingIntervals: Record<string, number | null>;
+  sources: AnalysisSource[];
 }
 
 export interface FiledValue {
@@ -50,3 +93,11 @@ export interface FilingsAnalysis {
   };
   source: { name: "SEC EDGAR"; url: string; filingUrl: string | null; fetchedAt: string; stale: boolean; note: string | null };
 }
+
+/** R25 News: GDELT article index for a verified crypto asset, or a U.S. stock's own SEC filings. */
+export type NewsAnalysis =
+  | { kind: "articles"; contractVersion: "analysis.v1"; subject: { entryId: string; entryName: string; query: string };
+    articles: Array<{ title: string; url: string; domain: string | null; seen: string | null; country: string | null }>;
+    sources: AnalysisSource[] }
+  | { kind: "filings"; name: string; cik: string; fetchedAt: string; stale: boolean;
+    filings: Array<{ form: string; filed: string; reportDate: string | null; description: string | null; items: string | null; url: string }> };

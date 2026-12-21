@@ -16,6 +16,7 @@ import {
   annualValues, cikFromTickerFile, normalizeCompanyFacts, parseStockListing, secTicker, verifyRegistrant,
 } from "../src/analysis/secFilings";
 import { SourceCache, SourceError } from "../src/analysis/sourceCache";
+import { underlyingOf } from "../src/shariah/underlyingIdentity";
 import { instrumentAnalysisRoutes } from "../src/api/routes/instrumentAnalysis";
 
 const COINBASE_BTC = "instrument:v1:COINBASE:spot:BTC:USD:USD:spot";
@@ -57,9 +58,16 @@ test("crypto identity refusals: unmapped venue code, unmapped venue, derivative,
   assert.equal(doge.ok, false);
   assert.equal(!doge.ok && doge.code, "no_verified_identity");
   assert.match(!doge.ok ? doge.reason : "", /never matched by ticker/);
-  // "BTC" on a venue the mapping does not cover is not assumed to be Bitcoin.
+  // "BTC" on a venue no evidence covers is not assumed to be Bitcoin.
+  const kucoin = resolveCryptoAsset("instrument:v1:KUCOIN:spot:BTC:USDT:USDT:spot");
+  assert.equal(!kucoin.ok && kucoin.code, "no_verified_identity");
+  // R25 (P-43): OKX and Gate reach the asset for REFERENCE data by their own metadata — the Shariah mapping is unchanged.
   const okx = resolveCryptoAsset("instrument:v1:OKX:spot:BTC:USDT:USDT:spot");
-  assert.equal(!okx.ok && okx.code, "no_verified_identity");
+  assert.equal(okx.ok && okx.coingeckoId, "bitcoin");
+  assert.match(okx.ok ? okx.mappingVersion : "", /analysis venue extension/);
+  assert.match(okx.ok ? okx.evidence : "", /index-components/);
+  assert.equal(resolveCryptoAsset("instrument:v1:GATEIO:spot:SOL:USDT:USDT:spot").ok && "ok", "ok");
+  assert.equal(underlyingOf("OKX", "BTC"), null, "the Shariah cross-venue mapping is not widened");
   // Kraken's own code is XBT; a "BTC" code on Kraken is not in the evidence.
   assert.equal(resolveCryptoAsset("instrument:v1:KRAKEN:spot:BTC:USD:USD:spot").ok, false);
   const perp = resolveCryptoAsset("instrument:v1:BINANCE:perpetual:BTC:USDT:USDT:perpetual");
@@ -324,10 +332,13 @@ test("routes: crypto facts with attribution; refusals are 422 with the reason; n
     assert.equal(body.identity.entryId, "BTC");
     assert.equal(body.series.tvl.points.length, 2);
     assert.equal(body.sources[0].attribution, "Powered by CoinGecko");
-    assert.equal(seen.length, 5);
+    // R25: five reference reads + one Coin Metrics Community read + three BGeometrics metrics (Bitcoin only) for the history panels.
+    assert.equal(seen.length, 9);
+    assert.equal(seen.filter((u) => u.includes("community-api.coinmetrics.io")).length, 1);
+    assert.equal(seen.filter((u) => u.includes("bitcoin-data.com")).length, 3);
     // Second read: served from cache, no upstream request.
     await app.inject({ method: "GET", url: `/api/market/v1/analysis/crypto/${encodeURIComponent(KRAKEN_XBT)}` });
-    assert.equal(seen.length, 5, "Kraken XBT and Coinbase BTC share one cached asset record");
+    assert.equal(seen.length, 9, "Kraken XBT and Coinbase BTC share one cached asset record");
     const refused = await app.inject({ method: "GET",
       url: `/api/market/v1/analysis/crypto/${encodeURIComponent("instrument:v1:COINBASE:spot:DOGE:USD:USD:spot")}` });
     assert.equal(refused.statusCode, 422);
