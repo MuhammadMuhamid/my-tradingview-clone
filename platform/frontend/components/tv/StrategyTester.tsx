@@ -22,7 +22,7 @@ import { canonicalDisplayParts, legacyBinanceSpotTicker } from "@/lib/instrument
 import { marketRefusal, venueFee } from "@/lib/researchMarkets";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import { describeAction, type FailureCopy } from "@/lib/errorCopy";
-import { fillModelNotes, runFailure } from "@/lib/backtestFigures";
+import { fillModelNotes, ignoredSettingsNotice, runFailure } from "@/lib/backtestFigures";
 import { waitingNote } from "@/components/research/jobState";
 
 function isoDaysAgo(days: number): string {
@@ -793,6 +793,12 @@ export function StrategyTester({
           ? <div className={narrow ? "w-full" : "min-w-0"}><ReportTabBar tab={tab} onChange={setTab} tradeCount={trades.length} short={w < 1000} /></div>
           : <span className="min-w-0 truncate px-1 text-xs text-ink-faint">{selectedName} · {market}</span>}
         <div className={`flex shrink-0 items-center gap-3 whitespace-nowrap ${narrow ? "w-full px-1 [&>a:first-of-type]:ml-auto" : "ml-auto"}`} data-tester-runbar="">
+          {run && ignoredSettingsNotice(run) && (
+            <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-ignored-settings=""
+              title={ignoredSettingsNotice(run) ?? undefined}>
+              <span aria-hidden="true">●</span>{w >= 1250 ? "Unknown settings ignored" : "Ignored"}
+            </span>
+          )}
           {settingsDiffer && (
             <span className="inline-flex items-center gap-1 rounded border border-warn/40 px-1.5 py-0.5 text-[11px] text-warn" data-settings-differ=""
               title="Shown: this run as recorded. The settings or dates above differ from it — Run backtest to test them as a new run. Changing the chart's settings never re-runs a stored result.">

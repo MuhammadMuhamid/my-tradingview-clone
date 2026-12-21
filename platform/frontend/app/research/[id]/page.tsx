@@ -14,7 +14,7 @@ import { RunSettings } from "@/components/RunSettings";
 import { TradeList } from "@/components/TradeList";
 import { CandleChart, TRADE_LABEL_LIMIT, type ChartPriceLine } from "@/components/CandleChart";
 import { api } from "@/lib/api";
-import { failureLineage, olderEngineNotice, refusedSettingsNotice, runFailure, runSettings, runSymbolLabel } from "@/lib/backtestFigures";
+import { failureLineage, ignoredSettingsNotice, olderEngineNotice, refusedSettingsNotice, runFailure, runSettings, runSymbolLabel } from "@/lib/backtestFigures";
 import { downloadText, tradesCsv, tradesCsvName } from "@/lib/tradeExport";
 import type { Backtest, Candle, Strategy, Trade } from "@/lib/types";
 import { fmtDate, UTC_DATE_NOTE } from "@/lib/format";
@@ -170,6 +170,7 @@ function BacktestDetailView() {
 
   const olderEngine = olderEngineNotice(bt);
   const refused = refusedSettingsNotice(bt);
+  const ignored = ignoredSettingsNotice(bt);
 
   const split = bt.stressRunId === null && bt.segments?.available ? bt.segments.split : null;
   const curveCard = model ? (
@@ -226,6 +227,7 @@ function BacktestDetailView() {
           {olderEngine && !refused && (
             <Notice tone="warn"><span data-older-engine>{olderEngine}</span></Notice>
           )}
+          {ignored && <Notice tone="warn"><span data-ignored-settings>{ignored}</span></Notice>}
           {refused ? (
             /*
              * C-07: settings the server now refuses — a negative capital, a

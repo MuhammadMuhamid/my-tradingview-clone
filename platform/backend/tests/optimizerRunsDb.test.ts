@@ -169,10 +169,10 @@ test("optimization runs: count, cap, progress, cancel, ranking, isolation", asyn
     const pct = await post("/api/optimizer/runs", request({ baseParams: { qty_pct_equity: 50 } }));
     assert.equal(pct.statusCode, 400);
     assert.match(pct.json().error, /fixed cash amount per trade/);
-    // R26 verify: an unknown fixed setting is refused too, not silently ignored.
-    const unknown = await post("/api/optimizer/runs", request({ baseParams: { qty_cash: 500, qty_pct_equity: 0, not_a_param: 1 } }));
-    assert.equal(unknown.statusCode, 400);
-    assert.match(unknown.json().error, /has no setting named not_a_param/);
+    // R26 verify: an unknown fixed setting is not silently ignored: the preview says so.
+    const unknown = await post("/api/optimizer/runs/preview", request({ baseParams: { qty_cash: 500, qty_pct_equity: 0, not_a_param: 1 } }));
+    assert.equal(unknown.statusCode, 200, unknown.body);
+    assert.deepEqual(unknown.json().warnings, ["ignored unknown setting not_a_param for ma_rr_v9"]);
     assert.equal((await get("/api/optimizer/runs")).runs.length, 0, "nothing was created");
   });
 

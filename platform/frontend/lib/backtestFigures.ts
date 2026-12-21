@@ -467,6 +467,18 @@ export function refusedSettingsNotice(bt: Pick<Backtest, "refusedSettings">): st
   return bt.refusedSettings ? `Settings this engine now refuses: ${bt.refusedSettings}` : null;
 }
 
+/**
+ * R26 verify: settings the run named that its strategy does not have. The engine
+ * ignored them, so the run used the strategy's default for anything they meant.
+ */
+export function ignoredSettingsNotice(bt: Pick<Backtest, "warnings">): string | null {
+  const keys = (bt.warnings ?? []).map((w) => /^ignored unknown setting (\S+)/.exec(w)?.[1] ?? w);
+  if (keys.length === 0) return null;
+  const shown = keys.slice(0, 5).join(", ") + (keys.length > 5 ? ` and ${keys.length - 5} more` : "");
+  return `Ignored ${keys.length === 1 ? "a setting" : `${keys.length} settings`} this strategy does not have: ${shown}. `
+    + "The run used the strategy's defaults instead.";
+}
+
 // ── The list's filter and delete ────────────────────────────────────────────
 
 /**

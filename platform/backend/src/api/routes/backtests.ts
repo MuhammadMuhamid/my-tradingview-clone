@@ -10,7 +10,7 @@ import * as deploymentRepo from "../../repositories/deployments";
 import * as users from "../../repositories/users";
 import * as alertRepo from "../../repositories/alerts";
 import { compareParity, type ParitySignal } from "../../engine/parityReport";
-import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownParamsProblem } from "../backtestRequest";
+import { isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownSettingsWarnings } from "../backtestRequest";
 import { engineDefaultParams, feedBarCosts, feedNeeds } from "../../engine/backtester";
 import type { ProviderRegistry } from "../../market/registry";
 import { providerRegistry } from "../../market/providers";
@@ -224,11 +224,6 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       if (sized) return reply.code(400).send({ error: sized });
     }
 
-    // R26 verify: a setting this strategy does not have is refused, not silently ignored —
-    // judged from the engine's own defaults, before any lookup. Only what the request
-    // sends: a saved config's stored keys are not re-judged here.
-    const unknownProblem = unknownParamsProblem(body.params, defaults, `The ${body.strategyKey} strategy`);
-    if (unknownProblem) return reply.code(400).send({ error: unknownProblem });
 
     const strategy = await strategies.getStrategyByKey(body.strategyKey);
     if (!strategy) return reply.code(404).send({ error: "strategy not found" });
@@ -320,7 +315,9 @@ async function registerBacktestRoutes(app: FastifyInstance, registry: ProviderRe
       await runQuery("UPDATE backtests SET owner_user_id = $2 WHERE id = $1", [created.id, owner]);
       await client.query("COMMIT");
       wakeBacktestWorker();
-      return reply.code(201).send(created);
+      // R26 verify: settings this strategy does not have are ignored, and said (also on every read).
+      const warnings = unknownSettingsWarnings(params, defaults, strategy.key);
+      return reply.code(201).send({ ...created, ...(warnings.length ? { warnings } : {}) });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
       throw error;

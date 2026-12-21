@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import Fastify from "fastify";
 import {
-  BACKTEST_LIMITS, isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownParamsProblem,
+  BACKTEST_LIMITS, isBacktestId, paramsProblem, runSettingsProblem, sizingProblem, unknownSettingsWarnings,
 } from "../src/api/backtestRequest";
 import { engineDefaultParams } from "../src/engine/backtester";
 import { backtestRoutes } from "../src/api/routes/backtests";
@@ -152,9 +152,6 @@ test("the route answers a bad request with 400 and the sentence, before any look
       [{ holdoutFraction: 0.9 }, /validation window/],
       [{ initialCapital: 100 }, /order size \(930 per entry\) is more than the initial capital \(100\)/],
       [{ initialCapital: 500, params: { qty_cash: 600 } }, /order size \(600 per entry\)/],
-      // R26 verify: an unknown setting was dropped silently and the run used the default.
-      [{ params: { not_a_param: 1 } }, /^The ma_rr_v9 strategy has no setting named not_a_param\. /],
-      [{ params: { rrRatoi: 2, foo: true, rrRatio: 2 } }, /has no settings named rrRatoi, foo\./],
     ] as const) {
       const res = await post(payload);
       assert.equal(res.statusCode, 400, JSON.stringify(payload));
@@ -182,17 +179,16 @@ test("R26-D2: a start before 1970 is refused as a date, not queued to fail on th
   assert.equal(runSettingsProblem({ startTime: "1970-01-01T00:00:00Z", endTime: "2026-01-01T00:00:00Z" }, NOW), null);
 });
 
-test("R26 verify: every setting each built-in strategy has is accepted; only unknown keys are refused", () => {
+test("R26 verify: settings a strategy does not have become warnings; its own settings never do", () => {
   for (const key of ["ma_rr_v9", "mtf_lean", "msb_sr", "msb_st", "srtrend_v10"]) {
     const defaults = engineDefaultParams(key)!;
     assert.ok(defaults, key);
-    assert.equal(unknownParamsProblem({ ...defaults }, defaults, key), null, `${key}: its own defaults are all known`);
-    assert.match(unknownParamsProblem({ ...defaults, not_a_param: 1 }, defaults, key) ?? "", /not_a_param/);
+    assert.deepEqual(unknownSettingsWarnings({ ...defaults }, defaults, key), [], `${key}: its own defaults are all known`);
+    assert.deepEqual(unknownSettingsWarnings({ ...defaults, not_a_param: 1 }, defaults, key), [`ignored unknown setting not_a_param for ${key}`]);
   }
   // srtrend_v10 has no BTC filter: ma_rr_v9's btcEnable is not one of its settings.
-  assert.match(unknownParamsProblem({ btcEnable: false }, engineDefaultParams("srtrend_v10"), "srtrend_v10") ?? "", /btcEnable/);
-  assert.equal(unknownParamsProblem(undefined, engineDefaultParams("ma_rr_v9"), "x"), null);
-  assert.equal(unknownParamsProblem({ anything: 1 }, null, "not built in"), null, "a key with no built-in strategy is judged elsewhere");
-  const many = unknownParamsProblem({ a: 1, b: 1, c: 1, d: 1, e: 1, f: 1, g: 1 }, {}, "S") ?? "";
-  assert.match(many, /a, b, c, d, e and 2 more/);
+  assert.deepEqual(unknownSettingsWarnings({ btcEnable: false }, engineDefaultParams("srtrend_v10"), "srtrend_v10"),
+    ["ignored unknown setting btcEnable for srtrend_v10"]);
+  assert.deepEqual(unknownSettingsWarnings(undefined, engineDefaultParams("ma_rr_v9"), "x"), []);
+  assert.deepEqual(unknownSettingsWarnings({ anything: 1 }, null, "not built in"), [], "no built-in strategy: nothing to compare against");
 });
