@@ -230,6 +230,29 @@ export function TradeWorkbench({ trades, commissionPct, currency, excursionAllow
   );
 }
 
+/**
+ * R25: the inspected trade as one line, for the Overview (a dot clicked on
+ * the curve): the same facts as the list's inspector, stepping in trade order.
+ */
+export function TradeInspectorLine({ selected, trades, commissionPct, currency, excursionAllowance = null, onSelect, onShowOnChart }: {
+  selected: string; trades: readonly Trade[]; commissionPct: number | null; currency: string | null;
+  excursionAllowance?: ExcursionAllowance | null; onSelect: (key: string | null) => void; onShowOnChart?: (t: Trade) => void;
+}) {
+  const ordered = useMemo(() => [...trades].sort((a, b) => a.tradeNo - b.tradeNo), [trades]);
+  const withheld = useMemo(() => unreliableExcursionLegs(trades, excursionAllowance), [trades, excursionAllowance]);
+  const t = ordered.find((x) => String(x.tradeNo) === selected);
+  if (!t) return null;
+  const step = (d: 1 | -1): void => {
+    const at = ordered.indexOf(t);
+    const next = ordered[Math.max(0, Math.min(ordered.length - 1, at + d))]!;
+    onSelect(String(next.tradeNo));
+  };
+  return (
+    <TradeInspector t={t} trades={trades} commissionPct={commissionPct} currency={currency} unreliable={withheld.has(t.tradeNo)}
+      onClose={() => onSelect(null)} onStep={step} compact {...(onShowOnChart ? { onShowOnChart } : {})} />
+  );
+}
+
 function TradeInspector({ t, trades, commissionPct, currency, unreliable, onClose, onStep, onShowOnChart, compact = false }: {
   t: Trade; trades: readonly Trade[]; commissionPct: number | null; currency: string | null; unreliable: boolean;
   onClose: () => void; onStep: (d: 1 | -1) => void; onShowOnChart?: (t: Trade) => void; compact?: boolean;
