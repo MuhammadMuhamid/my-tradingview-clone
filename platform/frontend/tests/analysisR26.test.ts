@@ -50,10 +50,10 @@ test("Financials order (R26 visual parity): the reference's order, extras after;
   assert.equal(seriesColour(dd, 0), "var(--ts-negative)");
 });
 
-test("liquidations: long liquidations in the loss colour, short in the gain colour (market convention), whatever side they are drawn on", () => {
+test("liquidations (R26 visual parity, as the reference draws them): long liquidations up in the gain colour, short down in the loss colour", () => {
   const bar = (key: string, tone: "up" | "down") => ({ key, label: key, unit: "USD", axis: "left" as const, kind: "bar" as const, role: "metric" as const, tone, t0: 0, values: [1] });
-  assert.equal(seriesColour(bar("liq_long", "up"), 0), "var(--ts-negative)");
-  assert.equal(seriesColour(bar("liq_short", "down"), 1), "var(--ts-positive)");
+  assert.equal(seriesColour(bar("liq_long", "up"), 0), "var(--ts-positive)");
+  assert.equal(seriesColour(bar("liq_short", "down"), 1), "var(--ts-negative)");
 });
 
 test("Seasonals summary: the year in progress against the complete-year average on the same date; part-years counted, never averaged", async () => {

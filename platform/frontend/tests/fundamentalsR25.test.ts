@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DerivativeInstrument, DerivativeObservation } from "../lib/api";
-import { annualised, derivativeSummary, usdNotional } from "../components/analysis/DerivativesView";
+import { aggregateFunding, annualised, derivativeSummary, usdNotional } from "../components/analysis/DerivativesView";
 import { availableRanges, formatValue, logTicks, timeTicks } from "../components/analysis/AnalyticsChart";
 
 const instrument = (venueId: string, quote: string, size: { value: number; unit: "base" | "quote" }, settlement: "linear" | "inverse" = "linear", multiplier = 1) => ({
@@ -40,11 +40,33 @@ test("funding annualised on the venue's interval; the summary counts out what is
     { instrument: instrument("B", "EUR", { value: 1, unit: "base" }), quote: obs({ value: 5, unit: "base" }, null) },
     { instrument: instrument("C", "USD", { value: 1, unit: "base" }), quote: undefined },
   ]);
-  assert.equal(figures.find((f) => f.key === "oi")!.value, "$1 K");
+  assert.equal(figures.find((f) => f.key === "oi")!.value, "1 K");
+  assert.equal(figures.find((f) => f.key === "oi")!.unit, "USD");
   assert.match(String(figures.find((f) => f.key === "oi")!.sub), /1 of 3 contracts/);
   assert.equal(excluded.length, 2);
   assert.equal(figures.find((f) => f.key === "volume")!.value, "—", "no venue reported volume: shown as unavailable, not $0");
-  assert.equal(figures.find((f) => f.key === "funding")!.value, "+10.95%");
+  // R26: the reference's funding figure is a rate per 8 hours; the yearly equivalent stays in its qualifier.
+  assert.equal(figures.find((f) => f.key === "funding")!.value, "+0.0100%");
+  assert.match(String(figures.find((f) => f.key === "funding")!.sub), /\+10\.95% a year/);
+  assert.deepEqual(figures.map((f) => f.key), ["oi", "oi_volume", "funding", "volume"]);
+});
+
+test("R26 funding aggregate: OI-weighted over the venues reporting that day, per 8h; drawn only when they hold half the weight", () => {
+  const D = 86_400_000, T0 = Date.UTC(2026, 0, 1);
+  const s = (key: string, values: Array<number | null>, t0 = T0) => ({ key, label: key, unit: "%", axis: "left" as const, kind: "line" as const, role: "metric" as const, t0, values });
+  const panel = { key: "funding", title: "", description: "", definition: "", logAllowed: false, scale: "linear" as const, defaultRange: "All" as const,
+    series: [s("funding_okx", [null, 10.95, 21.9, 10.95]), s("funding_hyperliquid", [0, 0, null, null]), s("funding_deribit", [50, 50, 50, 50])], sources: ["okx"] };
+  const r = aggregateFunding(panel, { OKX: 3, Hyperliquid: 1 })!;
+  assert.deepEqual(r.used, ["OKX", "Hyperliquid"]);
+  assert.deepEqual(r.left, ["Deribit"], "a venue without open interest has no weight and is named, not averaged in");
+  const v = r.panel.series[0]!.values.map((x) => x === null ? null : Math.round(x * 1e6) / 1e6);
+  // day 0: only Hyperliquid (25% of the weight) → not drawn (trimmed); day 1: (10.95×3 + 0×1)/4 = 8.2125 %/yr → /1095;
+  // days 2–3: OKX alone holds 75% → its own rate.
+  assert.equal(r.panel.series[0]!.t0, T0 + D);
+  assert.deepEqual(v, [0.0075, 0.02, 0.01]);
+  assert.equal(r.panel.series[0]!.unit, "%/8h");
+  assert.match(r.panel.definition, /OKX 75%, Hyperliquid 25%/);
+  assert.equal(aggregateFunding(panel, {}), null, "no weights: no aggregate (never an unweighted guess)");
 });
 
 test("chart formatting and ticks", () => {

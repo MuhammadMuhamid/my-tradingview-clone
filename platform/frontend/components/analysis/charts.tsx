@@ -118,3 +118,76 @@ export function AnnualBars({ years, measures, label, format, period = (l) => `Fi
     </div>
   );
 }
+
+/**
+ * R26 visual parity: the reference's per-venue split (liquidations by exchange, 24h) — one row per venue, the
+ * left side and the right side of a shared zero line (e.g. short liquidations left in the loss colour, long
+ * liquidations right in the gain colour), a symmetric axis with light vertical guides, venue names on the left.
+ * Values are magnitudes (≥ 0); a missing side is not drawn as zero — the row says "not reported".
+ */
+export function DivergingBars({ rows, left, right, label, format }: {
+  rows: Array<{ key: string; label: string; left: number | null; right: number | null }>;
+  left: { label: string; colour: string };
+  right: { label: string; colour: string };
+  label: string;
+  format: (v: number) => string;
+}): ReactNode {
+  const [ref, width] = useWidth<HTMLDivElement>(640);
+  const [hover, setHover] = useState<number | null>(null);
+  const all = rows.flatMap((r) => [r.left, r.right]).filter((v): v is number => v !== null && Number.isFinite(v));
+  if (rows.length === 0 || all.length === 0) return null;
+  const narrow = width < 520;
+  const w = Math.max(280, width), rowH = narrow ? 44 : 60, barH = narrow ? 28 : 40;
+  const pad = { left: narrow ? 84 : Math.min(200, Math.round(w * 0.16)), right: 24, top: 8, bottom: 30 };
+  const plotW = w - pad.left - pad.right, height = pad.top + rows.length * rowH + pad.bottom;
+  const ticks = niceTicks(0, Math.max(...all), narrow ? 2 : 3).filter((t) => t > 0);
+  const max = Math.max(...all, ticks[ticks.length - 1] ?? 0) || 1;
+  const mid = pad.left + plotW / 2, half = plotW / 2;
+  const xOf = (v: number, side: -1 | 1) => mid + side * (v / max) * half;
+  const h = hover !== null ? rows[hover] : null;
+  return (
+    <div ref={ref} className="relative w-full" data-diverging-bars="">
+      <svg width={w} height={height} role="img" tabIndex={0}
+        aria-label={`${label}: ${rows.map((r) => `${r.label} ${left.label} ${r.left === null ? "not reported" : format(r.left)}, ${right.label} ${r.right === null ? "not reported" : format(r.right)}`).join("; ")}`}
+        onPointerMove={(e) => { const b = e.currentTarget.getBoundingClientRect(); const i = Math.floor((e.clientY - b.top - pad.top) / rowH); setHover(i >= 0 && i < rows.length ? i : null); }}
+        onPointerLeave={() => setHover(null)} onBlur={() => setHover(null)}
+        onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setHover((c) => Math.min(rows.length - 1, Math.max(0, (c ?? -1) + (e.key === "ArrowUp" ? -1 : 1)))); } }}
+        className="block rounded outline-none focus-visible:ring-1 focus-visible:ring-ring">
+        {[0, ...ticks].flatMap((t) => (t === 0 ? [[t, 1]] : [[t, -1], [t, 1]]) as Array<[number, -1 | 1]>).map(([t, side]) => {
+          const x = xOf(t, side);
+          return (
+            <g key={`${t}${side}`}>
+              <line x1={x} x2={x} y1={pad.top} y2={pad.top + rows.length * rowH} stroke={t === 0 ? "var(--ts-ink-faint)" : "var(--ts-chart-grid)"} strokeWidth={1} />
+              <text x={x} y={height - 8} textAnchor="middle" fontSize={12} fill="var(--ts-ink)" className="tabular">{t === 0 ? "0" : format(t)}</text>
+            </g>);
+        })}
+        {rows.map((r, i) => {
+          const cy = pad.top + i * rowH + rowH / 2;
+          return (
+            <g key={r.key}>
+              {hover === i && <rect x={0} y={cy - rowH / 2} width={w} height={rowH} fill="var(--ts-ink-faint)" fillOpacity={0.08} />}
+              <text x={0} y={cy + 4} fontSize={narrow ? 12 : 14} fill="var(--ts-ink-muted)">{r.label}</text>
+              {r.left !== null && <rect x={xOf(r.left, -1)} y={cy - barH / 2} width={Math.max(1, mid - xOf(r.left, -1))} height={barH} fill={left.colour} />}
+              {r.right !== null && <rect x={mid} y={cy - barH / 2} width={Math.max(1, xOf(r.right, 1) - mid)} height={barH} fill={right.colour} />}
+              {(r.left === null || r.right === null) && <text x={mid + 6} y={cy + 4} fontSize={11} fill="var(--ts-ink-faint)">not reported</text>}
+            </g>);
+        })}
+      </svg>
+      {h && hover !== null && (
+        <div role="status" className="tvc-popover pointer-events-none absolute z-10 w-[220px] px-2.5 py-1.5 text-[12px] text-ink"
+          style={{ left: Math.min(w - 224, mid + 12), top: pad.top + hover * rowH }}>
+          <div className="mb-1 font-medium text-ink-muted">{h.label}</div>
+          {([[right, h.right], [left, h.left]] as const).map(([side, v]) => (
+            <div key={side.label} className="flex justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-ink-muted"><span aria-hidden="true" className="inline-block h-2 w-2 rounded-full" style={{ background: side.colour }} />{side.label}</span>
+              <b className="tabular font-medium">{v === null ? "not reported" : format(v)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="mt-2 flex flex-wrap items-center justify-center gap-x-3 text-[12px] text-ink-muted" style={{ paddingLeft: pad.left }}>
+        {[right, left].map((s) => <span key={s.label} className="inline-flex h-6 items-center gap-1.5 px-1"><span aria-hidden="true" className="inline-block h-[7px] w-[7px] rounded-full" style={{ background: s.colour }} />{s.label}</span>)}
+      </div>
+    </div>
+  );
+}

@@ -38,18 +38,16 @@ const SLOT = [
 const PRICE = "var(--ts-viz-2)";
 /** Known entities keep their colour whichever others are present (colour follows the entity). */
 const FIXED_SLOT: Record<string, number> = {
-  oi_okx: 0, funding_okx: 0, oi_gate: 1, funding_gate: 1, funding_kraken: 2, funding_hyperliquid: 3,
+  oi_okx: 0, funding_okx: 0, oi_gate: 1, funding_gate: 1, oi_kraken: 2, funding_kraken: 2, funding_hyperliquid: 3, oi_htx: 3,
 };
 
 export function seriesColour(s: DailySeries, index: number): string {
   // A funding panel never carries a price line, so its fifth venue may wear slot 2.
   if (s.key === "funding_deribit") return PRICE;
   /*
-   * R26: liquidations follow the market convention — LONG liquidations (longs force-closed at a loss, forced
-   * selling) in the loss colour, SHORT liquidations in the gain colour — whichever side of zero each is drawn on.
+   * R26 visual parity: liquidations as the reference draws them — LONG liquidations up in the gain colour, SHORT
+   * liquidations down in the loss colour (the series' own tone); the legend names each side.
    */
-  if (s.key === "liq_long") return "var(--ts-negative)";
-  if (s.key === "liq_short") return "var(--ts-positive)";
   if (s.tone === "up") return "var(--ts-positive)";
   // A loss measure (drawdown) and a downward magnitude wear the loss token.
   if (s.tone === "down" || s.tone === "loss") return "var(--ts-negative)";
@@ -73,6 +71,8 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
         ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
         : { maximumFractionDigits: a >= 100 ? 0 : a >= 1 ? 2 : 4 })}`;
     case "%": return `${sign}${a.toFixed(precise || a < 10 ? 2 : 1)}%`;
+    // A funding rate per 8 hours: thousandths of a percent matter (the reference's "−0.0005%").
+    case "%/8h": return `${sign}${a.toFixed(4)}%`;
     case "ratio": return `${sign}${a.toFixed(a >= 100 ? 0 : a >= 10 ? 1 : 2)}`;
     case "count": return `${sign}${precise && a < 1e7 ? Math.round(a).toLocaleString("en-US") : compact(a, precise ? 2 : 1)}`;
     case "TH/s": {
@@ -186,7 +186,7 @@ function scaleFor(ext: [number, number], log: boolean, bars: boolean, refs: numb
 
 const PAD = { top: 12, bottom: 30 };
 
-const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", ratio: "ratio", count: "count", "TH/s": "H/s" };
+const UNIT_NAME: Record<string, string> = { USD: "USD", "%": "%", "%/8h": "% per 8 hours", ratio: "ratio", count: "count", "TH/s": "H/s" };
 /** "Drawdown from high, %" / "Price, USD · log" — what an axis measures, for a two-axis chart's captions. */
 function axisCaption(list: Array<{ s: DailySeries }>, unit: string, log: boolean): string {
   const names = list.map((v) => v.s.label).join(" · ");
@@ -207,20 +207,24 @@ export function ChartHeading({ title, description, definition, sourceNote, size 
       <h3 className={`flex items-center gap-1.5 font-semibold text-ink-muted ${section ? "text-[20px] leading-7" : "text-[16px] leading-6"}`}>
         {title}
         <InfoTip label={title}>
-          <span className="block">{description}</span>
+          {description && <span className="block">{description}</span>}
           {definition && <span className="mt-1 block">{definition}</span>}
           {sourceNote && <span className="mt-1 block">{sourceNote}</span>}
         </InfoTip>
       </h3>
-      <p className={`text-ink-muted ${section ? "mt-1 text-[18px] leading-[26px]" : "mt-0.5 text-[16px] leading-6"}`} data-panel-description="">{description}</p>
+      {/* A sub-chart under a section heading (the reference's "Historical trend") has no description line of its own. */}
+      {description && <p className={`text-ink-muted ${section ? "mt-1 text-[18px] leading-[26px]" : "mt-0.5 text-[16px] leading-6"}`} data-panel-description="">{description}</p>}
     </div>
   );
 }
 
 // ── component ────────────────────────────────────────────────────────────────
 
-export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, sourceNote, size = "card" }: {
+export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, sourceNote, size = "card", title, description }: {
   panel: Panel;
+  /** R26: the reference's sub-chart wording ("Historical trend") in place of the panel's own title / description ("" hides the line). */
+  title?: string;
+  description?: string;
   /** Plot height on a laptop/desktop (card 270, full width 300); a phone-width card draws at most 240px. */
   height?: number;
   /** Extra controls beside the heading. */
@@ -261,10 +265,34 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   }).filter((v) => v.to >= v.from && !hidden.has(v.s.key));
 
   const left = visible.filter((v) => v.s.axis === "left"), right = visible.filter((v) => v.s.axis === "right");
+  /*
+   * R26: a stacked panel (open interest by venue) draws its left-axis areas as bands, each on the ones before it, on
+   * the days EVERY visible layer has a value (a missing layer-day leaves the day out — it is never stacked as zero).
+   * `bands` maps a series to its bottom/top per day from tStart; tooltips keep each layer's own value.
+   */
+  const bands = useMemo(() => {
+    if (!panel.stacked) return null;
+    const layers = left.filter((v) => v.s.kind === "area");
+    if (layers.length === 0) return null;
+    const days = Math.round((tEnd - tStart) / DAY) + 1;
+    const out = new Map<string, { bottom: Array<number | null>; top: Array<number | null> }>();
+    for (const v of layers) out.set(v.s.key, { bottom: new Array(days).fill(null), top: new Array(days).fill(null) });
+    for (let d = 0; d < days; d++) {
+      const t = tStart + d * DAY;
+      const vals = layers.map((v) => valueAt(v.s, t));
+      if (vals.some((x) => x === null)) continue;
+      let acc = 0;
+      layers.forEach((v, k) => { const b = out.get(v.s.key)!; b.bottom[d] = acc; acc += vals[k]!; b.top[d] = acc; });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [panel, tStart, tEnd, left.map((v) => v.s.key).join("|")]);
   const leftUnit = panel.series.find((s) => s.axis === "left")?.unit ?? "";
   const rightUnit = panel.series.find((s) => s.axis === "right")?.unit ?? "";
   // Log applies to the metric axis when offered; the price axis is log whenever the price spans > 10×.
-  const leftExt = extent(left, log), rightExtLin = extent(right, false);
+  const stackTop = bands ? Math.max(0, ...[...bands.values()].flatMap((b) => b.top.filter((x): x is number => x !== null))) : null;
+  const leftExt: [number, number] | null = bands ? (stackTop! > 0 ? [0, stackTop!] : null) : extent(left, log);
+  const rightExtLin = extent(right, false);
   const rightLog = !!rightExtLin && rightExtLin[0] > 0 && rightExtLin[1] / rightExtLin[0] > 10;
   const rightExt = rightLog ? extent(right, true) : rightExtLin;
   const refsL = (panel.refLines ?? []).filter((r) => r.axis === "left").map((r) => r.value);
@@ -272,7 +300,9 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   const yR = rightExt ? scaleFor(rightExt, rightLog, false, []) : null;
 
   // Axis gutters sized to their widest tick label or latest-value tag (≈6.2px per glyph at 10.5–11px).
-  const textW = (t: string) => t.length * 6.2 + 10;
+  // ≈6.9px per glyph: the axis labels are 12px (an estimate at 6.2 clipped "0.0100%" at the plot's left edge).
+  const textW = (t: string) => t.length * 6.9 + 10;
+  const layer = (v: Visible) => v.s.kind === "bar" ? 0 : v.s.role === "price" ? 1 : 2;
   const lastText = (list: Visible[]) => list.map((v) => { for (let i = v.to; i >= v.from; i--) { const val = v.s.values[i]; if (val !== null && val !== undefined) return formatValue(val, v.s.unit); } return ""; });
   const gutter = (ticks: number[] | undefined, unit: string, list: Visible[]) =>
     Math.ceil(Math.max(0, ...(ticks ?? []).map((t) => textW(formatValue(t, unit)) + 2), ...lastText(list).map((t) => textW(t) + 4)));
@@ -371,7 +401,8 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
     if (over > 0) for (const t of tags) t.y -= over;
     return tags;
   };
-  const tagsL = tagsFor(left, yL), tagsR = tagsFor(right, yR);
+  // A stacked layer's own value is not its height on the axis, so stacked layers carry no latest-value tag.
+  const tagsL = bands ? [] : tagsFor(left, yL), tagsR = tagsFor(right, yR);
   const clear = (y: number, tags: Array<{ y: number }>) => tags.every((t) => Math.abs(t.y - y) > 11);
   /** A series' end when it stops > 2 days before the panel's last day (legend says "to <date>"). */
   const lagging = (s: DailySeries): string | null => {
@@ -391,7 +422,8 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
   return (
     <figure className="min-w-0" data-analytics-chart={panel.key}>
       <figcaption className="flex flex-wrap items-start gap-x-4 gap-y-2">
-        <ChartHeading title={panel.title} description={panel.description} definition={panel.definition} sourceNote={sourceNote} size={size} />
+        <ChartHeading title={title ?? panel.title} description={description ?? panel.description}
+          definition={description === "" ? <>{panel.description} {panel.definition}</> : panel.definition} sourceNote={sourceNote} size={size} />
         {toolbar}
       </figcaption>
       {switcher && <div className="mt-4">{switcher}</div>}
@@ -433,16 +465,40 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
                 {r.label && <text x={padL + 6} y={y - 4} fontSize={10.5} fill="var(--ts-ink-muted)">{r.label}</text>}
               </g>) : null;
           })}
-          {/* series: price first (behind), then metrics */}
-          {[...visible].sort((a, b) => Number(b.s.role === "price") - Number(a.s.role === "price")).map((v) => {
+          {/* series: bars at the back (the reference draws the price line OVER a bar history), then price, then metric lines */}
+          {[...visible].sort((a, b) => layer(a) - layer(b)).map((v) => {
             const sc = v.s.axis === "left" ? yL : yR;
             if (!sc) return null;
             const y = yOf(sc);
+            const band = bands?.get(v.s.key);
+            if (band) {
+              // Runs of days with a value: the band's top forward, its bottom back; the top edge as a line.
+              const step = Math.max(1, Math.ceil(band.top.length / Math.max(1, plotW)));
+              const idx = band.top.map((_, d) => d).filter((d) => d % step === 0 || d === band.top.length - 1);
+              let fill = "", edge = "", run: number[] = [];
+              const flush = () => {
+                if (run.length > 1) {
+                  const px = (d: number) => x(tStart + d * DAY).toFixed(1);
+                  edge += run.map((d, k) => `${k ? "L" : "M"}${px(d)},${y(band.top[d]!).toFixed(1)}`).join("");
+                  fill += run.map((d, k) => `${k ? "L" : "M"}${px(d)},${y(band.top[d]!).toFixed(1)}`).join("")
+                    + [...run].reverse().map((d) => `L${px(d)},${y(band.bottom[d]!).toFixed(1)}`).join("") + "Z";
+                }
+                run = [];
+              };
+              for (const d of idx) { if (band.top[d] === null) flush(); else run.push(d); }
+              flush();
+              return (
+                <g key={v.s.key}>
+                  <path d={fill} fill={v.colour} fillOpacity={0.32} stroke="none" />
+                  <path d={edge} fill="none" stroke={v.colour} strokeWidth={1.5} strokeLinejoin="round" />
+                </g>);
+            }
             if (v.s.kind === "bar" && !sc.log) {
               const n = v.to - v.from + 1;
               const zero = y(Math.max(sc.lo, Math.min(sc.hi, 0)));
-              if (n > plotW / 2) {
-                // Envelope: per pixel column, the largest bar each way.
+              if (n > plotW) {
+                // Envelope (more days than pixels): per pixel column, the largest bar each way. Between plotW/2 and
+                // plotW days, 1px columns left irregular gaps (striped bars at 1280); thin adjoining bars are drawn instead.
                 const cols = new Map<number, [number, number]>();
                 for (let i = v.from; i <= v.to; i++) {
                   const val = v.s.values[i]; if (val === null || val === undefined) continue;
@@ -489,7 +545,7 @@ export function AnalyticsChart({ panel, height: wideHeight, toolbar, switcher, s
               <line x1={x(hover)} x2={x(hover)} y1={PAD.top} y2={PAD.top + plotH} stroke="var(--ts-chart-crosshair)" strokeDasharray="3 3" />
               {hoverRows.map(({ v, value }) => {
                 const sc = v.s.axis === "left" ? yL : yR;
-                if (!sc || value === null || (sc.log && value <= 0) || v.s.kind === "bar") return null;
+                if (!sc || value === null || (sc.log && value <= 0) || v.s.kind === "bar" || bands?.has(v.s.key)) return null;
                 return <circle key={v.s.key} cx={x(hover)} cy={yOf(sc)(value)} r={3.5} fill={v.colour} stroke="var(--ts-plot)" strokeWidth={2} />;
               })}
             </g>
