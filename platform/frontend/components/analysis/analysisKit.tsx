@@ -191,6 +191,21 @@ function PanelCard({ panels, sources, wide = false }: { panels: Panel[]; sources
   );
 }
 
+/** A row of the reference's pills (one pressed) — a view's own filter or mode switch, e.g. News "Headlines | SEC filings". */
+export function Pills<T extends string>({ label, value, options, onChange }: {
+  label: string; value: T; options: ReadonlyArray<{ value: T; label: string }>; onChange: (v: T) => void;
+}): ReactNode {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2" data-pills="">
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)} className="ts-analysis-pill">
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /**
  * R26 visual parity: a view's panels in the reference page's order (`order` = panel keys; a group's tabs follow the
  * same order). Panels the order does not name keep their server order AFTER the named ones — a new panel is never

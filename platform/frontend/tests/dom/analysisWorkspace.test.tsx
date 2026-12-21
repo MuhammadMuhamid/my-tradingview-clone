@@ -109,7 +109,7 @@ test("crypto spot: its sections; only the open one reads; Back returns to the ch
   assert.deepEqual(tabs(), ["Financials", "Network", "Derivatives", "Ownership", "Social", "Technicals", "Seasonals", "News"]);
   assert.equal(activeView(), "technicals");
   assert.equal(screen.queryAllByRole("tab").length, 0, "an Analysis view shows no Fundamentals pills");
-  assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4h" }).getAttribute("aria-pressed"), "true",
+  assert.equal(within(screen.getByTestId("technicals-view")).getByRole("button", { name: "4 hours" }).getAttribute("aria-pressed"), "true",
     "the chart pane's timeframe opens Technicals");
   assert.deepEqual(analysisCalls(), [], "unopened sections read nothing");
   assert.equal(server.callsTo("interval=1d&limit=3700").length, 0, "no seasonality read until it is opened");

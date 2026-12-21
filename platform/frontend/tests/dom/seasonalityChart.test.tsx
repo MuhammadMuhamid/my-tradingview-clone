@@ -77,13 +77,15 @@ test("seasonality-3: the % scale stays readable — 0.00% always labelled, sever
   const ticks = [...view.container.querySelectorAll("[data-axis-tick]")];
   assert.ok(ticks.some((t) => t.getAttribute("data-axis-tick") === "0"), "0.00% is always on the scale");
   assert.ok(ticks.length >= 4, `at least four scale labels (got ${ticks.length})`);
-  // No badge sits on the zero row.
-  const zero = Number(ticks.find((t) => t.getAttribute("data-axis-tick") === "0")!.getAttribute("y")) - 4;
+  // No badge covers the 0.00% label: a badge on the zero row (a year near 0 %) sits in its own column, right of
+  // the scale's labels (R26: the year tags have their own column, as in the reference — "−100.00%" is ≤ 64px at 14px).
+  const zeroTick = ticks.find((t) => t.getAttribute("data-axis-tick") === "0")!;
+  const zero = Number(zeroTick.getAttribute("y")) - 4, labelRight = Number(zeroTick.getAttribute("x")) + 64;
   for (const b of view.container.querySelectorAll("[data-year-badge] rect:first-of-type")) {
     const mid = Number(b.getAttribute("y")) + 9;
-    assert.ok(Math.abs(mid - zero) >= 10, "the zero label is not covered by a badge");
+    assert.ok(Math.abs(mid - zero) >= 10 || Number(b.getAttribute("x")) >= labelRight, "the zero label is not covered by a badge");
   }
-  fireEvent.click(view.container.querySelector('[aria-label="Scale"] button:last-child')!);
+  fireEvent.change(view.container.querySelector<HTMLSelectElement>('select[aria-label="Scale"]')!, { target: { value: "log" } });
   await settle(2);
   const logTicks = [...view.container.querySelectorAll("[data-axis-tick]")];
   assert.ok(logTicks.some((t) => t.getAttribute("data-axis-tick") === "0") && logTicks.length >= 3, "Log %: 0 and several labels");

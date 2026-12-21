@@ -14,15 +14,16 @@ import type { NewsAnalysis, NewsArticle, NewsArticles } from "@/lib/analysis/typ
 import { analysisInstrumentId } from "@/lib/analysis/workspace";
 import { isCanonicalInstrumentId } from "@/lib/instrument";
 import { failureReason } from "@/lib/errorCopy";
-import { Button, Notice, Segmented } from "@/components/ui";
+import { Notice } from "@/components/ui";
 import { useSectionLoad } from "@/components/analysis/useSectionLoad";
-import { SourceChip } from "@/components/analysis/analysisKit";
+import { Pills, ViewFooter } from "@/components/analysis/analysisKit";
 import { httpHref } from "@/lib/externalLink";
 
 const ago = (iso: string | null, now = Date.now()) => {
   if (!iso) return "";
   const m = Math.round((now - Date.parse(iso)) / 60_000);
-  return m < 60 ? `${Math.max(1, m)} min ago` : m < 48 * 60 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago`;
+  const n = (v: number, unit: string) => `${v} ${unit}${v === 1 ? "" : "s"} ago`;
+  return m < 60 ? n(Math.max(1, m), "minute") : m < 48 * 60 ? n(Math.round(m / 60), "hour") : n(Math.round(m / 1440), "day");
 };
 const utc = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
@@ -47,23 +48,28 @@ const RELEVANCE_WORDS: Record<NonNullable<NewsArticle["relevance"]>, string | nu
   headline: null, tagged: "publisher's tag", mentions: "named in the article",
 };
 
-/** One headline row: time (relative; exact UTC + its kind on hover), headline link, publisher. */
+/**
+ * One headline row, as the reference's news list sets it: a small provider line ("cointelegraph.com · 2 hours ago")
+ * over the 16px medium headline (a link to the publisher); the exact UTC time and its kind on hover.
+ */
 export function HeadlineRow({ n, now }: { n: NewsArticle; now: number }): ReactNode {
   const kind = n.timeKind === "published" ? "Published" : "First seen by GDELT";
   const rel = n.relevance ? RELEVANCE_WORDS[n.relevance] : null;
   return (
-    <li className="flex items-baseline gap-x-3 py-2.5" data-relevance={n.relevance ?? "headline"}>
-      {n.seen
-        ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="w-[64px] shrink-0 tabular text-[12px] leading-4 text-ink-faint">
-            {ago(n.seen, now)}
-            {/* R26 N3: a GDELT "first seen" time is not a publish time — said in the row, not only on hover (phones). */}
-            {n.timeKind !== "published" && <span className="block text-[10.5px]" data-time-kind="first-seen">first seen</span>}
-          </time>
-        : <span className="w-[64px] shrink-0 text-[12px] text-ink-faint">—</span>}
-      <span className="min-w-0 flex-1">
-        <a href={httpHref(n.url)} target="_blank" rel="noopener noreferrer nofollow" className="text-[14px] font-medium leading-5 text-ink hover:underline max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center">{n.title}</a>
-        <span className="mt-0.5 block text-[12px] text-ink-faint">{[n.domain, rel].filter(Boolean).join(" · ")}</span>
-      </span>
+    <li className="py-[18px]" data-relevance={n.relevance ?? "headline"}>
+      <p className="text-[14px] leading-5 text-ink-faint" data-news-meta="">
+        {n.domain}{n.domain && " · "}
+        {n.seen
+          ? <time dateTime={n.seen} title={`${kind} ${utc(n.seen)}`} className="tabular">
+              {ago(n.seen, now)}
+              {/* R26 N3: a GDELT "first seen" time is not a publish time — said in the row, not only on hover (phones). */}
+              {n.timeKind !== "published" && <> (<span data-time-kind="first-seen">first seen</span>)</>}
+            </time>
+          : "time not given"}
+        {rel && ` · ${rel}`}
+      </p>
+      <a href={httpHref(n.url)} target="_blank" rel="noopener noreferrer nofollow"
+        className="mt-1.5 block text-[16px] font-medium leading-6 text-ink-muted hover:text-ink hover:underline max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center">{n.title}</a>
     </li>
   );
 }
@@ -97,37 +103,42 @@ function Headlines({ id, first, view, onAll }: { id: string; first: NewsArticles
   const failed = first.sources.filter((s) => s.error);
   const coverage = first.coverage ?? [];
   return (
-    <div className="space-y-3" data-news="articles">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-        <p className="text-[13px] text-ink-muted">
-          <b className="font-medium text-ink">{first.subject.entryName}</b>
-          {total > 0 ? <> · {total} headline{total === 1 ? "" : "s"}{publishers > 0 && rows.length === total ? ` from ${publishers} publisher${publishers === 1 ? "" : "s"}` : ""} in the last 30 days, newest first — links to the publishers</> : " · headlines from the last 30 days"}
-        </p>
-        <SourceChip sources={first.sources} />
+    <div data-news="articles">
+      <p className="text-[16px] leading-6 text-ink-muted" data-news-summary="">
+        {total > 0 ? <>{total} headline{total === 1 ? "" : "s"} about {first.subject.entryName}{publishers > 0 && rows.length === total ? ` from ${publishers} publisher${publishers === 1 ? "" : "s"}` : ""} in the last 30 days, newest first</> : <>Headlines about {first.subject.entryName} from the last 30 days</>}
+      </p>
+      <div className="mt-3 space-y-2 empty:hidden">
+        {/* A stale copy is said quietly here (and in full in the sources at the end), not as a banner over the list. */}
+        {stale.map((s) => <p key={s.id} className="text-[14px] text-warn" data-news-stale="">{s.name}: {s.note}</p>)}
+        {failed.length > 0 && rows.length > 0 && (
+          <Notice tone="info">Not included right now: {failed.map((s) => `${s.name} (${s.error})`).join("; ")}. The list shows the other sources.</Notice>
+        )}
       </div>
-      {stale.map((s) => <Notice key={s.id} tone="warn">{s.name}: {s.note}</Notice>)}
-      {failed.length > 0 && rows.length > 0 && (
-        <Notice tone="info">Not included right now: {failed.map((s) => `${s.name} (${s.error})`).join("; ")}. The list shows the other sources.</Notice>
-      )}
-      {rows.length === 0 ? <Notice tone="info">{first.notice ?? "No matching headlines in the last 30 days."}</Notice> : (
-        <ul className="divide-y divide-border border-y border-border" data-news-list="">
+      {rows.length === 0 ? <div className="mt-4"><Notice tone="info">{first.notice ?? "No matching headlines in the last 30 days."}</Notice></div> : (
+        <ul className="mt-3 divide-y divide-border border-b border-border" data-news-list="">
           {rows.map((n) => <HeadlineRow key={n.id ?? n.url} n={n} now={now} />)}
         </ul>
       )}
-      {moreError && <Notice tone="error">More headlines could not be loaded: {moreError}{" "}<button type="button" onClick={loadMore} className="underline">Try again</button></Notice>}
+      {moreError && <div className="mt-4"><Notice tone="error">More headlines could not be loaded: {moreError}{" "}<button type="button" onClick={loadMore} className="underline">Try again</button></Notice></div>}
       {last.page?.nextOffset != null && (
-        <div data-news-more=""><Button onClick={loadMore} disabled={busy}>{busy ? "Loading…" : `Load more (${rows.length} of ${total})`}</Button></div>
+        <div className="mt-6" data-news-more="">
+          <button type="button" onClick={loadMore} disabled={busy} className="ts-analysis-pill disabled:opacity-60">
+            {busy ? "Loading…" : `Load more (${rows.length} of ${total})`}
+          </button>
+        </div>
       )}
       {onAll && first.scope !== "all" && (first.mentions ?? 0) > 0 && (
-        <p className="text-[12.5px] text-ink-muted">{first.mentions} more article{first.mentions === 1 ? "" : "s"} from crypto specialist outlets name {first.subject.entryName} in the text but not the headline.{" "}
-          <button type="button" onClick={onAll} className="underline" data-news-all="">Include them</button></p>
+        <p className="mt-4 text-[14px] text-ink-faint">{first.mentions} more article{first.mentions === 1 ? "" : "s"} from crypto specialist outlets name {first.subject.entryName} in the text but not the headline.{" "}
+          <button type="button" onClick={onAll} className="text-ink-muted underline underline-offset-2 hover:text-ink" data-news-all="">Include them</button></p>
       )}
-      <p className="text-[11.5px] text-ink-faint">
-        {coverage.length > 0 && <>Coverage: {coverage.map((c) => `${c.name} ${c.ok ? c.rows : "unavailable"}`).join(" · ")}. </>}
-        Kept when the headline names the asset, the publisher tagged it, or a specialist outlet names it in the article; duplicates across sources are merged.
-        Times are the publisher&apos;s where given, otherwise when GDELT first saw the article (hover for the exact time).
-        Inclusion is not endorsement or verification. Headlines belong to their publishers. Not advice.
-      </p>
+      <ViewFooter sources={first.sources} what={first.subject.entryName}>
+        <p data-news-coverage="">
+          {coverage.length > 0 && <>Coverage: {coverage.map((c) => `${c.name} ${c.ok ? c.rows : "unavailable"}`).join(" · ")}. </>}
+          Kept when the headline names the asset, the publisher tagged it, or a specialist outlet names it in the article; duplicates across sources are merged.
+          Times are the publisher&apos;s where given, otherwise when GDELT first saw the article (hover for the exact time).
+          Inclusion is not endorsement or verification. Headlines belong to their publishers. Not advice.
+        </p>
+      </ViewFooter>
     </div>
   );
 }
@@ -139,7 +150,7 @@ function HeadlinesLoader({ id, view, initial }: { id: string; view?: "headlines"
   const [load, retry] = useSectionLoad(key, (signal) => api.analysisNews(id, signal, { view, scope: all ? "all" : undefined }));
   const onAll = () => setAll(true);
   if (initial && !all) return <Headlines key="headline" id={id} first={initial} view={view} onAll={onAll} />;
-  if (load.status === "loading") return <p role="status" className="py-6 text-sm text-ink-muted">Loading headlines…</p>;
+  if (load.status === "loading") return <p role="status" className="py-6 text-[16px] text-ink-muted">Loading headlines…</p>;
   if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
   if (load.status === "error") return <Notice tone="error">Headlines could not be loaded: {load.reason}{" "}<button type="button" onClick={retry} className="underline">Try again</button></Notice>;
   return load.value.kind === "articles" ? <Headlines key={all ? "all" : "headline"} id={id} first={load.value} view={view} onAll={onAll} /> : null;
@@ -155,7 +166,7 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
   const filings = load.status === "ready" && load.value.kind === "filings" ? load.value.filings : null;
   const shown = useMemo(() => filings?.filter((f) => group === "all" || (group === "insiders") === isInsider(f.form)) ?? [], [filings, group]);
 
-  if (load.status === "loading") return <p role="status" className="py-8 text-sm text-ink-muted">Loading news…</p>;
+  if (load.status === "loading") return <p role="status" className="py-8 text-[16px] text-ink-muted">Loading news…</p>;
   if (load.status === "refused") return <Notice tone="info">{load.reason}</Notice>;
   if (load.status === "error") {
     return <Notice tone="error">News could not be loaded: {load.reason}{" "}
@@ -165,37 +176,35 @@ export function NewsView({ symbol }: { symbol: string }): ReactNode {
   if (a.kind === "filings") {
     const withHeadlines = a.headlines === true;
     const filingsView = (
-      <div className="space-y-4" data-news="filings">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
-          <p className="text-[13px] text-ink-muted"><b className="font-medium text-ink">{a.name}</b> · the company&apos;s own filings with the SEC, newest first</p>
-          <SourceChip sources={[{ id: "sec", name: "SEC EDGAR", url: `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${a.cik}`,
-            attribution: "Source: SEC EDGAR filings", licence: "U.S. public-domain filings", fetchedAt: a.fetchedAt, stale: a.stale, note: null, error: null }]} />
-        </div>
-        <Segmented label="Filing type" value={group} onChange={setGroup}
-          options={[{ value: "key", label: "Company filings" }, { value: "insiders", label: "Insiders & holders" }, { value: "all", label: "All" }]} />
-        {shown.length === 0 ? <p className="text-[13px] text-ink-muted">No filings of this type among the {filings?.length ?? 0} most recent.</p> : (
-          <ul className="divide-y divide-border border-y border-border" data-news-list="">
+      <div data-news="filings">
+        <p className="text-[16px] leading-6 text-ink-muted">{a.name} — the company&apos;s own filings with the SEC, newest first</p>
+        <div className="mt-4"><Pills label="Filing type" value={group} onChange={setGroup}
+          options={[{ value: "key", label: "Company filings" }, { value: "insiders", label: "Insiders & holders" }, { value: "all", label: "All" }]} /></div>
+        {shown.length === 0 ? <p className="mt-4 text-[16px] text-ink-muted">No filings of this type among the {filings?.length ?? 0} most recent.</p> : (
+          <ul className="mt-3 divide-y divide-border border-b border-border" data-news-list="">
             {shown.map((f) => (
-              <li key={f.url + f.filed} className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 py-2.5">
-                <span className="w-[92px] shrink-0 tabular text-[12px] text-ink-faint">{f.filed}</span>
-                <span className="min-w-0 flex-1">
-                  <a href={httpHref(f.url)} target="_blank" rel="noopener noreferrer" className="text-[14px] font-medium text-ink hover:underline max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center">
-                    {FORM_WORDS[f.form] ?? f.description ?? f.form}
-                  </a>
-                  <span className="ml-2 whitespace-nowrap rounded border border-border px-1 text-[11px] text-ink-muted">{f.form}</span>
-                  {f.items && <span className="ml-2 text-[12px] text-ink-faint">items {f.items}</span>}
-                  {f.reportDate && <span className="ml-2 text-[12px] text-ink-faint">period {f.reportDate}</span>}
-                </span>
+              <li key={f.url + f.filed} className="py-[18px]">
+                <p className="text-[14px] leading-5 text-ink-faint">
+                  sec.gov · Form {f.form} · filed <span className="tabular">{f.filed}</span>
+                  {f.items && <> · items {f.items}</>}
+                  {f.reportDate && <> · period {f.reportDate}</>}
+                </p>
+                <a href={httpHref(f.url)} target="_blank" rel="noopener noreferrer"
+                  className="mt-1.5 block text-[16px] font-medium leading-6 text-ink-muted hover:text-ink hover:underline max-sm:inline-flex max-sm:min-h-[44px] max-sm:items-center">
+                  {FORM_WORDS[f.form] ?? f.description ?? f.form}
+                </a>
               </li>
             ))}
           </ul>
         )}
+        <ViewFooter what={a.name} sources={[{ id: "sec", name: "SEC EDGAR", url: `https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${a.cik}`,
+          attribution: "Source: SEC EDGAR filings", licence: "U.S. public-domain filings", fetchedAt: a.fetchedAt, stale: a.stale, note: null, error: null }]} />
       </div>
     );
     if (!withHeadlines) return <div className="pb-6">{filingsView}</div>;
     return (
-      <div className="space-y-4 pb-6">
-        <Segmented label="News source" value={part} onChange={setPart}
+      <div className="space-y-6 pb-6">
+        <Pills label="News source" value={part} onChange={setPart}
           options={[{ value: "headlines", label: "Headlines" }, { value: "filings", label: "SEC filings" }]} />
         {part === "headlines" ? <HeadlinesLoader id={id} view="headlines" /> : filingsView}
       </div>
