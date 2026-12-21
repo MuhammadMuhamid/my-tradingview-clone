@@ -565,7 +565,7 @@ export function ChartBottomPanel(props: ChartBottomPanelProps) {
           {props.indicatorCount > 0 && (
             <button
               onClick={props.onOpenIndicators}
-              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink max-sm:hidden"
+              className="flex items-center gap-2 whitespace-nowrap text-[11px] text-ink-faint hover:text-ink max-lg:hidden"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-accent" />
               {props.indicatorCount} indicator{props.indicatorCount === 1 ? "" : "s"}<span className="hidden lg:inline"> on this chart</span>

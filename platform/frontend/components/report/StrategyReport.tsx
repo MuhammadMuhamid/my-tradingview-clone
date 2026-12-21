@@ -502,7 +502,7 @@ function MetricRow({ label, all, long = blank, short = blank }: { label: string;
   );
   return (
     <tr className="border-b border-border/60 last:border-0">
-      <th scope="row" className="whitespace-nowrap py-2 pr-4 text-left align-top font-normal text-ink">{label}</th>
+      <th scope="row" className="whitespace-nowrap py-2 pr-4 text-left align-top font-normal text-ink max-sm:whitespace-normal">{label}</th>
       {td(all, true)}{long !== null && td(long)}{short !== null && td(short)}
     </tr>
   );
@@ -543,7 +543,8 @@ export function MetricsTable({ bt, model }: { bt: Backtest & { metrics: Backtest
     <div data-metrics-table="">
         <h4 className="pb-2 text-sm font-semibold text-ink">Metrics</h4>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[420px] text-sm">
+          {/* R25 review (phones): a long-only run's one-column table fits a phone — labels wrap, no sideways scroll. */}
+          <table className={`w-full min-w-[420px] text-sm ${sides ? "" : "max-sm:min-w-0"}`}>
             <thead>
               <tr className="border-b border-border text-xs text-ink-muted">
                 <th className="py-1.5 text-left font-normal"><span className="sr-only">Metric</span></th>
