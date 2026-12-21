@@ -16,7 +16,7 @@ import {
   resolveBackgroundGradient, type ChartTimeZone, type DateFormatName, type LineStyleName,
   type ScaleButtonsMode,
 } from "@/lib/chartSettings";
-import { axisTickFormatter, crosshairTimeFormatter, tickMarkCharacterBudget } from "@/lib/chartClock";
+import { axisShowsSeconds, axisTickFormatter, crosshairTimeFormatter, tickMarkCharacterBudget } from "@/lib/chartClock";
 import { createDisposalGuard, useDetachChartObserver } from "@/lib/chartLifecycle";
 import { clampPaneHeight, MAX_PANE_HEIGHT, MIN_PANE_HEIGHT } from "@/lib/indicatorPaneLayout";
 import { IndicatorLegend } from "@/components/tv/IndicatorLegend";
@@ -679,10 +679,12 @@ export function IndicatorPane({
     chartRef.current?.applyOptions({
       timeScale: {
         tickMarkFormatter: axisTickFormatter(dayOfWeekOnLabels, timeFormat24h, timeZone),
-        tickMarkMaxCharacterLength: tickMarkCharacterBudget(dayOfWeekOnLabels, timeFormat24h, timeZone),
+        secondsVisible: axisShowsSeconds(intervalMs),
+        tickMarkMaxCharacterLength: tickMarkCharacterBudget(
+          dayOfWeekOnLabels, timeFormat24h, timeZone, axisShowsSeconds(intervalMs)),
       },
     });
-  }, [dayOfWeekOnLabels, timeFormat24h, timeZone, ready]);
+  }, [dayOfWeekOnLabels, timeFormat24h, timeZone, intervalMs, ready]);
 
   /*
    * ── R6b-14/19: the pane takes the whole Canvas tab ───────────────────────

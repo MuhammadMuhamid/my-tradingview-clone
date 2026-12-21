@@ -281,12 +281,26 @@ export function tickMarkCharacterBudget(
   dayOfWeek: boolean,
   twentyFourHour: boolean,
   timeZone: ChartTimeZone = "UTC",
+  /** `timeScale.secondsVisible` — true only for a sub-minute interval (`axisShowsSeconds`). */
+  seconds = false,
 ): number {
-  // UTC leaves intraday ticks to the library (`12:00`); other zones honour the
-  // 12-hour row (`12:00 pm`).
-  const time = timeZone !== "UTC" && !twentyFourHour ? "12:00 pm".length : "12:00".length;
+  // UTC leaves intraday ticks to the library (`12:00`, `12:00:00`); other
+  // zones honour the 12-hour row (`12:00 pm`, `12:00:00 pm`).
+  const twelve = timeZone !== "UTC" && !twentyFourHour;
+  const time = seconds
+    ? (twelve ? "12:00:00 pm" : "12:00:00").length
+    : (twelve ? "12:00 pm" : "12:00").length;
   const day = dayOfWeek ? "Wed 28".length : "28".length;
   return Math.max(time, day, "2026".length, "Sep".length);
+}
+
+/**
+ * Whether the time axis prints seconds: only below one minute, where marks of
+ * the library's Second weight would otherwise all read the same `hh:mm`. The
+ * same threshold the crosshair label uses.
+ */
+export function axisShowsSeconds(intervalMs: number | undefined): boolean {
+  return intervalMs !== undefined && intervalMs > 0 && intervalMs < 60_000;
 }
 
 /**

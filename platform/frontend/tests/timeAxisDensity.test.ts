@@ -11,7 +11,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { axisTickFormatter, tickMarkCharacterBudget } from "../lib/chartClock";
+import { axisShowsSeconds, axisTickFormatter, tickMarkCharacterBudget } from "../lib/chartClock";
 
 const H = 3_600;
 const WEIGHTS: Array<[number, number]> = [ // [divisor seconds, weight] — the library's table
@@ -104,6 +104,31 @@ test("R25 §2 — density stays adaptive: zooming changes the division, never be
 test("R25 §2 — price pane and every study pane install the same budget (grids line up)", () => {
   const chart = readFileSync(new URL("../components/CandleChart.tsx", import.meta.url), "utf8");
   const pane = readFileSync(new URL("../components/tv/IndicatorPane.tsx", import.meta.url), "utf8");
-  assert.match(chart, /tickMarkMaxCharacterLength: tickMarkCharacterBudget\(\s*settings\.dayOfWeekOnLabels, settings\.timeFormat24h, settings\.timeZone\)/);
+  assert.match(chart, /tickMarkMaxCharacterLength: tickMarkCharacterBudget\(\s*settings\.dayOfWeekOnLabels, settings\.timeFormat24h, settings\.timeZone,\s*axisShowsSeconds\(crosshairIntervalMs\(heldInterval\)\)\)/);
+  assert.match(chart, /secondsVisible: axisShowsSeconds\(crosshairIntervalMs\(heldInterval\)\)/);
+  assert.match(pane, /secondsVisible: axisShowsSeconds\(intervalMs\)/);
+  assert.match(pane, /tickMarkCharacterBudget\(\s*dayOfWeekOnLabels, timeFormat24h, timeZone, axisShowsSeconds\(intervalMs\)\)/);
+  // a theme switch re-applies colours only — it must not turn a sub-minute axis's seconds off
+  const theme = readFileSync(new URL("../lib/chartTheme.ts", import.meta.url), "utf8");
+  assert.match(theme, /delete options\.timeScale\.secondsVisible/);
   assert.equal((pane.match(/tickMarkMaxCharacterLength: tickMarkCharacterBudget\(/g) ?? []).length, 2);
+});
+
+test("R25 §2 follow-up — seconds labels are budgeted when a sub-minute interval shows them", () => {
+  assert.equal(axisShowsSeconds(1_000), true);
+  assert.equal(axisShowsSeconds(30_000), true);
+  assert.equal(axisShowsSeconds(60_000), false);
+  assert.equal(axisShowsSeconds(undefined), false);
+  assert.equal(axisShowsSeconds(0), false);
+  const t = Date.UTC(2026, 11, 23, 12, 0, 0) / 1000;
+  const SECONDS_TICK = 4;
+  for (const dow of [true, false]) for (const h24 of [true, false]) for (const zone of ["UTC", "America/New_York"] as const) {
+    const budget = tickMarkCharacterBudget(dow, h24, zone, true);
+    const label = axisTickFormatter(dow, h24, zone)(t, SECONDS_TICK)
+      ?? "12:00:00"; // UTC hands the tick to the library: `HH:mm:ss`
+    assert.ok(label.length <= budget, `${label} (${dow}/${h24}/${zone}) fits ${budget}`);
+    assert.ok(budget >= tickMarkCharacterBudget(dow, h24, zone, false));
+  }
+  assert.equal(tickMarkCharacterBudget(true, true, "UTC", true), 8);
+  assert.equal(tickMarkCharacterBudget(true, false, "Asia/Karachi", true), 11);
 });
