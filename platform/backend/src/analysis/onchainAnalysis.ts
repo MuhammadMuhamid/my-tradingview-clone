@@ -231,8 +231,8 @@ export function buildFinancialPanels(i: FinancialInputs): { panels: Panel[]; una
   // Stock-to-flow and power-law MODELS (R26: the owner asked for the reference's content; shown as labelled models).
   const s2f = i.entryId === "BTC" && i.cm?.SplyCur && i.cm.IssTotNtv && i.cm.CapMrktCurUSD ? stockToFlowModel(i.cm.SplyCur, i.cm.IssTotNtv, i.cm.CapMrktCurUSD) : null;
   const pl = i.entryId === "BTC" && i.cm?.PriceUSD ? powerLawModel(i.cm.PriceUSD) : null;
-  const s2fS = s2f ? series({ key: "s2f_model", label: "Stock-to-flow model price", unit: "USD", axis: "left", kind: "line", role: "metric" }, s2f.points) : null;
-  const plS = pl ? series({ key: "power_law_model", label: "Power law model", unit: "USD", axis: "left", kind: "line", role: "metric" }, pl.points) : null;
+  const s2fS = s2f ? series({ key: "s2f_model", label: "Stock-to-flow model (fitted here)", unit: "USD", axis: "left", kind: "line", role: "metric" }, s2f.points) : null;
+  const plS = pl ? series({ key: "power_law_model", label: "Power law model (fitted here)", unit: "USD", axis: "left", kind: "line", role: "metric" }, pl.points) : null;
   if ((s2fS || plS) && price) {
     const through = new Date(Math.max(...(i.cm?.PriceUSD ?? []).map(([t]) => t))).toISOString().slice(0, 10);
     const f = (x: number) => x.toFixed(3);

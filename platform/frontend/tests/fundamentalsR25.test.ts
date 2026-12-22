@@ -40,7 +40,7 @@ test("funding annualised on the venue's interval; the summary counts out what is
     { instrument: instrument("B", "EUR", { value: 1, unit: "base" }), quote: obs({ value: 5, unit: "base" }, null) },
     { instrument: instrument("C", "USD", { value: 1, unit: "base" }), quote: undefined },
   ]);
-  assert.equal(figures.find((f) => f.key === "oi")!.value, "1 K");
+  assert.equal(figures.find((f) => f.key === "oi")!.value, "1.00 K", "R26 review 2: two fixed decimals, like the reference");
   assert.equal(figures.find((f) => f.key === "oi")!.unit, "USD");
   assert.match(String(figures.find((f) => f.key === "oi")!.sub), /1 of 3 contracts/);
   assert.equal(excluded.length, 2);

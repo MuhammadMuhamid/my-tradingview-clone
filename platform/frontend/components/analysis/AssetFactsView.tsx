@@ -106,7 +106,7 @@ export function keyFigures(a: CryptoAnalysis): KeyFigure[] {
  */
 export const FINANCIAL_ORDER = ["dominance", "drawdown", "mvrv_z", "mvrv", "supply_in_profit", "sopr", "tvl", "models", "market_cap", "supply"] as const;
 export const FINANCIAL_FULL = ["mvrv_z", "mvrv", "tvl", "models"] as const;
-const BG_ACTION = "a free BGeometrics API key (BGEOMETRICS=on with BGEOMETRICS_API_KEY) — an owner decision";
+const BG_ACTION = "needs a free BGeometrics data key, not set up yet";
 /** R26 review M2: the reference's blocks, each drawn or kept in place as a "Not available" slot; extras after. */
 export const FINANCIAL_LAYOUT: readonly LayoutBlock[] = [
   { keys: ["dominance"], slot: { title: "Market cap dominance", description: "The coin's share of the whole crypto market's value, against its price.", unavailable: ["dominance_history"], action: BG_ACTION } },
@@ -115,7 +115,7 @@ export const FINANCIAL_LAYOUT: readonly LayoutBlock[] = [
   { keys: ["supply_in_profit"], slot: { title: "Supply in profit", description: "The share of coins worth more now than when they last moved.", unavailable: ["supply_in_profit"], action: BG_ACTION } },
   { keys: ["sopr"], slot: { title: "Spent output profit ratio (SOPR)", description: "Whether coins moved each day were sold at a profit or a loss.", unavailable: ["sopr"], action: BG_ACTION } },
   { keys: ["tvl"], full: true, slot: { title: "Total value locked (TVL)", description: "The value deposited in the DeFi protocols running on the network.", unavailable: ["tvl"] } },
-  { keys: ["nvt"], full: true, slot: { title: "Valuation vs. network activity", description: "NVT and RVT — the valuation against on-chain transfer value.", unavailable: ["nvt"], action: "a Coin Metrics licence (transfer value is paid-tier)" } },
+  { keys: ["nvt"], full: true, slot: { title: "Valuation vs. network activity", description: "NVT and RVT — the valuation against on-chain transfer value.", unavailable: ["nvt"], action: "published only under a paid Coin Metrics licence" } },
   { keys: ["models"], full: true, slot: { title: "Stock-to-Flow and Power law models", description: "The price against two popular model curves — not forecasts or fair values.", unavailable: ["valuation_models"] } },
 ];
 export function orderFinancialPanels(panels: Panel[]): Panel[] {
@@ -179,7 +179,7 @@ export function AssetFactsView({ symbol }: { symbol: string }): ReactNode {
         <KeyFigures label={`${a.identity.entryName} more figures`} items={secondary.filter((x) => x.key !== "mcap_tvl" || x.value !== "—")} />
       </div>
       <div className="mt-[84px]"><PanelGrid panels={ordered} sources={a.sources} full={FINANCIAL_FULL} layout={FINANCIAL_LAYOUT} unavailable={a.unavailable ?? []} /></div>
-      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={(a.unavailable ?? []).filter((u) => !slotted.has(u.key))} definitions={definitions(a, panels)}>
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={panels} notShown={(a.unavailable ?? []).filter((u) => !slotted.has(u.key))} inPlace={slotted.size} definitions={definitions(a, panels)}>
         <p>
           {a.identity.entryName}: asset-level figures across venues, not this listing&apos;s quote.{" "}
           <InfoTip label="how this listing maps to the asset">

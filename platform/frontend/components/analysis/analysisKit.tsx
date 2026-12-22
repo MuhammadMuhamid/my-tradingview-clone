@@ -16,7 +16,7 @@
  */
 import { useState, type ReactNode } from "react";
 import type { AnalysisSource, Panel, Unavailable } from "@/lib/analysis/types";
-import { Disclosure, Notice, PopoverButton } from "@/components/ui";
+import { Disclosure, InfoTip, Notice, PopoverButton } from "@/components/ui";
 import { AnalyticsChart } from "@/components/analysis/AnalyticsChart";
 import { httpHref } from "@/lib/externalLink";
 
@@ -268,11 +268,12 @@ function UnavailableSlot({ block, reason }: { block: LayoutBlock; reason: string
     <section className={`min-w-0 ${wide ? "xl:col-span-2" : ""}`} data-unavailable-slot={s.unavailable[0]} data-panel-width={wide ? "full" : "half"}>
       <h3 className={`font-semibold text-ink-muted ${wide ? "text-[20px] leading-7" : "text-[16px] leading-6"}`}>{s.title}</h3>
       <p className={`text-ink-muted ${wide ? "mt-1 text-[18px] leading-[26px]" : "mt-0.5 text-[16px] leading-6"}`}>{s.description}</p>
-      <div className={`mt-5 flex ${wide ? "h-[300px]" : "h-[270px]"} items-center justify-center rounded-md border border-dashed border-border px-8`}>
-        <div className="max-w-[640px] space-y-2 text-center text-[14px] leading-[21px] text-ink-faint">
-          <p><span className="font-medium text-ink-muted">Not available</span> — {reason}</p>
-          {s.action && <p className="text-ink-muted">To unlock: {s.action}</p>}
-        </div>
+      {/* R26 review 2 (N1, N2): a quiet 104px band with ONE plain line; the exact reason (sources, metric ids) is in the ⓘ. */}
+      <div className="mt-5 flex h-[104px] items-center justify-center rounded-md px-8" style={{ backgroundColor: "var(--ts-surface-2)" }}>
+        <p className="flex items-center gap-1.5 text-center text-[15px] leading-[22px] text-ink-faint">
+          <span><span className="font-medium text-ink-muted">Not available</span>{s.action ? <> — {s.action}</> : null}</span>
+          <InfoTip label={`Why ${s.title} is not available`}>{reason}</InfoTip>
+        </p>
       </div>
     </section>
   );
@@ -339,7 +340,7 @@ export function NotShown({ items, what, defaultOpen }: { items: Unavailable[]; w
  * R26 §2: what the view covers, truthfully — the daily span its charts draw and how many families it cannot
  * show (their reasons are in "Not shown" at the end of the view).
  */
-export function Coverage({ panels, notShown }: { panels: Panel[]; notShown: number }): ReactNode {
+export function Coverage({ panels, notShown, inPlace = 0 }: { panels: Panel[]; notShown: number; inPlace?: number }): ReactNode {
   let first = Infinity, last = -Infinity;
   for (const p of panels) for (const s of p.series) {
     if (s.role === "price") continue;
@@ -349,14 +350,16 @@ export function Coverage({ panels, notShown }: { panels: Panel[]; notShown: numb
     while (i1 > i0 && s.values[i1] === null) i1--;
     first = Math.min(first, s.t0 + i0 * 86_400_000); last = Math.max(last, s.t0 + i1 * 86_400_000);
   }
-  if (!Number.isFinite(first) && notShown === 0) return null;
+  if (!Number.isFinite(first) && notShown === 0 && inPlace === 0) return null;
   const d = (t: number) => new Date(t).toISOString().slice(0, 10);
-  return (
-    <p className="text-[14px] text-ink-faint" data-coverage="">
-      {Number.isFinite(first) && <>{panels.length} chart{panels.length === 1 ? "" : "s"} · daily values, UTC · {d(first)} to {d(last)}</>}
-      {notShown > 0 && <>{Number.isFinite(first) ? " · " : ""}{notShown} not shown (reasons below)</>}
-    </p>
-  );
+  // R26 review 2 (N5): a chart is a BLOCK on the page — a group's measures switch inside one chart.
+  const charts = new Set(panels.map((p) => p.group ?? p.key)).size;
+  const parts = [
+    Number.isFinite(first) ? `${charts} chart${charts === 1 ? "" : "s"} · daily values, UTC · ${d(first)} to ${d(last)}` : null,
+    inPlace > 0 ? `${inPlace} not available (marked in place above)` : null,
+    notShown > 0 ? `${notShown} more not shown (reasons below)` : null,
+  ].filter(Boolean);
+  return <p className="text-[14px] text-ink-faint" data-coverage="">{parts.join(" · ")}</p>;
 }
 
 /** A section heading inside a view (Open interest, Liquidations, …): the reference's 20px title and 18px description. */
@@ -377,7 +380,9 @@ export function ViewHeading({ children, right, description }: { children: ReactN
  * disclaimer — every source with its attribution link, licence and read time (CoinGecko's attribution stays on
  * the page that shows its figures), the span the charts cover, the definitions, and what is not shown and why.
  */
-export function ViewFooter({ sources, panels, notShown = [], what, definitions = [], notShownOpen, children }: {
+export function ViewFooter({ sources, panels, notShown = [], what, definitions = [], notShownOpen, inPlace = 0, children }: {
+  /** Reference blocks shown in place as "Not available" (counted in the coverage line). */
+  inPlace?: number;
   sources: AnalysisSource[];
   panels?: Panel[];
   notShown?: Unavailable[];
@@ -403,7 +408,7 @@ export function ViewFooter({ sources, panels, notShown = [], what, definitions =
           ))}
         </ul>
       )}
-      {panels && <Coverage panels={panels} notShown={notShown.length} />}
+      {panels && <Coverage panels={panels} notShown={notShown.length} inPlace={inPlace} />}
       {children}
       <div className="space-y-1">
         <Definitions items={definitions} />

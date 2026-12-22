@@ -37,8 +37,8 @@ export const ONCHAIN_FULL: Record<Kind, string[]> = {
   network: ["miner_revenue", "puell", "hashprice", "hashrate"], ownership: [], social: ["wikipedia_views"],
 };
 
-const CM_PAID = "a Coin Metrics licence (paid-tier metric)";
-const LUNAR = "a LunarCrush plan with an API key (paid) — an owner decision";
+const CM_PAID = "published only under a paid Coin Metrics licence";
+const LUNAR = "needs a paid LunarCrush data plan";
 /** R26 review M1/M3: the reference's blocks per view, each drawn or kept in place as a "Not available" slot. */
 export const ONCHAIN_LAYOUT: Record<Kind, readonly LayoutBlock[]> = {
   network: [
@@ -115,7 +115,7 @@ export function OnchainView({ symbol, kind }: { symbol: string; kind: Kind }): R
         <PanelGrid panels={panels} sources={a.sources} full={ONCHAIN_FULL[kind]} layout={ONCHAIN_LAYOUT[kind]} unavailable={a.unavailable} />
       </div>
       {/* Social: what is missing IS most of the story (no permissible social-media source) — the reasons start open. */}
-      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable.filter((u) => !slotted.has(u.key))} notShownOpen={kind === "social"}>
+      <ViewFooter what={a.identity.entryName} sources={a.sources} panels={a.panels} notShown={a.unavailable.filter((u) => !slotted.has(u.key))} inPlace={slotted.size} notShownOpen={kind === "social"}>
         <p>{a.identity.entryName}: {kind === "network"
           ? "on-chain activity of the network, by UTC day."
           : kind === "ownership" ? "how the supply is held, as far as addresses show it — addresses are not owners. Coin Metrics marks recent exchange figures \"flash\" (preliminary); they can be revised."

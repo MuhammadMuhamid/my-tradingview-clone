@@ -56,6 +56,12 @@ export interface Notional { usd: number | null; how: string }
  * A venue-reported quantity → USD notional, only where exact from the venue's
  * own data (see the file header). Pure; exported for tests.
  */
+/** The reference's key-figure numbers: two fixed decimals on a compact magnitude ("8.00 M", "13.37 B"). */
+function compact2(v: number): string {
+  const a = Math.abs(v), u = ([[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]] as const).find(([f]) => a >= f);
+  return u ? `${v < 0 ? "−" : ""}${(a / u[0]).toFixed(2)} ${u[1]}` : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
+}
+
 export function usdNotional(q: { value: number; unit: QuantityUnit; converted?: { value: number; unit: QuantityUnit } } | null,
   instrument: DerivativeInstrument, mark: number | undefined): Notional {
   if (!q) return { usd: null, how: "not reported" };
@@ -117,7 +123,7 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
   }
   const n = rows.length;
   const figures: KeyFigure[] = [
-    { key: "oi", label: "Open interest", value: oiN ? compact(oi) : "—", unit: "USD",
+    { key: "oi", label: "Open interest", value: oiN ? compact2(oi) : "—", unit: "USD",
       sub: oiN ? (oiN === n ? `${n} contracts` : `${oiN} of ${n} contracts`) : "no USD-exact figure", help: "USD notional: the sum of the contracts whose open interest converts exactly to USD; the rest are named below the table." },
     { key: "oi_volume", label: "Open interest / Volume (24h)", value: pairedVol > 0 ? (pairedOi / pairedVol).toFixed(4) : "—",
       sub: "contracts reporting both", help: "Over the contracts that report both, in USD." },
@@ -125,7 +131,7 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
       // No gain/loss colour: positive funding is a transfer from longs to shorts, not a gain for the reader.
       sub: w > 0 ? `≈ ${signedPct(wSum / w, 2)} a year` : "not reported", note: w > 0 ? "current · OI-weighted · per 8h" : undefined,
       help: `The CURRENT rate each venue reports for its funding period in progress, weighted by the open interest of the contracts in the venue table, per 8 hours (each venue's rate × 8h ÷ its interval). The Funding rate chart is different: the daily average of rates already settled — so the two can differ, even in sign, on a day the market turns. Positive: longs pay shorts.${funding.length ? ` Venues range ${signedPct(Math.min(...funding), 1)} to ${signedPct(Math.max(...funding), 1)} a year.` : ""}` },
-    { key: "volume", label: "Volume (24h)", value: volN ? compact(vol) : "—", unit: "USD", sub: volN ? (volN === n ? `${n} contracts` : `${volN} of ${n} contracts`) : "not reported" },
+    { key: "volume", label: "Volume (24h)", value: volN ? compact2(vol) : "—", unit: "USD", sub: volN ? (volN === n ? `${n} contracts` : `${volN} of ${n} contracts`) : "not reported" },
   ];
   return { figures, excluded, weights };
 }
@@ -292,7 +298,7 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
     const sum = (f: (v: (typeof covered)[number]) => number) => covered.reduce((x, v) => x + f(v), 0);
     const why = h ? (liq24?.missing.length ? liq24.missing.map((m) => `${m.venue}: ${m.reason}`).join("; ") : "no venue reported") : history.status === "loading" ? "reading…" : "history not read";
     const liq = (key: string, lbl: string, f: (v: (typeof covered)[number]) => number): KeyFigure => covered.length
-      ? { key, label: lbl, value: compact(sum(f)), unit: "USD", sub: `${venuesText} · last 24 complete hours`,
+      ? { key, label: lbl, value: compact2(sum(f)), unit: "USD", note: `${venuesText} · last 24 complete hours`,
           help: `Forced closes over the 24 complete hours to ${liq24 ? new Date(liq24.to).toISOString().slice(11, 16) : ""} UTC at ${venuesText} only (OKX: its USDT perpetual's filled liquidation orders; Gate: its hourly statistics) — not every venue.` }
       : { key, label: lbl, value: "—", missing: why };
     figures.push(liq("liq_total", "Liquidations (24h)", (v) => v.long + v.short), liq("liq_long", "Long liquidations (24h)", (v) => v.long),

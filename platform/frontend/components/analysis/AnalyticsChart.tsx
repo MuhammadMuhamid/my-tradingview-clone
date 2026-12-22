@@ -87,7 +87,7 @@ export function formatValue(v: number | null | undefined, unit: string, precise 
 }
 
 /**
- * A latest-value tag: three significant figures for compact magnitudes ("$4.02 B", "57.2 M"), as the reference tags
+ * A latest-value tag: two fixed decimals on compact magnitudes ("$4.02 B", "57.16 M"), as the reference tags
  * read — "$4 B" next to "$46.4 K" read as a rounding error. Other units keep their axis format.
  */
 export function tagValue(v: number, unit: string): string {
@@ -95,7 +95,7 @@ export function tagValue(v: number, unit: string): string {
   const units: Array<[number, string]> = [[1e12, "T"], [1e9, "B"], [1e6, "M"], [1e3, "K"]];
   const u = units.find(([floor]) => a >= floor);
   if ((unit === "USD" || unit === "count") && u && a >= 1e4) {
-    const n = Number((a / u[0]).toPrecision(3)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+    const n = (a / u[0]).toFixed(2);
     return `${sign}${unit === "USD" ? "$" : ""}${n} ${u[1]}`;
   }
   return formatValue(v, unit);
