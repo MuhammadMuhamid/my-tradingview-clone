@@ -123,8 +123,8 @@ export function derivativeSummary(rows: Row[]): { figures: KeyFigure[]; excluded
       sub: "contracts reporting both", help: "Over the contracts that report both, in USD." },
     { key: "funding", label: "Funding rate", value: w > 0 ? signed8h(per8h(wSum / w)) : "—",
       // No gain/loss colour: positive funding is a transfer from longs to shorts, not a gain for the reader.
-      sub: w > 0 ? `≈ ${signedPct(wSum / w, 2)} a year` : "not reported",
-      help: `Open-interest-weighted mean of each venue's current rate, per 8 hours (each venue's rate × 8h ÷ its interval). Positive: longs pay shorts.${funding.length ? ` Venues range ${signedPct(Math.min(...funding), 1)} to ${signedPct(Math.max(...funding), 1)} a year.` : ""}` },
+      sub: w > 0 ? `≈ ${signedPct(wSum / w, 2)} a year` : "not reported", note: w > 0 ? "current · OI-weighted · per 8h" : undefined,
+      help: `The CURRENT rate each venue reports for its funding period in progress, weighted by the open interest of the contracts in the venue table, per 8 hours (each venue's rate × 8h ÷ its interval). The Funding rate chart is different: the daily average of rates already settled — so the two can differ, even in sign, on a day the market turns. Positive: longs pay shorts.${funding.length ? ` Venues range ${signedPct(Math.min(...funding), 1)} to ${signedPct(Math.max(...funding), 1)} a year.` : ""}` },
     { key: "volume", label: "Volume (24h)", value: volN ? compact(vol) : "—", unit: "USD", sub: volN ? (volN === n ? `${n} contracts` : `${volN} of ${n} contracts`) : "not reported" },
   ];
   return { figures, excluded, weights };
@@ -167,10 +167,10 @@ export function aggregateFunding(funding: Panel, weights: Record<string, number>
   const share = (v: string) => `${v} ${Math.round((weights[v]! / total) * 100)}%`;
   const panel: Panel = {
     key: "funding_aggregate", title: "Funding rate", logAllowed: false, scale: "linear", defaultRange: "All",
-    description: "Tracks the funding rate across the venues read here, weighted by their open interest, to show market bias and pressure.",
+    description: "Daily average of settled funding across the venues read here, weighted by their open interest, per 8 hours — market bias and pressure.",
     definition: `Each day: the mean of the venues' funding (each venue's events averaged over the UTC day and converted to a rate per 8 hours: rate × 8h ÷ its own interval), weighted by each venue's current USD open interest — ${used.map((l) => share(l.venue)).join(", ")}. Drawn only on days the venues reporting hold at least ${FUNDING_MIN_COVERAGE * 100}% of that weight; venues' histories differ in length, so the line starts where enough of them report.${left.length ? ` Not weighted (no USD open interest in the snapshot): ${left.join(", ")}.` : ""} Positive: longs pay shorts.`,
     refLines: [{ value: 0, label: "", axis: "left" }],
-    series: [{ key: "funding_aggregate", label: "Funding rate", unit: "%/8h", axis: "left", kind: "line", role: "metric", t0: start, values: drawn },
+    series: [{ key: "funding_aggregate", label: "Funding rate (daily average, settled)", unit: "%/8h", axis: "left", kind: "line", role: "metric", t0: start, values: drawn },
       ...(price ? [{ ...price, label: "Price" }] : [])],
     sources: funding.sources,
   };
@@ -203,6 +203,25 @@ function ContextNote({ label }: { label: string }): ReactNode {
       </InfoTip></span>
     </p>
   );
+}
+
+/** The reference's range presets for derivatives history (its 1D needs intraday data, which these daily series are not). */
+export const DERIVATIVE_RANGES = ["1M", "1Y"] as const;
+
+/** A history chart with the reference's presets and its depth written into the ⓘ (venues' public history is short). */
+export function withDepth(p: Panel): Panel {
+  let first = Infinity, last = -Infinity;
+  for (const s of p.series) {
+    if (s.role === "price") continue;
+    const i0 = s.values.findIndex((v) => v !== null);
+    if (i0 < 0) continue;
+    let i1 = s.values.length - 1;
+    while (i1 > i0 && s.values[i1] === null) i1--;
+    first = Math.min(first, s.t0 + i0 * DAY); last = Math.max(last, s.t0 + i1 * DAY);
+  }
+  const depth = Number.isFinite(first)
+    ? ` History: ${new Date(first).toISOString().slice(0, 10)} to ${new Date(last).toISOString().slice(0, 10)} (${Math.round((last - first) / DAY) + 1} days) — as far back as the venues' public data goes.` : "";
+  return { ...p, ranges: [...DERIVATIVE_RANGES], defaultRange: "All", definition: `${p.definition}${depth}` };
 }
 
 export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
@@ -242,11 +261,17 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
   const failed = load.value.errors;
   const h = history.status === "ready" ? history.value : null;
   const panel = (key: string) => h?.panels.find((p) => p.key === key);
-  const oiTotal = panel("oi_total"), oiBreakdown = panel("oi_breakdown"), liqPanel = panel("liquidations"), fundingPanel = panel("funding");
+  const depth = (p: Panel | undefined) => p && withDepth(p);
+  const oiTotal = depth(panel("oi_total")), oiBreakdown = depth(panel("oi_breakdown")), liqPanel = depth(panel("liquidations")), fundingPanel = panel("funding");
   const price = oiTotal?.series.find((x) => x.role === "price") ?? liqPanel?.series.find((x) => x.role === "price");
-  const funding = fundingPanel && summary ? aggregateFunding(fundingPanel, summary.weights, price) : null;
+  const fundingAgg = fundingPanel && summary ? aggregateFunding(fundingPanel, summary.weights, price) : null;
+  const funding = fundingAgg && { ...fundingAgg, panel: withDepth(fundingAgg.panel) };
   const liq24 = h?.liquidations24h;
-  const extras = h ? h.panels.filter((p) => p.key === "oi_volume" || p.key === "funding") : [];
+  const extras = h ? h.panels.filter((p) => p.key === "oi_volume" || p.key === "funding").map(withDepth) : [];
+  // The venues the open-interest history covers (the live figure and the table cover every venue reached).
+  const historyVenues = oiBreakdown?.series.filter((x) => x.role !== "price").map((x) => x.label) ?? [];
+  const venuesList = (v: string[]) => v.length > 1 ? `${v.slice(0, -1).join(", ")} and ${v[v.length - 1]}` : v[0] ?? "";
+  const liveVenues = [...new Set(rows.map((r) => venueName(r.instrument.identity.venueId)))];
 
   // The reference's six figures, in its order; our 24h volume follows them in the same grid.
   const byKey = new Map((summary?.figures ?? []).map((f) => [f.key, f]));
@@ -257,8 +282,8 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
     const tot = oiTotal?.series.find((x) => x.key === "oi_total");
     const last = tot ? tot.values.map((v, i) => [i, v] as const).filter(([, v]) => v !== null).slice(-2) : [];
     const change = last.length === 2 && last[0]![1]! > 0 ? (last[1]![1]! / last[0]![1]! - 1) * 100 : null;
-    figures.push({ ...oiFigure, ...(change !== null ? { change: { text: signedPct(change, 2), tone: change > 0 ? "up" as const : change < 0 ? "down" as const : "flat" as const } } : {}),
-      help: `${oiFigure.help ?? ""}${change !== null ? ` Change: the last day's change in the daily total of the venues with history (${oiTotal!.description.replace(/^Open interest summed over /, "").replace(/, end of each UTC day.*$/, "")}).` : ""}` });
+    figures.push({ ...oiFigure, note: `live · ${rows.length} contracts on ${liveVenues.length} venues`, ...(change !== null ? { change: { text: signedPct(change, 2), tone: change > 0 ? "up" as const : change < 0 ? "down" as const : "flat" as const } } : {}),
+      help: `Live: the sum of every contract in the venue table (${venuesList(liveVenues)}). ${oiFigure.help ?? ""}${historyVenues.length ? ` The history charts cover only ${venuesList(historyVenues)} (venues that publish an open-interest history), so their total is lower.` : ""}${change !== null ? ` Change: the last day's change in the daily total of the venues with history (${oiTotal!.description.replace(/^Open interest summed over /, "").replace(/, end of each UTC day.*$/, "")}).` : ""}` });
   }
   if (byKey.get("oi_volume")) figures.push(byKey.get("oi_volume")!);
   if (!contract) {
@@ -293,19 +318,20 @@ export function DerivativesView({ symbol }: { symbol: string }): ReactNode {
                   <section data-derivatives-section="open_interest">
                     <ViewHeading description="Measures the total value of open derivative positions across the exchanges read here.">Open interest</ViewHeading>
                     <div className="mt-9 grid grid-cols-1 gap-x-[72px] gap-y-[56px] xl:grid-cols-2">
-                      {oiTotal && <div className="min-w-0" data-panel={oiTotal.key}><AnalyticsChart panel={oiTotal} title="Historical trend" description="" sourceNote={noteFor(oiTotal)} /></div>}
-                      {oiBreakdown && <div className="min-w-0" data-panel={oiBreakdown.key}><AnalyticsChart panel={oiBreakdown} description="" sourceNote={noteFor(oiBreakdown)} /></div>}
+                      {oiTotal && <div className="min-w-0" data-panel={oiTotal.key}><AnalyticsChart panel={oiTotal} title="Historical trend" sourceNote={noteFor(oiTotal)}
+                        description={`${venuesList(historyVenues)} — Hyperliquid and Deribit publish no history`} /></div>}
+                      {oiBreakdown && <div className="min-w-0" data-panel={oiBreakdown.key}><AnalyticsChart panel={oiBreakdown} sourceNote={noteFor(oiBreakdown)} description="Each venue's own figure, stacked into the Historical trend" /></div>}
                     </div>
                   </section>
                 )}
                 {(liqPanel || (liq24 && liq24.venues.length > 0)) && (
                   <section data-derivatives-section="liquidations">
-                    <ViewHeading description="Track long and short liquidations across the venues read here.">Liquidations</ViewHeading>
+                    <ViewHeading description="Track long and short liquidations: Gate's daily history, and OKX and Gate over the last 24 complete hours.">Liquidations</ViewHeading>
                     <div className="mt-9 grid grid-cols-1 gap-x-[72px] gap-y-[56px] xl:grid-cols-2">
-                      {liqPanel ? <div className="min-w-0" data-panel={liqPanel.key}><AnalyticsChart panel={liqPanel} description="" sourceNote={noteFor(liqPanel)} /></div> : <div />}
+                      {liqPanel ? <div className="min-w-0" data-panel={liqPanel.key}><AnalyticsChart panel={liqPanel} description="Gate only · per UTC day" sourceNote={noteFor(liqPanel)} /></div> : <div />}
                       <figure className="min-w-0" data-panel="liquidations_24h">
                         <figcaption>
-                          <ChartHeading title="Exchanges breakdown, 24h" description=""
+                          <ChartHeading title="Exchanges breakdown, 24h" description={liq24 ? `Last 24 complete hours, to ${new Date(liq24.to).toISOString().slice(11, 16)} UTC` : ""}
                             definition={liq24 ? `Long and short liquidations per venue over the 24 complete hours ${new Date(liq24.from).toISOString().slice(0, 16).replace("T", " ")} to ${new Date(liq24.to).toISOString().slice(11, 16)} UTC, in USD. OKX: its ${liq24.venues.find((v) => v.venue === "OKX")?.contract ?? "USDT perpetual"} filled liquidation orders (contracts × contract value × bankruptcy price); Gate: its hourly statistics for ${liq24.venues.find((v) => v.venue === "Gate")?.contract ?? "its USDT perpetual"}. Only venues that publish a long/short split keylessly are shown.${liq24.missing.length ? ` Not read: ${liq24.missing.map((m) => `${m.venue} (${m.reason})`).join("; ")}.` : ""}` : undefined}
                             sourceNote={liqPanel ? noteFor({ ...liqPanel, sources: ["okx", "gate"] }) : undefined} />
                         </figcaption>

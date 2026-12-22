@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { DerivativeInstrument, DerivativeObservation } from "../lib/api";
-import { aggregateFunding, annualised, derivativeSummary, usdNotional } from "../components/analysis/DerivativesView";
+import { aggregateFunding, annualised, withDepth, derivativeSummary, usdNotional } from "../components/analysis/DerivativesView";
 import { availableRanges, formatValue, logTicks, timeTicks } from "../components/analysis/AnalyticsChart";
 
 const instrument = (venueId: string, quote: string, size: { value: number; unit: "base" | "quote" }, settlement: "linear" | "inverse" = "linear", multiplier = 1) => ({
@@ -94,4 +94,14 @@ test("R26 polish: logTicks thins from the bottom, so the highest decade always s
     assert.ok(top * 10 > hi, `top tick ${top} is within a decade of ${hi}: ${ticks}`);
   }
   assert.ok(logTicks(0.045, 55_000).includes(10_000));
+});
+
+test("R26 review M6: derivatives history charts offer the reference's presets (no 3M) and state their depth in the ⓘ", () => {
+  const T0 = Date.UTC(2026, 5, 1), D = 86_400_000;
+  const p = withDepth({ key: "oi_total", title: "", description: "", definition: "Def.", logAllowed: false, scale: "linear", defaultRange: "3M", sources: [],
+    series: [{ key: "oi_total", label: "x", unit: "USD", axis: "left", kind: "bar", role: "metric", t0: T0, values: [null, 1, 2, null] },
+      { key: "price", label: "p", unit: "USD", axis: "right", kind: "line", role: "price", t0: T0 - 10 * D, values: [1, 1] }] });
+  assert.deepEqual(p.ranges, ["1M", "1Y"]);
+  assert.equal(p.defaultRange, "All");
+  assert.match(p.definition, /^Def\. History: 2026-06-02 to 2026-06-03 \(2 days\)/, "the measure's span, not the context price's");
 });

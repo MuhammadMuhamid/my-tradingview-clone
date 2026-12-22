@@ -341,12 +341,12 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   else unavailable.push({ key: "funding", title: "Funding history", reason: "No venue's funding history could be read." });
 
   if (gate) {
-    const long = series({ key: "liq_long", label: "Long", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "up" }, gate.longLiq, "sum");
+    const long = series({ key: "liq_long", label: "Long (Gate)", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "up" }, gate.longLiq, "sum");
     // Drawn below zero for direction; the tooltip and tags show the magnitude (tone "down").
-    const short = series({ key: "liq_short", label: "Short", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "down" },
+    const short = series({ key: "liq_short", label: "Short (Gate)", unit: "USD", axis: "left", kind: "bar", role: "metric", tone: "down" },
       gate.shortLiq.map(([t, v]) => [t, -v] as Point), "sum");
     if (long || short) panels.push({ key: "liquidations", title: "Market snapshot", logAllowed: false, scale: "linear", defaultRange: "All",
-      description: `Long liquidations (up) and short liquidations (down) each day at Gate, in USD, with the price.`,
+      description: `Gate only, per UTC day: long liquidations (up) and short liquidations (down), in USD, with the price.`,
       definition: `Gate's own daily totals for its ${c.gate} perpetual (contract_stats long_liq_usd / short_liq_usd) — the one venue that publishes a daily liquidation history keylessly, so this is Gate's market, not every venue's. The day in progress is left out.`,
       refLines: [{ value: 0, label: "", axis: "left" }],
       series: [long, short, price].filter((s): s is DailySeries => s !== null), sources: ["gate"] });
@@ -363,6 +363,8 @@ export function buildDerivativesHistory(i: DerivativesHistoryInputs): Derivative
   liquidations24h.venues.sort((a, b) => (b.long + b.short) - (a.long + a.short));
 
   unavailable.push(
+    { key: "oi_history_venues", title: "Hyperliquid and Deribit open-interest history",
+      reason: "Neither publishes a keyless open-interest history (Hyperliquid's info API and Deribit's public API give the current figure only; their daily candles carry no open interest), so the open-interest history covers OKX, Gate, HTX and Kraken. Both are in the live venue table and the live Open interest figure." },
     { key: "binance_bybit", title: "Binance and Bybit", reason: "Both refuse this server's location for public market data (Binance HTTP 451 'restricted location', Bybit HTTP 403), so their history is missing — not zero." },
     { key: "market_liquidations", title: "Market-wide liquidations", reason: "Aggregated liquidations across all venues come from paid aggregators. The 24-hour breakdown covers OKX (its USDT perpetual's filled liquidation orders) and Gate (its hourly statistics); the daily history is Gate's alone. Kraken publishes only a combined (not long/short) liquidation volume, and HTX, Hyperliquid and Deribit no keyless history." },
   );
